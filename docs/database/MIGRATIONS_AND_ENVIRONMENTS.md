@@ -77,9 +77,9 @@ GRANT USAGE ON SCHEMA platform, identity, wedding, guest, invitation, seating, n
   TO wf_app, wf_readonly;
 
 -- context functions (TENANCY §3.1)
-CREATE FUNCTION platform.ctx_wedding_id() RETURNS uuid LANGUAGE sql STABLE PARALLEL SAFE
+CREATE FUNCTION platform.ctx_wedding_id() RETURNS uuid LANGUAGE sql STABLE
   AS $$ SELECT NULLIF(pg_catalog.current_setting('app.wedding_id', true), '')::uuid $$;
-CREATE FUNCTION platform.ctx_user_id() RETURNS uuid LANGUAGE sql STABLE PARALLEL SAFE
+CREATE FUNCTION platform.ctx_user_id() RETURNS uuid LANGUAGE sql STABLE
   AS $$ SELECT NULLIF(pg_catalog.current_setting('app.user_id', true), '')::uuid $$;
 REVOKE ALL ON FUNCTION platform.ctx_wedding_id(), platform.ctx_user_id() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform.ctx_wedding_id(), platform.ctx_user_id() TO wf_app, wf_readonly;

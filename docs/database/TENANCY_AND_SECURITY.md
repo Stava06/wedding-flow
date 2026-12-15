@@ -76,13 +76,14 @@ D-10: policies are switched on in slice 7.6; the schema and the context plumbing
 ### 3.1 Context functions
 ```sql
 -- Not SECURITY DEFINER and no SET clause, so the planner can inline them and the
--- policy qual becomes an index condition on (wedding_id, ...).
+-- policy qual becomes an index condition on (wedding_id, ...). Confirm with EXPLAIN in the
+-- Phase 6 spike. Left at the default PARALLEL UNSAFE: parallel plans don't matter at A-03 scale.
 CREATE FUNCTION platform.ctx_wedding_id() RETURNS uuid
-  LANGUAGE sql STABLE PARALLEL SAFE
+  LANGUAGE sql STABLE
   AS $$ SELECT NULLIF(pg_catalog.current_setting('app.wedding_id', true), '')::uuid $$;
 
 CREATE FUNCTION platform.ctx_user_id() RETURNS uuid
-  LANGUAGE sql STABLE PARALLEL SAFE
+  LANGUAGE sql STABLE
   AS $$ SELECT NULLIF(pg_catalog.current_setting('app.user_id', true), '')::uuid $$;
 
 REVOKE ALL ON FUNCTION platform.ctx_wedding_id(), platform.ctx_user_id() FROM PUBLIC;
@@ -334,7 +335,7 @@ Functions: `EXECUTE` on `platform.ctx_*` to `wf_app, wf_readonly`; on every `SEC
 2. **When the context is bound inside an open transaction** (provisioning learns `app.user_id` after the upsert; the public RSVP learns `app.wedding_id` from the token lookup; wedding creation binds the new id), the binder calls the same `set_config(…, true)` immediately (HLD §13, Phase 3).
 3. **Every transaction is covered:** `REQUIRES_NEW` gets its own connection and `BEGIN`, and async `@ApplicationModuleListener` transactions bind `WeddingContext` from the event's `weddingId` first. `JdbcClient` queries in a JPA transaction use the same connection (Spring exposes the JPA transaction's connection to JDBC access through `HibernateJpaDialect`), so they see the same settings.
 4. **Pool safety.** A transaction-local setting reverts at `COMMIT` or `ROLLBACK`, so a pooled connection never carries a context into the next borrower. Code outside a transaction runs in autocommit: no hook, no context, **zero rows** (fail closed). `open-in-view: false` keeps lazy loading from happening outside the transaction. Banned in application code: `SET app.…`, `set_config(…, false)`, `SET ROLE`, `SET SESSION AUTHORIZATION`. An ArchUnit/grep check covers the code, and test T8 covers the pool.
-5. **Read-only transactions** may call `set_config`. It changes a setting, not data, so it isn't blocked by `default_transaction_read_only` (verified by T13, which runs as `wf_readonly`).
+5. **Read-only transactions** may call `set_config`. It changes a setting, not data, so it isn't blocked by `default_transaction_read_only` (expected behaviour, pinned by test T13, which runs as `wf_readonly`).
 
 ---
 
