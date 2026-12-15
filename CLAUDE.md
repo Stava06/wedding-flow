@@ -17,7 +17,7 @@ WeddingFlow is a multi-tenant SaaS for planning and running weddings. It is a po
 - Add a major dependency or any paid service; provision cloud resources; deploy publicly.
 - Install system tools (JDK, Docker runtime, etc.).
 - Make a destructive DB change, delete Docker volumes, or touch production data.
-- Merge a PR, push to `main`, or rewrite git history. (Committing and pushing to feature branches and opening PRs are authorized; see the PR workflow below.)
+- Merge any PR other than a docs-only planning PR (defined in the PR workflow below), push to `main`, or rewrite git history. (Committing and pushing to feature branches and opening PRs are authorized.)
 
 ## Architecture rules (target; details in docs once written)
 - A Spring Boot **modular monolith** (Spring Modulith). Packages are organized by feature: `com.weddingflow.<module>`. Internals go under `internal/`.
@@ -42,7 +42,17 @@ WeddingFlow is a multi-tenant SaaS for planning and running weddings. It is a po
 - Fill in `.github/pull_request_template.md` for every PR.
 - After a PR is opened, the **`pr-reviewer` agent** (`.claude/agents/pr-reviewer.md`) reviews it and posts a review. It can't approve, because the PRs come from the owner's own account. Its verdict is in the review body: `READY TO MERGE` or `CHANGES REQUESTED`.
 - The author agent fixes requested changes on the same branch, and the reviewer re-reviews.
-- **Only the user merges PRs.** Claude never merges, force-pushes, or deletes remote branches.
+- **Merging (owner decision, 2026-12-16):**
+  - The **orchestrator** is the main Claude session that coordinates the agents. Author and reviewer agents are never the orchestrator.
+  - A **docs-only planning PR** is one where **every** added, changed, deleted or renamed path is `README.md`, `.github/pull_request_template.md`, or a Markdown file or image (`.md`, `.png`, `.svg`) under `docs/`.
+  - The orchestrator may squash-merge a docs-only planning PR (`gh pr merge <n> --squash --delete-branch`; the merged PR's own head branch is the only branch it may delete) when **all** of these hold:
+    1. The most recent `pr-reviewer` **review** (not an issue comment) is on the PR's current head commit (`commit.oid == headRefOid`), and its first line is `## Verdict: READY TO MERGE`.
+    2. The PR isn't a draft, is mergeable, and any CI checks pass.
+    3. If the PR records owner decisions (new D-xx entries, confirmed assumptions, ADR or gate status changes), its body quotes the owner's answers verbatim.
+    Tell the owner after every such merge, and record the PR number in `docs/PROJECT_STATUS.md`.
+  - **Every other PR** is merged **only by the owner**. That includes code, migrations, build, CI, infrastructure, dependencies, `contracts/`, and any change to `CLAUDE.md`, `.claude/**`, `.gitignore` or `.github/**` (apart from the PR template), because these define the agents' rules and permissions or protect secrets.
+  - **Merging is not gate approval.** Phase gates (MVP scope, architecture, initial DB schema, moving to implementation, tool installs, paid services, deployment) still require the owner's explicit answer, even when the PR that records them has merged.
+  - Author and reviewer agents never merge. Nobody force-pushes or rewrites `main`.
 
 ## Process
 - Work in vertical slices: migration → domain → API → UI → tests → docs.
