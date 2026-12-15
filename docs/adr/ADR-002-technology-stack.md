@@ -13,7 +13,7 @@ Choose versions that are GA, supported for the life of the MVP (about 12 months)
 
 ## Verified versions (checked 2026-12-16)
 
-Sources were checked on 2026-12-16 on Maven Central metadata and POMs, npm registry, GitHub releases API, Docker Hub / quay.io tag APIs, and vendor documentation. "BOM" means the version is managed by `spring-boot-dependencies:4.2.0`.
+Sources were checked on 2026-12-16 on Maven Central metadata and POMs, npm registry, GitHub releases API, Docker Hub / quay.io tag APIs, and vendor documentation. "(BOM)" means the version is managed by `spring-boot-dependencies:4.2.0`. **Spring Modulith is not** in that BOM: import `org.springframework.modulith:spring-modulith-bom:2.2.0` separately.
 
 | Component | Proposed version | Notes | Source (checked 2026-12-16) |
 |---|---|---|---|
@@ -23,9 +23,9 @@ Sources were checked on 2026-12-16 on Maven Central metadata and POMs, npm regis
 | Spring Security | 7.2.0 (BOM) | | same POM |
 | Spring Session JDBC | 4.2.0 (BOM) | Session store (HLD §7.2) | same POM |
 | Jackson | 3.1.8 (BOM) | Boot 4 is on Jackson 3. Event serialization and Problem Details use it | same POM |
-| Spring Modulith | **2.2.0** (2026-11-19) | Built against Boot 4.2.0. JDBC event publication registry; `@ApplicationModuleListener`; completion modes `UPDATE`/`DELETE`/`ARCHIVE`; statuses incl. `FAILED`, `ABANDONED` (new in 2.2); `FailedEventPublications`; externalization via `@Externalized` | https://repo1.maven.org/maven2/org/springframework/modulith/spring-modulith-core/maven-metadata.xml ; https://docs.spring.io/spring-modulith/reference/events.html |
+| Spring Modulith | **2.2.0** (2026-11-19), via its own `spring-modulith-bom` 2.2.0 (not managed by the Boot BOM) | Built against Boot 4.2.0. JDBC event publication registry; `@ApplicationModuleListener`; completion modes `UPDATE`/`DELETE`/`ARCHIVE`; statuses incl. `FAILED`, `ABANDONED` (new in 2.2); `FailedEventPublications`; externalization via `@Externalized` | https://repo1.maven.org/maven2/org/springframework/modulith/spring-modulith-core/maven-metadata.xml ; https://docs.spring.io/spring-modulith/reference/events.html |
 | Hibernate ORM | 7.4.15.Final (BOM) | Hibernate 8 is only a CR. Don't override | spring-boot-dependencies-4.2.0.pom ; https://api.github.com/repos/hibernate/hibernate-orm/releases |
-| Flyway | 12.11.0 (BOM) + `flyway-database-postgresql` | Flyway 13.x exists on Central, but keep the BOM version unless there's a concrete reason. PostgreSQL needs the separate database module | same POM ; https://documentation.red-gate.com/fd/postgresql-database-277579325.html |
+| Flyway | 12.11.0 (BOM) + `flyway-database-postgresql` | The latest Flyway release is 13.14.0 (2026-12-10). Keep the BOM version unless there's a concrete reason to override it. PostgreSQL needs the separate database module | same POM ; https://documentation.red-gate.com/fd/postgresql-database-277579325.html |
 | PostgreSQL JDBC | 42.7.14 (BOM) | | same POM |
 | springdoc-openapi | **3.3.0** (2026-12-12) | The 3.x line targets Boot 4 (its parent POM is Boot 4.2.0). Build-time spec generation: `springdoc-openapi-maven-plugin` 1.6 | https://repo1.maven.org/maven2/org/springdoc/springdoc-openapi/3.3.0/springdoc-openapi-3.3.0.pom ; https://springdoc.org |
 | PostgreSQL | **18** (`postgres:18-alpine`, currently 18.7) | **Not 19**, even though 19.0 is GA (2026-11-19): Keycloak 26.8 lists PostgreSQL 14–18 as supported, and both databases share one server (ADR-006). PG 18 is supported to 2030-11 | https://www.postgresql.org/support/versioning/ ; https://hub.docker.com/_/postgres (tags API) ; https://www.keycloak.org/server/db |
@@ -38,12 +38,12 @@ Sources were checked on 2026-12-16 on Maven Central metadata and POMs, npm regis
 | TanStack Query | **5.108.7** (v5) | | https://registry.npmjs.org/@tanstack/react-query |
 | Router | React Router **8.5.4** (proposed) or TanStack Router 1.171.0 | Final pick in Phase 6. Either works with a BFF; React Router has the larger community | https://registry.npmjs.org/react-router ; https://registry.npmjs.org/@tanstack/react-router |
 | JUnit | 6.1.3 (BOM) | | same POM |
-| Testcontainers (Java) | 2.0.5 (BOM) | Artifact IDs changed in 2.x; check them in Phase 6 (not verified here) | same POM ; Maven Central |
+| Testcontainers (Java) | 2.0.5 (BOM) | 2.x renamed its modules with a `testcontainers-` prefix: use `org.testcontainers:testcontainers-postgresql` and `testcontainers-junit-jupiter`. The 1.x names, such as `org.testcontainers:postgresql`, don't exist at 2.0.5 | same POM ; https://repo1.maven.org/maven2/org/testcontainers/testcontainers-postgresql/2.0.5/ (200) vs …/org/testcontainers/postgresql/2.0.5/ (404) |
 | ArchUnit | 1.5.1 | | Maven Central |
 | Playwright | 1.66.0 | E2E (PRD §8.2) | https://registry.npmjs.org/@playwright/test |
 | Vitest | 5.1.2 | Frontend unit tests | https://registry.npmjs.org/vitest |
 | Mailpit | v1.35.1 | Local SMTP sink (NTF-1) | https://api.github.com/repos/axllent/mailpit/releases |
-| Reverse proxy | Caddy 2.x | Not version-checked here; pinned in Phase 6 | — |
+| Reverse proxy | **Caddy 2.11.9** (2026-11-05) | Redacts `Authorization`/`Cookie` in access logs by default (HLD §9.2) | https://api.github.com/repos/caddyserver/caddy/releases/latest ; https://caddyserver.com/docs/caddyfile/directives/log |
 
 ## Alternatives considered
 | Choice | Alternative | Why not |
@@ -68,7 +68,7 @@ The newest generation of Boot and Modulith gives the longest free support window
 - Library choices that are *not* made here (rate limiter, CSV parser, i18n library, UI component kit) are Phase 6 decisions, each needing approval as a dependency.
 
 ## Risks
-- **Unverified items:** Caddy's version; the Testcontainers 2.x artifact renames; Node's schedule dates come from endoflife.date, not nodejs.org. The springdoc ↔ Boot 4 pairing is inferred from springdoc's parent POM, not from a published matrix.
+- **Unverified items:** Node's schedule dates come from endoflife.date, not nodejs.org. The springdoc ↔ Boot 4 pairing is inferred from springdoc's parent POM, not from a published matrix.
 - **Keycloak ↔ PG 18:** Keycloak lists 18 as supported. The demo should still pin exact image tags, never `latest`.
 
 ## Status

@@ -26,10 +26,11 @@ Define the isolation unit, how the tenant is resolved per request, and which lay
 2. **Resolution:** wedding-scoped endpoints are `/api/v1/weddings/{weddingId}/…`. `WeddingAccess.require(weddingId, minRole)` checks membership for `CurrentUser(iss, sub)`.
    - Not a member → **404** (IAM-5). The same Problem body is returned for "doesn't exist".
    - Member but insufficient role → 403.
-   - The guard yields a `WeddingContext` and runs `SET LOCAL app.wedding_id = …` in the request's transaction. The membership query runs on **every** request: no caching across requests, so a revocation takes effect immediately.
+   - The guard yields a `WeddingContext`. A transaction-begin hook then runs `SELECT set_config('app.wedding_id', :id, true)` at the start of **every** transaction (including `REQUIRES_NEW` and async listeners), not inside the guard itself (HLD §8). `set_config` is used because `SET LOCAL` can't take bind parameters.
+   - **WED-4:** for write intents, the guard rejects an `ARCHIVED` wedding with 409 `wedding-archived`. This is the single enforcement point for "archived is read-only". The membership query runs on **every** request: no caching across requests, so a revocation takes effect immediately.
 3. **Query scoping:** every lookup of a child resource is `(wedding_id, id)`. IDs in paths and bodies are treated as untrusted.
 4. **DB structural guard:** composite unique `(wedding_id, id)` on wedding-owned parents; composite FKs `(wedding_id, parent_id) → parent(wedding_id, id)` for every intra-wedding reference.
-5. **RLS (D-10):** the schema is RLS-ready from V1. The app connects as a non-owner role without `BYPASSRLS`. Policies `USING (wedding_id = current_setting('app.wedding_id')::uuid)` with `FORCE ROW LEVEL SECURITY` are enabled in slice 7.6.
+5. **RLS (D-10):** the schema is RLS-ready from V1. The app connects as a non-owner role without `BYPASSRLS`. Policies `USING (wedding_id = NULLIF(current_setting('app.wedding_id', true), '')::uuid)` are enabled in slice 7.6. The missing-ok form means a missing context returns no rows rather than an error. `FORCE ROW LEVEL SECURITY` is redundant for the non-owner app role, but it's kept so owner-role sessions (migrations, ops) are filtered by default too. Membership tables, which are read *before* a wedding context exists, get user-keyed policies (`app.user_id`).
 6. **Public RSVP path:** the tenant is unknown until the token resolves. Resolution goes through one narrow mechanism (proposal: a `SECURITY DEFINER` function returning `(wedding_id, invitation_id)` for a token hash), and the context is then set as above.
 7. **Cross-tenant jobs** (lifecycle, retention, email dispatch) iterate per wedding and set the context for each one, or use a dedicated job role whose RLS policies are documented. Chosen in Phase 2.
 8. **Isolation test suite:** a parameterized integration test calls every wedding-scoped operation in the OpenAPI spec as a member of a *different* wedding and asserts 404 with no side effects (PRD §8.3).
@@ -44,7 +45,8 @@ The wedding is the unit that membership, tokens and retention all hang off, so i
 
 ## Risks
 - **Cross-module composite FKs:** SEAT-6 requires `seating.assignment(wedding_id, guest_id) → guest.guest(wedding_id, id)`, which crosses a module schema boundary (HLD R1, Q-13).
-- **The RLS context leaks across pooled connections** if `SET` is used instead of `SET LOCAL`, or if code runs outside a transaction. Mitigation: set it only inside transactions; add a test that a fresh connection sees no rows.
+- **The RLS context leaks across pooled connections** if session-level `set_config(…, false)`/`SET` is used, or if code runs outside a transaction. Mitigation: only the transaction-local form, from the begin hook; add a test that a fresh connection sees no rows.
+- **Cross-module FK delete order:** `ON DELETE RESTRICT` is checked immediately, and Hibernate doesn't guarantee flush order across repositories. Phase 2 chooses deferrable FKs or explicit flushes (Q-13).
 - **404 vs 403 consistency:** endpoints must not reveal existence through timing or different error bodies. Covered by the isolation suite.
 
 ## Status
