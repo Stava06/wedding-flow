@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 1, awaiting the architecture gate 🔒) |
+| Status | **ACCEPTED** (Phase 1 gate approved by the owner 2026-12-16) |
 | Last updated | 2026-12-16 |
-| Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope); binding decisions D-01…D-19 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)) |
+| Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope); binding decisions D-01…D-25 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)) |
 | ADRs | [001 Style](../adr/ADR-001-architecture-style.md) · [002 Stack](../adr/ADR-002-technology-stack.md) · [003 Tenancy](../adr/ADR-003-multi-tenancy.md) · [004 Auth](../adr/ADR-004-authentication.md) · [005 API](../adr/ADR-005-api-design.md) · [006 Hosting](../adr/ADR-006-hosted-demo-topology.md) |
 
 This document fixes the **shape** of the system: its containers, modules, the dependencies between them, its events, and its security boundaries. It does not fix tables, columns, indexes or locking (Phase 2), or class-level design and state machines (Phase 3). Where something belongs to a later phase, it is listed in [§13 Inputs for Phase 2 and later](#13-inputs-for-phase-2-and-later).
