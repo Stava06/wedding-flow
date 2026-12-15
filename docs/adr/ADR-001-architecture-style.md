@@ -21,7 +21,7 @@ Pick a structure that enforces clear boundaries now, supports atomic cross-capab
 | D. Microservices | Independent deploys and scaling | Distributed transactions for GST-9/INV-1, a broker, per-service DBs, several JVMs that don't fit the budget (Keycloak alone needs about 1.25 GB; ADR-006). Nothing in the requirements needs independent scaling |
 
 ## Decision
-**Option A.** One Spring Boot application with the 8 business modules in [HLD §4](../architecture/HLD.md#41-proposed-modules) (`identity`, `wedding`, `guest`, `invitation` (including RSVP), `seating`, `notification`, `audit`, `dashboard`) plus the shared modules `shared` and `platform`, all under `com.weddingflow.<module>`, with internals in `internal/`.
+**Option A.** One Spring Boot application with the 8 business modules in [HLD §4](../architecture/HLD.md#41-modules) (`identity`, `wedding`, `guest`, `invitation` (including RSVP), `seating`, `notification`, `audit`, `dashboard`) plus the shared modules `shared` and `platform`, all under `com.weddingflow.<module>`, with internals in `internal/`.
 
 Interaction rules:
 1. **Synchronous calls** to another module's public API when the caller needs an answer now (authorization, validation inside a transaction).

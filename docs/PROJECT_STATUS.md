@@ -6,6 +6,7 @@ _Last updated: 2026-12-16_
 **Phase 2 — Database design** (started 2026-12-16). Phase 1 closed: the architecture was approved by the owner on 2026-12-16, and ADR-001…006 are Accepted.
 
 ## Done
+- Phase 1: HLD + ADR-001…006 accepted 2026-12-16 (PRs #1–#4), with gate decisions D-20…D-25.
 - Checked the environment: this is a new project. The machine has Node 26, pnpm 9, git and Homebrew. **It has no JDK, no Maven and no Docker runtime**; installing them is needed before Phase 6 and requires approval.
 - Product owner answered 13 discovery questions plus 6 follow-ups (decisions D-01…D-19 in [OPEN_QUESTIONS](OPEN_QUESTIONS.md#resolved)). PRD updated to match.
 - Created the repo, with `CLAUDE.md`, `README.md` and `.gitignore`.
@@ -23,7 +24,7 @@ _Last updated: 2026-12-16_
 None.
 
 ## Recent decisions
-See D-01…D-25. Most important: couples first; international and English-first; BFF + Keycloak; RLS switched on after the first slice; code-first OpenAPI. Proposed (not yet approved) in Phase 1: modular monolith with workspace merged into `identity` and RSVP merged into `invitation`; tokens rendered into emails only at send time; `version` field (409) for optimistic concurrency; single-VM demo hosting.
+See D-01…D-25. Most important: couples first; international and English-first; BFF + Keycloak; RLS switched on after the first slice; code-first OpenAPI. Accepted in Phase 1 (ADR-001…006, 2026-12-16): modular monolith with workspace merged into `identity` and RSVP merged into `invitation`; tokens rendered into emails only at send time; `version` field (409) for optimistic concurrency; single-VM demo hosting.
 
 ## Database migration status
 No database exists. No migrations have been written.

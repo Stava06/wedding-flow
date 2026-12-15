@@ -98,4 +98,4 @@ A single VM is the only option that leaves comfortable headroom for two JVMs und
 - **Price changes:** re-check every price at provisioning time. This ADR's figures are a snapshot.
 
 ## Status
-Accepted — Phase 1 architecture gate approved by the owner on 2026-12-16 (with decisions D-20…D-25).
+Accepted — Phase 1 architecture gate approved by the owner on 2026-12-16 (with decisions D-20…D-25). This fixes the deployment *target* only: provisioning itself still needs separate owner approval (CLAUDE.md: paid services, cloud resources; Phase 10).
