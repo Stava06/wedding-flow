@@ -17,7 +17,7 @@ WeddingFlow is a multi-tenant SaaS for planning and running weddings. It is a po
 - Add a major dependency or any paid service; provision cloud resources; deploy publicly.
 - Install system tools (JDK, Docker runtime, etc.).
 - Make a destructive DB change, delete Docker volumes, or touch production data.
-- Merge a PR, push to `main`, or rewrite git history. (Committing and pushing to feature branches and opening PRs are authorized; see the PR workflow below.)
+- Merge a **code** PR, push to `main`, or rewrite git history. (Committing and pushing to feature branches, opening PRs, and merging docs-only planning PRs after a READY TO MERGE review are authorized; see the PR workflow below.)
 
 ## Architecture rules (target; details in docs once written)
 - A Spring Boot **modular monolith** (Spring Modulith). Packages are organized by feature: `com.weddingflow.<module>`. Internals go under `internal/`.
@@ -42,7 +42,11 @@ WeddingFlow is a multi-tenant SaaS for planning and running weddings. It is a po
 - Fill in `.github/pull_request_template.md` for every PR.
 - After a PR is opened, the **`pr-reviewer` agent** (`.claude/agents/pr-reviewer.md`) reviews it and posts a review. It can't approve, because the PRs come from the owner's own account. Its verdict is in the review body: `READY TO MERGE` or `CHANGES REQUESTED`.
 - The author agent fixes requested changes on the same branch, and the reviewer re-reviews.
-- **Only the user merges PRs.** Claude never merges, force-pushes, or deletes remote branches.
+- **Merging (owner decision, 2026-12-16):**
+  - **Docs-only planning PRs** (no code, no migrations, no config or CI changes; only `docs/`, `README.md`, `CLAUDE.md`, `.claude/agents/`, `.github/pull_request_template.md`, `.gitignore`) may be merged by the orchestrator once the `pr-reviewer` verdict on the **latest commit** is `READY TO MERGE`. Always use **squash merge** (`gh pr merge <n> --squash --delete-branch`). Tell the owner afterwards.
+  - **All other PRs** (code, migrations, build, CI, infrastructure, dependencies) are merged **only by the owner**.
+  - **Merging is not gate approval.** Phase gates (MVP scope, architecture, initial DB schema, moving to implementation, tool installs, paid services, deployment) still require the owner's explicit answer, even when the PR that records them has merged.
+  - Author and reviewer agents never merge. Nobody force-pushes or rewrites `main`.
 
 ## Process
 - Work in vertical slices: migration → domain → API → UI → tests → docs.
