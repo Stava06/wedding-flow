@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 1 gate approved by the owner) |
 | Related | D-12, WED-2, RSVP-6, SEAT-9, A-11; [HLD §5, §9](../architecture/HLD.md); Phase 4 `api/API.md` |
 
 ## Context
@@ -69,4 +69,4 @@ Fix the API conventions that every module will follow: URL shape, contract workf
 - The drift check slows CI (the app has to start). It's acceptable, and it shares the Testcontainers database with the integration tests.
 
 ## Status
-Proposed — awaiting the Phase 1 architecture gate.
+Accepted — Phase 1 architecture gate approved by the owner on 2026-12-16 (with decisions D-20…D-25).
