@@ -9,7 +9,7 @@ WeddingFlow is a multi-tenant SaaS for planning and running weddings. It is a po
 
 ## Current state
 - Read `docs/PROJECT_STATUS.md` first in every session, then `docs/OPEN_QUESTIONS.md` and `docs/ASSUMPTIONS.md`.
-- Phase 0 (Discovery) is in progress. **No application code exists yet**, and none may be written until the planning gates in `docs/ROADMAP.md` are approved.
+- Phases 0–1 are approved; Phase 2 (database design) is in progress. **No application code exists yet**, and none may be written until the planning gates in `docs/ROADMAP.md` are approved.
 
 ## Approval gates (ask before you)
 - Finalize MVP scope, an architecture decision, or the initial database design.

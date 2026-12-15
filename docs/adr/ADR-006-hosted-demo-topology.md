@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16). Nothing provisioned, nothing bought |
+| Status | **Accepted** (2026-12-16, Phase 1 gate approved by the owner). Nothing provisioned, nothing bought |
 | Related | D-02 (≤ $20/month), D-06, D-08, D-09; PRD §6 (Availability, Cost); [HLD §11](../architecture/HLD.md#11-deployment-topology); [ADR-002](ADR-002-technology-stack.md), [ADR-004](ADR-004-authentication.md) |
 
 ## Context
@@ -98,4 +98,4 @@ A single VM is the only option that leaves comfortable headroom for two JVMs und
 - **Price changes:** re-check every price at provisioning time. This ADR's figures are a snapshot.
 
 ## Status
-Proposed — awaiting the Phase 1 architecture gate. Provisioning itself needs separate owner approval (CLAUDE.md: paid services, cloud resources).
+Accepted — Phase 1 architecture gate approved by the owner on 2026-12-16 (with decisions D-20…D-25). This fixes the deployment *target* only: provisioning itself still needs separate owner approval (CLAUDE.md: paid services, cloud resources; Phase 10).

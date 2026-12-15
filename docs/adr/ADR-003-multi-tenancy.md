@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 1 gate approved by the owner) |
 | Related | D-04, D-10, IAM-5, SEAT-6, US-02; [HLD §8](../architecture/HLD.md#8-multi-tenancy-d-10); Phase 2 `database/TENANCY_AND_SECURITY.md` |
 
 ## Context
@@ -50,4 +50,4 @@ The wedding is the unit that membership, tokens and retention all hang off, so i
 - **404 vs 403 consistency:** endpoints must not reveal existence through timing or different error bodies. Covered by the isolation suite.
 
 ## Status
-Proposed — awaiting the Phase 1 architecture gate.
+Accepted — Phase 1 architecture gate approved by the owner on 2026-12-16 (with decisions D-20…D-25).

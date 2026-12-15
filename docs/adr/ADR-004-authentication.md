@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 1 gate approved by the owner) |
 | Related | D-08, D-09, D-16, IAM-1…7, US-01; [HLD §7](../architecture/HLD.md#7-authentication-d-09-d-16); [ADR-002](ADR-002-technology-stack.md) (Keycloak 26.8.3, Spring Security 7.2, Spring Session 4.2) |
 
 ## Context
@@ -49,4 +49,4 @@ How the browser authenticates, where sessions live, how CSRF is handled, how use
 - **Spring Security defaults** may persist the authorized client (including the refresh token) in the session. This must be checked in Phase 3, or tokens end up in `spring_session_attributes`.
 
 ## Status
-Proposed — awaiting the Phase 1 architecture gate.
+Accepted — Phase 1 architecture gate approved by the owner on 2026-12-16 (with decisions D-20…D-25).
