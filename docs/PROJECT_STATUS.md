@@ -36,4 +36,4 @@ None (no code).
 Review the Phase 2 database design PR when it's ready.
 
 ## Git
-GitHub: `Stava06/wedding-flow` (private). All work goes through branches and PRs, reviewed by the `pr-reviewer` agent; only the owner merges. See `CLAUDE.md` → Git and PR workflow.
+GitHub: `Stava06/wedding-flow` (private). All work goes through branches and PRs, reviewed by the `pr-reviewer` agent. The orchestrator squash-merges reviewed docs-only planning PRs; the owner merges everything else (code, config, agent rules). Merged by the orchestrator so far: PR #4 (on the owner's explicit instruction). See `CLAUDE.md` → Git and PR workflow.
