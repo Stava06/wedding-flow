@@ -13,7 +13,7 @@ This document fixes the **shape** of the system: its containers, modules, the de
 
 ## 1. Architecture summary
 
-- **One deployable backend:** a Spring Boot modular monolith (Spring Modulith) with **9 application modules** and a shared kernel ([§4](#4-module-map)). Modules talk only through published Java APIs (synchronous) or domain events. Dependencies form a DAG that Modulith verifies in CI ([§5](#5-module-dependencies-and-interaction-style)).
+- **One deployable backend:** a Spring Boot modular monolith (Spring Modulith) with **8 business modules** and a shared kernel (`shared`, `platform`) ([§4](#4-module-map)). Modules talk only through published Java APIs (synchronous) or domain events. Dependencies form a DAG that Modulith verifies in CI ([§5](#5-module-dependencies-and-interaction-style)).
 - **One PostgreSQL instance** per environment. The application database has one schema per module and shared-table multi-tenancy keyed by `wedding_id`. Keycloak uses a **separate database** on the same instance.
 - **Keycloak** is the OIDC provider (email/password + Google brokering, D-08/D-16). The monolith is an **OIDC confidential client acting as a BFF** (D-09). The browser holds only an HttpOnly session cookie. Sessions are stored in PostgreSQL through Spring Session JDBC.
 - **The React SPA and the API are served from one origin**, behind a reverse proxy. This is a hard requirement of the BFF cookie model ([§7.4](#74-same-origin-requirement)).

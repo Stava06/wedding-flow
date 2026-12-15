@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-15_
+_Last updated: 2026-12-16_
 
 ## Current phase
 **Phase 1 — High-level architecture** (started 2026-12-15). Phase 0 closed: MVP scope approved 2026-12-15.
@@ -13,16 +13,20 @@ _Last updated: 2026-12-15_
 - Drafted [PRD](product/PRD.md), [ASSUMPTIONS](ASSUMPTIONS.md), [OPEN_QUESTIONS](OPEN_QUESTIONS.md) and [ROADMAP](ROADMAP.md).
 
 ## In progress
-- Phase 1: HLD, ADRs, stack version check and hosting cost comparison. Done by the `software-architect` agent on a branch; delivered as a PR.
+- Phase 1 deliverables drafted on branch `docs/phase-1-hld` and opened as a PR (status **Proposed**):
+  - [HLD](architecture/HLD.md): 8 business modules (`identity` incl. workspace, `wedding`, `guest`, `invitation` incl. RSVP, `seating`, `notification`, `audit`, `dashboard`, plus the `shared`/`platform` kernel), an acyclic dependency graph, event catalog v0, BFF auth, tenancy, token handling, jobs, deployment, NFRs, risks.
+  - ADR-001…006 in [`adr/`](adr/). The stack versions were verified on 2026-12-16: Java 25 LTS, Spring Boot 4.2.0, Modulith 2.2.0, PostgreSQL **18** (Keycloak 26.8.3 doesn't list 19 yet), Node 26 LTS, React 19.3, Vite 8.4.
+  - Hosting proposal (Q-07): one 8 GB VM with Compose, about €9–13/month.
 
 ## Waiting on
-- Architecture approval (gate 🔒 Phase 1), once the Phase 1 PR has been reviewed.
+- Owner review of the Phase 1 PR and the architecture gate 🔒.
+- Owner answers to Q-07 (approve the proposal), Q-10…Q-13 (Q-13 blocks Phase 2), and optionally Q-08 and Q-14.
 
 ## Blockers
 None.
 
 ## Recent decisions
-See D-01…D-19. Most important: couples first; international and English-first; BFF + Keycloak; RLS switched on after the first slice; code-first OpenAPI.
+See D-01…D-19. Most important: couples first; international and English-first; BFF + Keycloak; RLS switched on after the first slice; code-first OpenAPI. Proposed (not yet approved) in Phase 1: modular monolith with workspace merged into `identity` and RSVP merged into `invitation`; tokens rendered into emails only at send time; `version` field (409) for optimistic concurrency; single-VM demo hosting.
 
 ## Database migration status
 No database exists. No migrations have been written.
@@ -31,7 +35,7 @@ No database exists. No migrations have been written.
 None (no code).
 
 ## Next recommended action
-Review the Phase 1 PR, then approve the architecture.
+Review the Phase 1 PR, answer Q-10…Q-13, then approve the architecture gate. Next: Phase 2 (database design), using HLD §13 as its inputs.
 
 ## Git
 GitHub: `Stava06/wedding-flow` (private). All work goes through branches and PRs, reviewed by the `pr-reviewer` agent; only the owner merges. See `CLAUDE.md` → Git and PR workflow.
