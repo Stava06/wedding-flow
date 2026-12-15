@@ -13,14 +13,19 @@ _Last updated: 2026-12-16_
 - Drafted [PRD](product/PRD.md), [ASSUMPTIONS](ASSUMPTIONS.md), [OPEN_QUESTIONS](OPEN_QUESTIONS.md) and [ROADMAP](ROADMAP.md).
 
 ## In progress
-- Phase 1 deliverables drafted on branch `docs/phase-1-hld` and opened as a PR (status **Proposed**):
-  - [HLD](architecture/HLD.md): 8 business modules (`identity` incl. workspace, `wedding`, `guest`, `invitation` incl. RSVP, `seating`, `notification`, `audit`, `dashboard`, plus the `shared`/`platform` kernel), an acyclic dependency graph, event catalog v0, BFF auth, tenancy, token handling, jobs, deployment, NFRs, risks.
-  - ADR-001…006 in [`adr/`](adr/). The stack versions were verified on 2026-12-16: Java 25 LTS, Spring Boot 4.2.0, Modulith 2.2.0, PostgreSQL **18** (Keycloak 26.8.3 doesn't list 19 yet), Node 26 LTS, React 19.3, Vite 8.4.
-  - Hosting proposal (Q-07): one 8 GB VM with Compose, about €9–13/month.
+- Phase 1 deliverables ([HLD](architecture/HLD.md), ADR-001…006) were merged into `main` through **PR #1 before its review fixes were made**. Merging was not an approval: **the ADRs stay `Proposed` and the Phase 1 gate 🔒 is still open.**
+- The fixes for the PR #1 review (three blocking items, plus the non-blocking ones) are on branch `docs/phase-1-review-fixes`, in a follow-up PR:
+  - co-owner invite tokens stored as hash + encrypted copy;
+  - the D-15 write-skew lock;
+  - the guest token sent in `Authorization: Invitation`;
+  - RLS context mechanics;
+  - ADR-006 re-ranked with OVH first.
+- Stack (verified 2026-12-16): Java 25 LTS, Spring Boot 4.2.0, Modulith 2.2.0 (with its own BOM), PostgreSQL 18, Keycloak 26.8.3, Caddy 2.11.9, Node 26 LTS, React 19.3, Vite 8.4.
 
 ## Waiting on
-- Owner review of the Phase 1 PR and the architecture gate 🔒.
-- Owner answers to Q-07 (approve the proposal), Q-10…Q-13 (Q-13 blocks Phase 2), and optionally Q-08 and Q-14.
+- Owner review of the follow-up PR, then the architecture gate 🔒.
+- Owner answers: Q-07 (OVH as the primary host), Q-10, Q-11, Q-12 (incl. back-channel logout), and Q-13, which blocks Phase 2. Optionally Q-08 and Q-14.
+- A-03 and A-09 are carried forward for confirmation at the gate.
 
 ## Blockers
 None.

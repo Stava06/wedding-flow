@@ -102,13 +102,13 @@ Base package `com.weddingflow`. Each module exposes a public API package and kee
 |---|---|---|---|---|
 | 0 | `shared` (shared kernel, not a business module) | Typed IDs (`WeddingId`, `GuestId`…), `Money`, Problem-type constants, pagination types, `Clock`, `WeddingContext` holder | Value types only; no Spring beans with business logic | — |
 | 1 | `identity` | User profile (keyed by OIDC `iss`+`sub`), **workspace and workspace membership**, idempotent first-login provisioning, Spring Security configuration (BFF login/logout, CSRF, session) | `CurrentUser current()`; `UserDirectory` (profile by id or verified email); `Workspaces` (`personalWorkspaceOf(userId)`, `isMember`) | IAM-1…3, IAM-7, D-04 |
-| 2 | `wedding` | Wedding aggregate (details, timezone, currency, deadline, language), lifecycle `PLANNING→COMPLETED→ARCHIVED` / `CANCELLED`, meal options, **wedding membership and co-owner invites**, the tenant access guard, `GET /users/me` | `WeddingAccess.require(weddingId, minRole) → WeddingContext` (404 when not a member); `WeddingQueries` (public details, status, tz, deadline, meal options, locale); events `WeddingStatusChanged`, `WeddingRetentionDue` | IAM-4…6, WED-1…5, WED-7 |
-| 3 | `guest` | Households, guests, tags, CSV import (preview → commit), CSV export, duplicate detection, plus-one creation, guest erasure | `HouseholdQueries`, `GuestQueries` (household members, seat requirement, existence-in-wedding); `GuestCommands.addPlusOne(...)`; SPI `GuestFacetProvider` (implemented by `invitation` and `seating`); in-transaction events `HouseholdCreated`, `HouseholdDeleted`, `GuestDeleted`, `GuestSeatRequirementChanged`, `GuestErased` | GST-1…7, GST-9, PRV-1, PRV-3 |
-| 4 | `invitation` (includes RSVP) | Invitation per household, token hash + encrypted copy, delivery state, reveal/revoke/regenerate link, send requests, **public RSVP**, RSVP responses and history, deadline enforcement | `InvitationQueries` (state counts); `RsvpQueries` (attendance by guest ids, counts, meal totals); implements `EmailContentProvider` and `GuestFacetProvider`; event `RsvpSubmitted` | INV-1…8, RSVP-1…10, NTF-5 (content) |
+| 2 | `wedding` | Wedding aggregate (details, timezone, currency, deadline, language), lifecycle `PLANNING→COMPLETED→ARCHIVED` / `CANCELLED`, meal options, **wedding membership and co-owner invites** (invite token stored as hash + AES-GCM copy, like invitation tokens), the tenant access guard (including the WED-4 read-only rule for `ARCHIVED`), `GET /users/me` | `WeddingAccess.require(weddingId, minRole, intent) → WeddingContext` (404 when not a member; 409 `wedding-archived` for writes to an `ARCHIVED` wedding); `WeddingQueries` (public details, status, tz, deadline, meal options, locale); implements `EmailContentProvider` (co-owner invite email, IAM-6); events `WeddingStatusChanged`, `WeddingRetentionDue` | IAM-4…6, WED-1…5, WED-7 |
+| 3 | `guest` | Households, guests, tags, CSV import (preview → commit), duplicate detection, plus-one creation, guest erasure | `HouseholdQueries`, `GuestQueries` (household members, seat requirement, existence-in-wedding); `GuestCommands.addPlusOne(...)`; SPI `GuestFacetProvider` (implemented by `invitation` and `seating`); in-transaction events `HouseholdCreated`, `HouseholdDeleted`, `GuestDeleted`, `GuestSeatRequirementChanged`, `GuestErased` | GST-1…6, GST-9, PRV-1, PRV-3 |
+| 4 | `invitation` (includes RSVP) | Invitation per household, token hash + encrypted copy, delivery state, reveal/revoke/regenerate link, send requests, **public RSVP**, RSVP responses and history, deadline enforcement | `InvitationQueries` (state counts); `RsvpQueries` (attendance by guest ids, counts, meal totals, per-guest answers for export; `lockAttendanceForSeating(guestId)` takes `FOR SHARE` on the household's invitation row, see §5.2); implements `EmailContentProvider` and `GuestFacetProvider`; event `RsvpSubmitted` | INV-1…8, RSVP-1…10, NTF-5 (content) |
 | 5 | `seating` | The single seating plan, tables, assignments, attention flags (D-15), capacity invariants | `SeatingQueries` (seated guest ids, progress, attention count); implements `GuestFacetProvider` | SEAT-1…9 |
 | 6 | `notification` | Email queue (outbox), coalescing, attempts and backoff, provider adapters (`EmailTransport`: SMTP/Mailpit, provider HTTP API) | `OutboundEmails.enqueue(EmailRequest)`, `cancel(contentRef)`; SPI `EmailContentProvider` (render at send time); events `EmailDispatched`, `EmailFailed` | NTF-1, NTF-2, INV-4 (delivery) |
-| 7 | `audit` | Append-only audit log of security-relevant actions | `AuditLog.record(AuditEntry)`, called synchronously **inside the caller's transaction** | PRV-5, INV-5 |
-| 8 | `dashboard` | No tables. Read-only composition of per-module aggregate queries | REST `GET /weddings/{id}/dashboard` only | DSH-1…4, DSH-6 |
+| 7 | `audit` | Append-only audit log of security-relevant actions | `AuditLog.record(AuditEntry)`, called synchronously **inside the caller's transaction** (trade-offs in §4.2) | PRV-5, INV-5 |
+| 8 | `dashboard` | No tables. Read-only composition of other modules' query APIs: the dashboard and the **guest list + RSVP CSV export** (GST-7), which needs data from both `guest` and `invitation` | REST `GET /weddings/{id}/dashboard`, `GET /weddings/{id}/exports/guests.csv` | DSH-1…4, DSH-6, GST-7 |
 
 Infrastructure code that isn't a business capability (Flyway configuration, Jackson and Problem Details setup, observability) lives in `com.weddingflow.platform`, which is also declared a shared module.
 
@@ -122,6 +122,8 @@ Infrastructure code that isn't a business capability (Flyway configuration, Jack
 | **Meal options stay in `wedding`** | They are wedding configuration (WED-5), read by `invitation` and `dashboard`. |
 | **`dashboard` is a module with no tables** | DSH-6 requires aggregation over source data with no copy. Module rules forbid reading another module's tables, so each module runs SQL aggregation over its own tables behind a query API, and `dashboard` composes the results. That keeps the "no copy" rule honest without breaking boundaries. Cost: 4–5 indexed aggregate queries per dashboard call, well within the 500 ms budget at 1,000 guests. |
 | **`audit` is a low-level module called synchronously**, not an event sink | INV-5 says "audited". An audit entry written after commit by an async listener can, in theory, be lost or arrive late, and an event sink would depend on every module. A synchronous call in the same transaction is atomic and inverts the dependency: everyone → `audit`, and `audit` → nothing. |
+| **GST-7 export lives in `dashboard`**, not `guest` | The export contains RSVP answers, meals and dietary notes, which `guest` can't read without depending on `invitation` (a cycle). `dashboard` already sits above both, so it composes `GuestQueries` and `RsvpQueries` and applies formula-injection escaping. The module is a read-side composition layer (it could later be renamed `reporting`). |
+| **Audit trade-offs** | (1) Auditing a read (exports, link reveal) means the request's transaction is read-write, because an `INSERT` fails in a `readOnly` transaction on PostgreSQL. The export runs in a read-write transaction that records the audit entry before streaming starts, so an aborted download is still logged as an attempt. (2) Denied or rolled-back actions leave **no** audit row, because the entry rolls back with the transaction. Authorization failures (404/403) and rate-limit hits are recorded as structured security log events instead (no PII). Both are accepted for the MVP. |
 | **`seating` stays separate even though it is small in the MVP** | Phase 8 (optimizer, constraints, versions, async jobs) lands entirely here. |
 | **No `public`/`rsvp-web` module** | The public RSVP controllers live in `invitation` under a distinct URL prefix (`/api/v1/public/**`) with their own security filter chain ([§8](#8-guest-tokens-and-public-rsvp-security)). |
 
@@ -172,7 +174,7 @@ Topological order (no cycles): `identity`, `notification`, `audit` → `wedding`
 |---|---|---|
 | Any module → `wedding.WeddingAccess.require` | Sync | Authorization must happen before the business logic runs, and its result decides 404 |
 | `invitation` → `guest` (household members, add plus-one) | Sync, in the RSVP transaction | RSVP-4 creates guests atomically with the submission; the allowance check is guest data |
-| `seating` → `invitation.RsvpQueries` (is the guest attending?) | Sync | SEAT-7: only attending guests may be newly assigned, checked at assignment time |
+| `seating` → `invitation.RsvpQueries.lockAttendanceForSeating` (is the guest attending?) | Sync, **with a shared lock** | SEAT-7: only attending guests may be newly assigned (or moved). Closes the D-15 write skew; see below |
 | `guest` → `invitation`: `HouseholdCreated` | **In-transaction event** (plain `@EventListener`) | INV-1 says the invitation is created *together with* the household. A failure rolls both back. Works for a 2,000-row import in one transaction |
 | `guest` → `seating`, `invitation`: `GuestDeleted`, `HouseholdDeleted`, `GuestErased` | In-transaction event | GST-9 requires the seat to disappear in the same transaction. Erasure must not leave PII behind in another module |
 | `guest` → `seating`: `GuestSeatRequirementChanged` | In-transaction event; the listener may veto by throwing | Turning on an infant's `needs_seat` could break SEAT-5. Seating rejects it, and the change rolls back |
@@ -182,6 +184,12 @@ Topological order (no cycles): `identity`, `notification`, `audit` → `wedding`
 | `wedding` → all: `WeddingStatusChanged`, `WeddingRetentionDue` | Async, durable | Scheduled jobs; each consumer is idempotent |
 | Any → `audit.record` | Sync, same transaction | Atomic audit (see §4.2) |
 | `dashboard` → query APIs | Sync, read-only transaction | DSH-6 |
+
+**D-15 write skew and how it's closed.** Without a lock, this interleaving is possible. (T1) The couple assigns guest G and reads `attending = true`. (T2) G declines and commits. (T3) The `RsvpSubmitted` consumer reconciles, sees no committed seat, and sets no flag. Then T1 commits. G is seated and declined, with no flag, forever. Each transaction misses the other's write, so reconciling can't fix it. The fix makes the two writes conflict on one row:
+- the RSVP transaction already locks the household's invitation row `FOR UPDATE` (RSVP-6);
+- the assignment transaction calls `lockAttendanceForSeating(guestId)`, which runs `SELECT … FOR SHARE` on the same invitation row and then reads the guest's answer with a new statement (READ COMMITTED takes a fresh snapshot per statement).
+
+If the RSVP transaction holds the lock first, the assignment waits, then sees the decline and is rejected. If the assignment holds it first, the RSVP waits until the seat is committed, so the consumer that runs after the RSVP commits sees the seat and sets the flag. **Lock order:** the assignment transaction locks the seating table row (capacity, SEAT-5) **before** the invitation row. The RSVP transaction never locks seating rows, so there is no lock cycle. Phase 2 confirms this with a multi-threaded test (US-07).
 
 "In-transaction events" are not recorded in the event publication registry (only transactional listeners are). They are the in-process equivalent of a callback that keeps the dependency direction right, so they are listed in the catalog for completeness but carry no delivery guarantee beyond the transaction.
 
@@ -195,7 +203,7 @@ Conventions: events are immutable Java records in the producer's public API pack
 
 | Event | Producer | Consumers | Payload outline | Guarantee | Idempotency |
 |---|---|---|---|---|---|
-| `RsvpSubmitted` | `invitation` | `seating` (D-15 flag) | `weddingId, invitationId, householdId, submissionId, guestIds[]` (members whose answer changed or who were added) | At-least-once via the registry. Incomplete publications are retried on restart and by a scheduled resubmission job; failures stay visible | **The consumer reconciles from the current state**: it calls `RsvpQueries.attendance(guestIds)` and sets `needs_attention = seated ∧ ¬attending`, or clears it when `attending`. It does not apply the delta in the payload. Duplicate and out-of-order deliveries converge on the same result (US-07) |
+| `RsvpSubmitted` | `invitation` | `seating` (D-15 flag) | `weddingId, invitationId, householdId, submissionId, guestIds[]` (members whose answer changed or who were added) | At-least-once via the registry. Incomplete publications are retried on restart and by a scheduled resubmission job; failures stay visible | **The consumer reconciles from the current state**: it calls `RsvpQueries.attendance(guestIds)` and sets `needs_attention = seated ∧ ¬attending`, or clears it when `attending`. It does not apply the delta in the payload. Duplicate and out-of-order deliveries converge on the same result (US-07). Interleaving with a concurrent assignment is prevented by the `FOR SHARE`/`FOR UPDATE` conflict in §5.2 |
 | `EmailDispatched` | `notification` | `invitation` (`SENDING→SENT`) | `messageId, kind, contentRef (invitationId), requestId, providerMessageId` | At-least-once | State transition guarded by `requestId`: only `SENDING` for the same request moves to `SENT`, so a replay is a no-op |
 | `EmailFailed` | `notification` | `invitation` (`→FAILED`) | `messageId, kind, contentRef, requestId, permanent: boolean, reasonCode` | At-least-once | Same guard as above |
 | `WeddingStatusChanged` | `wedding` (lifecycle job or owner action) | `invitation` (cancel queued invitation emails when `COMPLETED`/`CANCELLED`/`ARCHIVED`) | `weddingId, from, to` | At-least-once | Setting a terminal state is idempotent. Token validity (INV-7) is **also** checked synchronously on every public request, so it never depends on this event |
@@ -212,17 +220,18 @@ Conventions: events are immutable Java records in the producer's public API pack
 | `GuestSeatRequirementChanged` | `guest` | `seating` | Re-check capacity; throw a conflict to roll back if it would exceed it |
 | `GuestErased` | `guest` | `invitation`, `seating` | Scrub dietary notes and history text; keep anonymous counts |
 
-### 6.3 Why invitation links are rendered at send time
+### 6.3 Why emails with links are rendered at send time
 
-The email body contains the link, and the link contains the plaintext token. Storing the rendered body or the token in an event or an email row would store the token at rest and break D-14. Instead:
+This applies to two kinds of email that carry a credential: guest invitations (`invitation`) and co-owner invites (`wedding`, IAM-6). The email body contains the link, and the link contains the plaintext token. Storing the rendered body or the token in an event or an email row would store the token at rest and break D-14. Instead:
 
 1. `POST /weddings/{id}/invitations/send` (with an `Idempotency-Key` header) moves each selected invitation to `SENDING` and enqueues one `EmailRequest{kind=INVITATION, contentRef=invitationId, idempotencyKey="inv:{invitationId}:{requestId}"}` in the same transaction.
 2. The email worker claims due rows (`FOR UPDATE SKIP LOCKED`) and calls `invitation`'s `EmailContentProvider.render(contentRef)`. This decrypts the token in memory, checks the invitation is still valid and not revoked or regenerated (if it isn't, the message is **cancelled**), and builds the message in the wedding's language with `Reply-To` set to the couple (A-09).
+   Co-owner invites follow the same path: `wedding` stores the invite token as `token_hash` + AES-GCM `token_ciphertext` (AAD = `wedding_id‖invite_id`), enqueues `kind=MEMBER_INVITE, contentRef=inviteId`, and its `EmailContentProvider` decrypts the token at render time. It cancels the message if the invite was revoked, accepted or expired. This costs two columns and keeps the rule "no plaintext token at rest" without exceptions.
 3. The worker calls `EmailTransport.send` with the idempotency key passed on as the provider's idempotency header where the provider supports one. It records the attempt, then publishes `EmailDispatched` or `EmailFailed`.
 
 **INV-4 idempotency:** a unique constraint on the idempotency key means a retried API call or a double-click never enqueues a second email for the same household and request. **Residual risk:** if the process dies after the provider accepted the message but before the attempt is recorded, a retry can send a duplicate. The provider's idempotency key closes this window where it is supported ([ADR-006](../adr/ADR-006-hosted-demo-topology.md#email-provider-q-08)); otherwise it is accepted and documented as at-least-once.
 
-**RSVP confirmation email (D-18):** the RSVP transaction enqueues `kind=RSVP_CONFIRMATION` with `coalesceKey="rsvp-confirm:{householdId}"` and `notBefore=now+5 min`. If a pending row with the same key exists, it is updated (its `notBefore` moves later) instead of inserting a new one. The content is rendered at send time from the **current** answers, so quick edits produce one email that reflects the final state. It contains no link.
+**RSVP confirmation email (D-18):** the RSVP transaction enqueues `kind=RSVP_CONFIRMATION` with `coalesceKey="rsvp-confirm:{householdId}"` and `notBefore=now+5 min`. If a pending row with the same key exists, it is updated instead of inserting a new one: `notBefore = min(now + 5 min, firstEnqueuedAt + 15 min)`. Each edit pushes the email back, but never more than 15 minutes after the first pending edit, so continuous editing can't postpone it indefinitely. The content is rendered at send time from the **current** answers, so quick edits produce one email that reflects the final state. It contains no link.
 
 ### 6.4 Event infrastructure
 
@@ -282,12 +291,13 @@ sequenceDiagram
 - Session cookie `__Host-SESSION`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`. Proposed idle timeout 24 h and absolute lifetime 7 days (owner to confirm, Q-12). The session id is rotated at login.
 - **The session stores the principal, not Keycloak access or refresh tokens, wherever possible.** The monolith is both the BFF and the resource server and doesn't call downstream APIs with the user's token, so it doesn't need the tokens after login, apart from the `id_token` for the logout hint. The authorized-client repository must not persist refresh tokens. This keeps bearer credentials out of `spring_session_attributes`. Phase 3 confirms this against Spring Security's defaults.
 - Expired sessions are purged by Spring Session's built-in cleanup job.
+- **Account-disable gap:** without stored refresh tokens and without back-channel logout, disabling a user in Keycloak doesn't end their existing app session until it expires (up to 7 days absolute). Wedding access is still re-checked on every request, so removing a membership takes effect at once. Closing the gap needs OIDC back-channel logout (Spring Security supports it; its session registry must be checked against JDBC sessions in Phase 3) or shorter lifetimes. Raised under Q-12.
 
 ### 7.3 CSRF
 
 - Cookie-authenticated, state-changing requests (`POST/PUT/PATCH/DELETE` under `/api/v1/**` except `/api/v1/public/**`) need Spring Security's CSRF token. The SPA pattern is: a readable `XSRF-TOKEN` cookie, echoed by the SPA in an `X-XSRF-TOKEN` header, using the masked (BREACH-resistant) token handler.
 - `SameSite=Lax` on the session cookie is defence in depth, not the main control.
-- `/api/v1/public/**` (RSVP) is **stateless and cookie-less**. It is authenticated by the invitation token sent in a header, so CSRF doesn't apply: a cross-site attacker can't read or forge the token. CSRF is disabled only for that matcher.
+- `/api/v1/public/**` (RSVP) has its own filter chain, which is explicitly `SessionCreationPolicy.STATELESS`, with a security-context repository that **never loads the session**. This matters because `__Host-SESSION` (`Path=/`) is still sent by a couple's browser to `/api/v1/public/**`, and it must have no effect there. It is authenticated by the invitation token sent in the `Authorization` header (§9.2), so CSRF doesn't apply: a cross-site attacker can't read or forge the token. CSRF is disabled only for that matcher.
 - CORS is **off**: same origin only.
 
 ### 7.4 Same-origin requirement
@@ -318,8 +328,17 @@ Details are in [ADR-003](../adr/ADR-003-multi-tenancy.md). In summary:
 1. **Tenant resolution:** every wedding-scoped route is `/api/v1/weddings/{weddingId}/…`. `WeddingAccess.require(weddingId, minRole)` loads the caller's wedding membership. If there isn't one, it returns **404** (IAM-5). Every role, including `VIEWER`, can read. A member with a role that is too low for a write gets 403, because the wedding's existence is already known to them. The result is a `WeddingContext` bound to the request and transaction.
 2. **IDs from the client are never trusted:** every child lookup is `WHERE wedding_id = :ctx AND id = :id`. A foreign id produces a 404, never another wedding's row (US-02).
 3. **Database guards:** `wedding_id` on every wedding-owned table; composite unique keys `(wedding_id, id)`; composite FKs `(wedding_id, x_id) → (wedding_id, id)` so cross-wedding references are impossible (SEAT-6).
-4. **RLS later (D-10):** from V1, the schema is RLS-ready: `wedding_id` is everywhere, the application connects as a role that does not own the tables, and the app sets `SET LOCAL app.wedding_id` per transaction from the very first slice, even before policies exist. Slice 7.6 then enables `FORCE ROW LEVEL SECURITY` policies.
-5. **Paths without a membership context:** the public RSVP token lookup (tenant unknown until the token resolves), background jobs that span weddings, and Flyway. Each needs an explicit, narrow mechanism. These are Phase 2 inputs.
+4. **RLS later (D-10):** from V1, the schema is RLS-ready. `wedding_id` is everywhere, and the application connects as a role that doesn't own the tables. The context mechanism is built in the first slice, even before policies exist:
+   - The value is set with `SELECT set_config('app.wedding_id', :id, true)`, which is transaction-local and, unlike `SET LOCAL`, accepts bind parameters.
+   - It is set **at the start of every transaction**, from the `WeddingContext` holder, by a transaction-begin hook (for example the transaction manager's connection-preparation step). It is not set inside `WeddingAccess.require`, which may run outside the service transaction. Because the hook runs for each new transaction, `REQUIRES_NEW` transactions and async `@ApplicationModuleListener` transactions are covered too. Async listeners first bind `WeddingContext` from the event's `weddingId`.
+   - Policies read `current_setting('app.wedding_id', true)` (missing-ok), so a missing context returns no rows instead of an error.
+   - Slice 7.6 enables the policies. `FORCE ROW LEVEL SECURITY` is technically redundant for a non-owner role, but it's kept so the table owner (migrations, ops sessions) is also filtered by default.
+5. **Paths that run before any wedding context exists** (Phase 2 inputs):
+   - **The membership lookup itself**, which `WeddingAccess` runs to *find* the context. Its tables need a policy keyed by user (`app.user_id`, set the same way) instead of by wedding.
+   - **`/users/me`** lists all of a user's weddings. Same user-keyed policy.
+   - **The public RSVP token lookup**: a narrow `SECURITY DEFINER` function that maps `token_hash → (wedding_id, invitation_id)`. The same applies to the co-owner invite acceptance.
+   - **Background jobs that span weddings**: iterate per wedding with the context set, or use a dedicated job role.
+   - **Flyway**: runs as the owner role.
 
 ---
 
@@ -335,15 +354,21 @@ Details are in [ADR-003](../adr/ADR-003-multi-tenancy.md). In summary:
 | Look up | Hash the presented token and look it up by `token_hash` (indexed equality). Unknown, revoked and expired (INV-7: wedding not `PLANNING`) tokens all get the **same** generic 404 Problem with the same body (RSVP-7) |
 | Reveal (INV-5) | `POST /weddings/{id}/invitations/{iid}/link` (POST so it is never cached or prefetched). Owner/editor only; decrypts; `audit.record(LINK_REVEALED)` in the same transaction; `Cache-Control: no-store` |
 | Revoke/regenerate (INV-6) | Replace the hash and ciphertext in one update and increment `token_generation`. The old hash no longer exists, so the old link fails at once. Queued emails for the old generation are cancelled at render time |
-| Never | Logged, put in events, email rows, audit entries or error messages. A Logback/`toString` guard and a log-scanning test (Phase 6) enforce this |
+| Never | Logged, put in events, email rows, audit entries or error messages. A Logback/`toString` guard and a log-scanning test (Phase 6) enforce this. The test sends RSVP requests with a known token in `Authorization: Invitation <token>`, then asserts that the token string appears in **no** application log, Caddy access log or HTTP-exchange record |
 
 ### 9.2 Link format and public endpoints
 
-**Proposed:** the guest link is `https://app.<domain>/rsvp#<token>`. The token sits in the **URL fragment**, which browsers never send to servers. So it can't appear in proxy or access logs, it isn't sent in `Referer`, and link-prefetching scanners that don't run JavaScript never transmit it. The SPA reads the fragment, removes it with `history.replaceState`, and sends it as `X-Invitation-Token` on `GET /api/v1/public/rsvp` and `PUT /api/v1/public/rsvp`. This is a refinement of D-14 and RSVP-8 and is raised as Q-10. The alternative, a token in the path (`/r/<token>`), is simpler but needs log scrubbing at every hop.
+**Proposed:** the guest link is `https://app.<domain>/rsvp#<token>`. The token sits in the **URL fragment**, which browsers never send to servers. So it can't appear in proxy or access logs, it isn't sent in `Referer`, and link-prefetching scanners that don't run JavaScript never transmit it. The SPA reads the fragment, removes it with `history.replaceState`, and sends it as **`Authorization: Invitation <token>`** on `GET /api/v1/public/rsvp` and `PUT /api/v1/public/rsvp`.
+
+**Why `Authorization` and not a custom `X-Invitation-Token` header:** Caddy's access log records request headers but redacts `Cookie`, `Set-Cookie`, `Authorization` and `Proxy-Authorization` by default (https://caddyserver.com/docs/caddyfile/directives/log, checked 2026-12-16). A custom `X-` header would be logged in full unless every deployment remembered a `log` filter. Tooling generally treats `Authorization` as sensitive: Spring Boot's HTTP exchange recording, for example, has a separate opt-in for it. The `Invitation` scheme can't be confused with the future `Bearer` chain (§7.5), which matches only `Bearer`.
+
+**What this does not guarantee:** the token still exists in the browser (history until `replaceState`, extensions), in app memory, and in any log that someone configures to record the `Authorization` header (debug HTTP logging, a different proxy). The log-scanning test (§9.1) and a rule against header-level debug logging in deployed environments cover the configurations we control.
+
+This refines D-14 and RSVP-8 and is raised as Q-10. The alternative, a token in the path (`/r/<token>`), is simpler but puts the token into every request line, so it needs log scrubbing at every hop.
 
 | Control | Design |
 |---|---|
-| Rate limiting (RSVP-7) | Two layers. (1) Caddy: a coarse per-IP request limit on `/api/v1/public/**`. (2) App: token buckets keyed by IP **and** by token hash, plus a separate stricter bucket for **failed lookups per IP** (US-04, returns 429 with `Retry-After`). In-memory buckets (one instance); move to a Postgres-backed store if the app is scaled out. Limits are set in Phase 4 (proposal: 30 requests/min per token, 10 failed lookups per 10 min per IP) |
+| Rate limiting (RSVP-7) | Two layers. (1) Caddy: a coarse per-IP request limit on `/api/v1/public/**`. (2) App: token buckets keyed by IP **and** by token hash, plus a separate stricter bucket for **failed lookups per IP** (US-04, returns 429 with `Retry-After`). In-memory buckets (one instance); move to a Postgres-backed store if the app is scaled out. Limits are set in Phase 4 (proposal: 30 requests/min per token, 10 failed lookups per 10 min per IP). **The client IP** comes from `X-Forwarded-For` only when the request arrives from Caddy's address: Spring's `server.forward-headers-strategy` with the remote-IP handling's internal-proxy list restricted to the Compose network. Otherwise every client would share Caddy's IP, or a client could spoof the header. Caddy's `trusted_proxies` matters only if a CDN is put in front. **The login endpoints** (`/oauth2/authorization/**`, `/login/oauth2/code/**`) are also limited per IP, because each hit writes a pre-auth session row |
 | Data exposure (RSVP-2) | The response DTO is built only from the resolved household. There is no endpoint that takes a guest or household id under `/public` |
 | Concurrency (RSVP-6) | `PUT` carries the household's `rsvpVersion`. The invitation row is locked; a mismatch returns 409 `stale-rsvp` ("reload") |
 | Deadline (RSVP-5) | Checked on the server against `rsvp_deadline` in the wedding's timezone; read-only afterwards |
@@ -393,7 +418,7 @@ flowchart LR
 
 ### 11.2 Hosted demo
 
-Proposed in [ADR-006](../adr/ADR-006-hosted-demo-topology.md): **one 8 GB VM running Docker Compose** with Caddy, the app, Keycloak (production mode, optimized image) and Postgres. Email comes from a free-tier transactional provider, and a nightly `pg_dump` is encrypted and copied to free-tier object storage. Estimated cost is about €9–13/month (about $11–15). The PaaS alternatives and their costs are compared in the ADR.
+Proposed in [ADR-006](../adr/ADR-006-hosted-demo-topology.md): **one 8 GB VM running Docker Compose** with Caddy, the app, Keycloak (production mode, optimized image) and Postgres. Email comes from a free-tier transactional provider. Each night, `pg_dump -Fc` of both databases plus `pg_dumpall --globals-only` is encrypted and copied to free-tier object storage. Estimated cost is about €7–13/month excl. VAT (OVH VPS-2 first, because Hetzner was out of stock on the check date). The PaaS alternatives and their costs are compared in the ADR.
 
 ```mermaid
 flowchart TB
@@ -432,21 +457,22 @@ flowchart TB
 | Accessibility | WCAG 2.2 AA | Phase 5. Architecture only adds that the keyboard seating alternative uses the same assignment API |
 | i18n | EN/HE, RTL | Locale per wedding plus a guest toggle; times stored as `TIMESTAMPTZ`, event local date/time + IANA zone stored as such; email templates per locale |
 | Observability | JSON logs, correlation IDs, no PII; health; basic metrics | Spring Boot structured logging; trace and span IDs in MDC through Micrometer; Actuator health (DB, incomplete events, email backlog); metrics for HTTP, Hikari, email outcomes and incomplete events; a log redaction filter plus a test |
-| Cost | ≤ $20/month | ADR-006 (about €9–13/month) |
+| Cost | ≤ $20/month | ADR-006 (about €7–13/month excl. VAT) |
 | Maintainability | Boundaries, Flyway, OpenAPI in CI | Modulith `verify()`, ArchUnit, Flyway `validate`, OpenAPI drift check (ADR-005) |
 
 ### 12.2 Top architecture risks
 
 | # | Risk | Likelihood / impact | Mitigation |
 |---|---|---|---|
-| R1 | Cross-module composite FKs (SEAT-6 needs `seating.assignment → guest.guest`) clash with "never use another module's tables" | High / medium | Explicit, documented exception: FKs only to another module's `(wedding_id, id)` key, `ON DELETE RESTRICT`, with deletion done by in-transaction events. Decided in Phase 2 (Q-13) |
-| R2 | RLS retrofit: the public token lookup and cross-tenant jobs have no tenant context | Medium / high | `SET LOCAL app.wedding_id` from V1; a narrow `SECURITY DEFINER` lookup function for the token hash; jobs iterate per wedding with context set, or use a dedicated role. Phase 2 |
+| R1 | Cross-module composite FKs (SEAT-6 needs `seating.assignment → guest.guest`) clash with "never use another module's tables" | High / medium | Explicit, documented exception: FKs only to another module's `(wedding_id, id)` key, with deletion done by in-transaction events. `ON DELETE RESTRICT` is checked immediately and can't be deferred, and Hibernate's flush order across repositories isn't guaranteed. So Phase 2 chooses between `NO ACTION DEFERRABLE INITIALLY DEFERRED` FKs and an explicit flush in listeners (Q-13) |
+| R2 | RLS retrofit: membership lookup, the public token lookup and cross-tenant jobs have no tenant context | Medium / high | `set_config('app.wedding_id', …, true)` at the start of every transaction from V1 (§8); user-keyed policies for membership; a narrow `SECURITY DEFINER` lookup function for the token hash; jobs iterate per wedding with context set, or use a dedicated role. Phase 2 |
 | R3 | Keycloak memory on a small host; Keycloak upgrades | Medium / medium | 8 GB VM, Keycloak heap capped, optimized build; standard OIDC only (D-08) so it can be swapped |
 | R4 | Email deliverability and free-tier daily caps (e.g. 100/day) limit a bulk send to a 180-household wedding | High for a real event, low for a demo | Queue and throttle across days; copy-link fallback (INV-5); SPF/DKIM/DMARC; Q-08 |
 | R5 | Duplicate email after a crash between the provider accepting and the attempt being recorded | Low / low | Provider idempotency key where supported; documented at-least-once |
 | R6 | Too many sync in-transaction events make a "distributed big ball of mud" inside one transaction | Medium / medium | Limited to the 5 events in §6.2; each has one reason (atomicity required by a PRD rule). New ones need an ADR note |
 | R7 | Stack is new (Boot 4 / Jackson 3 / Hibernate 7); some libraries lag | Medium / medium | Versions and compatibility checked in ADR-002; first Phase 6 spike validates springdoc, Modulith and Testcontainers together |
 | R8 | Single VM = single point of failure; demo provider availability | Medium / low (demo) | Infrastructure as Compose files plus scripts; restore runbook; RPO/RTO targets are modest |
+| R10 | D-15 write skew between seat assignment and RSVP decline | Medium / medium | `FOR SHARE` vs `FOR UPDATE` on the invitation row, with a fixed lock order (§5.2) |
 | R9 | `GuestFacetProvider` id-set filtering doesn't scale past one wedding | Low (MVP) | Bounded by the 1,000-guest ceiling; revisit with a projection if planner-wide search arrives |
 
 ---
@@ -455,16 +481,17 @@ flowchart TB
 
 **Phase 2 (database design):**
 1. Schema per module: `identity`, `wedding`, `guest`, `invitation`, `seating`, `notification`, `audit`, plus framework tables (`spring_session*`, `event_publication`) in a `platform` schema. Keycloak in a separate database.
-2. Table list per module and ownership; `wedding_id` on every wedding-owned table; composite keys and FKs, including the cross-module FK exception (R1, Q-13).
-3. DB roles: migration owner, app role (not owner, no `BYPASSRLS`), job role if needed, read-only ops role; `SET LOCAL app.wedding_id`; RLS policies to enable in slice 7.6; the token-lookup function (R2).
-4. Token columns: `token_hash` unique, `token_ciphertext`, `token_kid`, `token_generation`; membership-invite token hash (IAM-6) without an encrypted copy.
-5. Locking: seating capacity (table row lock vs counter column), one seat per guest (unique), household RSVP version + lock, first-login upsert, email queue claim (`SKIP LOCKED`), coalescing upsert.
+2. Table list per module and ownership; `wedding_id` on every wedding-owned table; composite keys and FKs, including the cross-module FK exception (R1, Q-13) and its delete order: deferrable FKs, or an explicit flush in in-transaction listeners.
+3. DB roles: migration owner, app role (not owner, no `BYPASSRLS`), job role if needed, read-only ops role. Context: `set_config('app.wedding_id' | 'app.user_id', …, true)` from a transaction-begin hook; missing-ok `current_setting`; user-keyed policies for membership tables; the `SECURITY DEFINER` token-lookup functions for invitations and co-owner invites (§8, R2). RLS policies to enable in slice 7.6.
+4. Token columns for **both** invitation tokens and co-owner invite tokens (IAM-6): `token_hash` unique, `token_ciphertext` (AES-GCM, AAD bound to the row), `token_kid`, plus `token_generation` (invitations) and `expires_at`/`accepted_at`/`revoked_at` (invites).
+5. Locking: seating capacity (table row lock vs counter column); one seat per guest (unique); household RSVP version + `FOR UPDATE` on the invitation row; **assignment takes `FOR SHARE` on the guest's invitation row after locking the seating table (D-15 write skew, §5.2), with that lock order fixed**; first-login upsert; email queue claim (`SKIP LOCKED`); coalescing upsert with the 15-minute cap.
 6. `version` columns for optimistic concurrency on editable aggregates (ADR-005).
-7. Email queue columns: idempotency key unique, coalesce key, `not_before`, attempts, status, content ref (no body, no token).
+7. Email queue columns: idempotency key unique, coalesce key, `first_enqueued_at`, `not_before`, attempts, status, content ref (no body, no token).
+7a. **API `Idempotency-Key` storage** for `POST …/invitations/send` and import commit (ADR-005): key + wedding + endpoint + request hash + stored response or status, unique per `(wedding_id, key)`, with a TTL (proposal: 24 h).
 8. Retention markers: `anonymized_at` per module; import preview storage (JSONB, 24 h TTL); audit log shape (ids, action, actor, no PII payload).
 9. Single Flyway history across modules, with version numbers assigned by the orchestrator (CLAUDE.md); per-module folders in `db/migration`.
 10. Indexes for GST-3 filters and DSH aggregates at 1,000 guests per wedding.
 
-**Phase 3 (LLD):** state machines (wedding, invitation, email); the exact Spring Security configuration (no persisted refresh token, logout); module API signatures; sequence diagrams for import, send, RSVP and seat assignment.
+**Phase 3 (LLD):** state machines (wedding, invitation, email); the transaction-begin hook for the RLS context; the account-deletion flow (D-17/PRV-4, a should-have). `identity` is at the bottom of the DAG, so the wedding transfer must be event-driven (`wedding` listens to an `identity` event such as `UserDeletionRequested`) or orchestrated from `wedding`, never as `identity` calling `wedding`; the exact Spring Security configuration (no persisted refresh token, logout); module API signatures; sequence diagrams for import, send, RSVP and seat assignment.
 
 **Phase 4 (API/security):** rate-limit numbers; Keycloak realm hardening (brute force, first-broker-login linking, password policy); CSP; authorization matrix; Problem type catalog.

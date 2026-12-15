@@ -51,7 +51,7 @@ Fix the API conventions that every module will follow: URL shape, contract workf
 
 ### 5. Other conventions
 - JSON: camelCase; timestamps as RFC 3339 UTC instants; the wedding's local date and time as `LocalDate`/`LocalTime` plus an IANA `timeZone`; money as `{amount: "123.45", currency: "EUR"}` (string amount, so JS doesn't round).
-- `Idempotency-Key` header on `POST …/invitations/send` (INV-4) and on CSV import commit. Optional and ignored elsewhere in the MVP.
+- `Idempotency-Key` header on `POST …/invitations/send` (INV-4) and on CSV import commit. Optional and ignored elsewhere in the MVP. A repeat with the same key returns the stored result. A repeat with the same key but a different body returns 422. Storage (key, wedding, endpoint, request hash, response, TTL of about 24 h) is a Phase 2 input (HLD §13 item 7a).
 - Polling (A-11/SEAT-9): plain GETs with `Cache-Control: no-store` for authenticated data. Conditional GET (`ETag` on GET responses only, for bandwidth) is an optional optimization and doesn't change the concurrency model.
 
 ## Alternatives considered
