@@ -27,7 +27,7 @@ Interaction rules:
 1. **Synchronous calls** to another module's public API when the caller needs an answer now (authorization, validation inside a transaction).
 2. **In-transaction events** (plain `@EventListener`) only where a PRD rule needs atomicity across modules *and* a direct call would create a cycle. There are five of them (HLD §6.2). Adding another needs an ADR amendment.
 3. **Durable async events** (`@ApplicationModuleListener` + JDBC event publication registry) for everything that can be eventually consistent. Consumers must be idempotent, preferably by reconciling from the current state.
-4. No module reads or writes another module's tables. The one exception under discussion is composite FKs that reference another module's `(wedding_id, id)` key (Q-13, Phase 2).
+4. No module reads or writes another module's tables. The one exception, **decided as D-20**: key-only FKs that reference another module's primary key or `(wedding_id, id)` key, `NO ACTION DEFERRABLE INITIALLY DEFERRED`.
 
 Enforcement in CI: Modulith `verify()` (no cycles, no access to `internal`), ArchUnit rules (no entities in API packages, no cross-schema SQL, controllers never return entities), and `@ApplicationModuleTest` per module.
 
@@ -44,7 +44,7 @@ Enforcement in CI: Modulith `verify()` (no cycles, no access to `internal`), Arc
 
 ## Risks
 - **Boundary erosion through in-transaction events** turning into hidden coupling. Mitigation: a fixed list plus the ADR-amendment rule.
-- **Cross-module FKs** (Q-13) weaken the "own your tables" rule at the DB level. Mitigation: only to `(wedding_id, id)`, `ON DELETE RESTRICT`, with deletion done by the owning module.
+- **Cross-module FKs** (D-20) weaken the "own your tables" rule at the DB level. Mitigation: key-only, deferrable to commit, with deletion done by the owning module; `audit` has no FK to `wedding`.
 - **Modulith and Boot release coupling:** Modulith 2.2 is built for Boot 4.2, so upgrades must move together.
 
 ## Status

@@ -1,4 +1,4 @@
-# ADR-006 — Hosted demo topology and cost (resolves Q-07 as a proposal; compares Q-08)
+# ADR-006 — Hosted demo topology and cost (target decided as D-25; compares Q-08)
 
 | | |
 |---|---|

@@ -5,7 +5,7 @@ Each phase ends with an **approval gate** (🔒). No phase starts before the pre
 | Phase | Name | Key deliverables | Gate | Status |
 |---|---|---|---|---|
 | 0 | Discovery | PRD, assumptions, open questions, roadmap, CLAUDE.md | 🔒 MVP scope | ✅ Approved 2026-12-15 |
-| 1 | High-level architecture | [`architecture/HLD.md`](architecture/HLD.md) (C4 diagrams, module map, dependency graph, event catalog v0); ADR-001 style · 002 stack · 003 tenancy · 004 auth · 005 API · 006 hosting/cost | 🔒 Architecture | **In review** (PR open, ADRs Proposed) |
+| 1 | High-level architecture | [`architecture/HLD.md`](architecture/HLD.md) (C4 diagrams, module map, dependency graph, event catalog v0); ADR-001 style · 002 stack · 003 tenancy · 004 auth · 005 API · 006 hosting/cost | 🔒 Architecture | **Approved by the owner 2026-12-16** (decisions D-20…D-25). ADRs flip to Accepted in the follow-up PR after #3 |
 | 2 | Database design | `database/` docs; ERD for the MVP; independent security review | 🔒 Initial schema | Not started |
 | 3 | Low-level design | `architecture/LLD.md`: domain models, module APIs, state machines, sequence diagrams for critical flows | — | Not started |
 | 4 | API design | `api/API.md`, authorization matrix, Problem Details catalog, draft OpenAPI | 🔒 API (combined with 3) | Not started |

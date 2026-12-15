@@ -29,3 +29,6 @@ test-results/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Agent git worktrees (local only)
+.claude/worktrees/
