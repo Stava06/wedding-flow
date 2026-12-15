@@ -17,7 +17,7 @@ _Last updated: 2026-12-16_
 - The owner answered every Phase 1 gate question on 2026-12-16 (D-20…D-25), and A-03/A-09 are confirmed. These are recorded on branch `docs/phase-1-gate-decisions`.
 
 ## Waiting on
-- **Phase 1 gate 🔒:** the owner's explicit approval of the architecture, which flips ADR-001…006 to `Accepted`.
+- **Phase 1 gate 🔒:** the owner approved the architecture on 2026-12-16. Once this PR merges, a follow-up PR flips ADR-001…006 to `Accepted`, and Phase 2 starts.
 - Optional, not blocking: Q-08 (email provider, decided by deployment), Q-14 (Maven or Gradle, decided by Phase 6), Q-01 (name).
 
 ## Blockers

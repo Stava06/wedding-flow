@@ -157,6 +157,7 @@ flowchart BT
     dashboard --> guest
     dashboard --> invitation
     dashboard --> seating
+    dashboard --> audit
 ```
 
 Topological order (no cycles): `identity`, `notification`, `audit` → `wedding` → `guest` → `invitation` → `seating` → `dashboard`.
@@ -183,7 +184,7 @@ Topological order (no cycles): `identity`, `notification`, `audit` → `wedding`
 | `notification` → `invitation`: `EmailDispatched`/`EmailFailed` | Async, durable | Delivery updates the invitation state (INV-3) |
 | `wedding` → all: `WeddingStatusChanged`, `WeddingRetentionDue` | Async, durable | Scheduled jobs; each consumer is idempotent |
 | Any → `audit.record` | Sync, same transaction | Atomic audit (see §4.2) |
-| `dashboard` → query APIs | Sync, read-only transaction | DSH-6 |
+| `dashboard` → query APIs | Sync; read-only transaction for the dashboard, read-write for the GST-7 export (it writes an audit row, PRV-5) | DSH-6, GST-7 |
 
 **D-15 write skew and how it's closed.** Without a lock, this interleaving is possible. (T1) The couple assigns guest G and reads `attending = true`. (T2) G declines and commits. (T3) The `RsvpSubmitted` consumer reconciles, sees no committed seat, and sets no flag. Then T1 commits. G is seated and declined, with no flag, forever. Each transaction misses the other's write, so reconciling can't fix it. The fix makes the two writes conflict on one row:
 - the RSVP transaction already locks the household's invitation row `FOR UPDATE` (RSVP-6);
@@ -288,10 +289,10 @@ sequenceDiagram
 | In-memory `HttpSession` | Rejected: every deploy logs everyone out, and it can't scale past one instance |
 | Redis (Spring Session Redis) | Rejected for the MVP: an extra container and cost with no requirement that needs it. Reconsider at more than about 100 requests/s or with several instances |
 
-- Session cookie `__Host-SESSION`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`. Proposed idle timeout 24 h and absolute lifetime 7 days (owner to confirm, Q-12). The session id is rotated at login.
+- Session cookie `__Host-SESSION`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`. Idle timeout 24 h and absolute lifetime 7 days (D-24). The session id is rotated at login.
 - **The session stores the principal, not Keycloak access or refresh tokens, wherever possible.** The monolith is both the BFF and the resource server and doesn't call downstream APIs with the user's token, so it doesn't need the tokens after login, apart from the `id_token` for the logout hint. The authorized-client repository must not persist refresh tokens. This keeps bearer credentials out of `spring_session_attributes`. Phase 3 confirms this against Spring Security's defaults.
 - Expired sessions are purged by Spring Session's built-in cleanup job.
-- **Account-disable gap:** without stored refresh tokens and without back-channel logout, disabling a user in Keycloak doesn't end their existing app session until it expires (up to 7 days absolute). Wedding access is still re-checked on every request, so removing a membership takes effect at once. Closing the gap needs OIDC back-channel logout (Spring Security supports it; its session registry must be checked against JDBC sessions in Phase 3) or shorter lifetimes. Raised under Q-12.
+- **Account-disable gap:** without stored refresh tokens and without back-channel logout, disabling a user in Keycloak doesn't end their existing app session until it expires (up to 7 days absolute). Wedding access is still re-checked on every request, so removing a membership takes effect at once. Closing the gap needs OIDC back-channel logout (Spring Security supports it; its session registry must be checked against JDBC sessions in Phase 3) or shorter lifetimes. **Decided (D-24): back-channel logout is a must-have**; Phase 3 verifies it with JDBC sessions.
 
 ### 7.3 CSRF
 
@@ -364,7 +365,7 @@ Details are in [ADR-003](../adr/ADR-003-multi-tenancy.md). In summary:
 
 **What this does not guarantee:** the token still exists in the browser (history until `replaceState`, extensions), in app memory, and in any log that someone configures to record the `Authorization` header (debug HTTP logging, a different proxy). The log-scanning test (§9.1) and a rule against header-level debug logging in deployed environments cover the configurations we control.
 
-This refines D-14 and RSVP-8 and is raised as Q-10. The alternative, a token in the path (`/r/<token>`), is simpler but puts the token into every request line, so it needs log scrubbing at every hop.
+This refines D-14 and RSVP-8 and is **decided as D-22**. The alternative, a token in the path (`/r/<token>`), is simpler but puts the token into every request line, so it needs log scrubbing at every hop.
 
 | Control | Design |
 |---|---|
@@ -385,8 +386,8 @@ All jobs are Spring `@Scheduled` methods in the owning module. Cluster safety us
 | Job | Module | Schedule | Behaviour | Idempotency |
 |---|---|---|---|---|
 | Email dispatcher | `notification` | Every 5 s, plus a wake-up after commit when something is enqueued | Claims up to N due rows, renders through the SPI, sends, records the attempt. Exponential backoff (proposal: 1 min, 5 min, 30 min, 2 h, 12 h; at most 6 attempts), then `FAILED` with `permanent=true`. Throttled to the provider's rate limit | Unique idempotency key; a row is claimed by one worker; provider idempotency key where supported |
-| Wedding lifecycle (WED-3/4) | `wedding` | Hourly | `PLANNING→COMPLETED` once the event's local date has passed (proposal: 00:00 on the day after the event, wedding tz; Q-11). `COMPLETED→ARCHIVED` at event date + 30 days (D-11). Publishes `WeddingStatusChanged` | Conditional update `WHERE status = :from`; a repeat matches 0 rows |
-| Retention / anonymization (PRV-2, D-11) | `wedding` (trigger) + each owning module (work) | Daily | For weddings with event date + 12 months passed (and `retention_published_at IS NULL`), publish `WeddingRetentionDue`. Consumers replace names, contacts and notes with placeholders, delete RSVP history free text and import batches, and keep counts. `CANCELLED` weddings: Q-11 | Consumers filter on `anonymized_at IS NULL`; registry retries |
+| Wedding lifecycle (WED-3/4) | `wedding` | Hourly | `PLANNING→COMPLETED` once the event's local date has passed (00:00 on the day after the event, wedding tz; D-23). `COMPLETED→ARCHIVED` at event date + 30 days (D-11). Publishes `WeddingStatusChanged` | Conditional update `WHERE status = :from`; a repeat matches 0 rows |
+| Retention / anonymization (PRV-2, D-11) | `wedding` (trigger) + each owning module (work) | Daily | For weddings with event date + 12 months passed (and `retention_published_at IS NULL`), publish `WeddingRetentionDue`. Consumers replace names, contacts and notes with placeholders, delete RSVP history free text and import batches, and keep counts. `CANCELLED` weddings: 12 months after the earlier of the cancellation date and the event date (D-23) | Consumers filter on `anonymized_at IS NULL`; registry retries |
 | Email record purge | `notification` | Daily | Delete sent or cancelled email rows (recipient addresses are PII) older than 90 days (proposal) | Pure delete by age |
 | CSV import preview purge | `guest` | Hourly | Delete uncommitted import previews older than 24 h (they hold PII) | Pure delete by age |
 | Event publication housekeeping | `platform` | Every 5 min / daily | Resubmit incomplete publications older than 5 min; purge completed ones older than 7 days | Registry semantics |
@@ -464,7 +465,7 @@ flowchart TB
 
 | # | Risk | Likelihood / impact | Mitigation |
 |---|---|---|---|
-| R1 | Cross-module composite FKs (SEAT-6 needs `seating.assignment → guest.guest`) clash with "never use another module's tables" | High / medium | Explicit, documented exception: FKs only to another module's `(wedding_id, id)` key, with deletion done by in-transaction events. `ON DELETE RESTRICT` is checked immediately and can't be deferred, and Hibernate's flush order across repositories isn't guaranteed. So Phase 2 chooses between `NO ACTION DEFERRABLE INITIALLY DEFERRED` FKs and an explicit flush in listeners (Q-13) |
+| R1 | Cross-module composite FKs (SEAT-6 needs `seating.assignment → guest.guest`) clash with "never use another module's tables" | High / medium | Explicit, documented exception: FKs only to another module's `(wedding_id, id)` key, with deletion done by in-transaction events. `ON DELETE RESTRICT` is checked immediately and can't be deferred, and Hibernate's flush order across repositories isn't guaranteed. **Decided (D-20):** cross-module FKs are `NO ACTION DEFERRABLE INITIALLY DEFERRED`, so they're checked at commit; `audit` has no FK to `wedding` |
 | R2 | RLS retrofit: membership lookup, the public token lookup and cross-tenant jobs have no tenant context | Medium / high | `set_config('app.wedding_id', …, true)` at the start of every transaction from V1 (§8); user-keyed policies for membership; a narrow `SECURITY DEFINER` lookup function for the token hash; jobs iterate per wedding with context set, or use a dedicated role. Phase 2 |
 | R3 | Keycloak memory on a small host; Keycloak upgrades | Medium / medium | 8 GB VM, Keycloak heap capped, optimized build; standard OIDC only (D-08) so it can be swapped |
 | R4 | Email deliverability and free-tier daily caps (e.g. 100/day) limit a bulk send to a 180-household wedding | High for a real event, low for a demo | Queue and throttle across days; copy-link fallback (INV-5); SPF/DKIM/DMARC; Q-08 |
@@ -481,7 +482,7 @@ flowchart TB
 
 **Phase 2 (database design):**
 1. Schema per module: `identity`, `wedding`, `guest`, `invitation`, `seating`, `notification`, `audit`, plus framework tables (`spring_session*`, `event_publication`) in a `platform` schema. Keycloak in a separate database.
-2. Table list per module and ownership; `wedding_id` on every wedding-owned table; composite keys and FKs, including the cross-module FK exception (R1, Q-13) and its delete order: deferrable FKs, or an explicit flush in in-transaction listeners.
+2. Table list per module and ownership; `wedding_id` on every wedding-owned table; composite keys and FKs, including the cross-module FK exception (R1, **D-20**): key-only, `NO ACTION DEFERRABLE INITIALLY DEFERRED`, with deletion by the owning module's in-transaction listeners. An explicit flush in listeners is only an implementation aid, not a substitute.
 3. DB roles: migration owner, app role (not owner, no `BYPASSRLS`), job role if needed, read-only ops role. Context: `set_config('app.wedding_id' | 'app.user_id', …, true)` from a transaction-begin hook; missing-ok `current_setting`; user-keyed policies for membership tables; the `SECURITY DEFINER` token-lookup functions for invitations and co-owner invites (§8, R2). RLS policies to enable in slice 7.6.
 4. Token columns for **both** invitation tokens and co-owner invite tokens (IAM-6): `token_hash` unique, `token_ciphertext` (AES-GCM, AAD bound to the row), `token_kid`, plus `token_generation` (invitations) and `expires_at`/`accepted_at`/`revoked_at` (invites).
 5. Locking: seating capacity (table row lock vs counter column); one seat per guest (unique); household RSVP version + `FOR UPDATE` on the invitation row; **assignment takes `FOR SHARE` on the guest's invitation row after locking the seating table (D-15 write skew, §5.2), with that lock order fixed**; first-login upsert; email queue claim (`SKIP LOCKED`); coalescing upsert with the 15-minute cap.
@@ -496,9 +497,9 @@ flowchart TB
     - RLS and migrations are decided by D-21: the Flyway role has `BYPASSRLS` and the app role doesn't. Specify the roles and the tests.
     - Cross-module FKs are decided by D-20: deferrable, key-only. `audit` has no FK to `wedding` (and decide the same for `notification`).
     - **Lock order:** removing a plus-one (RSVP-4/5) inside the RSVP transaction must not lock a `seating` table row while the invitation row is held. Either `GuestDeleted` deletes only the assignment row, or a removed plus-one is marked not attending instead of being deleted. Moves that touch two table rows lock them in ascending id order. Treat `40P01`/`40001` as retryable and say where.
-    - **Doc fixes for this HLD:** add the `dashboard → audit` edge (GST-7 export is audited) to §5.1. Correct the §5.2 `dashboard` row, which says "read-only", while the export transaction is read-write (§4.2).
+    - ~~Doc fixes for this HLD~~: done in PR #3 (the `dashboard → audit` edge is in §5.1, and the §5.2 row is corrected). Was: the export transaction is read-write (§4.2).
 12. **Decided at the Phase 1 gate:** D-22 (fragment + `Authorization: Invitation`), D-23 (lifecycle dates), D-24 (24 h / 7 d sessions; back-channel logout is a must-have), D-25 (single VM, OVH first). A-03 and A-09 confirmed.
 
-**Phase 3 (LLD):** the RLS transaction-begin hook must work when `WeddingContext` is bound *inside* an active transaction (call `set_config` at bind time too); with `JpaTransactionManager`, the natural place is a custom `HibernateJpaDialect.beginTransaction`. Verify back-channel logout with Spring Session JDBC (D-24). state machines (wedding, invitation, email); the transaction-begin hook for the RLS context; the account-deletion flow (D-17/PRV-4, a should-have). `identity` is at the bottom of the DAG, so the wedding transfer must be event-driven (`wedding` listens to an `identity` event such as `UserDeletionRequested`) or orchestrated from `wedding`, never as `identity` calling `wedding`; the exact Spring Security configuration (no persisted refresh token, logout); module API signatures; sequence diagrams for import, send, RSVP and seat assignment.
+**Phase 3 (LLD):** the RLS transaction-begin hook must work when `WeddingContext` is bound *inside* an active transaction (call `set_config` at bind time too); with `JpaTransactionManager`, the natural place is a custom `HibernateJpaDialect.beginTransaction`. Verify back-channel logout with Spring Session JDBC (D-24). Also: state machines (wedding, invitation, email); the account-deletion flow (D-17/PRV-4, a should-have). `identity` is at the bottom of the DAG, so the wedding transfer must be event-driven (`wedding` listens to an `identity` event such as `UserDeletionRequested`) or orchestrated from `wedding`, never as `identity` calling `wedding`; the exact Spring Security configuration (no persisted refresh token, logout); module API signatures; sequence diagrams for import, send, RSVP and seat assignment.
 
 **Phase 4 (API/security):** add the `wedding-archived` (409) Problem type; rate-limit numbers; Keycloak realm hardening (brute force, first-broker-login linking, password policy); CSP; authorization matrix; Problem type catalog.
