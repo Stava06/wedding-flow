@@ -1,0 +1,31 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Database dumps and local data
+*.dump
+*.sql.gz
+*.backup
+/backups/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.iml
+
+# Java / Maven
+target/
+
+# Node / pnpm
+node_modules/
+dist/
+coverage/
+.turbo/
+playwright-report/
+test-results/
+
+# Claude Code local settings
+.claude/settings.local.json

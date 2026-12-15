@@ -1,0 +1,353 @@
+# WeddingFlow — Product Requirements Document
+
+| | |
+|---|---|
+| Status | **APPROVED (MVP scope, 2026-12-15)** |
+| Phase | 0 — Discovery (closed) |
+| Last updated | 2026-12-15 (Q-02…Q-06 and Q-09 resolved) |
+| Related | [ASSUMPTIONS](../ASSUMPTIONS.md) · [OPEN_QUESTIONS](../OPEN_QUESTIONS.md) · [ROADMAP](../ROADMAP.md) |
+
+Items marked **[A-nn]** depend on an unvalidated assumption. Items marked **[Q-nn]** depend on an open question.
+
+---
+
+## 1. Overview
+
+### 1.1 Problem
+Couples usually plan a wedding across spreadsheets, messaging apps and paper. Three problems follow from that:
+- The guest list, the RSVPs and the seating chart drift apart.
+- Guests are asked for the same information several times.
+- Two partners editing the same spreadsheet overwrite each other's changes.
+
+Late RSVP changes (a guest cancels a week before) have to be fixed by hand in the seating plan, and they are easy to miss.
+
+### 1.2 Product vision
+A single platform where a couple's guest list is the one source of truth for invitations, RSVPs, headcounts and seating. Over time it grows into a multi-wedding tool for professional planners and event companies, and then into a general event-coordination platform.
+
+### 1.3 Goals for the MVP
+1. One complete, working journey: **sign up → create wedding → import guests → send invitations → collect RSVPs → seat guests → watch progress.**
+2. Show production-grade engineering on that journey: tenant isolation, concurrency safety, secure guest access, reliable events, and real tests.
+3. Run as a hosted demo for **≤ $20/month**, using synthetic data only.
+
+### 1.4 Non-goals for the MVP
+- Payment processing, a vendor marketplace, or AI assistants.
+- Paid SMS or WhatsApp delivery.
+- Native mobile apps. (The API must support them later.)
+- Interfaces for planners, vendors or event staff. (The data model must support them later.)
+- An automatic seating optimizer (Phase 8).
+- Budget, tasks, timeline and documents (Phase 9).
+
+### 1.5 Market and context
+- **International, English-first.** Hebrew is supported from the start as the second language, with full RTL layout.
+- The privacy baseline is **GDPR-style**: data minimization, a lawful purpose, data-subject rights, and limited retention.
+- Weddings use one currency, chosen per wedding (ISO 4217). There is no platform default currency.
+- Typical wedding size is 50–400 guests. The design ceiling is **1,000 guests and 100 tables per wedding**. **[A-03]**
+
+---
+
+## 2. Personas
+
+### P1 — Couple member (primary user)
+Dana and Alex are planning their own wedding with about 180 guests. They are comfortable with technology and mostly use their phones, with a laptop for heavy editing (import, seating). They both edit the same wedding, sometimes at the same moment.
+- **Needs:** one guest list; to know who is coming; meal counts for the caterer; a seating plan that stays correct as RSVPs change.
+- **Frustrations:** chasing RSVPs; partners overwriting each other's edits; recounting by hand.
+
+### P2 — Guest (no account)
+Ruth is an invited relative, aged 25–85. She opens a link on her phone from an email or a forwarded message.
+- **Needs:** answer for herself and her family in under a minute; change her answer later; nothing to install or register.
+- **Frustrations:** logins; long forms; not knowing whether her answer was saved.
+
+### P3 — Wedding planner (future, Phase 9+)
+Noa manages 15–30 weddings a year for clients. She needs a dashboard across all her weddings, and her clients collaborate inside her workspace. The MVP data model must support this without a redesign.
+
+### P4 — Vendor (future)
+A photographer working with several couples and planners. They see only the details of their own engagements. In the MVP, vendors are not modeled at all. When they are, each vendor will be a record owned by a workspace.
+
+### P5 — Platform administrator (internal)
+The operator of the platform. Handles support and abuse cases. Access must be tightly limited and audited. In the MVP this role has no UI; it is operational access only.
+
+---
+
+## 3. Core concepts and ownership
+
+| Concept | Definition | Owned by |
+|---|---|---|
+| User | An authenticated person. Identity lives in Keycloak; the profile lives in WeddingFlow | Platform-global |
+| Workspace | The tenant container. In the MVP every user gets one **personal workspace** automatically | Platform-global (the tenant) |
+| Workspace membership | A user's role in a workspace (`OWNER`, `MEMBER`) | Workspace |
+| Wedding | One event, owned by exactly one workspace | Workspace |
+| Wedding membership | A user's role on a wedding (`OWNER`, `EDITOR`, `VIEWER`) | Wedding |
+| Household | An invitation party (e.g. "The Levi family"). The unit that is invited | Wedding |
+| Guest | A person in a household. The unit that answers an RSVP and is seated | Wedding |
+| Invitation | One per household. Holds the personal link token, the delivery state and the RSVP | Wedding |
+| RSVP response | One guest's answer (attending, meal choice, dietary notes) | Wedding |
+| Seating plan / table / assignment | Where each attending guest sits | Wedding |
+
+Ownership rules (fixed in Phase 0; refined in Phase 2):
+- A wedding belongs to a workspace. When planners arrive, a planner's workspace can own a wedding and add the couple as wedding members.
+- Every table owned by a wedding carries `wedding_id`. A reference between two wedding-owned rows must stay inside the same wedding.
+- Guests are **not** users. They have no account and are reached only through their household's invitation token.
+
+---
+
+## 4. Primary user journeys
+
+### J1 — Couple onboarding
+1. Dana signs up through Keycloak with email and password (email verification required) or Sign in with Google (D-16).
+2. On her first authenticated request, WeddingFlow creates her user profile and her personal workspace. This must be idempotent.
+3. Dana creates a wedding: display name, partners' names, event date and local start time, timezone, venue name and address, currency, and RSVP deadline.
+4. Dana invites Alex by email as a co-owner. Alex accepts and sees the wedding.
+
+### J2 — Building the guest list
+1. The couple imports a CSV, or adds households and guests by hand.
+2. The import shows a **preview**: valid rows, errors per row, and likely duplicates. The couple fixes the problems or skips rows, then confirms.
+3. The confirmed import is applied **all-or-nothing**.
+4. Guests can be tagged (e.g. "Groom's family", "University") for filtering and, later, seating.
+
+### J3 — Sending invitations
+1. Each household has one invitation, which holds a personal link.
+2. The couple sends invitation emails to selected households, or copies each link to share it some other way.
+3. Each invitation shows its delivery state: not sent / sent / failed / opened / responded / revoked.
+4. The couple can **revoke and regenerate** a link. The old link stops working immediately.
+
+### J4 — Guest RSVP
+1. Ruth opens her link and sees the wedding details and **only her own household's** members.
+2. For each member she chooses attending or not, a meal, and dietary notes. She can name extra guests up to the household's allowed number.
+3. She submits and sees a confirmation. If the household has a contact email, a summary email is sent: each member's answer and meal, **without the link**. Edits within a few minutes are combined into one email (D-18).
+4. Until the RSVP deadline she can reopen the link and change her answers. After the deadline the form is read-only.
+
+### J5 — Monitoring
+The couple's dashboard shows:
+- how many people were invited, are attending, have declined, or haven't answered;
+- adult and child headcounts;
+- meal totals;
+- the response rate;
+- how many attending guests are seated and how many are not;
+- recent RSVP activity.
+
+### J6 — Manual seating
+1. The couple creates tables (name, capacity, shape) on a simple canvas.
+2. They drag attending guests onto tables. Two rules always hold, even when both partners edit at the same time:
+   - a table never exceeds its capacity;
+   - a guest sits at exactly one table, or none.
+3. When a seated guest's RSVP changes to declined, their seat is flagged for attention and kept until the couple resolves it.
+
+---
+
+## 5. Functional requirements (MVP)
+
+Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = could (later).
+
+### 5.1 Identity and access (IAM)
+| ID | Requirement | P |
+|---|---|---|
+| IAM-1 | Users authenticate with the OIDC provider (Keycloak). WeddingFlow stores no passwords | M |
+| IAM-2 | The web app uses a server-side session (BFF). Tokens never reach browser JavaScript | M |
+| IAM-3 | First login creates the user profile and a personal workspace, idempotently (safe under concurrent first requests) | M |
+| IAM-4 | `GET /users/me` returns the profile, workspaces and weddings the user can access | M |
+| IAM-5 | Every wedding-scoped request checks that the user is a member of that wedding and holds a sufficient role. A wedding the user can't access returns **404**, not 403, so its existence isn't revealed | M |
+| IAM-6 | A wedding owner can invite a co-owner or editor by email. The invite is single-use, expires after 7 days and can be revoked | M |
+| IAM-7 | Users can sign out, which invalidates the server session | M |
+
+### 5.2 Workspace and wedding (WED)
+| ID | Requirement | P |
+|---|---|---|
+| WED-1 | Create a wedding with: display name; partner names; event date; start time; IANA timezone; venue name and address (free text); currency; RSVP deadline; expected guest count | M |
+| WED-2 | Edit wedding details. Concurrent edits are detected through a version check, and the second writer gets a conflict | M |
+| WED-3 | Lifecycle: `PLANNING → COMPLETED → ARCHIVED`, plus `PLANNING → CANCELLED` | M |
+| WED-4 | 30 days after the event the wedding becomes `ARCHIVED` and read-only | M |
+| WED-5 | Configure meal options per wedding (e.g. Meat, Fish, Vegetarian, Kids) | M |
+| WED-6 | Delete a wedding (owners only, with typed confirmation). Personal data is removed or anonymized | S |
+| WED-7 | A user may create several weddings in their workspace. The UI is optimized for one | M |
+
+### 5.3 Guests and households (GST)
+| ID | Requirement | P |
+|---|---|---|
+| GST-1 | Create, read, update and delete households: display name, contact email, contact phone (optional, E.164), number of allowed extra guests (0–10), notes | M |
+| GST-2 | Create, read, update and delete guests within a household: first and last name, age group (`ADULT`/`CHILD`/`INFANT`), `needs_seat` (always true for adults and children; default false for infants), email and phone (optional), tags, notes | M |
+| GST-3 | A guest list page with server-side pagination, search by name, and filters by RSVP status, tag and seated/unseated | M |
+| GST-4 | Tags per wedding (create, rename, delete), assignable to many guests | M |
+| GST-5 | CSV import: upload, then a preview with errors per row and duplicate warnings, then commit or cancel. All-or-nothing commit. At most 2,000 rows or 1 MB per file. Defensive parsing (encoding, injection) | M |
+| GST-6 | Duplicate detection compares normalized full name and normalized email or phone, within the same wedding. Matches produce warnings, not hard errors | M |
+| GST-7 | Export the guest list and RSVPs as CSV (also serves the GDPR right of access and data portability). Cells are escaped against formula injection | M |
+| GST-8 | Bulk actions: tag, delete, and move to another household | S |
+| GST-9 | Deleting a guest who has a seat removes the seat in the same transaction | M |
+
+### 5.4 Invitations (INV)
+| ID | Requirement | P |
+|---|---|---|
+| INV-1 | Exactly one invitation per household, created together with the household | M |
+| INV-2 | The token is ≥ 128 bits of secure randomness, URL-safe. Two values are stored: its SHA-256 hash (unique, used for lookup) and an AES-GCM encryption of it, with the key kept outside the database (so "copy link" works). The plaintext token is never stored or logged (D-14) | M |
+| INV-3 | Delivery states: `NOT_SENT`, `SENDING`, `SENT`, `FAILED`, plus `OPENED`, `RESPONDED` and `REVOKED` | M |
+| INV-4 | Send invitation emails to selected households. Sending runs asynchronously and is idempotent: a retried send never emails the same household twice for the same request | M |
+| INV-5 | Copy a household's link from the UI (decrypted on demand, owners and editors only, audited) | M |
+| INV-6 | Revoke and regenerate a link. The previous token stops working immediately | M |
+| INV-7 | Tokens expire automatically once the wedding is `COMPLETED`, `CANCELLED` or `ARCHIVED` | M |
+| INV-8 | Basic invitation template: wedding details plus an optional message from the couple. No visual designer | M |
+| INV-9 | Reminder email to households that haven't answered (manual trigger) | S |
+
+### 5.5 Public RSVP (RSVP)
+| ID | Requirement | P |
+|---|---|---|
+| RSVP-1 | The guest-facing page opens from the token link. No account is needed | M |
+| RSVP-2 | The page shows only: public wedding details, the household's members and its current answers. No other guest data is reachable | M |
+| RSVP-3 | Each member answers attending (yes/no), meal (from the wedding's options) and dietary notes (free text, 500 characters max) | M |
+| RSVP-4 | The guest may name extra guests up to the household's allowance. Each one becomes a guest record with origin `PLUS_ONE` | M |
+| RSVP-5 | Answers can be changed until the RSVP deadline (in the wedding's timezone). After that the page is read-only | M |
+| RSVP-6 | Concurrent submissions for one household are serialized. A submission based on stale data is rejected with a "reload" message, so it can't silently overwrite another family member's answers | M |
+| RSVP-7 | Public endpoints are rate-limited by IP and by token. Invalid tokens return the same generic response whether a token is unknown, revoked or expired | M |
+| RSVP-8 | The token is never logged and never sent in a Referer header (`Referrer-Policy: no-referrer`). No third-party scripts on the page | M |
+| RSVP-9 | Every submission is recorded in RSVP history: who answered, when, and what changed | M |
+| RSVP-10 | The page is available in English and Hebrew (chosen per wedding, with a guest-side toggle) | M |
+
+### 5.6 Dashboard (DSH)
+| ID | Requirement | P |
+|---|---|---|
+| DSH-1 | Counts: invited, attending, declined, no answer; adults, children and infants among the attending | M |
+| DSH-2 | Meal totals among attending guests | M |
+| DSH-3 | Response rate and days until the RSVP deadline | M |
+| DSH-4 | Seating progress: attending guests seated vs unseated; seats that need attention | M |
+| DSH-5 | Recent RSVP activity (last 20 events) | S |
+| DSH-6 | Statistics are computed from the source tables with SQL aggregation. There is no separate copy of the data | M |
+
+### 5.7 Manual seating (SEAT)
+| ID | Requirement | P |
+|---|---|---|
+| SEAT-1 | One seating plan per wedding in the MVP. Versioning and draft/published plans are deferred | M |
+| SEAT-2 | Tables: name, capacity (1–30), shape (`ROUND`/`RECT`), position on the canvas | M |
+| SEAT-3 | Assign attending guests to tables by drag-and-drop, or by a keyboard-accessible alternative | M |
+| SEAT-4 | Invariant: a guest appears at most once in the plan. Enforced by a database unique constraint | M |
+| SEAT-5 | Invariant: the number of **seat-taking** guests at a table never exceeds its capacity, even under concurrent assignment. Adults and children always take a seat; infants take one only when `needs_seat` is set (D-19). Enforced in a transaction with row locking (design in Phase 2) | M |
+| SEAT-6 | Invariant: a guest and a table must belong to the same wedding. Enforced by a composite foreign key | M |
+| SEAT-7 | Only guests whose answer is attending can be newly assigned. When a seated guest declines, the assignment is kept and **flagged as needing attention**; it still counts toward capacity until the couple resolves it. If the guest confirms again, the flag clears (D-15) | M |
+| SEAT-8 | Reducing a table's capacity below its current number of assigned guests is rejected | M |
+| SEAT-9 | The UI shows changes made by another user after a refresh or a short polling interval. Real-time push is deferred | M |
+| SEAT-10 | Export the seating chart as CSV, and a printable view | S |
+
+### 5.8 Notifications (NTF)
+| ID | Requirement | P |
+|---|---|---|
+| NTF-1 | Sending email goes through a provider abstraction. Mailpit is used locally; the hosted provider is chosen at deployment | M |
+| NTF-2 | Every email attempt is recorded with its status, and transient failures are retried with backoff | M |
+| NTF-5 | Guest RSVP confirmation email (see J4, D-18) | M |
+| NTF-3 | The couple receives an email when an RSVP arrives (either immediately or as a daily digest, as a setting) | S |
+| NTF-4 | In-app notifications | C |
+
+### 5.9 Privacy and data lifecycle (PRV)
+| ID | Requirement | P |
+|---|---|---|
+| PRV-1 | Collect only the guest fields listed above. Dietary notes are optional free text, and the UI warns against entering medical details | M |
+| PRV-2 | Guests' personal data is anonymized automatically 12 months after the event. Aggregate statistics are kept | M |
+| PRV-3 | A couple can erase a single guest's data on request (right to erasure) | M |
+| PRV-4 | Account deletion: each wedding that has another `OWNER` moves to that owner's personal workspace; the other weddings are deleted after a warning listing what will be lost; the profile and memberships are removed (D-17) | S |
+| PRV-5 | Audit log of security-relevant actions: membership changes, invitation revocation, exports, deletions | M |
+| PRV-6 | Privacy notice on the RSVP page explaining who controls the data. The couple is the controller and WeddingFlow is the processor **[A-10]** | M |
+
+---
+
+## 6. Non-functional requirements
+
+| Area | Requirement |
+|---|---|
+| Security | OWASP Top 10 and API Top 10 addressed. Authorization is enforced on the backend for every request. Tenant isolation is checked in the application and in the database (composite FKs; RLS after the first slice) |
+| Isolation testing | Automated tests prove that a user of wedding A cannot read or change any resource of wedding B through any endpoint |
+| Performance | At demo scale (≤ 1,000 guests per wedding, ≤ 20 concurrent users): p95 ≤ 300 ms for reads and single writes; guest list page ≤ 500 ms; CSV preview of 2,000 rows ≤ 5 s; dashboard ≤ 500 ms |
+| Concurrency | The seating invariants (SEAT-4/5/6) and the RSVP invariant (RSVP-6) hold under concurrent requests. Each is proven by a multi-threaded integration test against real PostgreSQL |
+| Reliability | Domain events are published durably (Spring Modulith event publication registry). Consumers are idempotent. Failed events are visible and can be replayed |
+| Availability | Demo: best effort, no SLA. RPO ≤ 24 h, RTO ≤ 4 h, with restore tested at least once before the public demo |
+| Accessibility | WCAG 2.2 AA for the couple portal and the RSVP page. Seating has a keyboard alternative to drag-and-drop |
+| i18n | English (LTR) and Hebrew (RTL) with full mirroring. Dates and numbers formatted per locale. Times stored as instants and shown in the wedding's timezone |
+| Devices | Responsive from 360 px wide. The RSVP page is mobile-first. Seating editing is optimized for screens ≥ 1024 px, and view-only on phones |
+| Browsers | The last two versions of Chrome, Safari, Firefox and Edge, including iOS Safari |
+| Observability | Structured JSON logs with correlation IDs and no PII or tokens; health endpoints; basic metrics (HTTP, connection pool, email and event failures) |
+| Cost | Hosted demo ≤ $20/month |
+| Maintainability | Module boundaries checked in CI. Schema changes only through Flyway. The OpenAPI contract is checked in CI |
+
+---
+
+## 7. MVP scope
+
+### In scope
+IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9, NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
+
+### "Should" items, in the MVP if time allows
+WED-6, GST-8, INV-9, DSH-5, SEAT-10, NTF-3, PRV-4.
+
+### Explicitly deferred
+| Feature | Target phase |
+|---|---|
+| Seating optimizer (greedy → CP-SAT), seating constraints, plan versioning, publish workflow | 8 |
+| Vendors, budget, tasks and timeline, documents, advanced notifications, analytics | 9 |
+| Planner workspaces and a multi-wedding dashboard; workspace member management UI | 9+ |
+| Vendor portal and platform-wide vendor identity | 9+ |
+| Real-time collaboration (WebSockets/SSE) | when justified |
+| In-app notifications, push notifications | 9 / 11 |
+| SMS or WhatsApp sending | post-MVP, needs budget approval |
+| Visual invitation designer and custom templates | post-MVP |
+| Mobile app, live event mode, check-in | 11 |
+
+---
+
+## 8. Success criteria for the MVP
+1. A fresh developer can run the full stack locally with the documented commands in ≤ 15 minutes, apart from download time.
+2. The full journey (J1–J6) runs end-to-end in an automated Playwright test using synthetic data.
+3. The cross-tenant test suite passes for every wedding-scoped endpoint.
+4. The concurrency tests for seating capacity, duplicate seating and household RSVP pass reliably (100 consecutive CI runs with no flaky failure).
+5. The hosted demo runs within budget, with a seeded demo account.
+6. Every "M" requirement meets its acceptance criteria (§9).
+
+---
+
+## 9. Key user stories and acceptance criteria
+
+Detailed acceptance criteria for every requirement will be filled in per vertical slice. The stories below hold the highest risk and are fixed now.
+
+**US-01 — First login creates a workspace (IAM-3)**
+- Given a newly registered user, when their first two API requests arrive at the same time, then exactly one user profile and one personal workspace exist.
+- Given an existing user, when they sign in again, then no new workspace is created.
+
+**US-02 — Tenant isolation (IAM-5)**
+- Given Dana is a member of wedding A only, when she requests any guest, invitation, table or dashboard of wedding B by ID, then she gets 404 and no data from B.
+- Given Dana sends a request to wedding A's endpoint with a guest ID that belongs to wedding B, then the request is rejected and nothing changes.
+
+**US-03 — CSV import (GST-5, GST-6)**
+- Given a CSV of 300 rows where 5 are invalid and 3 look like existing guests, when previewed, then the 5 errors are listed by row number and reason, the 3 duplicates are flagged, and nothing is written yet.
+- When the couple confirms the import with the invalid rows excluded, then 295 guests are created in one transaction. If anything fails, no guests are created.
+- Given a cell starting with `=`, `+`, `-` or `@`, when it is later exported, then it is escaped.
+
+**US-04 — Secure invitation link (INV-2, INV-6, RSVP-7)**
+- Given an invitation, the database contains the token's hash and its encrypted form, never the plaintext; a database dump without the encryption key reveals no usable link.
+- Given a link has been regenerated, when the old link is opened, then the guest sees the generic "this link is not valid" page, the same one shown for a random token.
+- Given more than N failed token lookups from one IP within a time window, then further requests get 429.
+
+**US-05 — Household RSVP (RSVP-2…6)**
+- Given Ruth's household has 3 members and 1 extra-guest slot, when she answers for all 3 and names 1 extra guest, then 4 RSVP responses exist and the dashboard counts reflect them.
+- Given two family members opened the form and both submit, then the first submission succeeds and the second is rejected as stale, with a reload prompt. No answer is silently lost.
+- Given the RSVP deadline has passed in the wedding's timezone, then the form is read-only and submissions are rejected.
+- The response contains no data about any other household.
+
+**US-06 — Seating invariants (SEAT-4, SEAT-5, SEAT-6)**
+- Given a table with capacity 10 and 9 seated guests, when two users each assign a different guest to it at the same moment, then exactly one assignment succeeds and the other gets a capacity conflict.
+- Given a guest seated at table 1, when two users move that guest to tables 2 and 3 at the same moment, then the guest ends up at exactly one table.
+- Given a table of wedding B, when an assignment request in wedding A references it, then the request is rejected and the database would reject it too.
+
+**US-07 — RSVP change after seating (SEAT-7)**
+- Given a seated guest, when their RSVP changes to declined, then the assignment is kept, flagged as needing attention, and counted on the dashboard.
+- Given that flagged guest confirms attendance again, then the flag clears and nothing else changes.
+- Given the RSVP event is delivered twice, then the result is the same (the consumer is idempotent).
+
+**US-08 — Anonymization (PRV-2)**
+- Given a wedding whose event date was more than 12 months ago, when the retention job runs, then guest names, contact details and notes are anonymized, aggregate counts stay correct, and running the job again changes nothing.
+
+---
+
+## 10. Risks
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Scope creep from the 13-module vision | The MVP never ships | Strict MVP list; deferred features need explicit approval |
+| Email deliverability (spam folders) | Guests never see invitations | Copy-link fallback (INV-5); SPF, DKIM and DMARC on a sending domain at deployment |
+| Keycloak memory and hosting cost on a ≤ $20 budget | Budget overrun | Code depends only on OIDC, so the hosted IdP can be swapped; costed in Phase 1 |
+| A tenant-isolation bug | Severe: leaked PII | Composite FKs, 404 on non-members, an isolation test suite, then RLS |
+| RLS added after the first slice is harder than expected | Delay | Schema is RLS-ready from V1 (wedding_id on every wedding-owned table, separate DB roles) |
+| Seating drag-and-drop on touch devices and in RTL | UX quality | Desktop-first editor, view-only on phones, a keyboard alternative |
+| A solo developer with no hard deadline | Momentum | Vertical slices, each one demoable |
