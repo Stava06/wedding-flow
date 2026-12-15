@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 1 gate approved by the owner) |
 | Deciders | Product owner (approval), software architect (proposal) |
 | Related | [HLD §4–6](../architecture/HLD.md#4-module-map), [ADR-002](ADR-002-technology-stack.md), PRD §6 (Reliability, Maintainability) |
 
@@ -48,4 +48,4 @@ Enforcement in CI: Modulith `verify()` (no cycles, no access to `internal`), Arc
 - **Modulith and Boot release coupling:** Modulith 2.2 is built for Boot 4.2, so upgrades must move together.
 
 ## Status
-Proposed — awaiting the Phase 1 architecture gate.
+Accepted — Phase 1 architecture gate approved by the owner on 2026-12-16 (with decisions D-20…D-25).

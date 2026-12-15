@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 1 gate approved by the owner) |
 | Related | [ADR-001](ADR-001-architecture-style.md), [ADR-006](ADR-006-hosted-demo-topology.md), CLAUDE.md "Architecture rules" |
 
 ## Context
@@ -15,7 +15,7 @@ Choose versions that are GA, supported for the life of the MVP (about 12 months)
 
 Sources were checked on 2026-12-16 on Maven Central metadata and POMs, npm registry, GitHub releases API, Docker Hub / quay.io tag APIs, and vendor documentation. "(BOM)" means the version is managed by `spring-boot-dependencies:4.2.0`. **Spring Modulith is not** in that BOM: import `org.springframework.modulith:spring-modulith-bom:2.2.0` separately.
 
-| Component | Proposed version | Notes | Source (checked 2026-12-16) |
+| Component | Version | Notes | Source (checked 2026-12-16) |
 |---|---|---|---|
 | Java | **25 LTS** (Temurin 25.0.5.1+2, 2026-11-18) | JDK 27 is GA but not LTS; JDK 26 is EOL. Temurin 25 is supported to 2033-09 | https://api.github.com/repos/adoptium/temurin25-binaries/releases ; https://jdk.java.net/ ; https://endoflife.date/eclipse-temurin (secondary) |
 | Spring Boot | **4.2.0** (2026-11-19) | Java 17–27, Framework 7.1. OSS support to **2027-12-31**. Boot 4.0 OSS support ends **2026-12-31**; 4.1 ends 2027-07-31 | https://repo1.maven.org/maven2/org/springframework/boot/spring-boot/maven-metadata.xml ; https://docs.spring.io/spring-boot/system-requirements.html ; https://api.spring.io/projects/spring-boot/generations |
@@ -72,4 +72,4 @@ The newest generation of Boot and Modulith gives the longest free support window
 - **Keycloak ↔ PG 18:** Keycloak lists 18 as supported. The demo should still pin exact image tags, never `latest`.
 
 ## Status
-Proposed — awaiting the Phase 1 architecture gate.
+Accepted — Phase 1 architecture gate approved by the owner on 2026-12-16 (with decisions D-20…D-25).

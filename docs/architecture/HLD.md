@@ -94,7 +94,7 @@ flowchart TB
 
 ## 4. Module map
 
-### 4.1 Proposed modules
+### 4.1 Modules
 
 Base package `com.weddingflow`. Each module exposes a public API package and keeps everything else under `internal/`. Cross-module types are only IDs, value objects and DTOs; JPA entities never leave a module.
 
@@ -359,7 +359,7 @@ Details are in [ADR-003](../adr/ADR-003-multi-tenancy.md). In summary:
 
 ### 9.2 Link format and public endpoints
 
-**Proposed:** the guest link is `https://app.<domain>/rsvp#<token>`. The token sits in the **URL fragment**, which browsers never send to servers. So it can't appear in proxy or access logs, it isn't sent in `Referer`, and link-prefetching scanners that don't run JavaScript never transmit it. The SPA reads the fragment, removes it with `history.replaceState`, and sends it as **`Authorization: Invitation <token>`** on `GET /api/v1/public/rsvp` and `PUT /api/v1/public/rsvp`.
+**Decided (D-22):** the guest link is `https://app.<domain>/rsvp#<token>`. The token sits in the **URL fragment**, which browsers never send to servers. So it can't appear in proxy or access logs, it isn't sent in `Referer`, and link-prefetching scanners that don't run JavaScript never transmit it. The SPA reads the fragment, removes it with `history.replaceState`, and sends it as **`Authorization: Invitation <token>`** on `GET /api/v1/public/rsvp` and `PUT /api/v1/public/rsvp`.
 
 **Why `Authorization` and not a custom `X-Invitation-Token` header:** Caddy's access log records request headers but redacts `Cookie`, `Set-Cookie`, `Authorization` and `Proxy-Authorization` by default (https://caddyserver.com/docs/caddyfile/directives/log, checked 2026-12-16). A custom `X-` header would be logged in full unless every deployment remembered a `log` filter. Tooling generally treats `Authorization` as sensitive: Spring Boot's HTTP exchange recording, for example, has a separate opt-in for it. The `Invitation` scheme can't be confused with the future `Bearer` chain (§7.5), which matches only `Bearer`.
 
@@ -419,7 +419,7 @@ flowchart LR
 
 ### 11.2 Hosted demo
 
-Proposed in [ADR-006](../adr/ADR-006-hosted-demo-topology.md): **one 8 GB VM running Docker Compose** with Caddy, the app, Keycloak (production mode, optimized image) and Postgres. Email comes from a free-tier transactional provider. Each night, `pg_dump -Fc` of both databases plus `pg_dumpall --globals-only` is encrypted and copied to free-tier object storage. Estimated cost is about €7–13/month excl. VAT (OVH VPS-2 first, because Hetzner was out of stock on the check date). The PaaS alternatives and their costs are compared in the ADR.
+Decided in [ADR-006](../adr/ADR-006-hosted-demo-topology.md): **one 8 GB VM running Docker Compose** with Caddy, the app, Keycloak (production mode, optimized image) and Postgres. Email comes from a free-tier transactional provider. Each night, `pg_dump -Fc` of both databases plus `pg_dumpall --globals-only` is encrypted and copied to free-tier object storage. Estimated cost is about €7–13/month excl. VAT (OVH VPS-2 first, because Hetzner was out of stock on the check date). The PaaS alternatives and their costs are compared in the ADR.
 
 ```mermaid
 flowchart TB
@@ -465,7 +465,7 @@ flowchart TB
 
 | # | Risk | Likelihood / impact | Mitigation |
 |---|---|---|---|
-| R1 | Cross-module composite FKs (SEAT-6 needs `seating.assignment → guest.guest`) clash with "never use another module's tables" | High / medium | Explicit, documented exception: FKs only to another module's `(wedding_id, id)` key, with deletion done by in-transaction events. `ON DELETE RESTRICT` is checked immediately and can't be deferred, and Hibernate's flush order across repositories isn't guaranteed. **Decided (D-20):** cross-module FKs are `NO ACTION DEFERRABLE INITIALLY DEFERRED`, so they're checked at commit; `audit` has no FK to `wedding` |
+| R1 | Cross-module composite FKs (SEAT-6 needs `seating.assignment → guest.guest`) clash with "never use another module's tables" | High / medium | Explicit, documented exception (D-20): FKs only to another module's primary key or `(wedding_id, id)` key, with deletion done by in-transaction events. `ON DELETE RESTRICT` is checked immediately and can't be deferred, and Hibernate's flush order across repositories isn't guaranteed. **Decided (D-20):** cross-module FKs are `NO ACTION DEFERRABLE INITIALLY DEFERRED`, so they're checked at commit; `audit` has no FK to `wedding` |
 | R2 | RLS retrofit: membership lookup, the public token lookup and cross-tenant jobs have no tenant context | Medium / high | `set_config('app.wedding_id', …, true)` at the start of every transaction from V1 (§8); user-keyed policies for membership; a narrow `SECURITY DEFINER` lookup function for the token hash; jobs iterate per wedding with context set, or use a dedicated role. Phase 2 |
 | R3 | Keycloak memory on a small host; Keycloak upgrades | Medium / medium | 8 GB VM, Keycloak heap capped, optimized build; standard OIDC only (D-08) so it can be swapped |
 | R4 | Email deliverability and free-tier daily caps (e.g. 100/day) limit a bulk send to a 180-household wedding | High for a real event, low for a demo | Queue and throttle across days; copy-link fallback (INV-5); SPF/DKIM/DMARC; Q-08 |
