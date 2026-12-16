@@ -1,0 +1,1254 @@
+# WeddingFlow — Low-Level Design (LLD)
+
+| | |
+|---|---|
+| Status | **PROPOSED** (Phase 3, awaiting the owner's review) |
+| Last updated | 2026-12-16 |
+| Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope). Class-level design, module APIs, events, state machines, critical flows, transactions, RLS hook, security configuration, error mapping, package rules |
+| Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-25 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md)) and D-26…D-34 (recorded by PR #7) |
+
+Short names used below: **CONC** = CONCURRENCY, **TEN** = TENANCY_AND_SECURITY, **DBD** = DATABASE_DESIGN. Lock levels `L0…L8` are CONC §0.2 (D-29). Framework behaviour was checked against the official reference docs on 2026-12-16; sources are cited inline as `[src: …]`. Anything not settled by a source is a **Phase 6 spike item** (§12).
+
+This document is not code. The Java below is signature-level: it fixes names, types and contracts, not implementations.
+
+---
+
+## 1. Conventions that apply to every module
+
+### 1.1 Layers inside a module
+
+| Layer | Package | Contains | May use |
+|---|---|---|---|
+| API | `com.weddingflow.<module>` | Public interfaces, records (DTO/VO), events, SPIs, exceptions | `shared` |
+| Web | `…<module>.internal.web` | `@RestController`s, request/response records, mapping | App layer of the same module |
+| App | `…<module>.internal.app` | Application services: one public method = one use case = one transaction | Domain, persistence, other modules' API |
+| Domain | `…<module>.internal.domain` | Entities, value objects, policies, domain exceptions | `shared` only |
+| Persistence | `…<module>.internal.persistence` | Spring Data JPA repositories, `JdbcClient` lock/aggregate queries | Domain |
+| Jobs | `…<module>.internal.jobs` | `@Scheduled` triggers that call app services | App |
+
+### 1.2 Persistence style (one rule, two tools)
+
+- **JPA entities with `@Version`** for aggregates the couple edits through `PUT/PATCH` (CONC §10): `Wedding`, `MealOption`, `WeddingMember`, `Household`, `Guest`, `Tag`, `SeatingPlan`, `SeatingTable`, `ImportBatch`.
+- **`JdbcClient` with hand-written SQL** for every lock-protocol statement and every set-based write: all `SELECT … FOR SHARE/UPDATE/NO KEY UPDATE` of CONC, `seat_assignment`, `rsvp_response`, `rsvp_submission`, `invitation` state transitions, `email_message`, `idempotency_key`, retention updates and every dashboard aggregate.
+- **Why native SQL for locks:** the protocols in CONC need exact lock strengths (`FOR SHARE` vs `FOR NO KEY UPDATE`). What Hibernate 7.4 emits for `PESSIMISTIC_READ/WRITE` on PostgreSQL is not pinned by its docs (spike S5). Writing the lock SQL by hand makes the protocol reviewable line by line against CONC.
+- **Mixing rule:** a lock statement runs **before** any entity change in the same transaction (the protocols lock first anyway). `JdbcClient` doesn't trigger Hibernate's auto-flush, so a service that must read its own pending entity changes with SQL calls `EntityManager.flush()` first. The end-of-transaction phase (§7.4) flushes before it runs.
+- Entities hold `UUID` ids. Typed ids (`WeddingId`, …) are used at module API boundaries and in events.
+
+### 1.3 Time and ids
+- `java.time.Clock` bean, injected everywhere; tests use a fixed clock. Instants are `Instant`; wedding-local values are `LocalDate`/`LocalTime` + `ZoneId`.
+- Ids are UUIDv7, generated in Java before insert (DBD §1). `shared.Ids.newId()` wraps the generator, chosen in Phase 6 (JDK 25 has no UUIDv7 factory; a 20-line generator or a library is an owner decision, Q-L7).
+
+---
+
+## 2. Shared kernel (`shared`) and `platform`
+
+### 2.1 `com.weddingflow.shared` (declared a shared module)
+
+```java
+// typed ids: one record per aggregate id, all the same shape
+public record WeddingId(UUID value) { }      // also UserId, WorkspaceId, HouseholdId, GuestId,
+                                              // InvitationId, TableId, MealOptionId, TagId,
+                                              // ImportBatchId, MemberInviteId, EmailMessageId
+
+public enum WeddingRole { VIEWER, EDITOR, OWNER;  public boolean atLeast(WeddingRole r) { … } }
+public enum AccessIntent { READ, WRITE, DELETE }   // DELETE: deletion paths, allowed on ARCHIVED (§6.7)
+public enum WeddingStatus { PLANNING, COMPLETED, ARCHIVED, CANCELLED }
+
+/** Result of WeddingAccess.require; immutable; bound to the current thread by TenantContext. */
+public record WeddingContext(WeddingId weddingId, UserId userId, WeddingRole role,
+                             WeddingStatus status, ZoneId zone) { }
+
+/** Tenant binding; implementation in platform (§8). */
+public interface TenantContext {
+    Optional<UserId> user();
+    Optional<WeddingId> wedding();
+    void bindUser(UserId user);            // request filter, provisioning
+    void bindWedding(WeddingId wedding);   // WeddingAccess, public token resolution, async listeners
+    <T> T callAs(WeddingId wedding, Supplier<T> work);   // jobs: bind, run, restore
+}
+
+public enum ProblemType { … }              // §10; slug + HTTP status + title key
+public class DomainProblem extends RuntimeException {      // the only exception type mapped to 4xx
+    public DomainProblem(ProblemType type, String safeDetail, Map<String, Object> extensions) { … }
+}
+public record PageRequest(int page, int size, String sort) { }   // size ≤ 100 (ADR-005)
+public record Page<T>(List<T> items, int page, int size, long totalItems) { }
+```
+
+`shared` holds no Spring beans and no JPA types.
+
+### 2.2 `com.weddingflow.platform` (declared a shared module)
+
+| Component | Contract |
+|---|---|
+| `TenantAwareJpaDialect` | RLS context at transaction begin (§8) |
+| `DefaultTenantContext` | `TenantContext` implementation (§8) |
+| `@RetryOnTransientDbError` | Composed `@Retryable` (§7.2) |
+| `SqlStates` | `Optional<String> sqlState(Throwable)` walking the cause chain; used by retry and error mapping |
+| `EndOfTransaction` | `void run(int order, Runnable action)`: end-of-transaction phase for in-transaction listeners (§7.4) |
+| `IdempotentExecutor` | Idempotency-Key protocol (CONC §8 step 1 and 4) |
+| `ProblemDetailsAdvice` | Global exception → Problem mapping (§10) |
+| `EventPublicationHousekeeping` | Resubmit and purge jobs for the Modulith registry (§4.4) |
+| `SecurityLogEvents` | Structured, PII-free security log events (`AUTHZ_DENIED`, `RATE_LIMITED`, `INVITE_EMAIL_MISMATCH`, …) |
+
+```java
+public interface IdempotentExecutor {
+    /** Must be the first DB statement of the caller's transaction (L0). */
+    <R> IdempotentOutcome<R> execute(WeddingId wedding, IdempotencyKey key, String endpoint,
+                                     RequestFingerprint fingerprint, Class<R> responseType,
+                                     Function<UUID /* requestId */, StoredResponse<R>> work);
+}
+public record IdempotencyKey(String value) { }   // 1..255, [A-Za-z0-9._:-]+, else 400
+public record RequestFingerprint(byte[] sha256) {
+    public static RequestFingerprint of(String method, String routeTemplate, Object canonicalBody) { … }
+}
+public record StoredResponse<R>(int status, R body) { }
+public sealed interface IdempotentOutcome<R> {
+    record Executed<R>(StoredResponse<R> response) implements IdempotentOutcome<R> { }
+    record Replayed<R>(StoredResponse<R> response) implements IdempotentOutcome<R> { }
+}
+```
+- A key reused by another user or with another fingerprint → `DomainProblem(IDEMPOTENCY_KEY_REUSED)` (422). A committed row with status `0` → 500 (DBD §4.6).
+- **D-33:** the two controllers that use it declare `@RequestHeader("Idempotency-Key") String` as required; a missing header → 400 `validation-failed` with `errors[0].code = IDEMPOTENCY_KEY_REQUIRED`. Phase 4 may give it its own Problem type.
+- The canonical body is the parsed request record serialized with sorted keys, so whitespace and key order don't change the fingerprint.
+
+---
+
+## 3. Modules: domain model and public API
+
+Each subsection lists aggregates, entities, value objects and invariants (with **where** each invariant is enforced: DB constraint, lock protocol, or app rule), then the public API as signatures. The REST surface is summarized only where it fixes a design point; the endpoint catalog is Phase 4.
+
+### 3.1 `identity`
+
+**Domain**
+| Type | Kind | Notes / invariants |
+|---|---|---|
+| `AppUser` | Aggregate root (`identity.app_user`) | Identity key `(issuer, subject)`, unique (DB). Email and `emailVerified` are profile copies, refreshed at each login, never a key |
+| `Workspace` | Aggregate root | `PERSONAL` only in the MVP; exactly one per user (`personal_for_user_id` unique, DB) |
+| `WorkspaceMember` | Entity of `Workspace` | `OWNER` of their personal workspace |
+| `OidcIdentity` | VO | `issuer`, `subject`, `email`, `emailVerified`, `displayName`, `locale` from the validated ID token |
+
+**Public API**
+```java
+public interface CurrentUser {
+    UserId id();
+    OidcSubject subject();                        // (issuer, subject)
+    Optional<String> verifiedEmail();             // lower-cased, only if the ID token says email_verified
+    String displayName();
+    Locale locale();
+}
+public interface CurrentUserProvider { CurrentUser current(); }   // 401 Problem if no authenticated user
+
+public interface UserDirectory {
+    Map<UserId, UserSummary> summaries(Set<UserId> ids);          // member lists (display name, email)
+}
+public record UserSummary(UserId id, String displayName, Optional<String> email) { }
+
+public interface Workspaces {
+    WorkspaceId personalWorkspaceOf(UserId self);                 // only the caller's own (RLS-visible)
+    List<WorkspaceSummary> workspacesOf(UserId self);             // GET /users/me
+}
+
+public interface Accounts {
+    /** Deletes workspace memberships, the personal workspace and the profile, in the caller's
+     *  transaction. Precondition: no wedding references the workspace any more (deferred XFK
+     *  fails the commit otherwise). Publishes AccountDeleted (durable). Called only by wedding's
+     *  AccountDeletionService (§6.8). */
+    void deleteAccount(UserId self);
+}
+
+/** Durable event; the identity module itself consumes it (Keycloak user + session cleanup). */
+public record AccountDeleted(UserId userId, OidcSubject subject, Instant occurredAt) { }
+```
+Internal: `UserProvisioning.ensureProvisioned(OidcIdentity) → UserId` (CONC §1, plus a profile refresh `UPDATE` when called from the login success handler), the Spring Security configuration (§9), `KeycloakAdminClient.deleteUser(subject)` (back channel, client-credentials grant; spike S9).
+
+`AccountDeleted` is the one durable event without `weddingId`: it's user-scoped. It carries `subject` (a pseudonymous Keycloak id, not contact data); the registry row is purged 7 days after completion (§4.4).
+
+### 3.2 `wedding`
+
+**Domain**
+| Type | Kind | Invariants and enforcement |
+|---|---|---|
+| `Wedding` | Aggregate root | Lifecycle transitions only as in §5.1 (conditional `UPDATE … WHERE status = :from`); `rsvp_deadline ≤ event_date` (DB CHECK); status/timestamp consistency (DB CHECKs); `time_zone` is a valid `ZoneId` and `currency` a valid ISO 4217 code (app, on write) |
+| `MealOption` | Entity, own table | Active names unique per wedding (DB partial unique); "delete" = retire (app rule, DBD §4.2) |
+| `WeddingMember` | Entity | ≥ 1 `OWNER` per wedding (L1 lock protocol, CONC §12) |
+| `MemberInvite` | Aggregate root | Single use, 7-day expiry, revocable (DB checks + conditional update); one pending invite per address (DB partial unique); **accepted only by the invited verified email (D-26, app rule)** |
+| `InviteToken` | VO | 32 random bytes; `TokenCodec` (shared with `invitation`, lives in `platform.crypto`) does base64url ⇄ bytes, SHA-256, AES-256-GCM with AAD = `wedding_id‖id` (DBD §4.4) |
+| `RsvpWindow` | VO | `status`, `deadline`, `zone`; `isOpen(Clock)` = `PLANNING` ∧ today-in-zone ≤ deadline |
+
+`WeddingAccess` rules: not a member → 404 `not-found`; role below `minRole` → 403 `forbidden`; `intent = WRITE` on `ARCHIVED` → 409 `wedding-archived` (WED-4); `READ` and `DELETE` are allowed on every status. On success it calls `TenantContext.bindWedding` (§8) and returns the `WeddingContext`. It is called as the **first statement inside** the application service's transaction (§7.1), so the membership read and the work share a transaction.
+
+**Public API**
+```java
+public interface WeddingAccess {
+    WeddingContext require(WeddingId wedding, WeddingRole minRole, AccessIntent intent);
+}
+
+public interface WeddingQueries {
+    WeddingSummary summary(WeddingId id);                          // context wedding only (RLS)
+    PublicWeddingDetails publicDetails(WeddingId id);              // RSVP page, invitation email
+    RsvpWindow rsvpWindow(WeddingId id);
+    List<MealOptionView> mealOptions(WeddingId id, boolean includeRetired);
+    boolean isActiveMealOption(WeddingId id, MealOptionId option);
+}
+public record PublicWeddingDetails(String displayName, String partner1, Optional<String> partner2,
+        LocalDate eventDate, Optional<LocalTime> startTime, ZoneId zone,
+        Optional<String> venueName, Optional<String> venueAddress, Locale locale,
+        Optional<String> invitationMessage) { }
+
+// Events published by wedding (records in com.weddingflow.wedding)
+public record WeddingStatusChanged(WeddingId weddingId, WeddingStatus from, WeddingStatus to,
+                                   Instant occurredAt) { }                         // durable
+public record WeddingRetentionDue(WeddingId weddingId, LocalDate anchorDate,
+                                  Instant occurredAt) { }                          // durable
+public record WeddingDeleted(WeddingId weddingId, Optional<UserId> deletedBy,
+                             Instant occurredAt) { }                               // in-transaction (D-28)
+public record MembershipChanged(WeddingId weddingId, UserId userId, Optional<WeddingRole> role,
+                                Change change, Instant occurredAt) { }             // durable, no MVP consumer
+```
+`wedding` also implements `notification.EmailContentProvider` for `MEMBER_INVITE`, and hosts `GET /api/v1/users/me` (IAM-4) and the account-deletion endpoints (§6.8), because both need wedding data and `identity` sits below `wedding`.
+
+### 3.3 `guest`
+
+**Domain**
+| Type | Kind | Invariants and enforcement |
+|---|---|---|
+| `Household` | Aggregate root | `plus_one_allowance ∈ [0,10]`, E.164 phone (DB CHECK) |
+| `Guest` | Aggregate root (own lifecycle: GST-2, GST-8, GST-9) | `needs_seat` true unless `INFANT` (DB CHECK, D-19); belongs to one household of the same wedding (composite FK); `origin` ∈ `MANUAL/IMPORT/PLUS_ONE` |
+| `Tag`, `GuestTag` | Aggregate + link | Names unique per wedding (DB) |
+| `ImportBatch` | Aggregate root | States §5.5; ≤ 2,000 rows (DB CHECK); preview life ≤ 24 h (DB CHECK) |
+| `NormalizedKeys` | VO | `nameKey`, `emailKey`, `phoneKey` (NFKD, diacritics stripped, whitespace collapsed, lower-case; phone digits) |
+| `DuplicateWarning` | VO | `rowNo`, `matchedGuestId` or `matchedRowNo`, `on ∈ {NAME, EMAIL, PHONE}` |
+
+**Public API**
+```java
+public interface GuestQueries {
+    List<HouseholdMember> membersOf(WeddingId w, HouseholdId h);
+    Optional<HouseholdId> householdOf(WeddingId w, GuestId g);             // unlocked (CONC §2 step 2)
+    Optional<HouseholdContact> contactOf(WeddingId w, HouseholdId h);       // display name, email, locale
+    Map<GuestId, AgeGroup> ageGroups(WeddingId w, Set<GuestId> ids);       // DSH-1
+    long guestCount(WeddingId w);
+    Stream<GuestExportRow> exportRows(WeddingId w);   // GST-7; must be consumed inside the caller's tx
+}
+public record HouseholdMember(GuestId id, String firstName, Optional<String> lastName,
+                              AgeGroup ageGroup, GuestOrigin origin) { }
+
+/** The guest side of the lock protocols. Every method documents its level. */
+public interface GuestLocks {
+    /** L3 FOR NO KEY UPDATE on the household, then members read in a new statement (CONC §5 step 5). */
+    HouseholdForRsvp lockHouseholdForRsvp(WeddingId w, HouseholdId h);
+    /** L4 FOR SHARE on the guest (CONC §2 step 3). Empty if the guest is gone. */
+    Optional<SeatRequirement> lockSeatRequirement(WeddingId w, GuestId g);
+}
+public record HouseholdForRsvp(HouseholdId id, int plusOneAllowance, List<HouseholdMember> members) { }
+public record SeatRequirement(GuestId guest, HouseholdId household, boolean needsSeat) { }
+
+/** Writes other modules may trigger. Only invitation calls these, inside the RSVP transaction. */
+public interface GuestCommands {
+    GuestId addPlusOne(WeddingId w, HouseholdId h, PlusOneDraft draft);         // L4 new row
+    void removePlusOne(WeddingId w, HouseholdId h, GuestId plusOne);           // L4 FOR UPDATE → GuestDeleted
+}
+public record PlusOneDraft(String firstName, Optional<String> lastName, AgeGroup ageGroup) { }
+
+/** SPI (dependency inversion 1, HLD §5.1). Implemented by invitation and seating. */
+public interface GuestFacetProvider {
+    Facet facet();                                                    // RSVP_STATUS or SEATING
+    FacetMatch match(WeddingId w, String value);                      // e.g. "DECLINED", "UNSEATED"
+    Map<GuestId, String> badges(WeddingId w, Set<GuestId> pageIds);  // facet value per listed guest
+}
+public sealed interface FacetMatch {
+    record Include(Set<GuestId> ids) implements FacetMatch { }        // ATTENDING, DECLINED, SEATED, NEEDS_ATTENTION
+    record Exclude(Set<GuestId> ids) implements FacetMatch { }        // NO_ANSWER = exclude answered; UNSEATED = exclude seated
+}
+```
+`Exclude` is what makes "no answer" and "unseated" filterable without the provider knowing every guest id: the guest list query adds `id <> ALL(:ids)` instead of `id = ANY(:ids)`.
+
+**In-transaction events** (records in `com.weddingflow.guest`; §4.2 has the listeners):
+```java
+public record HouseholdCreated(WeddingId weddingId, HouseholdId householdId, Instant occurredAt) { }
+public record HouseholdDeleted(WeddingId weddingId, HouseholdId householdId, Instant occurredAt) { }
+public record GuestDeleted(WeddingId weddingId, HouseholdId householdId, GuestId guestId,
+                           Reason reason, Instant occurredAt) { }      // reason: COUPLE, PLUS_ONE_REMOVED, HOUSEHOLD_DELETED
+public record GuestSeatRequirementChanged(WeddingId weddingId, GuestId guestId, boolean needsSeat,
+                                          Instant occurredAt) { }
+public record GuestErased(WeddingId weddingId, HouseholdId householdId, GuestId guestId,
+                          Instant occurredAt) { }
+public record GuestHouseholdChanged(WeddingId weddingId, HouseholdId targetHouseholdId,
+                                    List<Move> moves, Instant occurredAt) {     // D-27
+    public record Move(GuestId guestId, HouseholdId fromHouseholdId) { }
+}
+```
+`GuestHouseholdChanged` carries **all** moves of one bulk request, so the listener can lock every involved invitation in one ascending pass (§6.6). One event per guest would let two events lock invitations out of order.
+
+### 3.4 `invitation` (including RSVP)
+
+Internal packages `token`, `delivery`, `response` (HLD §4.2).
+
+**Domain**
+| Type | Kind | Invariants and enforcement |
+|---|---|---|
+| `Invitation` | Aggregate root (`JdbcClient`, not JPA: every write is a lock-protocol or conditional transition) | One per household (DB unique); token material present iff not revoked and not anonymized (DB CHECK); `SENDING ⇒ send_request_id` (DB CHECK); delivery transitions §5.2 (conditional updates) |
+| `InvitationToken` | VO | raw 32 bytes; never in `toString`, logs, events or exceptions (log-scanning test, HLD §9.1) |
+| `RsvpResponse` | Entity | One per guest (PK); meal and notes only when attending (DB CHECK); notes ≤ 500 (DB CHECK); the guest belongs to the invitation's household (**D-32 FK**, deferrable) |
+| `RsvpSubmission` | Entity (history, RSVP-9) | Append-only except scrubbing (PRV-3) and retention delete |
+| `HouseholdRsvp` | Domain service | RSVP-4/5/6 rules: version check, membership check, allowance check, deadline; builds the `changes` diff |
+| `DisplayState` | VO | Derived: `REVOKED > RESPONDED > OPENED > delivery_status` (DBD §4.4) |
+
+**Public API**
+```java
+public interface InvitationQueries {
+    InvitationCounts counts(WeddingId w);      // by display state (J3, DSH-3)
+}
+public interface RsvpQueries {
+    Map<GuestId, Attendance> attendance(WeddingId w, Set<GuestId> guests);   // ATTENDING, DECLINED, NO_ANSWER
+    /** L2 FOR SHARE on the household's invitation, then the answer read in a new statement
+     *  (CONC §2 step 2, §6). Used by seating's assign/move and by the RsvpSubmitted consumer. */
+    Attendance lockAttendanceForSeating(WeddingId w, HouseholdId h, GuestId g);
+    RsvpTotals totals(WeddingId w);                                          // DSH-1/2/3 aggregates
+    Set<GuestId> attendingGuestIds(WeddingId w);
+    Map<GuestId, RsvpExportAnswer> answersForExport(WeddingId w);           // GST-7
+}
+
+// durable event
+public record RsvpSubmitted(WeddingId weddingId, InvitationId invitationId, HouseholdId householdId,
+                            UUID submissionId, Set<GuestId> guestIds, Instant occurredAt) { }
+```
+It implements `GuestFacetProvider` (`RSVP_STATUS`) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`).
+
+**Public RSVP surface** (`/api/v1/public/rsvp`, `Authorization: Invitation <token>`, §9.3):
+```java
+record RsvpPageView(PublicWeddingDetails wedding, boolean closed, LocalDate deadline,
+                    String householdName, int plusOneAllowance, long rsvpVersion,
+                    List<MemberAnswerView> members, List<MealOptionView> mealOptions) { }
+record RsvpSubmissionRequest(long rsvpVersion,
+                             List<AnswerInput> answers,          // one per existing member
+                             List<PlusOneInput> plusOnes) { }    // full desired set of PLUS_ONE members
+record AnswerInput(GuestId guestId, boolean attending, Optional<MealOptionId> meal, Optional<String> dietaryNotes) { }
+record PlusOneInput(Optional<GuestId> existingId, String firstName, Optional<String> lastName,
+                    AgeGroup ageGroup, boolean attending, Optional<MealOptionId> meal,
+                    Optional<String> dietaryNotes) { }
+```
+`plusOnes` is declarative: existing `PLUS_ONE` members absent from the list are removed (CONC §7), new entries are created, entries with `existingId` are updated. That makes the request idempotent at the HTTP level together with `rsvpVersion` (CONC §5 "Retry").
+
+**Delivery commands** (couple side, internal app service, listed because they fix the state machine):
+- `send(ctx, key, Set<InvitationId>)` (§6.3).
+- `revealLink(ctx, InvitationId) → URI` (INV-5: decrypt, audit `LINK_REVEALED`, `no-store`).
+- `revoke(ctx, InvitationId)` / `regenerate(ctx, InvitationId)` (INV-6). **Both also call `OutboundEmails.cancel(w, INVITATION, invitationId)` and move `SENDING → NOT_SENT` in the same transaction.** Without this, an invitation whose queued email is later cancelled at render time would stay `SENDING` forever, and `send` skips `SENDING` invitations (CONC §8 step 3). With it, the render-time check (HLD §6.3) is only a backstop for a message already claimed by the worker; its later `EmailDispatched` doesn't match `send_request_id`, so it is a no-op.
+
+### 3.5 `seating`
+
+**Domain**
+| Type | Kind | Invariants and enforcement |
+|---|---|---|
+| `SeatingPlan` | Aggregate root | One per wedding (DB unique); created lazily on the first table |
+| `SeatingTable` | Aggregate root (JPA, `@Version` for name/shape/position) | `capacity ∈ [1,30]` (DB); capacity ≥ seat-taking assignments (SEAT-8, L6 protocol) |
+| `SeatAssignment` | Entity (`JdbcClient`) | One per guest per plan (DB unique, SEAT-4); same wedding as table and guest (composite FKs, SEAT-6); Σ `takes_seat` ≤ capacity (L6 protocol, SEAT-5); `takes_seat = guest.needs_seat` (D-19, `GuestSeatRequirementChanged`); `needs_attention = seated ∧ declined` after the consumer has run (D-15) |
+
+Resolving a D-15 flag means unassigning the guest (`DELETE …/assignments/{guestId}`) or the guest confirming again. There's no "dismiss" action: dismissing would contradict the flag's definition.
+
+**Public API**
+```java
+public interface SeatingQueries {
+    SeatingProgress progress(WeddingId w, Set<GuestId> attendingGuests);   // DSH-4
+    Set<GuestId> seatedGuestIds(WeddingId w);
+}
+public record SeatingProgress(int attendingSeated, int attendingUnseated, int needsAttention,
+                              int seatsTaken, int totalCapacity) { }
+```
+Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTION`). Publishes no events.
+
+### 3.6 `notification`
+
+**Domain**
+| Type | Kind | Invariants and enforcement |
+|---|---|---|
+| `EmailMessage` | Aggregate root (`JdbcClient`) | States §5.3; ≤ 6 attempts (DB CHECK + claim filter); unique idempotency key (DB); ≤ 1 `PENDING` row per coalesce key (DB partial unique); no body, subject or token columns |
+| `EmailAttempt` | Entity | One row per attempt (`UNIQUE (message_id, attempt_no)`) |
+| `RenderedEmail` | VO, in memory only | Subject, text, HTML, `Reply-To`; never persisted or logged |
+
+**Public API**
+```java
+public interface OutboundEmails {
+    EnqueueResult enqueue(EmailRequest request);                         // L8, caller's transaction
+    int cancel(WeddingId w, EmailKind kind, UUID contentRef);            // PENDING → CANCELLED
+    int cancelAll(WeddingId w);                                          // D-28: cancel and delete every row of the wedding
+}
+public enum EmailKind { INVITATION, MEMBER_INVITE, RSVP_CONFIRMATION }
+public sealed interface EmailRequest {
+    WeddingId weddingId(); EmailKind kind(); UUID contentRef(); String recipient(); Locale locale();
+    /** INV-4 / IAM-6: ON CONFLICT (idempotency_key) DO NOTHING. */
+    record Keyed(WeddingId weddingId, EmailKind kind, UUID contentRef, String recipient, Locale locale,
+                 String idempotencyKey, OptionalLong contentVersion, Optional<UUID> requestRef)
+            implements EmailRequest { }
+    /** D-18: coalescing upsert, 5 min delay, 15 min cap (CONC §14). */
+    record Coalesced(WeddingId weddingId, EmailKind kind, UUID contentRef, String recipient, Locale locale,
+                     String coalesceKey) implements EmailRequest { }
+}
+public enum EnqueueResult { ENQUEUED, ALREADY_ENQUEUED, COALESCED }
+
+/** SPI (dependency inversion 2). Called by the worker in a transaction bound to the message's wedding. */
+public interface EmailContentProvider {
+    Set<EmailKind> kinds();
+    RenderOutcome render(RenderRequest request);
+}
+public record RenderRequest(WeddingId weddingId, EmailKind kind, UUID contentRef,
+                            OptionalLong contentVersion, Locale locale) { }
+public sealed interface RenderOutcome {
+    record Render(String subject, String text, String html, Optional<String> replyTo) implements RenderOutcome { }
+    record Cancel(String reasonCode) implements RenderOutcome { }      // reason codes, no PII
+}
+
+// durable events
+public record EmailDispatched(WeddingId weddingId, EmailMessageId messageId, EmailKind kind, UUID contentRef,
+                              Optional<UUID> requestRef, String providerMessageId, Instant occurredAt) { }
+public record EmailFailed(WeddingId weddingId, EmailMessageId messageId, EmailKind kind, UUID contentRef,
+                          Optional<UUID> requestRef, boolean permanent, String reasonCode, Instant occurredAt) { }
+```
+Internal: `EmailTransport` (`SmtpTransport` for Mailpit, a provider HTTP adapter later, Q-08), `EmailDispatcher` (§7.5), `DailyQuota` (`sent_count_today()`).
+
+`cancelAll` runs under `app.wedding_id`, so the RLS policy scopes the `DELETE`. It deletes rather than cancels, because the rows hold recipient addresses (PII) of a wedding that no longer exists. A row the worker has already claimed is deleted too; the worker's "record outcome" step then finds no row and stops without publishing (§7.5).
+
+### 3.7 `audit`
+
+```java
+public interface AuditLog {
+    void record(AuditEntry entry);       // INSERT only, in the caller's transaction (HLD §4.2)
+}
+public record AuditEntry(Optional<WeddingId> weddingId, Actor actor, AuditAction action,
+                         Optional<TargetRef> target, AuditDetails details) { }
+public sealed interface Actor {
+    record User(UserId id) implements Actor { }
+    record GuestLink(InvitationId invitation) implements Actor { }
+    record System(String job) implements Actor { }
+}
+public enum AuditAction { MEMBER_ADDED, MEMBER_ROLE_CHANGED, MEMBER_REMOVED, INVITE_CREATED, INVITE_REVOKED,
+    INVITE_ACCEPTED, LINK_REVEALED, LINK_REVOKED, LINK_REGENERATED, GUESTS_EXPORTED, GUEST_DELETED,
+    GUEST_ERASED, GUESTS_MOVED, HOUSEHOLD_DELETED, WEDDING_CANCELLED, WEDDING_DELETED, WEDDING_TRANSFERRED,
+    IMPORT_COMMITTED, ACCOUNT_DELETED }
+public record TargetRef(String type, UUID id) { }
+/** Only ids and counts: the type makes free text (and so PII) impossible to put in an entry. */
+public record AuditDetails(Map<String, UUID> ids, Map<String, Integer> counts) {
+    public static AuditDetails none() { … }
+}
+```
+Retention (D-30): the daily `audit.purge_expired_entries()` definer function (fixed `interval '24 months'`; `wf_app` has no `DELETE`), §4.5.
+
+### 3.8 `dashboard`
+
+No tables, no events, no public API. Two internal read services:
+- `DashboardService.dashboard(ctx)`: read-only transaction; calls `RsvpQueries.totals`, `RsvpQueries.attendingGuestIds`, `GuestQueries.ageGroups(attending)`, `SeatingQueries.progress(attending)`, `InvitationQueries.counts`, `WeddingQueries.rsvpWindow`. About six indexed queries at ≤ 1,000 guests (HLD §4.2 budget).
+- `GuestExportService.export(ctx, OutputStream)`: read-write transaction (audit `GUESTS_EXPORTED` first, HLD §4.2), streams `GuestQueries.exportRows` joined in memory with `answersForExport`, and escapes every cell that starts with `=`, `+`, `-`, `@`, TAB or CR by prefixing `'` (GST-7).
+
+---
+
+## 4. Event catalog v1
+
+Conventions (HLD §6): records in the producer's API package; ids and minimal facts only, never PII or tokens; `weddingId` and `occurredAt` on every event except `AccountDeleted`.
+
+### 4.1 Durable events (`@ApplicationModuleListener`, event publication registry)
+
+`@ApplicationModuleListener` is Modulith's shortcut for `@Async` + `@Transactional(propagation = REQUIRES_NEW)` + `@TransactionalEventListener`, and the registry records publications for listeners (meta-)annotated with `@TransactionalEventListener` [src: Spring Modulith reference, "Events", https://docs.spring.io/spring-modulith/reference/events.html, 2026-12-16]. So each consumer runs after the producer commits, on another thread, in its own transaction. **First statement of every consumer: `tenant.bindWedding(event.weddingId())`**, which also runs `set_config` because the transaction is already open (§8.2).
+
+| Event | Producer (when) | Consumer → effect | Idempotency |
+|---|---|---|---|
+| `RsvpSubmitted` | `invitation`, RSVP transaction | `seating.AttentionReconciler`: for each guest id, `lockAttendanceForSeating` (L2 `FOR SHARE`), then `UPDATE seat_assignment SET needs_attention = :seated∧¬attending … WHERE needs_attention IS DISTINCT FROM :flag` (CONC §6) | Reconciles from current state; duplicates and reordering converge (US-07) |
+| `EmailDispatched` | `notification`, record-outcome transaction | `invitation` (kind `INVITATION`): `SENDING → SENT` `WHERE delivery_status = 'SENDING' AND send_request_id = :requestRef`; `wedding` (kind `MEMBER_INVITE`): nothing in the MVP | Conditional update; a replay matches 0 rows |
+| `EmailFailed` | `notification`, record-outcome transaction **or the reaper transaction** (§7.5) | `invitation`: `SENDING → FAILED` (only when `permanent`), same guard; stores `last_failure_code` | Same guard |
+| `WeddingStatusChanged` | `wedding`, lifecycle job or cancel | `invitation`: on `to ∈ {COMPLETED, CANCELLED, ARCHIVED}`, `OutboundEmails.cancel` for every `PENDING` invitation email and `SENDING → NOT_SENT` | Cancel and conditional update are idempotent. Token validity never depends on this (INV-7 is checked per request) |
+| `WeddingRetentionDue` | `wedding`, retention job | `guest` (anonymize households and guests, delete import batches), `invitation` (null notes, delete submissions, null tokens). **Not `seating`** (no guest PII; CONC §11) | `WHERE anonymized_at IS NULL`; re-run changes 0 rows (US-08) |
+| `MembershipChanged` | `wedding` | none in the MVP (NTF-3 later) | — |
+| `AccountDeleted` | `identity.Accounts.deleteAccount` | `identity.AccountCleanup`: delete the user in Keycloak (admin API; 404 = done) and delete the user's Spring sessions (`findByPrincipalName(sub)` → `deleteById`) | Both steps are idempotent |
+
+**Listener failures:** an exception marks the publication failed; the housekeeping job resubmits (§4.4). Listeners never catch and swallow, except "row not found" for a wedding deleted after publication, which is success (the work is moot).
+
+### 4.2 In-transaction events (plain `@EventListener`, same thread, same transaction)
+
+A plain `@EventListener` is invoked synchronously by `ApplicationEventPublisher.publishEvent`, so its exception propagates to the publisher and rolls back the transaction (standard Spring event multicasting). These events are not in the registry (only `@TransactionalEventListener`s are [src: Modulith "Events"]). They are callbacks that keep the dependency direction acyclic; their order matters, so each row gives the protocol.
+
+**Phases.** A listener runs either **immediately** (at publish time) or in the **end-of-transaction phase** (`EndOfTransaction.run`, §7.4), which runs after the producer has finished and before commit. The end phase exists because of a lock-order defect found while designing GST-8 (§13, Q-L1): CONC §7's household deletion deletes the invitation, and with it every answer (L5), *before* the guest module locks the household (L3). A concurrent couple-initiated guest deletion holds L3 → L4 and then waits for that guest's answer row at L5, while the household deletion waits for L3: a deadlock. The fix is the rule:
+
+> **A listener that locks a level above the producer's rows takes only those locks immediately (the producer publishes first, CONC §7). Its writes to levels below the producer's run in the end phase.**
+
+| Event | Published | Listener (order) | Immediately | End phase | Lock trace |
+|---|---|---|---|---|---|
+| `HouseholdCreated` | after the household insert | `invitation` | insert invitation with a new token (INV-1) | — | new rows only |
+| `HouseholdDeleted` | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitation (L2) | `OutboundEmails.cancel(INVITATION)` and `cancel(RSVP_CONFIRMATION)`; `DELETE invitation` (cascades submissions; answers are already gone through `GuestDeleted`) | L2 → [guest: L3 → L4 asc → `GuestDeleted` per member → L5, L7] → L2 row delete, L8 |
+| `GuestDeleted` | after L3 (couple) or under L2 (RSVP plus-one removal) and after L4 `FOR UPDATE` | `seating` (1), `invitation` (2) | `DELETE seat_assignment` (L7, no L6, CONC §7); `DELETE rsvp_response` (L5) | — | L3/L2 → L4 → L5, L7 |
+| `GuestSeatRequirementChanged` | after L4 `FOR NO KEY UPDATE` | `seating` | read assignment; L6; capacity check or throw `capacity-exceeded`; update `takes_seat` (L7) | — | L4 → L6 → L7 (CONC §13) |
+| `GuestErased` | after L3 → L4 | `invitation` | `dietary_notes = NULL` (L5); scrub `rsvp_submission.changes` of the household (L5) | — | L3 → L4 → L5. `seating` has nothing to erase |
+| `GuestHouseholdChanged` (D-27) | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitations of every source household and the target, ascending id (L2); `rsvp_version = rsvp_version + 1` on each | `DELETE rsvp_response WHERE guest_id IN (:moved)` (L5) | L2 asc → [guest: L4 asc `FOR UPDATE`, update `household_id`] → L5 |
+| `WeddingDeleted` (D-28) | after `wedding` locks the wedding row (L1 `FOR UPDATE`) | `invitation` (1), `guest` (2), `seating` (3) | each: `SELECT id … WHERE wedding_id = :w ORDER BY id FOR UPDATE` on its top table, then set-based deletes of all its rows | — | L1 → L2 → L5 → L3 → L4 → L6 → L7; then `wedding` calls `OutboundEmails.cancelAll` (L8) directly |
+
+Notes:
+- **`notification` never listens** to `WeddingDeleted`: it sits below `wedding` (HLD §5.1), so `wedding` calls `OutboundEmails.cancelAll(weddingId)` itself, after publishing.
+- **`WeddingDeleted` ordering** is still exposed to CONC §15.2's accepted race (a concurrent writer's deferred FK check at commit). The `ORDER BY id FOR UPDATE` pre-locks keep the deletion itself in hierarchy order; the D-20 deferred FKs make the listener order irrelevant for correctness.
+- **Listener order** within one event is fixed with `@Order` on the listener methods, so the lock trace above is deterministic.
+- **The guest move doesn't take L3.** It modifies no household row; the target household's FK check takes `FOR KEY SHARE`, which conflicts only with a household deletion, and that deletion holds the same invitation's L2 first. Serialization against RSVPs and seat assignments happens at L2 (§6.6).
+
+### 4.3 Event publication from the producer side
+- Producers publish through `ApplicationEventPublisher` from the application service, never from entities. (Spring Data's `@DomainEvents` would publish at `save()`, which doesn't fit the "publish first" protocol.)
+- A durable event is published inside the producer's transaction; Modulith writes the registry row in that transaction.
+
+### 4.4 Registry configuration
+| Setting | Value | Why |
+|---|---|---|
+| `spring.modulith.events.jdbc.schema` | `platform` | DBD §4.6 |
+| `spring.modulith.events.jdbc.schema-initialization.enabled` | `false` | Flyway owns DDL |
+| `spring.modulith.events.completion-mode` | `update` (default) | DBD §4.6 |
+| `spring.modulith.events.republish-outstanding-events-on-restart` | `false` | The scheduled resubmission covers restarts and doesn't race a rolling deploy |
+| Resubmission | every 5 min: `IncompleteEventPublications.resubmitIncompletePublications(ResubmissionOptions.defaults().withMinAge(Duration.ofMinutes(5)))`; failed ones through `FailedEventPublications.resubmit(…)` | HLD §6.4 |
+| Purge | daily: `CompletedEventPublications.deletePublicationsOlderThan(Duration.ofDays(7))` | HLD §6.4 |
+| `spring.modulith.events.resubmission.abandon-after-attempts` | `10` (proposal) | An event that fails 10 times is marked `ABANDONED` instead of retrying forever; the health indicator alerts on any abandoned or stale publication |
+| Staleness monitor (`spring.modulith.events.staleness.*`) | `processing: 10m` | Marks a publication stuck in `PROCESSING` (crash mid-listener) as `FAILED` so it is resubmitted |
+
+APIs, statuses (`PUBLISHED, PROCESSING, COMPLETED, FAILED, RESUBMITTED, ABANDONED`) and properties are from [src: Modulith "Events"]. Exact sub-property names of `staleness` and the `ResubmissionOptions` methods are confirmed in spike S3.
+
+### 4.5 Scheduled jobs (complements HLD §10)
+
+All are `@Scheduled` methods with **no advisory lock** (CONC §11, applied to HLD §10 in this PR). Each is safe to run twice concurrently because its writes are conditional or set-based.
+
+| Job | Module | Cadence | Transaction shape |
+|---|---|---|---|
+| Lifecycle | `wedding` | hourly | `lifecycle_due()` → per wedding: `callAs(w, …)` → conditional update → `WeddingStatusChanged` |
+| Retention trigger | `wedding` | daily | `retention_due()` → per wedding: `UPDATE … SET retention_published_at = now() WHERE … IS NULL` → `WeddingRetentionDue` iff 1 row |
+| Email dispatcher | `notification` | 5 s + wake-up | §7.5 |
+| Email purge | `notification` | daily | `purge_finished_emails()` |
+| Import purge | `guest` | hourly | `purge_expired_import_batches()` |
+| Idempotency purge | `platform` | hourly | `purge_expired_idempotency_keys()` |
+| Invite purge | `wedding` | daily | `purge_closed_member_invites()` |
+| **Audit purge (D-30)** | `audit` | daily | `audit.purge_expired_entries()`: new definer function, fixed `interval '24 months'`, returns the count. Added to V4 (DB delta Δ2, §13) |
+| Registry housekeeping | `platform` | 5 min / daily | §4.4 |
+
+---
+
+## 5. State machines
+
+### 5.1 Wedding (WED-3/4, D-23)
+
+```mermaid
+stateDiagram-v2
+    [*] --> PLANNING: create (owner)
+    PLANNING --> COMPLETED: lifecycle job, midnight after the event day (wedding tz)
+    COMPLETED --> ARCHIVED: lifecycle job, event date + 30 days
+    PLANNING --> CANCELLED: owner cancels (irreversible, D-23)
+    PLANNING --> Deleted: owner deletes (typed confirmation, WED-6)
+    COMPLETED --> Deleted: owner deletes
+    ARCHIVED --> Deleted: owner deletes
+    CANCELLED --> Deleted: owner deletes
+    Deleted --> [*]
+```
+- Every transition is `UPDATE wedding SET status = :to, <ts> = now() WHERE id = :w AND status = :from`; 0 rows → the transition already happened (job) or 409 `stale-version` (user action). Deletion is a hard delete (§6.7), not a state.
+- Orthogonal flag: `retention_published_at` (set once; §4.5). Writes (`intent = WRITE`) are rejected for `ARCHIVED` (WED-4). What a `CANCELLED` wedding accepts is Q-L3.
+
+### 5.2 Invitation: delivery facts and RSVP facts
+
+The display state is derived from independent facts (DBD §4.4). Only `delivery_status` is a state machine; the other facts are monotonic timestamps or a token generation.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> NOT_SENT: HouseholdCreated
+    NOT_SENT --> SENDING: send(request r)
+    SENT --> SENDING: re-send(request r2)
+    FAILED --> SENDING: re-send(request r2)
+    SENDING --> SENT: EmailDispatched(r) [send_request_id = r]
+    SENDING --> FAILED: EmailFailed(r, permanent) [send_request_id = r]
+    SENDING --> NOT_SENT: revoke or regenerate, or wedding left PLANNING
+```
+
+| Fact | Written by | Rule |
+|---|---|---|
+| `first_opened_at` | first successful `GET /public/rsvp` | `SET … WHERE first_opened_at IS NULL` (never reset) |
+| `last_responded_at`, `rsvp_version` | RSVP `PUT`; `rsvp_version` also by `GuestHouseholdChanged` | `rsvp_version` +1 per change, under L2 |
+| `revoked_at` + token columns | revoke (set, token nulled) / regenerate (cleared, new token, `token_generation + 1`) | one `UPDATE` each (CONC §16) |
+| `anonymized_at` | `WeddingRetentionDue` | token nulled for good |
+
+RSVP window (public side), evaluated per request, never stored:
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Open: wedding PLANNING and today ≤ deadline (wedding tz)
+    Open --> ReadOnly: deadline passed (RSVP-5)
+    Open --> Invalid: wedding not PLANNING (INV-7), token revoked or regenerated
+    ReadOnly --> Invalid: wedding not PLANNING
+```
+`ReadOnly` → `GET` works, `PUT` → 409 `rsvp-closed`. `Invalid` → the generic 404 `invalid-invitation` for both.
+
+### 5.3 Email message (NTF-1/2, CONC §14, TEN §4.3)
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: enqueue / coalescing upsert
+    PENDING --> PENDING: coalesced edit (not_before moved, 15 min cap)
+    PENDING --> SENDING: claim (attempts + 1, lease)
+    SENDING --> SENT: provider accepted
+    SENDING --> PENDING: transient failure, fewer than 6 attempts (backoff)
+    SENDING --> FAILED: permanent failure, or 6th attempt failed
+    SENDING --> SENDING: lease expired, re-claimed (attempts + 1)
+    SENDING --> FAILED: reaper, lease expired and attempts = 6 (MAX_ATTEMPTS)
+    SENDING --> CANCELLED: render returned Cancel
+    PENDING --> CANCELLED: OutboundEmails.cancel
+    SENT --> [*]: purged after 90 days
+    FAILED --> [*]: purged after 90 days
+    CANCELLED --> [*]: purged after 90 days
+```
+`cancelAll` (D-28) deletes rows in any state. `EmailDispatched` is published with `SENT`, `EmailFailed` with `FAILED` (and for transient failures with `permanent = false`, which `invitation` ignores), each in the same transaction as the status change (§7.5).
+
+### 5.4 Co-owner invite (IAM-6, D-26)
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: owner invites (token hash + ciphertext, email enqueued)
+    PENDING --> ACCEPTED: accept by the signed-in user whose verified email matches (D-26)
+    PENDING --> REVOKED: owner revokes, or a new invite to the same address
+    PENDING --> EXPIRED: 7 days passed (computed, not stored)
+    EXPIRED --> REVOKED: a new invite to the same address revokes it
+    ACCEPTED --> [*]: purged 30 days after closing
+    REVOKED --> [*]: purged 30 days after closing
+    EXPIRED --> [*]: purged 30 days after expiry
+```
+Accept and revoke null the token columns in the same `UPDATE`. Every failed acceptance (unknown, expired, revoked, already used, **email mismatch or unverified email**) returns the same 404 `invalid-invite`. A mismatch also emits the security log event `INVITE_EMAIL_MISMATCH` (invite id only). If the user is already a member, acceptance consumes the invite and keeps the higher of the two roles.
+
+### 5.5 Import batch (GST-5, CONC §9)
+
+```mermaid
+stateDiagram-v2
+    [*] --> PREVIEWED: upload parsed and validated (preview JSONB stored)
+    PREVIEWED --> COMMITTED: commit (Idempotency-Key, version), preview nulled
+    PREVIEWED --> CANCELLED: user cancels, preview nulled
+    PREVIEWED --> [*]: purged when expires_at passes (24 h)
+    COMMITTED --> [*]: deleted by retention (WeddingRetentionDue)
+    CANCELLED --> [*]: deleted by retention
+```
+Commit of `COMMITTED` replays the stored `result` (200); commit of `CANCELLED` or expired → 409 `import-not-committable`.
+
+---
+
+## 6. Critical flows (sequence diagrams)
+
+Participants: `B` browser/SPA, `C` controller, `S` application service, `DB` PostgreSQL. Lock levels in brackets.
+
+### 6.1 First login (US-01, IAM-3)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant SEC as Spring Security (BFF chain)
+    participant K as Keycloak
+    participant H as LoginSuccessHandler (identity)
+    participant P as UserProvisioning
+    participant DB as PostgreSQL
+    B->>SEC: GET /oauth2/authorization/keycloak
+    SEC->>DB: save pre-auth session (state, nonce, PKCE)
+    SEC-->>B: 302 to Keycloak
+    B->>K: login (password or Google broker)
+    K-->>B: 302 /login/oauth2/code/keycloak
+    B->>SEC: callback with code
+    SEC->>K: token request (secret + code_verifier)
+    K-->>SEC: id_token, access_token, refresh_token
+    SEC->>SEC: validate id_token, build OidcUser, NoOp authorized-client repository drops tokens
+    SEC->>SEC: changeSessionId (fixation protection)
+    SEC->>H: onAuthenticationSuccess(OidcUser)
+    H->>P: ensureProvisioned(iss, sub, email, verified, name)
+    P->>DB: BEGIN, hook sets app.user_id empty
+    P->>DB: INSERT app_user ON CONFLICT (issuer, subject) DO NOTHING, then SELECT id
+    P->>DB: set_config app.user_id (bind inside tx)
+    P->>DB: INSERT workspace ON CONFLICT (personal_for_user_id) DO NOTHING, SELECT, INSERT workspace_member ON CONFLICT DO NOTHING
+    P->>DB: UPDATE app_user SET email, email_verified, display_name, last_login_at
+    P->>DB: COMMIT
+    H->>DB: session attributes WF_USER_ID, WF_AUTH_TIME
+    H-->>B: 302 /app
+    B->>SEC: GET /api/v1/users/me (cookie)
+    SEC-->>B: 200 profile, workspaces, weddings
+```
+Concurrent first requests converge on the unique indexes (CONC §1). A session that lacks `WF_USER_ID` (provisioning failed after login) is provisioned by `ProvisioningFilter` on its next request (ADR-004 §5).
+
+### 6.2 CSV import: preview and commit (GST-5/6, US-03)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as SPA
+    participant C as ImportController
+    participant S as ImportService (guest)
+    participant I as invitation listener
+    participant DB as PostgreSQL
+    B->>C: POST /weddings/w/imports (multipart, at most 1 MB)
+    C->>S: preview(w, stream)
+    S->>DB: BEGIN, require(w, EDITOR, WRITE)
+    S->>S: strict UTF-8 decode (BOM stripped), streaming parse, at most 2000 rows
+    S->>DB: SELECT name_key, email_key, phone_key of the wedding (one read)
+    S->>S: validate rows, duplicate warnings (DB and intra-file)
+    S->>DB: INSERT import_batch (PREVIEWED, preview JSONB, expires_at = now + 24h)
+    S->>DB: COMMIT
+    C-->>B: 201 batch id, version, counts, rows with errors and warnings
+    B->>C: POST /weddings/w/imports/b/commit, Idempotency-Key k, body version and excludedRows
+    C->>S: commit(w, b, k, request)
+    S->>DB: BEGIN, SET LOCAL statement_timeout 60s, require(w, EDITOR, WRITE)
+    S->>DB: [L0] INSERT idempotency_key placeholder ON CONFLICT DO NOTHING
+    alt key exists
+        S-->>C: replay stored response (or 422 on another fingerprint)
+    end
+    S->>DB: [L0] SELECT import_batch FOR UPDATE, check PREVIEWED, not expired, version
+    loop households in JDBC batches of 100
+        S->>DB: INSERT household
+        S->>I: HouseholdCreated (in-transaction)
+        I->>DB: INSERT invitation (token hash + AES-GCM ciphertext)
+    end
+    S->>DB: INSERT guests and guest_tag rows (batched)
+    S->>DB: UPDATE import_batch COMMITTED, preview NULL, result counts
+    S->>DB: INSERT audit IMPORT_COMMITTED, complete idempotency row (200)
+    S->>DB: COMMIT
+    C-->>B: 200 result counts
+```
+Any failure rolls back everything (all-or-nothing, CONC §9). The CSV parser is a dependency choice (Q-L6).
+
+### 6.3 Invitation send with a required Idempotency-Key (INV-4, D-33)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as SPA
+    participant C as InvitationController
+    participant S as DeliveryService (invitation)
+    participant N as OutboundEmails
+    participant W as EmailDispatcher (notification)
+    participant R as InvitationRenderer (SPI)
+    participant DB as PostgreSQL
+    B->>C: POST /weddings/w/invitations/send, Idempotency-Key k, invitationIds
+    alt header missing
+        C-->>B: 400 validation-failed IDEMPOTENCY_KEY_REQUIRED
+    end
+    C->>S: send(w, k, ids) with retry advice outside the transaction
+    S->>DB: BEGIN, require(w, EDITOR, WRITE)
+    S->>DB: [L0] idempotency placeholder, replay if the key exists
+    S->>DB: [L2] SELECT invitations WHERE id = ANY(ids) ORDER BY id FOR UPDATE
+    loop each invitation not revoked, with a contact email, not SENDING
+        S->>DB: UPDATE delivery_status SENDING, send_request_id = r
+        S->>N: enqueue Keyed(kind INVITATION, contentRef id, contentVersion generation, requestRef r, key inv:id:r)
+        N->>DB: [L8] INSERT email_message ON CONFLICT (idempotency_key) DO NOTHING
+    end
+    S->>DB: complete idempotency row (202, summary), COMMIT
+    C-->>B: 202 requestId, queued ids, skipped ids with reasons
+    W->>DB: claim_due_emails (SKIP LOCKED, attempts + 1, lease)
+    W->>DB: BEGIN bound to w
+    W->>R: render(contentRef, contentVersion)
+    R->>DB: read invitation, decrypt token in memory, check generation and PLANNING
+    R-->>W: Render(subject, body with link) or Cancel
+    W->>DB: COMMIT (render transaction holds no lock during the send)
+    W->>W: EmailTransport.send with provider idempotency key (outside any transaction)
+    W->>DB: BEGIN bound to w, INSERT email_attempt, status SENT, publish EmailDispatched, COMMIT
+    Note over W,DB: invitation consumer later moves SENDING to SENT where send_request_id = r
+```
+
+### 6.4 Public RSVP submit (RSVP-4/5/6/9, D-22, D-32)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as SPA (rsvp page)
+    participant F as InvitationTokenFilter (public chain)
+    participant S as RsvpService (invitation)
+    participant G as GuestLocks and GuestCommands
+    participant ST as seating listeners
+    participant N as OutboundEmails
+    participant DB as PostgreSQL
+    B->>F: PUT /api/v1/public/rsvp, Authorization Invitation token
+    F->>F: rate limit (IP), decode base64url to 32 bytes, SHA-256
+    F->>DB: resolve_invitation_token(hash) (definer, no context needed)
+    alt no row or malformed
+        F-->>B: 404 invalid-invitation (generic), failed-lookup bucket charged
+    end
+    F->>F: token bucket by hash, InvitationAuthentication(w, i, h, generation)
+    F->>S: submit(principal, request)
+    S->>DB: BEGIN, bindWedding(w) runs set_config inside the tx
+    S->>DB: [L2] SELECT invitation FOR UPDATE, check not revoked and same generation
+    S->>DB: rsvpWindow(w): PLANNING and not past deadline, else 409 rsvp-closed or 404
+    S->>S: rsvp_version equals request, else 409 stale-rsvp
+    S->>G: [L3] lockHouseholdForRsvp(h), members re-read
+    S->>S: every guestId is a member, plus-ones at most allowance
+    loop removed plus-ones, ascending id
+        S->>G: [L4] removePlusOne, publishes GuestDeleted
+        G->>ST: [L7] DELETE seat_assignment of that guest
+        G->>DB: [L5] DELETE rsvp_response of that guest (invitation listener)
+    end
+    S->>G: [L4] addPlusOne for new entries
+    S->>DB: [L5] upsert rsvp_response rows, INSERT rsvp_submission (diff)
+    S->>DB: UPDATE invitation rsvp_version + 1, last_responded_at
+    S->>N: [L8] enqueue Coalesced RSVP_CONFIRMATION (if contact email, D-18)
+    S->>DB: publish RsvpSubmitted (registry row), COMMIT
+    Note over DB: deferred FKs checked at commit, including D-32 household FK
+    S-->>B: 200 saved answers and new rsvpVersion
+```
+
+### 6.5 Seat assignment (SEAT-4/5/7, D-15, D-29)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as SPA
+    participant S as AssignmentService (seating)
+    participant GQ as GuestQueries and GuestLocks
+    participant RQ as RsvpQueries
+    participant DB as PostgreSQL
+    B->>S: POST /weddings/w/seating/assignments (guestId g, tableId t)
+    S->>DB: BEGIN, require(w, EDITOR, WRITE)
+    S->>GQ: householdOf(g), unlocked read gives h
+    S->>RQ: [L2] lockAttendanceForSeating(h, g): invitation FOR SHARE, then answer read
+    alt not attending or no answer
+        S-->>B: 409 guest-not-attending
+    end
+    S->>GQ: [L4] lockSeatRequirement(g): guest FOR SHARE
+    alt household changed meanwhile
+        S->>S: restart from householdOf (at most 2 times, then 409 stale-version)
+    end
+    S->>DB: [L6] SELECT seating_table FOR NO KEY UPDATE
+    S->>DB: count takes_seat at t, reject if needs_seat and count + 1 > capacity (409 capacity-exceeded)
+    S->>DB: [L7] INSERT seat_assignment (takes_seat = needs_seat)
+    alt 23505 on (plan_id, guest_id)
+        S-->>B: 409 guest-already-seated
+    end
+    S->>DB: COMMIT (deferred SEAT-6 FK checked here)
+    S-->>B: 201
+```
+A move (`PUT …/assignments/{g}` with `tableId`, `fromTableId`) is the same up to L6 on the **destination**, then the conditional `UPDATE … WHERE table_id = :from` (0 rows → 409 `seat-changed`, CONC §4).
+
+### 6.6 Guest move to another household (GST-8, D-27)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as SPA
+    participant S as GuestMoveService (guest)
+    participant I as invitation listener
+    participant E as EndOfTransaction
+    participant DB as PostgreSQL
+    B->>S: POST /weddings/w/guests/move (targetHouseholdId T, guests with id and version)
+    S->>DB: BEGIN, require(w, EDITOR, WRITE)
+    S->>DB: unlocked read of each guest's current household
+    S->>I: publish GuestHouseholdChanged(T, moves) before any guest lock
+    I->>DB: [L2] SELECT invitations of all source households and T ORDER BY id FOR UPDATE
+    I->>DB: UPDATE each of them rsvp_version + 1
+    I->>E: register end phase: delete answers of the moved guests
+    S->>DB: [L4] SELECT guests ORDER BY id FOR UPDATE
+    S->>S: version and household match the request, else 409 stale-version
+    S->>DB: UPDATE guest SET household_id = T (JPA, version + 1)
+    S->>DB: INSERT audit GUESTS_MOVED (ids, counts)
+    E->>DB: flush, then [L5] DELETE rsvp_response WHERE guest_id IN moved
+    S->>DB: COMMIT (D-32 FK satisfied: no answer row points at the old household)
+```
+- Bumping both versions makes every open RSVP form of the affected households fail with `stale-rsvp` and reload.
+- A seated guest keeps the seat. Having no answer now, the guest isn't flagged (D-15 flags declines); the guest list filter "seated + no answer" shows it.
+- A moved `PLUS_ONE` guest: Q-L4.
+
+### 6.7 Wedding deletion (WED-6, D-28)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as SPA
+    participant S as WeddingDeletionService (wedding)
+    participant INV as invitation listener
+    participant G as guest listener
+    participant ST as seating listener
+    participant N as OutboundEmails
+    participant A as AuditLog
+    participant DB as PostgreSQL
+    B->>S: DELETE /weddings/w, body confirmName
+    S->>DB: BEGIN, require(w, OWNER, DELETE intent bypasses archived check)
+    S->>S: confirmName equals display name (case-sensitive, trimmed), else 400
+    S->>DB: [L1] SELECT wedding FOR UPDATE
+    S->>INV: WeddingDeleted (in-transaction), order 1
+    INV->>DB: [L2] lock invitations by id, delete responses, submissions, invitations
+    S->>G: order 2
+    G->>DB: [L3, L4] lock households and guests by id, delete guest_tag, guests, households, tags, import batches
+    S->>ST: order 3
+    ST->>DB: [L6, L7] delete plan (cascades tables and assignments)
+    S->>N: cancelAll(w), delete queued and finished email rows
+    S->>DB: DELETE wedding (cascades meal options, members, member invites)
+    S->>A: record WEDDING_DELETED (audit row has no FK and survives, D-20)
+    S->>DB: COMMIT, every deferred FK satisfied
+    S-->>B: 204
+```
+`AccessIntent` gets a third value, `DELETE`, which skips the archived-is-read-only rule: an `ARCHIVED` wedding can still be deleted (PRV, WED-6). Durable events still in flight for `w` find no rows and complete as no-ops (§4.1).
+
+### 6.8 Account deletion (D-17, PRV-4): the three cases
+
+`identity` is below `wedding`, so `wedding` orchestrates (HLD §5.3, added in this PR) and calls `identity.Accounts.deleteAccount` at the end. The endpoints live in `wedding`: `GET /api/v1/users/me/deletion-preview` and `DELETE /api/v1/users/me` (body: the typed confirmation `DELETE`, plus the preview's `previewHash` so the user confirms exactly what they saw).
+
+Classification, computed under the locks in step 3:
+
+| Case | Condition | Action |
+|---|---|---|
+| **A. Own wedding with a co-owner** | `wedding.workspace_id` = the user's personal workspace, and another `OWNER` exists | **Transfer**: `workspace_id` := the personal workspace of the other owner with the earliest membership (`created_at`, then `user_id`); remove the user's membership; audit `WEDDING_TRANSFERRED` |
+| **B. Own wedding without a co-owner** | in the user's workspace, no other `OWNER` | **Delete** through §6.7 (`WeddingDeleted`), listed in the preview as lost |
+| **C. Other weddings** | the user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check (CONC §12). If the user is that wedding's last `OWNER`, the whole deletion is refused with 409 `last-owner` naming the wedding; the preview shows it as a blocker so the user can promote someone first |
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as SPA
+    participant S as AccountDeletionService (wedding)
+    participant WD as WeddingDeletionService
+    participant ID as identity.Accounts
+    participant DB as PostgreSQL
+    participant K as Keycloak (after commit)
+    B->>S: DELETE /users/me (confirmation, previewHash)
+    S->>DB: BEGIN, app.user_id bound by the hook
+    S->>DB: weddings_in_my_personal_workspace() and own memberships (ids only)
+    S->>S: recompute preview, hash must equal previewHash, else 409 stale-version
+    loop weddings ascending id
+        S->>DB: bindWedding(x) runs set_config again, [L1] SELECT wedding FOR UPDATE
+        alt case A
+            S->>DB: co_owner_personal_workspace_id(x, other owner) then UPDATE wedding workspace_id
+            S->>DB: DELETE own wedding_member row, audit WEDDING_TRANSFERRED
+        else case B
+            S->>WD: delete(x) (WeddingDeleted, cancelAll, audit WEDDING_DELETED)
+        else case C
+            S->>DB: count owners, last owner means 409 last-owner (whole tx rolls back)
+            S->>DB: DELETE own wedding_member row, audit MEMBER_REMOVED
+        end
+    end
+    S->>ID: deleteAccount(user)
+    ID->>DB: DELETE workspace_member, workspace, app_user, publish AccountDeleted, audit ACCOUNT_DELETED
+    S->>DB: COMMIT (deferred XFKs on wedding.workspace_id and wedding_member.user_id pass)
+    S->>S: invalidate the current session
+    S-->>B: 204
+    Note over ID,K: AccountDeleted consumer deletes the Keycloak user and any other sessions of the subject
+```
+- If the Keycloak deletion fails, the consumer is retried by the registry. Until then a fresh login would provision a new, empty profile (a new `app_user` row): accepted, and visible in the health metric for failed publications.
+- Two DB functions are needed beyond TEN §4.3 (DB delta Δ3, §13): `wedding.weddings_in_my_personal_workspace()` (the user may own the workspace of a wedding they are no longer a member of, which RLS hides from them) and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)`, which replaces `identity.personal_workspace_id` and returns an id only when `p_user_id` is an `OWNER` of `p_wedding_id` and the caller (`ctx_user_id()`) is a member of it. That is the "restrict to co-owners of the caller" follow-up from the Phase 2 review. Both take their cutoff-free inputs from the context, so they can't be steered to other users' data.
+- TEN test T14 is extended to the three cases plus the blocker.
+
+### 6.9 Retention job (PRV-2, D-11/D-23, US-08)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant J as RetentionJob (wedding, daily)
+    participant DB as PostgreSQL
+    participant R as Modulith registry
+    participant G as guest consumer
+    participant I as invitation consumer
+    J->>DB: SELECT wedding.retention_due() (definer, fixed 12-month cutoff)
+    loop each wedding id
+        J->>DB: BEGIN bound to w
+        J->>DB: UPDATE wedding SET retention_published_at = now() WHERE id = w AND retention_published_at IS NULL
+        alt 1 row updated
+            J->>R: publish WeddingRetentionDue(w)
+        end
+        J->>DB: COMMIT
+    end
+    R->>G: async, own transaction, bindWedding(w)
+    G->>DB: anonymize households and guests WHERE anonymized_at IS NULL, delete import batches
+    R->>I: async, own transaction, bindWedding(w)
+    I->>DB: null dietary notes, delete submissions, null tokens WHERE anonymized_at IS NULL
+    Note over G,I: a failure leaves the publication incomplete, resubmitted after 5 min (§4.4)
+```
+**After a restore (D-31):** the lifecycle and retention jobs also run once at application start (`ApplicationReadyEvent`), so starting the app in the restore runbook re-runs retention without a manual step. Replaying `GUEST_ERASED` entries from a readable old database stays a runbook step (OPERATIONS §2.3).
+
+---
+
+## 7. Transactions and retries
+
+### 7.1 Boundaries
+- **One application-service method = one use case = one transaction.** `@Transactional` sits on internal app services and on durable listeners (through `@ApplicationModuleListener`). Controllers carry none. In-transaction listeners and module API implementations join the caller's transaction; the lock and write APIs (`GuestLocks`, `GuestCommands`, `RsvpQueries.lockAttendanceForSeating`, `OutboundEmails`, `AuditLog`, `IdempotentExecutor`) declare `Propagation.MANDATORY`, so a missing transaction is a loud error instead of an autocommit statement whose locks vanish at once.
+- Read-only use cases use `@Transactional(readOnly = true)`, except the two audited reads (GST-7 export, INV-5 reveal), which are read-write (HLD §4.2).
+- No `REQUIRES_NEW` in business code. The email worker's phases are separate top-level transactions (§7.5).
+- Isolation: READ COMMITTED everywhere (CONC §0.1).
+
+### 7.2 Retry (CONC §0.3)
+
+Spring Framework 7 has built-in `@Retryable` (`org.springframework.resilience.annotation`), enabled with `@EnableResilientMethods`; **"retry advice is always applied outside `@Transactional`"**, so each attempt is a fresh transaction [src: Spring Framework reference, "Resilience Features", https://docs.spring.io/spring-framework/reference/core/resilience.html, 2026-12-16]. No `spring-retry` dependency is needed.
+
+```java
+@Target(METHOD) @Retention(RUNTIME)
+@Retryable(predicate = TransientDbErrorPredicate.class, maxRetries = 2, delay = 10, multiplier = 5,
+           jitter = 5, maxDelay = 200)                       // ≈ 10 ms, 50 ms: 3 attempts in total
+public @interface RetryOnTransientDbError { }
+
+/** MethodRetryPredicate: walks the cause chain for an SQLException's SQLSTATE. */
+final class TransientDbErrorPredicate implements MethodRetryPredicate {
+    // retry: 40P01 deadlock_detected, 40001 serialization_failure
+    // never: 55P03 lock_not_available, 57014 query_canceled, 23xxx, 42501, DomainProblem
+}
+```
+- Applied to every write use case of CONC §1–§16 and §6 here. Not applied to durable listeners (the registry retries) or to the email worker (its own backoff).
+- **Deviation from CONC §0.3: `55P03` is not retried on the server.** It already means a 5-second lock wait; a server-side retry would turn a 5 s failure into 10 s+ for a user-facing request whose budget is 300 ms. It maps to 503 `temporarily-unavailable` with `Retry-After: 1`, and the SPA's mutation handler retries once. (Q-L2.)
+- Safe because nothing leaves the process before commit (emails are queued, events and audit are in the transaction).
+- A `RetryListener` counts retries per SQLSTATE (`db.retries{sqlstate}`), which the concurrency tests read to assert "no `40P01`" (CONC §0.4).
+- Deferred-FK and unique violations raised at **commit** surface from the transaction interceptor, which is inside the retry advice, so they are classified the same way (by SQLSTATE in the cause chain, whatever the wrapper type).
+
+### 7.3 Optimistic versions (CONC §10)
+`VersionCheck.require(long expected, long actual)` → `DomainProblem(STALE_VERSION, …, {"currentVersion": actual})` is called right after loading, before any change. Hibernate's own `OptimisticLockException` at flush (a race after loading) maps to the same Problem. An ArchUnit rule requires every `Update*Request`/`Patch*Request` record to have a `long version` component (ADR-005 risk).
+
+### 7.4 End-of-transaction phase
+
+```java
+public interface EndOfTransaction {
+    /** Runs action after the producer's work, before commit, in ascending order.
+     *  Requires an active transaction. Exceptions roll the transaction back. */
+    void run(int order, Runnable action);
+}
+```
+Implemented with one `TransactionSynchronization` per transaction whose `beforeCommit` first calls `EntityManager.flush()` (so pending JPA writes of the producer have taken their row locks), then runs the registered actions. Spring triggers `beforeCommit` before the transaction manager's commit, and an exception there rolls back. Used only by the in-transaction listeners marked "End phase" in §4.2.
+
+### 7.5 Email worker transactions
+1. **Claim** (autocommit statement): `claim_due_emails(limit, lease)`; the definer function crosses weddings by design (TEN §4.3).
+2. **Render** per message, transaction bound to its wedding: `EmailContentProvider.render`. `Cancel` → `status = CANCELLED`, attempt row `CANCELLED`, commit. The rendered body stays in memory.
+3. **Send** outside any transaction, throttled by `DailyQuota`.
+4. **Record** per message, transaction bound to its wedding: insert `email_attempt`, update status (`SENT` / `PENDING` with backoff / `FAILED`), publish `EmailDispatched` or `EmailFailed` **in the same transaction**. If the row is gone (`cancelAll`), do nothing.
+5. **Reap** (one transaction, no wedding context): `reap_dead_emails()` returns `(id, wedding_id, kind, content_ref, request_ref)` and the worker publishes one `EmailFailed(permanent = true, "MAX_ATTEMPTS")` per row **in the same transaction**, so a crash can't leave a reaped message without its event (Phase 2 review follow-up). The registry table has no RLS, so publishing for several weddings in one transaction is fine. The richer return columns are DB delta Δ1 (§13).
+
+---
+
+## 8. RLS context hook (HLD §8, §13; TEN §6)
+
+### 8.1 Decision: a custom `HibernateJpaDialect`, plus binding inside an open transaction
+
+```java
+public final class TenantAwareJpaDialect extends HibernateJpaDialect {
+    @Override
+    public Object beginTransaction(EntityManager em, TransactionDefinition def)
+            throws PersistenceException, SQLException, TransactionException {
+        Object data = super.beginTransaction(em, def);        // connection acquired, autocommit off
+        em.unwrap(Session.class).doWork(conn -> TenantSql.apply(conn, tenant.user(), tenant.wedding()));
+        return data;
+    }
+}
+// TenantSql.apply: SELECT set_config('app.user_id', ?, true), set_config('app.wedding_id', ?, true)
+//                  with '' for an absent value (TEN §6.1)
+```
+- `HibernateJpaDialect.beginTransaction(EntityManager, TransactionDefinition)` exists in Spring Framework 7.1, compatible with Hibernate ORM 7.0–7.4 [src: Javadoc, https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/vendor/HibernateJpaDialect.html, 2026-12-16]. `JpaTransactionManager` takes its dialect from the `EntityManagerFactory` info, so the dialect is installed through a `HibernateJpaVendorAdapter` subclass bean overriding `getJpaDialect()` (Boot backs off its own adapter when one is defined; spike S1 confirms nothing else in Boot's JPA auto-configuration is lost).
+- The `set_config` runs after `setAutoCommit(false)`, so the driver sends `BEGIN` first and the setting is transaction-local. `JdbcClient` statements in the same transaction use the same connection (TEN §6.3).
+- **Rejected:** a `DataSource` proxy that sets the context on `getConnection()` (runs before `BEGIN` in autocommit, so `is_local = true` is lost at once; with `false` it would leak across pool borrowers); `SET LOCAL` in an aspect around `@Transactional` (can't bind parameters, and aspect ordering vs the transaction interceptor is fragile); Hibernate `StatementInspector` (rewrites SQL strings, no parameters).
+
+### 8.2 Binding inside an open transaction
+
+`DefaultTenantContext.bindWedding(w)`:
+1. sets the `ThreadLocal` value;
+2. if `TransactionSynchronizationManager.isActualTransactionActive()`, runs `select set_config('app.wedding_id', :w, true)` through `JdbcClient` immediately (same connection), and registers an `afterCompletion` synchronization that restores the previous value of the `ThreadLocal`.
+
+This covers the three "learned mid-transaction" cases (TEN §6.2: provisioning's `app.user_id`, the public RSVP's wedding from the token, wedding creation's new id), `@ApplicationModuleListener` consumers (their `REQUIRES_NEW` transaction is opened by the proxy **before** the method body can bind), and account deletion's per-wedding rebinding.
+
+`bindUser` works the same way for `app.user_id`. The request filter binds the user (from the session's `WF_USER_ID`) before the controller runs and clears it in `finally`. `callAs(w, work)` (jobs) binds, runs `work` (which opens its own transaction, so the begin hook applies), and restores the previous value.
+
+`ThreadLocal` and not `ScopedValue`: binding must happen in the middle of a method (after the token lookup), which a lexically scoped value can't express. Virtual threads (ADR-002) are fine with `ThreadLocal` here because the value is small and always cleared.
+
+### 8.3 Tests (in addition to TEN T8, T10)
+- A transaction started with no context, then `bindWedding` → `current_setting('app.wedding_id')` is set for the rest of that transaction and empty in the next one on the same pooled connection.
+- An `@ApplicationModuleListener` for wedding A writes rows that carry A and sees none of B (T10).
+- A `REQUIRES_NEW` test-only transaction inside a bound request sees the same context.
+
+---
+
+## 9. Spring Security configuration (ADR-004, HLD §7, D-22, D-24)
+
+### 9.1 Filter chains
+
+| Order | Chain | `securityMatcher` | Key settings |
+|---|---|---|---|
+| 1 | **Public RSVP** | `/api/v1/public/**` | `sessionManagement(STATELESS)`; `securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))`, so the session is never read or written; `requestCache(NullRequestCache)`; CSRF off; `PublicRateLimitFilter` then `InvitationTokenFilter` before `AnonymousAuthenticationFilter`; every request requires an `InvitationAuthentication`; failures → 404 `invalid-invitation` Problem (never 401, RSVP-7) |
+| — | (Bearer, Phase 11) | `Authorization: Bearer` | Not registered in the MVP (HLD §7.5) |
+| 2 | **BFF** | everything else | `oauth2Login`, `oidcLogout(backChannel)`, `logout`, CSRF `spa()`, `__Host-SESSION` via Spring Session JDBC, XHR entry point = 401 Problem |
+
+BFF chain, as a configuration sketch:
+```java
+http.securityMatcher("/**")
+    .authorizeHttpRequests(a -> a
+        .requestMatchers("/oauth2/authorization/**", "/login/oauth2/code/**",
+                         "/logout/connect/back-channel/**").permitAll()
+        .requestMatchers("/api/v1/**").authenticated()
+        .anyRequest().denyAll())                        // the SPA is served by Caddy, not by the app
+    .oauth2Login(o -> o
+        .authorizedClientRepository(new NoOpAuthorizedClientRepository())   // tokens never stored
+        .successHandler(loginSuccessHandler))                                // §6.1
+    .oidcLogout(o -> o.backChannel(b -> b.logoutHandler(sessionDeletingBackChannelHandler)))
+    .logout(l -> l.logoutUrl("/logout")                                       // POST + CSRF
+        .logoutSuccessHandler(oidcClientInitiatedLogoutSuccessHandler))      // RP-initiated, id_token_hint
+    .csrf(c -> c.spa())
+    .sessionManagement(s -> s.sessionFixation(f -> f.changeSessionId()))
+    .exceptionHandling(e -> e.defaultAuthenticationEntryPointFor(
+        problemEntryPoint(401), PathPatternRequestMatcher.withDefaults().matcher("/api/**")))
+    .addFilterAfter(absoluteSessionLifetimeFilter, SecurityContextHolderFilter.class)
+    .addFilterAfter(tenantUserFilter, AuthorizationFilter.class);
+```
+
+Decisions behind it:
+- **`csrf.spa()`** is Spring Security's documented SPA configuration (cookie-stored token, BREACH-safe resolution of the header value) [src: Spring Security reference, "CSRF", https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html, 2026-12-16]. It replaces the hand-assembled `CookieCsrfTokenRepository` + handler of ADR-004 §4; the behaviour is the same.
+- **No persisted refresh or access token:** a no-op `OAuth2AuthorizedClientRepository` (`save` and `remove` do nothing, `load` returns `null`). The app never calls downstream APIs with the user's token (ADR-004 §2). The session keeps only the `SecurityContext` with the `OidcUser`, whose ID token is needed for `id_token_hint` and whose `sid` claim is needed for back-channel logout. Spike S6 confirms that `oauth2Login` works with it and that `spring_session_attributes` then contains no `OAuth2AuthorizedClient`.
+- **Principal name = `sub`** (`user-name-attribute: sub`), so Spring Session's principal-name index (`spring_session.principal_name`) holds the Keycloak subject. Back-channel logout and account deletion use it.
+- **Absolute lifetime (D-24: 7 days)**: Spring Session has only an idle timeout (24 h via `maxInactiveInterval`). `AbsoluteSessionLifetimeFilter` compares `WF_AUTH_TIME` (set at login) with the clock and invalidates the session after 7 days → 401.
+- **Cookie:** `DefaultCookieSerializer` with name `__Host-SESSION`, `Secure`, `HttpOnly`, `SameSite=Lax`, path `/`, no domain.
+- **Login rate limit** (HLD §9.2) applies to `/oauth2/authorization/**` and `/login/oauth2/code/**` through the same in-house bucket component as the public chain (§9.3). Bucket4j would be a new dependency; an in-memory token bucket of about 50 lines covers one instance.
+
+### 9.2 Back-channel logout with JDBC sessions (D-24)
+
+What the docs say [src: Spring Security reference, "OIDC Logout", https://docs.spring.io/spring-security/reference/servlet/oauth2/login/logout.html, and the `BackChannelLogoutConfigurer` Javadoc, 2026-12-16]:
+- `oidcLogout(o -> o.backChannel(…))` exposes `/logout/connect/back-channel/{registrationId}`; the logout token is validated (signature, claims, `aud`); with `sid` only that session ends, with only `sub` all of the user's sessions for the client end.
+- By default the provider-session ↔ client-session links are kept **in memory**; a clustered or persistent setup needs a custom `OidcSessionRegistry`.
+- The default per-session action **POSTs the session cookie back to the app** (`/logout` or, with `logoutHandler(new OidcBackChannelLogoutHandler())`, the back-channel URL) and assumes the cookie name `JSESSIONID` unless `setSessionCookieName` is called. `logoutHandler(LogoutHandler)` exists since 6.4.
+
+Why the default isn't used: the internal POST would have to carry `__Host-SESSION` (a `Secure` cookie) over the container-internal HTTP hop, Spring Session encodes the cookie value in base64, and the in-memory registry loses every link on restart, while JDBC sessions survive restarts. So:
+
+**Design:** no registry storage, and a session-deleting handler.
+- `OidcSessionRegistry`: `SpringSessionOidcSessionRegistry`, where `saveSessionInformation` does nothing (the link is derivable) and `removeSessionInformation(OidcLogoutToken)` returns the matching sessions: `sessionRepository.findByPrincipalName(token.getSubject())` (supported by the JDBC repository [src: Spring Session reference, "API", https://docs.spring.io/spring-session/reference/api.html, 2026-12-16]), filtered by the ID token's `sid` claim in each session's `SecurityContext` when the logout token has a `sid`.
+- `LogoutHandler`: `SessionDeletingBackChannelLogoutHandler` calls `sessionRepository.deleteById(id)` for each session the registry returns. No internal HTTP call, no cookie handling, nothing lost on restart, and no new table.
+- Keycloak client `weddingflow-bff`: back-channel logout URL `https://app.<domain>/logout/connect/back-channel/keycloak`, "session required" on (so logout tokens carry `sid`). Realm settings are Phase 4.
+- **Spike S7 (go/no-go for D-24):** (1) Keycloak admin "sign out" of a user deletes that user's `spring_session` rows and the next XHR gets 401; (2) ending one Keycloak session with two app sessions in two browsers ends only the matching one (`sid`); (3) the handler is invoked once per logout token, not once per session (the Javadoc wording "per-session logout" is ambiguous); (4) works after an app restart; (5) the back-channel endpoint needs no CSRF token. If (1)–(4) can't be met, ADR-004's fallback applies: shorter absolute lifetime, back to the owner.
+
+### 9.3 Public chain: `Authorization: Invitation` (D-22)
+
+`InvitationTokenFilter`:
+1. Header must match `^Invitation ([A-Za-z0-9_-]{43})$`; base64url-decode to exactly 32 bytes; otherwise → generic 404 without a DB lookup (DBD §4.4).
+2. `resolve_invitation_token(sha256(bytes))`; no row → generic 404, and the IP's failed-lookup bucket is charged.
+3. Charge the per-token bucket (keyed by the hash); exceeded → 429 `rate-limited` with `Retry-After`.
+4. `SecurityContext` (request attribute only) gets `InvitationAuthentication(InvitationPrincipal(weddingId, invitationId, householdId, tokenGeneration))`. The token bytes are dropped; `InvitationPrincipal.toString()` prints ids only.
+
+`RsvpService` then binds the wedding (`bindWedding` inside its transaction) and re-checks revocation and generation under L2 (CONC §5 step 2). Spike S8: with STATELESS and the request-attribute repository, no `spring_session` row is read or written for `/api/v1/public/**`, even when the browser sends `__Host-SESSION` (Spring Session's `SessionRepositoryFilter` runs before Spring Security, but loads lazily).
+
+### 9.4 Things deliberately absent
+- No `@EnableMethodSecurity` role annotations: authorization is per wedding, decided by `WeddingAccess.require` inside the transaction (a method annotation can't see the wedding role without a second query).
+- No CORS configuration (same origin).
+- No remember-me.
+
+---
+
+## 10. Error handling: exception → Problem type
+
+All responses are `application/problem+json` (ADR-005 §3) with `type = https://<app-domain>/problems/<slug>`, `title`, `status`, `detail` (safe text), `instance` (path), plus `code`, `errors[]` and `traceId` extensions. `ProblemDetailsAdvice` (`@RestControllerAdvice`) and the two security entry points produce them. Stack traces, SQL, constraint names and ids from other weddings never appear.
+
+| Source | Condition | Problem `slug` | Status | Notes |
+|---|---|---|---|---|
+| `DomainProblem` | any | its `ProblemType` | its status | Domain rules, e.g. `capacity-exceeded`, `guest-not-attending`, `seat-changed`, `capacity-below-assigned`, `stale-rsvp`, `rsvp-closed`, `last-owner`, `import-not-committable`, `wedding-archived` |
+| `WeddingAccess` | not a member / role too low | `not-found` / `forbidden` | 404 / 403 | IAM-5 |
+| `InvitationTokenFilter` | unknown, malformed, revoked, expired token | `invalid-invitation` | 404 | identical body for every cause (RSVP-7) |
+| Invite acceptance | any failure incl. email mismatch (D-26) | `invalid-invite` *new* | 404 | identical body |
+| `MethodArgumentNotValidException`, `HandlerMethodValidationException`, `HttpMessageNotReadableException`, missing header | | `validation-failed` | 400 | `errors[]` with JSON pointers; missing `Idempotency-Key` → `code = IDEMPOTENCY_KEY_REQUIRED` (D-33) |
+| `MaxUploadSizeExceededException` | CSV > 1 MB | `payload-too-large` *new* | 413 | GST-5 |
+| `ObjectOptimisticLockingFailureException` / `OptimisticLockException` | flush-time version race | `stale-version` | 409 | `currentVersion` when known |
+| SQLSTATE `23505` | by constraint name: `seat_assignment_plan_id_guest_id_key` → `guest-already-seated`; the `(wedding_id, lower(name))` indexes → `name-taken` *new*; `member_invite` pending index → `invite-pending` *new*; anything else | as listed; else `conflict` | 409 | A `ConstraintProblemMap` in each module registers its own constraint names; unknown names are logged as bugs |
+| SQLSTATE `23503` | deferred FK at commit | `not-found` (public path: `stale-rsvp`) | 404 / 409 | CONC §0.3 |
+| SQLSTATE `23514` | CHECK missed by validation | `validation-failed` | 400 | logged at ERROR as a bug |
+| SQLSTATE `42501` | RLS `WITH CHECK` / missing privilege | `not-found` | 404 | security log event |
+| SQLSTATE `40P01`, `40001` | after the retries | `temporarily-unavailable` *new* | 503 | |
+| SQLSTATE `55P03`, `57014` | lock or statement timeout | `temporarily-unavailable` | 503 | `Retry-After: 1` |
+| `IdempotentExecutor` | key reused by another user or body | `idempotency-key-reused` *new* | 422 | |
+| Rate limiter | bucket empty | `rate-limited` | 429 | `Retry-After` |
+| `AuthenticationException` (BFF chain, `/api/**`) | | `unauthenticated` *new* | 401 | never a 302 for XHR |
+| `AccessDeniedException` | CSRF failure | `forbidden` | 403 | code `CSRF` |
+| anything else | | `internal-error` *new* | 500 | `traceId` only; full detail in the log (no PII) |
+
+The SQLSTATE rows use `SqlStates.sqlState(ex)` on the cause chain, so they work whatever the wrapper (`DataIntegrityViolationException`, Hibernate `ConstraintViolationException`, `JpaSystemException` at commit). *New* types extend the Phase 4 catalog together with CONC §0.3's list.
+
+---
+
+## 11. Package layout and enforced rules
+
+### 11.1 Layout
+
+```
+com.weddingflow
+├── WeddingFlowApplication                    @Modulithic(sharedModules = {"shared", "platform"})
+├── shared/                                   ids, WeddingContext, TenantContext, ProblemType, Page
+├── platform/                                 (shared module)
+│   ├── tenancy/   TenantAwareJpaDialect, DefaultTenantContext, TenantUserFilter
+│   ├── tx/        RetryOnTransientDbError, TransientDbErrorPredicate, EndOfTransaction, SqlStates
+│   ├── idempotency/ IdempotentExecutor
+│   ├── web/       ProblemDetailsAdvice, ConstraintProblemMap, RateLimiter
+│   ├── crypto/    TokenCodec (SHA-256, AES-GCM, key ring from WF_TOKEN_KEYS)
+│   └── events/    EventPublicationHousekeeping, health indicators
+├── identity/                                  CurrentUser, Workspaces, Accounts, AccountDeleted, …
+│   └── internal/{domain,persistence,app,security,keycloak}
+├── wedding/                                   WeddingAccess, WeddingQueries, events
+│   └── internal/{domain,persistence,app,web,jobs,email}
+├── guest/                                     GuestQueries, GuestLocks, GuestCommands, GuestFacetProvider, events
+│   └── internal/{domain,persistence,app,web,jobs,importing}
+├── invitation/                                InvitationQueries, RsvpQueries, RsvpSubmitted
+│   └── internal/{token,delivery,response,web,publicweb,email,facet}
+├── seating/                                   SeatingQueries
+│   └── internal/{domain,persistence,app,web,facet,listeners}
+├── notification/                              OutboundEmails, EmailContentProvider, EmailRequest, events
+│   └── internal/{queue,worker,transport}
+├── audit/                                     AuditLog, AuditEntry, AuditAction
+│   └── internal/
+└── dashboard/
+    └── internal/{app,web}
+```
+Spring Modulith treats a module's base package as its API and every sub-package as internal unless it is a `@NamedInterface`. No named interfaces are needed in the MVP; the explicit `internal` segment makes the rule visible in imports.
+
+### 11.2 Rules
+
+| # | Rule | Tool |
+|---|---|---|
+| R1 | No cycles; no access to another module's internal packages; only the DAG of HLD §5.1 | `ApplicationModules.of(WeddingFlowApplication.class).verify()` |
+| R2 | Allowed dependencies per module, declared with `@ApplicationModule(allowedDependencies = …)` in each `package-info.java` (e.g. `guest`: `wedding`, `audit`) | Modulith verify |
+| R3 | No `@Entity`, `@Embeddable` or `Repository` type in a module's base (API) package | ArchUnit |
+| R4 | Controllers live in `..internal.web..` / `..internal.publicweb..`; no controller method returns or accepts an `@Entity` type | ArchUnit |
+| R5 | Only `invitation.internal.publicweb` maps paths under `/api/v1/public`; no other controller does | ArchUnit + a request-mapping test |
+| R6 | `JdbcClient`/`JdbcTemplate`/`EntityManager` only in `..internal.persistence..`, `..internal.queue..` and `platform..`; SQL strings in a module reference only that module's schema (`<module>.`), `platform.ctx_*`, or its own definer functions | ArchUnit + a SQL-text scan test |
+| R7 | No string-concatenated SQL: `JdbcClient.sql(…)` arguments are compile-time constants | ArchUnit (constant-argument check), TEN §3.5 |
+| R8 | `@Transactional` only on `..internal.app..` classes and on durable listeners; never on controllers | ArchUnit |
+| R9 | Every `Update*Request`/`Patch*Request` record has a `long version` component | ArchUnit/reflection (ADR-005) |
+| R10 | Event records: in a module's base package, are `record`s, contain only typed ids, enums, numbers, booleans, `Instant`, `LocalDate` and collections of those (no `String` fields except named reason codes) | ArchUnit (guards "no PII in events", HLD §6) |
+| R11 | Application code never calls `set_config(…, false)`, `SET app.`, `SET ROLE` | SQL-text scan test (TEN §6.4) |
+| R12 | `@Retryable`/`@RetryOnTransientDbError` only on `..internal.app..` public methods that are also `@Transactional` | ArchUnit |
+| R13 | `MANDATORY` propagation on the module API implementations listed in §7.1 | ArchUnit |
+| R14 | Types named `*Token*` in `invitation` and `wedding` override `toString` without the value | ArchUnit + log-scanning test (HLD §9.1) |
+
+Modulith's `Documenter` generates the module canvas into `target/` for review; it isn't committed.
+
+---
+
+## 12. Phase 6 spike items
+
+| # | Spike | Pass criterion | Fallback |
+|---|---|---|---|
+| S1 | `TenantAwareJpaDialect` via a `HibernateJpaVendorAdapter` subclass under Boot 4.2 | `JpaTransactionManager` uses it; Boot's JPA properties still apply; T8 passes | `EntityManagerFactoryBuilderCustomizer` or a `JpaTransactionManager` subclass overriding `doBegin` |
+| S2 | `bindWedding` inside an `@ApplicationModuleListener` transaction | T10 passes; the `JdbcClient` statement uses the transaction's connection | Listener delegates to a `TransactionTemplate` started after binding |
+| S3 | Modulith 2.2 registry: property names (`staleness.*`, `resubmission.abandon-after-attempts`), `ResubmissionOptions` API, DDL vs DBD §4.6 | Resubmission and purge jobs work against the Flyway-created table | Adjust names; DDL fix by migration |
+| S4 | In-transaction `@EventListener` exceptions roll back the publisher, `@Order` respected, and Modulith doesn't record them | Rollback test per event in §4.2 | — |
+| S5 | SQL emitted by Hibernate 7.4 for `PESSIMISTIC_READ`/`WRITE` on PostgreSQL | Documented; only relevant if JPA locks are ever used (§1.2 says native) | Keep native SQL |
+| S6 | `oauth2Login` with a no-op `OAuth2AuthorizedClientRepository` | Login works; `spring_session_attributes` holds no `OAuth2AuthorizedClient`, access or refresh token | Custom success handler that removes the authorized client |
+| S7 | Back-channel logout with JDBC sessions (§9.2 items 1–5) | All five pass | ADR-004 fallback (shorter absolute lifetime), owner decision |
+| S8 | Public chain never touches `spring_session` | SQL statement counter shows 0 session statements on `/api/v1/public/**` | Exclude the path from `SessionRepositoryFilter` |
+| S9 | Keycloak admin API user deletion with a client-credentials service account limited to `manage-users` | Deletes a user; 404 on repeat is treated as success | Manual deletion runbook |
+| S10 | `csrf.spa()` with the SPA (cookie refresh after login and logout) | Mutations after login/logout succeed without a reload | Explicit repository + handler (ADR-004 §4) |
+| S11 | `EndOfTransaction`: `beforeCommit` runs before the JPA flush at commit, its `flush()` takes the row locks, an exception rolls back | Unit + Testcontainers test; CONC §7 test (d) and the new tests of Q-L1 without `40P01` | — |
+| S12 | Schema-qualified `platform.spring_session` (DBD §4.6) | Works with `setTableName` | `search_path` for `wf_app` |
+
+---
+
+## 13. Open questions raised by the LLD
+
+### Q-L1 — Lock-order defect in CONC §7 household deletion, fixed by the end-of-transaction phase
+CONC §7 has `HouseholdDeleted` delete the invitation (cascading the answers at L5) **before** the guest module locks the household (L3). A concurrent couple-initiated deletion of one of its guests holds L3 → L4 and then waits for that guest's answer row (L5), while the household deletion waits for L3: a two-party deadlock. PostgreSQL resolves it with `40P01` and the retry makes the outcome correct, but CONC claims deadlock freedom and the tests assert no `40P01`. The same shape would have hit D-27's move. **Recommended:** adopt the rule in §4.2 (listeners lock upward immediately, write downward in the end phase, §7.4) and the corrected `HouseholdDeleted` trace; add test "household deletion vs deletion of one of its guests, both forced orders, no `40P01`" to CONC §7. CONC isn't edited here because PR #7 owns that file.
+
+### Q-L2 — `55P03` not retried on the server
+CONC §0.3 says "retry once". §7.2 maps it straight to 503 + `Retry-After: 1` and lets the SPA retry, because a server retry doubles a 5-second wait. **Recommended:** accept; update CONC §0.3 in the next DB-docs PR.
+
+### Q-L3 — What may change in a `CANCELLED` wedding?
+WED-4 only makes `ARCHIVED` read-only. After cancellation, RSVPs are already blocked (INV-7), but the couple could still edit guests, seat people and send nothing. **Recommended:** treat `CANCELLED` like `ARCHIVED` for `WRITE` intents (409 `wedding-archived`, renamed `wedding-read-only` in Phase 4); exports and deletion stay allowed.
+
+### Q-L4 — A plus-one moved to another household (GST-8)
+A `PLUS_ONE` guest moved by the couple would count against the target household's allowance and could be removed by that household's next RSVP. **Recommended:** a moved guest's `origin` becomes `MANUAL` (the couple now manages it), so it never counts as a plus-one again.
+
+### Q-L5 — Account deletion when the user is the last owner of a wedding in someone else's workspace
+§6.8 case C refuses the whole deletion with `last-owner`. The alternative is to delete that wedding as in case B, but it lives in another user's workspace, so deleting it would destroy someone else's data. **Recommended:** refuse and show it as a blocker in the preview.
+
+### Q-L6 — CSV parser dependency (Phase 6 dependency approval)
+GST-5 needs a streaming RFC 4180 parser with strict decoding. **Recommended:** FastCSV (MIT, no transitive dependencies) or Apache Commons CSV (Apache-2.0); versions and licences checked at the Phase 6 dependency gate. A hand-written parser is not recommended (quoting edge cases are a classic source of injection bugs).
+
+### Q-L7 — UUIDv7 generator
+JDK 25 has no UUIDv7 factory. **Recommended:** a small in-house generator (RFC 9562 §5.7, monotonic within a millisecond) with property tests, rather than a dependency; decide at the Phase 6 gate.
+
+### Q-L8 — DB deltas to apply when the migrations are written (no schema redesign)
+| Δ | Change | Migration |
+|---|---|---|
+| Δ1 | `notification.reap_dead_emails()` also returns `kind, content_ref, request_ref` (ids), so `EmailFailed` can be published in the reaping transaction (§7.5) | V5 |
+| Δ2 | New `audit.purge_expired_entries()` (definer, fixed 24 months, D-30) | V4 |
+| Δ3 | `wedding.weddings_in_my_personal_workspace()` and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)` (context-checked) replace `identity.personal_workspace_id` (§6.8) | V3 |
+| Δ4 | `AccessIntent.DELETE` and `invalid-invite`, `name-taken`, `invite-pending`, `payload-too-large`, `unauthenticated`, `internal-error` Problem types | Phase 4 catalog |
+
+**Recommended:** the orchestrator folds Δ1–Δ3 into TEN §4.3 after PR #7 merges (TEN is owned by PR #7 now).
