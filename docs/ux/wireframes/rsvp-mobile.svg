@@ -3,8 +3,8 @@
   <desc id="d">Minimal shell with couple names and language toggle, event details in the wedding's timezone, deadline, one card per household member with yes/no, meal and dietary notes, a plus-one card, sticky submit button, privacy footer. Synthetic data.</desc>
   <style>
     .page{fill:#FFFFFF} .surf{fill:#F6F5F7}
-    .card{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
-    .radio{fill:#FFFFFF;stroke:#8B8794;stroke-width:1.5}
+    .card{fill:#FFFFFF;stroke:#84808D;stroke-width:1}
+    .radio{fill:#FFFFFF;stroke:#84808D;stroke-width:1.5}
     .radioon{fill:#F6E7EF;stroke:#8A2C5A;stroke-width:2}
     .line{stroke:#DEDBE3;stroke-width:1}
     .btn{fill:#8A2C5A} .btnt{font:600 16px system-ui,sans-serif;fill:#FFFFFF}
@@ -76,6 +76,6 @@
   <text class="note" x="16" y="1174">sticky bar never covers the focused field (2.4.11); 44 px targets</text>
 
   <!-- Footer -->
-  <text class="m" x="16" y="1204">Questions? Reply to your invitation email.</text>
+  <text class="m" x="16" y="1204">Questions? Please contact Dana &amp; Alex.</text>
   <text class="link" x="16" y="1226">Privacy notice</text>
 </svg>

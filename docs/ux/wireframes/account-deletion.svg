@@ -4,7 +4,7 @@
   <style>
     .page{fill:#FFFFFF} .surf{fill:#F6F5F7}
     .errbg{fill:#FCE9E7} .warnbg{fill:#FDF1DC} .infobg{fill:#E7F0FB}
-    .box{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
+    .box{fill:#FFFFFF;stroke:#84808D;stroke-width:1}
     .line{stroke:#DEDBE3;stroke-width:1}
     .dng{fill:#B3261E} .btnt{font:600 14px system-ui,sans-serif;fill:#FFFFFF}
     .h1{font:600 24px system-ui,sans-serif;fill:#1B1A1F}

@@ -22,7 +22,7 @@ Components never use primitives or literal hex values. A lint rule (Stylelint `d
 ### 1.1 Primitives
 | Ramp | Values used |
 |---|---|
-| Neutral (cool grey, slightly violet) | `050 #F6F5F7` · `100 #EDEBF0` · `200 #DEDBE3` · `400 #8B8794` · `500 #77727F` · `600 #55525C` · `900 #1B1A1F` · dark: `d-950 #141317` · `d-900 #1D1B22` · `d-850 #26232C` · `d-200 #ABA7B5` · `d-050 #EEEDF2` |
+| Neutral (cool grey, slightly violet) | `050 #F6F5F7` · `100 #EDEBF0` · `200 #DEDBE3` · `400 #84808D` · `500 #77727F` · `600 #55525C` · `900 #1B1A1F` · dark: `d-950 #141317` · `d-900 #1D1B22` · `d-850 #26232C` · `d-200 #ABA7B5` · `d-050 #EEEDF2` |
 | Plum (brand accent) | `050 #F6E7EF` · `700 #8A2C5A` · `800 #6F2148` · `d-300 #F09AC2` · `d-900 #3A1D2C` · `d-ink #1F0A15` |
 | Green (success) | `050 #E6F4EC` · `700 #1E6B45` · `d-300 #7FD3A6` · `d-900 #16291F` |
 | Amber (warning) | `050 #FDF1DC` · `700 #8A4B00` · `900 #5B3A00` · `d-300 #F2C46B` · `d-900 #2E2410` |
@@ -49,7 +49,7 @@ Plum was chosen as a quiet, recognisably "wedding" accent that still reaches 8:1
 | `color.status.{success,warning,danger,info}.text` | `#1E6B45` · `#8A4B00` · `#B3261E` · `#1F5CA8` | `#7FD3A6` · `#F2C46B` · `#FF9C93` · `#8DBBF5` | Status text and icons |
 | `color.status.{success,warning,danger,info}.subtle` | `#E6F4EC` · `#FDF1DC` · `#FCE9E7` · `#E7F0FB` | `#16291F` · `#2E2410` · `#351816` · `#15233A` | Badge and banner backgrounds |
 | `color.border.subtle` | `#DEDBE3` | `#2F2C36` | Decorative dividers only (not a component boundary) |
-| `color.border.strong` | `#8B8794` | `#77727F` | Input, checkbox and card-as-control boundaries (needs 3:1) |
+| `color.border.strong` | `#84808D` | `#77727F` | Input, checkbox and card-as-control boundaries (needs 3:1 on every background it sits on, §1.3) |
 | `color.focus.ring` | `#1F5CA8` | `#8DBBF5` | Focus indicator (§1.5) |
 | `color.readonly.banner.text` / `.bg` | `#5B3A00` / `#FDF1DC` | `#F2C46B` / `#2E2410` | The ARCHIVED/CANCELLED banner (UX §5.2) |
 
@@ -87,15 +87,21 @@ Computed with the WCAG 2.2 relative-luminance and contrast-ratio formulas (sRGB 
 | `status.danger.text` on `bg.canvas` / on `danger.subtle` | 6.54 / 5.59 | 9.19 / 8.06 | 4.5 |
 | `status.info.text` on `bg.canvas` / on `info.subtle` | 6.66 / 5.79 | 9.30 / 7.92 | 4.5 |
 | `readonly.banner.text` on `readonly.banner.bg` | 9.17 | 9.36 | 4.5 |
-| `border.strong` on `bg.canvas` / on `bg.surface` (non-text) | 3.51 / 3.23 | 3.96 / 3.65 | 3.0 |
-| `focus.ring` on `bg.canvas` / on `bg.surface` (non-text) | 6.66 / 6.13 | 9.30 / 8.57 | 3.0 |
+| `border.strong` on `bg.canvas` / `bg.surface` (non-text) | 3.85 / 3.54 | 3.96 / 3.65 | 3.0 |
+| `border.strong` on `bg.sunken` (seating canvas table outlines) / `bg.selected` (checkboxes on selected rows) | 3.25 / 3.23 | 3.31 / 3.23 | 3.0 |
+| `border.strong` on `status.warning.subtle` / `status.danger.subtle` (checkboxes on import duplicate and error rows) | 3.45 / 3.29 | — | 3.0 |
+| `focus.ring` on `bg.canvas` / `bg.surface` (non-text) | 6.66 / 6.13 | 9.30 / 8.57 | 3.0 |
+| `focus.ring` on `bg.sunken` / `bg.selected` | 5.62 / 5.58 | 7.77 / 7.59 | 3.0 |
+| `action.primary` (checked checkbox fill) on `bg.selected` | 6.80 | 7.26 | 3.0 |
+| `status.warning.text` as the full-table border on `bg.sunken` | 5.75 | 9.48 | 3.0 |
 
 Notes:
+- `border.strong` was darkened from `#8B8794` (2.94:1 on `bg.selected`, 2.96:1 on `bg.sunken`, PR #14 review) to `#84808D`; it is now checked on every background a control boundary sits on, not only canvas and surface.
 - `border.subtle` (1.37:1 on white) is decorative only. Anything a user must perceive as a control boundary (inputs, checkboxes, the table shapes on the seating canvas, selectable cards) uses `border.strong`.
 - The focus ring against a plum button is only 1.22:1, so the ring is always drawn **outside** the control with a 2 px `bg.canvas` gap (`outline-offset: 2px`); the adjacent color is then the page background, where it reaches ≥ 6:1.
 - `action.primary-hover` in dark mode (`#F6B8D4`) is lighter than the base, so `text.on-accent` (`#1F0A15`) only gains contrast.
 - Disabled controls are exempt from 1.4.3, but we still use `text.secondary` for their labels and never rely on "greyed out" alone: disabled actions on read-only weddings are **hidden or explained** (UX §5.2), not just dimmed.
-- Any new pair added in Phase 7 must be added to this table; a Vitest unit test over the token JSON (no new dependency: the formula is 10 lines) recomputes every row and fails under the threshold.
+- Any new pair added in Phase 7 must be added to this table; a Vitest unit test over the token JSON (no new dependency: the formula is 10 lines) recomputes every row, including the `border.strong` and `focus.ring` pairs on `bg.sunken`, `bg.selected` and the status `subtle` backgrounds, and fails under the threshold. Rule for the test data: every background a control can sit on is paired with `border.strong` and `focus.ring`.
 
 ### 1.4 Placeholders
 Placeholder text is not used as a label and not used for essential hints (it disappears on input). Where shown, it uses `text.secondary` (≥ 6.4:1).
@@ -230,7 +236,7 @@ Nothing is added now; this is the recommendation the dependency gate should deci
 |---|---|---|
 | **A. React Aria Components (Adobe) + Tailwind + tokens** (recommended) | Unstyled, accessible primitives with keyboard and screen-reader behavior built in, including the ones we need most: combobox, listbox, grid list with multi-select, menu, dialog, date field, and **drag-and-drop with keyboard and screen-reader support** (useful for SEAT-3). Locale-aware: RTL keyboard behavior and date/number formatting through its internationalized packages. Styling through `className` with render props or data attributes, which fits Tailwind and a static stylesheet | Larger API to learn; more JavaScript than a hand-rolled minimum; some components are opinionated about structure. Exact package set, licence and version to verify at the gate |
 | B. Radix Primitives + Tailwind (the shadcn/ui pattern) | Popular; good dialog, popover, menu, tabs; copy-in components give full ownership | No drag-and-drop, so seating needs another library (for example dnd-kit) and its own announcements; fewer form primitives (date field, combobox) |
-| C. Full styled kit (MUI, Chakra, Mantine) | Fastest to a working screen; many components | Their own theming fights our tokens and Tailwind; runtime CSS-in-JS kits inject `<style>` elements, which `style-src 'self'` blocks without a nonce mechanism (Caddy serves static files, so there is no per-response nonce); heavy bundle on the mobile RSVP page |
+| C. Full styled kit (MUI, Chakra, Mantine) | Fastest to a working screen; many components | All: their own theme system duplicates our tokens and fights Tailwind, and they ship a heavy bundle to the mobile RSVP page. **MUI and Chakra** style through Emotion, which injects `<style>` tags that each need a nonce [src: MUI "Content Security Policy" guide, https://mui.com/material-ui/guides/content-security-policy/, 2026-12-16]; Caddy serves static files, so there is no per-response nonce and `style-src 'self'` would need `'unsafe-inline'`. **Mantine** (v7+) uses CSS modules [src: https://mantine.dev/styles/css-modules/, 2026-12-16], so it has no CSP problem; it's rejected on the theming, Tailwind and bundle grounds only |
 | D. Hand-written components + CSS Modules | Zero dependencies; smallest bundle | Accessible combobox, grid selection and drag-and-drop are each weeks of work and a classic source of a11y bugs |
 
-**Recommendation: A.** It is the only option that covers the hardest a11y requirement (SEAT-3 drag-and-drop with a keyboard alternative) and RTL-aware keyboard handling without a second library, and its unstyled approach keeps the token system authoritative. Tailwind stays the styling layer (already in the HLD stack); CSS Modules are not needed. The RSVP page imports only the few primitives it uses (radio group, text field, select or radio group for meals, dialog), so its bundle stays small; the gate should set a size budget (proposal: ≤ 120 kB gzipped JavaScript for the `/rsvp` route).
+**Recommendation: A.** The Phase 6 gate should verify under the real CSP (a production build served with API.md §A12's headers) that the chosen components inject no `<style>` elements at runtime; any violation shows up as a CSP report in the browser console. It is the only option that covers the hardest a11y requirement (SEAT-3 drag-and-drop with a keyboard alternative) and RTL-aware keyboard handling without a second library, and its unstyled approach keeps the token system authoritative. Tailwind stays the styling layer (already in the HLD stack); CSS Modules are not needed. The RSVP page imports only the few primitives it uses (radio group, text field, select or radio group for meals, dialog), so its bundle stays small; the gate should set a size budget (proposal: ≤ 120 kB gzipped JavaScript for the `/rsvp` route).

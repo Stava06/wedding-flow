@@ -3,10 +3,10 @@
   <desc id="d">Unseated guests panel grouped by household with search, needs-attention section, table canvas with round and rectangular tables showing seats taken, a full table, a picked guest and the keyboard "Seat at" menu. Synthetic data.</desc>
   <style>
     .page{fill:#FFFFFF} .surf{fill:#F6F5F7} .sunk{fill:#EDEBF0} .sel{fill:#F6E7EF}
-    .box{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
-    .tbl{fill:#FFFFFF;stroke:#8B8794;stroke-width:1.5}
+    .box{fill:#FFFFFF;stroke:#84808D;stroke-width:1}
+    .tbl{fill:#FFFFFF;stroke:#84808D;stroke-width:1.5}
     .full{fill:#FFFFFF;stroke:#8A4B00;stroke-width:2.5}
-    .chip{fill:#F6F5F7;stroke:#8B8794;stroke-width:1}
+    .chip{fill:#F6F5F7;stroke:#84808D;stroke-width:1}
     .picked{fill:#F6E7EF;stroke:#8A2C5A;stroke-width:2;stroke-dasharray:4 3}
     .menu{fill:#FFFFFF;stroke:#55525C;stroke-width:1}
     .line{stroke:#DEDBE3;stroke-width:1}

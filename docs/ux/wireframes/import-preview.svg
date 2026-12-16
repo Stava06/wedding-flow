@@ -4,8 +4,8 @@
   <style>
     .page{fill:#FFFFFF} .surf{fill:#F6F5F7} .sel{fill:#F6E7EF}
     .errbg{fill:#FCE9E7} .warnbg{fill:#FDF1DC}
-    .box{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
-    .tab{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
+    .box{fill:#FFFFFF;stroke:#84808D;stroke-width:1}
+    .tab{fill:#FFFFFF;stroke:#84808D;stroke-width:1}
     .tabon{fill:#F6E7EF;stroke:#8A2C5A;stroke-width:1.5}
     .line{stroke:#DEDBE3;stroke-width:1}
     .btn{fill:#8A2C5A} .btnt{font:600 13px system-ui,sans-serif;fill:#FFFFFF}
@@ -73,6 +73,7 @@
   <line class="line" x1="32" y1="470" x2="1248" y2="470"/>
 
   <text class="note" x="32" y="500">Error rows are always excluded (locked). Duplicates are warnings (GST-6): checkbox "Exclude row 88", unchecked by default.</text>
+  <text class="note" x="32" y="540">"Looks like Ruth Levi": the matched name needs API gap G-8; until then "Looks like a guest already in your list (open)".</text>
   <text class="note" x="32" y="520">Excluded row numbers survive a reload (sessionStorage, numbers only). Paged with listImportRows (filter=ALL|ERRORS|DUPLICATES).</text>
 
   <!-- Footer -->

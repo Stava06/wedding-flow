@@ -3,8 +3,8 @@
   <desc id="d">Search, filter chips, a sortable table with RSVP and seating badges, row selection and the bulk-action bar, pagination. Side navigation omitted (same shell as the dashboard). Synthetic data.</desc>
   <style>
     .page{fill:#FFFFFF} .surf{fill:#F6F5F7} .sel{fill:#F6E7EF}
-    .box{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
-    .chip{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
+    .box{fill:#FFFFFF;stroke:#84808D;stroke-width:1}
+    .chip{fill:#FFFFFF;stroke:#84808D;stroke-width:1}
     .chipon{fill:#F6E7EF;stroke:#8A2C5A;stroke-width:1.5}
     .line{stroke:#DEDBE3;stroke-width:1}
     .btn{fill:#8A2C5A} .btnt{font:600 13px system-ui,sans-serif;fill:#FFFFFF}
@@ -98,6 +98,7 @@
     <line class="line" x1="32" y1="472" x2="1248" y2="472"/>
   </g>
   <text class="note" x="32" y="500">Row checkbox name: "Select Ruth Levi". Header checkbox = select all on this page (mixed state). No "select all matching": bulk endpoints take explicit ids.</text>
+  <text class="note" x="32" y="540">"Seated (Table 2)": the table name needs API gap G-8 (GuestListItem.tableName); until then the badge reads "Seated".</text>
   <text class="note" x="32" y="520">Sortable headers are buttons with aria-sort. Below 768 px the table becomes cards; the bulk bar sticks to the bottom.</text>
 
   <!-- Pagination -->
