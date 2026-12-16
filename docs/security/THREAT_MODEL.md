@@ -83,16 +83,16 @@ flowchart LR
 |---|---|---|---|
 | TM-S1 | Stolen or fixed session cookie | `__Host-SESSION; HttpOnly; Secure; SameSite=Lax`; session id rotated at login; 24 h idle / 7 d absolute; back-channel logout deletes JDBC sessions; account deletion deletes all sessions | D-09, D-24, ADR-004 §3, LLD §9.1–9.2; S6, S7 |
 | TM-S2 | Google login auto-linked to an existing password account by email → takeover | First-broker-login never auto-links; link requires re-authentication (§6); E2E test | D-16, ADR-004 §1, HLD §7.1; AT-17 |
-| TM-S3 | Credential stuffing / brute force on the login form | Keycloak brute-force detection, password policy (§6); app limits on login start/callback (L1/L2) | ADR-004; API.md §A8; Q-A3 |
+| TM-S3 | Credential stuffing / brute force on the login form | Keycloak brute-force detection, password policy (§6); app limits on login start/callback (L1/L2) | ADR-004; API.md §A8; D-433 |
 | TM-S4 | Guessing or enumerating invitation tokens | 256-bit random token; lookup by SHA-256 hash via a definer function; generic 404 for every cause; failed-lookup bucket P2 | INV-2, D-14, D-22, RSVP-7, US-04; T7, AT-03, AT-04 |
-| TM-S5 | Leaked/forwarded co-owner invite grants OWNER | Accept only with the invited, verified email (case-insensitive); single use; 7-day expiry; owner-only creation and revocation; generic `invalid-invite`; U2 bucket | IAM-6, D-26, LLD §5.4; T7, AT-09 |
+| TM-S5 | Leaked/forwarded co-owner invite grants OWNER | Accept only with the invited, verified email (case-insensitive); single use; 7-day expiry; owner-only creation and revocation; not acceptable on a read-only wedding, and pending invites are revoked when the wedding is cancelled or archived; generic `invalid-invite`; U2 bucket | IAM-6, D-26, LLD §5.4; T7, AT-09 |
 | TM-S6 | Spoofed `X-Forwarded-For` to dodge per-IP limits or poison logs | Caddy ignores incoming `X-Forwarded-*` (no `trusted_proxies`); app trusts the header only from Caddy's pinned subnet | HLD §9.2, API.md §A8; AT-11 |
 | TM-S7 | Forged back-channel logout token (mass logout) | Spring Security validates signature, issuer, `aud` of logout tokens against Keycloak's JWKS | D-24, LLD §9.2; S7 |
 
 ### Tampering
 | ID | Threat | Mitigation | Trace |
 |---|---|---|---|
-| TM-T1 | CSRF against the cookie-authenticated API | `csrf.spa()` token on every unsafe request incl. logout; `SameSite=Lax`; proposed `__Host-XSRF-TOKEN` against cookie tossing | ADR-004 §4, LLD §9.1, API.md §A10, Q-A5; S10, AT-01 |
+| TM-T1 | CSRF against the cookie-authenticated API | `csrf.spa()` token on every unsafe request incl. logout; `SameSite=Lax`; `__Host-XSRF-TOKEN` against cookie tossing (D-45) | ADR-004 §4, LLD §9.1, API.md §A10, D-45; S10, AT-01 |
 | TM-T2 | IDOR: ids of another wedding in path or body (US-02) | `WeddingAccess.require` first in every tx; `WHERE wedding_id = :ctx AND id = :id`; composite FKs; RLS | IAM-5, ADR-003, TEN §1; T1, T2, T3 |
 | TM-T3 | A guest answers for a member of another household | Membership check under L3; D-32 household-level FK as backstop | RSVP-2, D-32; T3b, T3c |
 | TM-T4 | Lost updates between partners / family members | `version` → 409 `stale-version`; household `rsvpVersion` → `stale-rsvp` | WED-2, RSVP-6, ADR-005 §4; CONC §5, §10 |
@@ -130,7 +130,7 @@ flowchart LR
 ### Denial of service
 | ID | Threat | Mitigation | Trace |
 |---|---|---|---|
-| TM-D1 | Flooding the public RSVP endpoints | Buckets P1–P4; 32 KB body limit; cheap pre-checks before the DB (format, length) | RSVP-7, API.md §A8; AT-04; Q-A1 (no edge limit) |
+| TM-D1 | Flooding the public RSVP endpoints | Buckets P1–P4; 32 KB body limit; cheap pre-checks before the DB (format, length) | RSVP-7, API.md §A8; AT-04; D-41 (no edge limit) |
 | TM-D2 | Flooding login start (pre-auth session rows) | L1/L2 per IP; expired-session cleanup | ADR-004 risks, HLD §9.2 |
 | TM-D3 | Expensive operations (CSV parse, export, dashboard) | W3/W4, row/size limits, `statement_timeout` 60 s on import commit | GST-5, CONC §9 |
 | TM-D4 | One long transaction blocks others | `lock_timeout` 5 s → 503 + `Retry-After: 1`, SPA retries once | D-36, CONC §0.3 |
@@ -140,9 +140,9 @@ flowchart LR
 | ID | Threat | Mitigation | Trace |
 |---|---|---|---|
 | TM-E1 | VIEWER writes; EDITOR does owner actions | `minRole` per operation, enforced in `WeddingAccess` inside the tx; no method-security annotations to forget | LLD §3.2, §9.4; AT-08 (matrix §5) |
-| TM-E2 | Writes to a read-only wedding | `WRITE` intent → 409 on `ARCHIVED`/`CANCELLED`; only three services may pass `DELETE` (ArchUnit R15) | WED-4, D-37, LLD §3.2; AT-15 |
+| TM-E2 | Writes to a read-only wedding | `WRITE` intent → 409 on `ARCHIVED`/`CANCELLED`; only three services may pass `DELETE` and only `MembershipService` `MEMBERSHIP` (ArchUnit R15) | WED-4, D-37, D-47, LLD §3.2; AT-15 |
 | TM-E3 | Couple session used on the public chain, or guest token on the BFF chain | Disjoint chains: public is STATELESS with a request-attribute context repository; the BFF chain ignores `Authorization: Invitation` | D-22, LLD §9.1, §9.3; S8, AT-02 |
-| TM-E4 | Demoting/removing the last owner, or deleting an account that orphans a wedding | L1 lock + owner count → `last-owner`; account deletion blocked (D-39) | CONC §12, D-39; T14 |
+| TM-E4 | Demoting/removing the last owner, or deleting an account that orphans a wedding | L1 lock + owner count → `last-owner`; account deletion blocked while last `OWNER` of a `PLANNING`/`COMPLETED` wedding elsewhere (D-39). On a read-only wedding the last owner may leave (D-47): the wedding stays with its workspace, read-only, and is anonymized by retention, so account erasure is never stuck | CONC §12, D-39, D-47; T14 |
 | TM-E5 | App role escalates in the DB | No `BYPASSRLS`, owns nothing, no role membership | D-21; T4, T11 |
 | TM-E6 | Code execution via Java-serialized session attributes (Spring Session JDBC) | Only the app writes session rows; the read-only ops role has no access; DB not exposed. Accepted residual risk (needs DB write access first) | TEN §5 |
 | TM-E7 | Open redirect after login/logout used for phishing | Fixed post-login `/app` and fixed `post_logout_redirect_uri`; no redirect parameters | API.md §A14; AT-16 |
@@ -150,7 +150,7 @@ flowchart LR
 ### Abuse by legitimate users
 | ID | Threat | Mitigation | Trace |
 |---|---|---|---|
-| TM-A1 | A malicious member bulk-scrapes guest PII | U1 bucket; export `EDITOR`+ and audited; remove member is immediate (checked per request) | GST-7, PRV-5, Q-A2 |
+| TM-A1 | A malicious member bulk-scrapes guest PII | U1 bucket; export `EDITOR`+ and audited; remove member is immediate (checked per request) | GST-7, PRV-5, D-42 |
 | TM-A2 | A malicious editor erases or deletes guests | Audited; `VIEWER` can't; owners can remove editors. Erasure is irreversible by design (PRV-3) | PRV-3, PRV-5 |
 | TM-A3 | A compromised owner session deletes the wedding | Typed confirmation; CSRF; audit survives (D-20); restore from backup (D-31) | WED-6, D-28 |
 | TM-A4 | Account deletion triggered by mistake or stale view | Typed `DELETE` + `previewHash` must match the recomputed preview | PRV-4, LLD §6.8 |
@@ -158,17 +158,18 @@ flowchart LR
 
 ## 5. Authorization matrix
 
-Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the path; a signed-in **non-member**; a request with only a **guest token** (`Authorization: Invitation`, no session); **anonymous** (neither). Legend: ✓ allowed on every wedding status (`READ` or `DELETE` intent); **✓ʷ** allowed, but 409 `wedding-archived` on `ARCHIVED`/`CANCELLED` (`WRITE`, D-37); **✓ˢ** only for the caller's own membership, else 403; **404ᵍ** generic `invalid-invitation`; 401 `unauthenticated`; 403 `forbidden`; 404 `not-found`. Rows are keyed by `operationId` (API.md); test AT-08 generates one case per cell and fails if the spec has an operation that is missing here.
+Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the path; a signed-in **non-member**; a request with only a **guest token** (`Authorization: Invitation`, no session); **anonymous** (neither). Legend: ✓ allowed on every wedding status (`READ` or `DELETE` intent); **✓ʷ** allowed, but 409 `wedding-archived` on `ARCHIVED`/`CANCELLED` (`WRITE`, D-37); **✓ᵐ** allowed on every status through the `MEMBERSHIP` intent (D-47; `last-owner` rules in API.md §B2); **✓ˢ** only for the caller's own membership (leaving, `MEMBERSHIP` intent, every status), else 403; **404ᵍ** generic `invalid-invitation`; 401 `unauthenticated`; 403 `forbidden`; 404 `not-found`. Rows are keyed by `operationId` (API.md); test AT-08 generates one case per cell and fails if the spec has an operation that is missing here. The two Spring Security endpoints that receive requests outside the spec (logout, back-channel logout) are listed too; login start and callback are top-level redirects covered by L1/L2 and AT-16.
 
 | operationId | OWNER | EDITOR | VIEWER | Non-member | Guest token | Anonymous |
 |---|---|---|---|---|---|---|
 | **Account (no wedding in path)** | | | | | | |
 | `getMe`, `getAccountDeletionPreview`, `deleteAccount`, `createWedding`, `acceptMemberInvite` | ✓ | ✓ | ✓ | ✓ | 401 | 401 |
-| `POST /logout` | ✓ | ✓ | ✓ | ✓ | 401 | 401 (redirect, no session to end) |
+| `POST /logout` (not an `operationId`) | 302 to Keycloak end-session with a valid CSRF token; 403 `CSRF` without | same | same | same | 403 `CSRF` (no token); with a token 302 to `/` (no session to end) | same as guest token |
+| `POST /logout/connect/back-channel/keycloak` (not an `operationId`; Keycloak → app) | n/a: accepts only a logout token signed by the realm (issuer, `aud`, signature via JWKS); anything else is rejected with 400 and ends no session. No session or CSRF involved (S7) | | | | | |
 | **Members and invites** | | | | | | |
 | `listMembers` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
-| `updateMemberRole` | ✓ʷ | 403 | 403 | 404 | 401 | 401 |
-| `removeMember` | ✓ʷ | ✓ˢʷ | ✓ˢʷ | 404 | 401 | 401 |
+| `updateMemberRole` | ✓ᵐ | 403 | 403 | 404 | 401 | 401 |
+| `removeMember` | ✓ᵐ | ✓ˢ | ✓ˢ | 404 | 401 | 401 |
 | `listMemberInvites` | ✓ | 403 | 403 | 404 | 401 | 401 |
 | `createMemberInvite`, `revokeMemberInvite` | ✓ʷ | 403 | 403 | 404 | 401 | 401 |
 | **Wedding** | | | | | | |
@@ -203,7 +204,7 @@ HLD §13 "Phase 4" item; applied in the committed realm export (synthetic users 
 |---|---|---|
 | Registration | Self-registration on; **verify email on**; login with email; username = email, not editable | D-16, IAM-1 |
 | Brute force | Detection on, **temporary** lockout: 10 failures, wait increment 1 min, max wait 15 min, failure reset 12 h, quick-login check on (no permanent lockout, which would let anyone lock a victim out) | TM-S3 |
-| Password policy | Q-A3: minimum length 15, maximum ≥ 64, not username, not email, blocklist of common passwords, **no composition rules** (NIST SP 800-63B-4 §3.1.1.2: 15 for single-factor passwords; "SHALL NOT impose other composition rules"; blocklist comparison) [src: https://pages.nist.gov/800-63-4/sp800-63b.html, 2026-12-16]. Hashing: Keycloak default | TM-S3 |
+| Password policy | D-43: minimum length 15, maximum ≥ 64, not username, not email, blocklist of common passwords, **no composition rules** (NIST SP 800-63B-4 §3.1.1.2: 15 for single-factor passwords; "SHALL NOT impose other composition rules"; blocklist comparison) [src: https://pages.nist.gov/800-63-4/sp800-63b.html, 2026-12-16]. Hashing: Keycloak default | TM-S3 |
 | Google IdP | Trust email **off**; first-broker-login: on an existing account with the same email, **confirm link + verify by re-authentication** (password); never "automatically set existing user"; sync mode "import" | TM-S2, ADR-004 §1 |
 | Client `weddingflow-bff` | Confidential; standard flow only (no implicit, no direct access grants, no device flow); PKCE S256 required; exact redirect URI; empty web origins (no CORS); `offline_access` removed from default scopes; back-channel logout URL `https://app.<domain>/logout/connect/back-channel/keycloak` with "session required"; front-channel logout off | ADR-004, LLD §9.2, D-24 |
 | Sessions | SSO session idle 24 h, max 7 d (aligned with the app, D-24) | D-24 |
@@ -224,13 +225,13 @@ HLD §13 "Phase 4" item; applied in the committed realm export (synthetic users 
 | AT-06 | Cross-origin preflight and simple request → no `Access-Control-Allow-Origin` | TM-I11 |
 | AT-07 | Fuzzed bad inputs on every operation → `application/problem+json`, catalog `type`, no `Exception`, `org.`, `SQL`, constraint names | TM-I5 |
 | AT-08 | Generated authorization matrix (§5) × every `operationId`, on `PLANNING` weddings | TM-E1, TM-I1 |
-| AT-09 | Invite acceptance: unknown, expired, revoked, used, other email, unverified email → identical `invalid-invite`; mismatch emits `INVITE_EMAIL_MISMATCH` | TM-S5, D-26 |
+| AT-09 | Invite acceptance: unknown, expired, revoked, used, other email, unverified email, **wedding `ARCHIVED` or `CANCELLED`** → identical `invalid-invite`; cancelling or archiving a wedding revokes its pending invites and cancels their queued emails; mismatch emits `INVITE_EMAIL_MISMATCH` | TM-S5, D-26 |
 | AT-10 | CSV: non-UTF-8 → 400, 2,001 rows → 400, 1 MB + 1 byte → 413; formula cells escaped in the export (US-03 #3) | TM-T9 |
 | AT-11 | `X-Forwarded-For` sent directly to the app port, or by a client through Caddy, doesn't change the rate-limit key | TM-S6 |
 | AT-12 | Idempotency: missing key → 400; replay → same status/body; other body → 422; two concurrent identical requests → one set of email rows (CONC §8 a–c) | TM-T8, D-33 |
 | AT-13 | Bodies with `role`, `weddingId`, `status`, `origin` or any unknown property → 400, nothing changed | TM-T5 |
 | AT-14 | Log scan (HLD §9.1) extended: known invitation and invite tokens appear in no app log, Caddy log or HTTP-exchange record after RSVP, invite acceptance and link reveal | TM-I2 |
-| AT-15 | Every `✓ʷ` operation on an `ARCHIVED` and a `CANCELLED` wedding → 409 `wedding-archived`; `deleteWedding`, `eraseGuest`, `exportGuests` succeed | TM-E2, D-37 |
+| AT-15 | Every `✓ʷ` operation on an `ARCHIVED` and a `CANCELLED` wedding → 409 `wedding-archived`; `deleteWedding`, `eraseGuest`, `exportGuests`, `updateMemberRole` and `removeMember` (incl. the last `OWNER` leaving) succeed; account deletion of the last `OWNER` of such a wedding in another workspace succeeds | TM-E2, D-37, D-47 |
 | AT-16 | Login and logout ignore any redirect parameters; post-login lands on `/app` | TM-E7 |
 | AT-17 | Realm checks against Keycloak in Testcontainers: Google first-login with an existing email doesn't link without re-authentication; 10 bad passwords → temporary lockout; weak password rejected | TM-S2, TM-S3 |
 
@@ -251,7 +252,7 @@ The authoritative column-level inventory, with the erasure and retention action 
 |---|---|---|
 | Access (Art. 15) | `exportGuests` (GST-7) — the couple extracts the guest's rows; the guest sees their household's data on the RSVP page | `getMe`; their weddings' data through the app. Gap: no single "export my account" file (§9) |
 | Rectification (Art. 16) | `updateGuest`/`updateHousehold`; the guest edits their answers until the deadline (RSVP-5) | Profile name/email are managed in Keycloak (account console) and copied at next login (IAM-3) |
-| Erasure (Art. 17) | `eraseGuest` (PRV-3, also on `ARCHIVED`/`CANCELLED`, D-37); `deleteGuest`/`deleteHousehold`; whole wedding `deleteWedding` (WED-6) | `deleteAccount` (PRV-4, D-17, D-39) |
+| Erasure (Art. 17) | `eraseGuest` (PRV-3, also on `ARCHIVED`/`CANCELLED`, D-37); `deleteGuest`/`deleteHousehold`; whole wedding `deleteWedding` (WED-6) | `deleteAccount` (PRV-4, D-17, D-39; never stuck behind a read-only wedding, D-47) |
 | Portability (Art. 20) | `exportGuests` CSV (GST-7) | Weddings' CSV exports |
 | Restriction / objection (Art. 18/21) | No feature; the couple can stop processing by erasing or deleting | Delete account |
 | Automated decisions (Art. 22) | None | None |
@@ -280,9 +281,11 @@ Data minimization in responses (public page, list items without notes); no IP or
 |---|---|---|
 | A forwarded RSVP link gives full household access (D-07) | No guest accounts by design; regenerate/revoke and expiry limit it | If abuse is reported |
 | Timing difference between malformed/expired/unknown tokens | Reveals nothing secret; bounded by P2 | — |
-| No edge (Caddy) rate limiting (Q-A1) | App buckets cover the MVP; a custom Caddy build is a supply-chain decision | Phase 10 |
+| No edge (Caddy) rate limiting (D-41) | App buckets cover the MVP; a custom Caddy build is a supply-chain decision | Phase 10 |
 | Rolled-back or denied actions leave no audit row | Security log events cover them (HLD §4.2) | — |
 | Spring Session stores JDK-serialized attributes | Exploitation requires DB write access | Phase 10 hardening |
 | Up to 24 h of erasures can be undone by a full restore when the old DB is lost (D-31) | Disclosed | Before real users |
+| P2 (failed lookups per IP) also blocks valid guests behind the same carrier-grade NAT for up to 10 minutes (US-04 is applied literally) | Demo scale; a 256-bit token makes the attack pointless, so P2 could be relaxed or keyed by IP + token prefix if real users report it | Phase 10 |
+| A read-only wedding can end with no `OWNER` member after its last owner leaves (D-47) | It stays with its workspace, read-only, is anonymized by retention and deleted with the workspace owner's account | — |
 | No self-service "export my account" file for account holders | Account data is minimal (profile from Keycloak, memberships visible in the app) | Before real users |
 | `manage-users` service account can modify any realm user | Keycloak's coarsest fitting role; secret only in env | Phase 10 |
