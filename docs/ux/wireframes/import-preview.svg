@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 700" width="1280" height="700" role="img" aria-labelledby="t d">
+  <title id="t">Wireframe: CSV import preview and commit</title>
+  <desc id="d">Import summary with counts and expiry, filter tabs for all rows, errors and possible duplicates, a rows table with an error row (always excluded) and duplicate rows with exclude checkboxes, and the commit footer. Synthetic data.</desc>
+  <style>
+    .page{fill:#FFFFFF} .surf{fill:#F6F5F7} .sel{fill:#F6E7EF}
+    .errbg{fill:#FCE9E7} .warnbg{fill:#FDF1DC}
+    .box{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
+    .tab{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
+    .tabon{fill:#F6E7EF;stroke:#8A2C5A;stroke-width:1.5}
+    .line{stroke:#DEDBE3;stroke-width:1}
+    .btn{fill:#8A2C5A} .btnt{font:600 13px system-ui,sans-serif;fill:#FFFFFF}
+    .h1{font:600 22px system-ui,sans-serif;fill:#1B1A1F}
+    .h2{font:600 15px system-ui,sans-serif;fill:#1B1A1F}
+    .th{font:600 13px system-ui,sans-serif;fill:#55525C}
+    .t{font:14px system-ui,sans-serif;fill:#1B1A1F}
+    .m{font:12px system-ui,sans-serif;fill:#55525C}
+    .err{font:600 13px system-ui,sans-serif;fill:#B3261E}
+    .warn{font:600 13px system-ui,sans-serif;fill:#8A4B00}
+    .ok{font:600 13px system-ui,sans-serif;fill:#1E6B45}
+    .link{font:14px system-ui,sans-serif;fill:#8A2C5A;text-decoration:underline}
+    .note{font:italic 12px system-ui,sans-serif;fill:#1F5CA8}
+  </style>
+  <rect class="page" width="1280" height="700"/>
+
+  <text class="m" x="32" y="32">Guests › Import › Preview</text>
+  <text class="h1" x="32" y="64">Check your import</text>
+  <text class="m" x="32" y="88">guests-final.csv · this preview is kept until 14:05 tomorrow</text>
+
+  <!-- Summary -->
+  <rect class="box" x="32" y="104" width="1216" height="64" rx="8"/>
+  <text class="t" x="52" y="142">1,214 rows</text>
+  <text class="ok" x="180" y="142">✓ 1,202 ready</text>
+  <text class="err" x="340" y="142">✗ 12 with errors (skipped)</text>
+  <text class="warn" x="560" y="142">⚠ 9 possible duplicates</text>
+  <text class="m" x="790" y="142">Nothing is saved until you press Import.</text>
+
+  <!-- Tabs -->
+  <rect class="tabon" x="32" y="188" width="90" height="34" rx="8"/><text class="t" x="52" y="210">All</text>
+  <rect class="tab" x="130" y="188" width="120" height="34" rx="8"/><text class="t" x="146" y="210">Errors (12)</text>
+  <rect class="tab" x="258" y="188" width="210" height="34" rx="8"/><text class="t" x="274" y="210">Possible duplicates (9)</text>
+
+  <!-- Table -->
+  <rect class="surf" x="32" y="236" width="1216" height="38"/>
+  <text class="th" x="48" y="260">Import</text>
+  <text class="th" x="130" y="260">Row</text>
+  <text class="th" x="190" y="260">Household</text>
+  <text class="th" x="380" y="260">Name</text>
+  <text class="th" x="560" y="260">Email</text>
+  <text class="th" x="780" y="260">Phone</text>
+  <text class="th" x="920" y="260">Status</text>
+
+  <text class="t" x="48" y="300">✓</text><text class="t" x="130" y="300">40</text><text class="t" x="190" y="300">The Smiths</text><text class="t" x="380" y="300">John Smith</text><text class="t" x="560" y="300">john@example.com</text><text class="t" x="780" y="300">+44…</text><text class="ok" x="920" y="300">Ready</text>
+  <line class="line" x1="32" y1="314" x2="1248" y2="314"/>
+
+  <rect class="errbg" x="32" y="314" width="1216" height="52"/>
+  <text class="m" x="48" y="340">Excluded</text><text class="t" x="130" y="340">41</text><text class="t" x="190" y="340">The Smiths</text><text class="t" x="380" y="340">Jane Smith</text><text class="t" x="560" y="340">jane@example.com</text><text class="t" x="780" y="340">07700 900…</text>
+  <text class="err" x="920" y="334">✗ phone: use international format</text>
+  <text class="m" x="920" y="354">starting with + and country code</text>
+  <line class="line" x1="32" y1="366" x2="1248" y2="366"/>
+
+  <rect class="warnbg" x="32" y="366" width="1216" height="52"/>
+  <rect class="box" x="48" y="382" width="16" height="16" rx="3"/>
+  <text class="t" x="130" y="392">88</text><text class="t" x="190" y="392">Levi</text><text class="t" x="380" y="392">Ruth Levi</text><text class="t" x="560" y="392">ruth@example.com</text>
+  <text class="warn" x="920" y="386">⚠ Looks like Ruth Levi</text>
+  <text class="link" x="920" y="406">already in your list (open)</text>
+  <line class="line" x1="32" y1="418" x2="1248" y2="418"/>
+
+  <rect class="warnbg" x="32" y="418" width="1216" height="52"/>
+  <rect class="btn" x="48" y="434" width="16" height="16" rx="3"/><text class="btnt" x="51" y="447">✓</text>
+  <text class="t" x="130" y="444">131</text><text class="t" x="190" y="444">Okafor</text><text class="t" x="380" y="444">Chidi Okafor</text><text class="t" x="560" y="444">chidi@example.com</text>
+  <text class="warn" x="920" y="438">⚠ Same as row 97</text>
+  <text class="m" x="920" y="458">Excluded by you</text>
+  <line class="line" x1="32" y1="470" x2="1248" y2="470"/>
+
+  <text class="note" x="32" y="500">Error rows are always excluded (locked). Duplicates are warnings (GST-6): checkbox "Exclude row 88", unchecked by default.</text>
+  <text class="note" x="32" y="520">Excluded row numbers survive a reload (sessionStorage, numbers only). Paged with listImportRows (filter=ALL|ERRORS|DUPLICATES).</text>
+
+  <!-- Footer -->
+  <line class="line" x1="0" y1="560" x2="1280" y2="560"/>
+  <text class="link" x="32" y="606">Cancel import</text>
+  <text class="m" x="700" y="606">13 rows will be skipped</text>
+  <rect class="btn" x="1018" y="584" width="230" height="40" rx="8"/>
+  <text class="btnt" x="1046" y="609">Import 1,201 rows</text>
+  <text class="note" x="700" y="650">One Idempotency-Key per click, reused for up to 3 automatic retries (network error, 503).</text>
+  <text class="note" x="700" y="668">Result: "Imported 1,201 guests in 412 households. 13 rows skipped. 3 new tags."</text>
+</svg>

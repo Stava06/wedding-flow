@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 900" width="900" height="900" role="img" aria-labelledby="t d">
+  <title id="t">Wireframe: account deletion with preview</title>
+  <desc id="d">Account deletion page listing a blocker (last owner of a wedding in someone else's workspace), a wedding that moves to the co-owner, a wedding that will be deleted, a membership that will be removed, and the typed DELETE confirmation that is disabled while a blocker exists. Synthetic data.</desc>
+  <style>
+    .page{fill:#FFFFFF} .surf{fill:#F6F5F7}
+    .errbg{fill:#FCE9E7} .warnbg{fill:#FDF1DC} .infobg{fill:#E7F0FB}
+    .box{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
+    .line{stroke:#DEDBE3;stroke-width:1}
+    .dng{fill:#B3261E} .btnt{font:600 14px system-ui,sans-serif;fill:#FFFFFF}
+    .h1{font:600 24px system-ui,sans-serif;fill:#1B1A1F}
+    .h2{font:600 16px system-ui,sans-serif;fill:#1B1A1F}
+    .t{font:14px system-ui,sans-serif;fill:#1B1A1F}
+    .b{font:600 14px system-ui,sans-serif;fill:#1B1A1F}
+    .m{font:13px system-ui,sans-serif;fill:#55525C}
+    .err{font:600 14px system-ui,sans-serif;fill:#B3261E}
+    .warn{font:600 14px system-ui,sans-serif;fill:#8A4B00}
+    .info{font:600 14px system-ui,sans-serif;fill:#1F5CA8}
+    .mono{font:600 14px ui-monospace,Menlo,Consolas,monospace;fill:#1B1A1F}
+    .link{font:14px system-ui,sans-serif;fill:#8A2C5A;text-decoration:underline}
+    .note{font:italic 12px system-ui,sans-serif;fill:#1F5CA8}
+  </style>
+  <rect class="page" width="900" height="900"/>
+
+  <text class="m" x="40" y="36">Account › Delete account</text>
+  <text class="h1" x="40" y="72">Delete your account</text>
+  <text class="m" x="40" y="98">Here is what will happen. Nothing is deleted until you confirm below.</text>
+
+  <!-- 1 Blockers -->
+  <rect class="errbg" x="40" y="118" width="820" height="112" rx="8"/>
+  <text class="err" x="60" y="146">✗ Resolve this first</text>
+  <text class="t" x="60" y="172">You're the only owner of <tspan class="b">Sam &amp; Kim</tspan>, which is in someone else's workspace.</text>
+  <text class="t" x="60" y="194">Make another member an owner, or leave it.</text>
+  <text class="link" x="60" y="218">Open Sam &amp; Kim › Members</text>
+  <text class="note" x="560" y="218">blockers[] reason LAST_OWNER (D-39)</text>
+
+  <!-- 2 Transfers -->
+  <rect class="infobg" x="40" y="246" width="820" height="92" rx="8"/>
+  <text class="info" x="60" y="274">→ Will move to your co-owner</text>
+  <text class="t" x="60" y="300"><tspan class="b">Dana &amp; Alex</tspan> moves to Alex Levi's workspace. Alex keeps full access.</text>
+  <text class="note" x="560" y="324">transfers[] (cases A, A′)</text>
+
+  <!-- 3 Deletions -->
+  <rect class="warnbg" x="40" y="354" width="820" height="112" rx="8"/>
+  <text class="warn" x="60" y="382">⚠ Will be permanently deleted</text>
+  <text class="t" x="60" y="408"><tspan class="b">Our test wedding</tspan> · 180 guests in 62 households, their answers and seating</text>
+  <text class="link" x="60" y="434">Export guests first</text>
+  <text class="note" x="560" y="452">deletions[] (case B; A′ with no owner left)</text>
+
+  <!-- 4 Memberships -->
+  <rect class="box" x="40" y="482" width="820" height="112" rx="8"/>
+  <text class="h2" x="60" y="510">You'll be removed from</text>
+  <text class="t" x="60" y="536"><tspan class="b">Ruth &amp; Ben</tspan> (Editor)</text>
+  <text class="t" x="60" y="562"><tspan class="b">Old archive</tspan> (Owner) · you're its last owner; it's read-only and will have no owner.</text>
+  <text class="note" x="560" y="584">membershipsRemoved[], leavesWithoutOwner (D-47)</text>
+
+  <!-- Confirm -->
+  <line class="line" x1="40" y1="618" x2="860" y2="618"/>
+  <text class="h2" x="40" y="650">Confirm</text>
+  <text class="t" x="40" y="678">Type <tspan class="mono">DELETE</tspan> to confirm.   </text>
+  <text class="link" x="250" y="678">Copy</text>
+  <rect class="box" x="40" y="692" width="300" height="40" rx="6"/>
+  <rect class="surf" x="40" y="752" width="560" height="44" rx="8"/>
+  <text class="m" x="56" y="779">Resolve the item at the top of this page to continue.</text>
+  <rect class="dng" x="620" y="752" width="240" height="44" rx="8" opacity="0.45"/>
+  <text class="btnt" x="660" y="779">Delete my account</text>
+  <text class="note" x="40" y="826">Request: { confirmation: "DELETE", previewHash }. 409 PREVIEW_CHANGED → preview reloaded, typed text cleared, "Something changed, please review again".</text>
+  <text class="note" x="40" y="846">204 → session ended → /signed-out "Your account was deleted." The button is aria-disabled with the reason while blockers exist.</text>
+</svg>

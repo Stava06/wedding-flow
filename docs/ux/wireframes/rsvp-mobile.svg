@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 1240" width="360" height="1240" role="img" aria-labelledby="t d">
+  <title id="t">Wireframe: public RSVP page on a 360 px phone</title>
+  <desc id="d">Minimal shell with couple names and language toggle, event details in the wedding's timezone, deadline, one card per household member with yes/no, meal and dietary notes, a plus-one card, sticky submit button, privacy footer. Synthetic data.</desc>
+  <style>
+    .page{fill:#FFFFFF} .surf{fill:#F6F5F7}
+    .card{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
+    .radio{fill:#FFFFFF;stroke:#8B8794;stroke-width:1.5}
+    .radioon{fill:#F6E7EF;stroke:#8A2C5A;stroke-width:2}
+    .line{stroke:#DEDBE3;stroke-width:1}
+    .btn{fill:#8A2C5A} .btnt{font:600 16px system-ui,sans-serif;fill:#FFFFFF}
+    .names{font:600 26px system-ui,sans-serif;fill:#1B1A1F}
+    .h2{font:600 18px system-ui,sans-serif;fill:#1B1A1F}
+    .t{font:16px system-ui,sans-serif;fill:#1B1A1F}
+    .m{font:14px system-ui,sans-serif;fill:#55525C}
+    .link{font:14px system-ui,sans-serif;fill:#8A2C5A;text-decoration:underline}
+    .note{font:italic 11px system-ui,sans-serif;fill:#1F5CA8}
+  </style>
+  <rect class="page" width="360" height="1240"/>
+
+  <!-- Header -->
+  <text class="m" x="16" y="30">WeddingFlow</text>
+  <rect class="card" x="236" y="12" width="108" height="30" rx="15"/>
+  <text class="m" x="250" y="32">English ▾</text>
+  <text class="note" x="16" y="58">token read from #fragment, then removed (D-22)</text>
+
+  <text class="names" x="16" y="104">Dana &amp; Alex</text>
+  <text class="t" x="16" y="136">Saturday, 12 June 2027 · 18:00</text>
+  <text class="m" x="16" y="158">Lisbon time</text>
+  <text class="t" x="16" y="190">Quinta do Lago Gardens</text>
+  <text class="m" x="16" y="212">Rua das Flores 1, Lisbon</text>
+  <text class="link" x="16" y="236">Copy address</text>
+  <text class="m" x="16" y="270">"We can't wait to celebrate with you!"</text>
+
+  <rect class="surf" x="16" y="290" width="328" height="44" rx="8"/>
+  <text class="t" x="28" y="318">Please answer by Fri, 30 April 2027</text>
+
+  <text class="h2" x="16" y="370">For The Levi family</text>
+
+  <!-- Member 1 -->
+  <rect class="card" x="16" y="386" width="328" height="292" rx="12"/>
+  <text class="h2" x="32" y="416">Ruth Levi</text>
+  <text class="m" x="32" y="440">Will Ruth attend?</text>
+  <rect class="radioon" x="32" y="452" width="140" height="44" rx="8"/><text class="t" x="52" y="480">● Yes</text>
+  <rect class="radio" x="188" y="452" width="140" height="44" rx="8"/><text class="t" x="208" y="480">○ No</text>
+  <text class="m" x="32" y="522">Meal</text>
+  <text class="t" x="32" y="548">● Meat   ○ Fish   ○ Vegetarian</text>
+  <text class="m" x="32" y="582">Dietary notes (optional)</text>
+  <rect class="radio" x="32" y="592" width="296" height="48" rx="6"/>
+  <text class="m" x="32" y="662">Please don't include medical details. 0 / 500</text>
+
+  <!-- Member 2 -->
+  <rect class="card" x="16" y="694" width="328" height="120" rx="12"/>
+  <text class="h2" x="32" y="724">Dan Levi</text>
+  <text class="m" x="32" y="748">Will Dan attend?</text>
+  <rect class="radio" x="32" y="758" width="140" height="44" rx="8"/><text class="t" x="52" y="786">○ Yes</text>
+  <rect class="radioon" x="188" y="758" width="140" height="44" rx="8"/><text class="t" x="208" y="786">● No</text>
+
+  <!-- Plus-ones -->
+  <text class="h2" x="16" y="852">Your guests</text>
+  <text class="m" x="16" y="874">You can bring up to 1 guest.</text>
+  <rect class="card" x="16" y="886" width="328" height="128" rx="12"/>
+  <text class="m" x="32" y="912">First name (required)</text>
+  <rect class="radio" x="32" y="920" width="140" height="40" rx="6"/><text class="t" x="44" y="946">Sam</text>
+  <text class="m" x="188" y="912">Last name</text>
+  <rect class="radio" x="188" y="920" width="140" height="40" rx="6"/>
+  <text class="t" x="32" y="992">Adult ▾   Attending: ● Yes</text>
+  <text class="link" x="272" y="992">Remove</text>
+  <text class="m" x="16" y="1040">+ Add a guest (limit reached)</text>
+  <text class="note" x="16" y="1060">plus-ones become guests with origin PLUS_ONE (RSVP-4)</text>
+
+  <!-- Sticky submit -->
+  <rect class="surf" x="0" y="1080" width="360" height="76"/>
+  <line class="line" x1="0" y1="1080" x2="360" y2="1080"/>
+  <rect class="btn" x="16" y="1094" width="328" height="48" rx="10"/>
+  <text class="btnt" x="124" y="1124">Send answers</text>
+  <text class="note" x="16" y="1174">sticky bar never covers the focused field (2.4.11); 44 px targets</text>
+
+  <!-- Footer -->
+  <text class="m" x="16" y="1204">Questions? Reply to your invitation email.</text>
+  <text class="link" x="16" y="1226">Privacy notice</text>
+</svg>

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780" role="img" aria-labelledby="t d">
+  <title id="t">Wireframe: seating editor (canvas view, 1280 px)</title>
+  <desc id="d">Unseated guests panel grouped by household with search, needs-attention section, table canvas with round and rectangular tables showing seats taken, a full table, a picked guest and the keyboard "Seat at" menu. Synthetic data.</desc>
+  <style>
+    .page{fill:#FFFFFF} .surf{fill:#F6F5F7} .sunk{fill:#EDEBF0} .sel{fill:#F6E7EF}
+    .box{fill:#FFFFFF;stroke:#8B8794;stroke-width:1}
+    .tbl{fill:#FFFFFF;stroke:#8B8794;stroke-width:1.5}
+    .full{fill:#FFFFFF;stroke:#8A4B00;stroke-width:2.5}
+    .chip{fill:#F6F5F7;stroke:#8B8794;stroke-width:1}
+    .picked{fill:#F6E7EF;stroke:#8A2C5A;stroke-width:2;stroke-dasharray:4 3}
+    .menu{fill:#FFFFFF;stroke:#55525C;stroke-width:1}
+    .line{stroke:#DEDBE3;stroke-width:1}
+    .btn{fill:#8A2C5A} .btnt{font:600 13px system-ui,sans-serif;fill:#FFFFFF}
+    .h1{font:600 22px system-ui,sans-serif;fill:#1B1A1F}
+    .h2{font:600 14px system-ui,sans-serif;fill:#1B1A1F}
+    .t{font:13px system-ui,sans-serif;fill:#1B1A1F}
+    .m{font:12px system-ui,sans-serif;fill:#55525C}
+    .warn{font:600 12px system-ui,sans-serif;fill:#8A4B00}
+    .link{font:13px system-ui,sans-serif;fill:#8A2C5A;text-decoration:underline}
+    .note{font:italic 12px system-ui,sans-serif;fill:#1F5CA8}
+  </style>
+  <rect class="page" width="1280" height="780"/>
+
+  <text class="h1" x="24" y="44">Seating</text>
+  <text class="m" x="130" y="44">96 of 118 attending guests seated · 102 / 140 seats</text>
+  <rect class="box" x="820" y="22" width="150" height="34" rx="8"/><text class="t" x="836" y="44">View: Canvas | List</text>
+  <rect class="box" x="980" y="22" width="80" height="34" rx="8"/><text class="t" x="998" y="44">Print</text>
+  <rect class="btn" x="1070" y="22" width="186" height="34" rx="8"/><text class="btnt" x="1104" y="44">+ Add table</text>
+
+  <!-- Side panel -->
+  <rect class="surf" x="0" y="72" width="300" height="708"/>
+  <line class="line" x1="300" y1="72" x2="300" y2="780"/>
+  <text class="h2" x="20" y="102">Unseated (22)</text>
+  <rect class="box" x="20" y="114" width="260" height="32" rx="6"/><text class="m" x="32" y="135">Search guests…   Tag ▾</text>
+  <text class="m" x="20" y="172">The Levi family</text><text class="link" x="168" y="172">Seat together…</text>
+  <rect class="picked" x="20" y="182" width="124" height="30" rx="15"/><text class="t" x="34" y="202">Ruth Levi · Picked</text>
+  <rect class="chip" x="152" y="182" width="124" height="30" rx="15"/><text class="t" x="166" y="202">Noa Levi (child)</text>
+  <text class="m" x="20" y="238">Okafor &amp; Shah</text>
+  <rect class="chip" x="20" y="248" width="124" height="30" rx="15"/><text class="t" x="34" y="268">Chidi Okafor</text>
+  <text class="m" x="20" y="306">Guests appear here once they've said yes.</text>
+
+  <line class="line" x1="20" y1="330" x2="280" y2="330"/>
+  <text class="warn" x="20" y="358">⚠ Needs attention (2)</text>
+  <rect class="box" x="20" y="370" width="260" height="96" rx="8"/>
+  <text class="t" x="32" y="394">Dan Levi declined on 5 June</text>
+  <text class="m" x="32" y="414">still seated at Table 4</text>
+  <rect class="box" x="32" y="426" width="80" height="28" rx="6"/><text class="t" x="46" y="445">Unseat</text>
+  <text class="link" x="126" y="445">Keep for now</text>
+  <text class="note" x="20" y="492">no dismiss: the flag clears if</text>
+  <text class="note" x="20" y="508">the guest says yes again (D-15)</text>
+
+  <!-- Canvas -->
+  <rect class="sunk" x="300" y="72" width="980" height="708"/>
+  <text class="note" x="320" y="98">canvas keeps physical positions (not mirrored in RTL); focus order = tables by name, not by position</text>
+
+  <!-- Table 1 round -->
+  <circle class="tbl" cx="430" cy="220" r="84"/>
+  <text class="h2" x="392" y="196">Family 1</text>
+  <text class="m" x="404" y="216">8 / 10</text>
+  <text class="t" x="380" y="240">Esther · Moshe</text>
+  <text class="t" x="380" y="258">+6 more</text>
+
+  <!-- Table 2 rect (drop target highlighted) -->
+  <rect class="tbl" x="580" y="150" width="220" height="130" rx="8"/>
+  <rect class="picked" x="574" y="144" width="232" height="142" rx="10" fill="none"/>
+  <text class="h2" x="600" y="178">Table 2</text>
+  <text class="m" x="740" y="178">6 / 10</text>
+  <text class="t" x="600" y="204">Tamar Cohen · Avi Cohen</text>
+  <text class="t" x="600" y="224">+4 more</text>
+  <text class="note" x="584" y="306">pick-and-place: tap a table to place the picked guest (2.5.7)</text>
+
+  <!-- Table 4 full -->
+  <circle class="full" cx="430" cy="470" r="84"/>
+  <text class="h2" x="396" y="446">Table 4</text>
+  <text class="warn" x="388" y="466">Full · 10 / 10</text>
+  <text class="t" x="380" y="490">Dan Levi ⚠</text>
+  <text class="t" x="380" y="508">+9 more</text>
+
+  <!-- Table 5 -->
+  <rect class="tbl" x="580" y="400" width="220" height="130" rx="8"/>
+  <text class="h2" x="600" y="428">University</text>
+  <text class="m" x="740" y="428">4 / 8</text>
+
+  <!-- Keyboard menu -->
+  <rect class="menu" x="860" y="150" width="380" height="230" rx="8"/>
+  <text class="h2" x="878" y="178">Seat Ruth Levi at…</text>
+  <line class="line" x1="860" y1="190" x2="1240" y2="190"/>
+  <text class="t" x="878" y="216">Family 1 · 2 of 10 free</text>
+  <rect class="sel" x="866" y="228" width="368" height="30" rx="4"/>
+  <text class="t" x="878" y="248">Table 2 · 4 of 10 free</text>
+  <text class="m" x="878" y="282">Table 4 · full (unavailable)</text>
+  <text class="t" x="878" y="314">University · 4 of 8 free</text>
+  <text class="note" x="878" y="358">Enter on a guest opens this menu; result announced:</text>
+  <text class="note" x="878" y="374">"Ruth Levi seated at Table 2. 7 of 10 seats taken."</text>
+
+  <text class="note" x="320" y="600">Rejected drop (409 capacity-exceeded, seat-changed…): chip snaps back, reason announced, plan refetched.</text>
+  <text class="note" x="320" y="620">Polling every 10 s, paused while dragging or while a menu is open. Below 1024 px: list view; below 768 px: view-only.</text>
+  <text class="note" x="320" y="640">Tables move by drag or arrow keys when focused (Shift = larger step); position saved after 600 ms idle.</text>
+</svg>
