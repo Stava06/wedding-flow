@@ -21,7 +21,8 @@ _Last updated: 2026-12-16_
 
 ## Waiting on
 - Phase 3 + 4 (LLD and API design) review, then the owner's API gate 🔒 (ROADMAP: Phases 3 and 4 share one gate).
-- Optional, not blocking: Q-08 (email provider, by deployment), Q-14 (Maven or Gradle, by Phase 6), Q-L6 (CSV parser) and Q-L7 (UUIDv7 generator), both by the Phase 6 dependency gate, Q-01 (name).
+- Optional, not blocking: Q-08 (email provider, by deployment), Q-14 (Maven or Gradle, by Phase 6), Q-01 (name).
+- Not blocking Phases 3–5, but blocking the Phase 6 dependency gate: Q-L6 (CSV parser) and Q-L7 (UUIDv7 generator).
 
 ## Blockers
 None.
