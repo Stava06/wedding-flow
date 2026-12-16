@@ -10,9 +10,13 @@
 #      - <file> is  V<n>__<module>_<what>.sql  with the same <module> as the folder and
 #        <what> in lower snake_case; no R__ (rule 10) or U__ scripts;
 #      - every version <n> is unique across all folders (one global sequence, rule 3).
-#   2. Immutability (only when <base-ref> is given, i.e. on pull requests): against the merge
-#      base of <base-ref> and HEAD, a migration file may only be Added. Modified, renamed,
-#      deleted or type-changed files fail (rule 2: "an applied migration is never edited").
+#   2. Immutability (when <base-ref> is given: the PR's target branch, or on push the commit
+#      before the push): against the merge base of <base-ref> and HEAD, a migration file may
+#      only be Added. Modified, renamed, deleted or type-changed files fail (rule 2: "an applied
+#      migration is never edited"). An all-zero base (a newly created branch) skips this part.
+#   3. No migrations outside the checked folder: Flyway would also run SQL migrations under
+#      src/test/resources/db/migration and Java migrations (classes named V<n>__*), which
+#      steps 1-2 would never see.
 #
 # Run from anywhere inside the repository. Exits non-zero on any violation.
 set -euo pipefail
@@ -81,9 +85,13 @@ done < <(git ls-files -- "$MIGRATION_DIR")
 echo "Checked conventions of $count migration file(s)."
 
 # --- 2. Immutability --------------------------------------------------------------------------
-if [[ $# -ge 1 && -n "$1" ]]; then
+if [[ $# -ge 1 && -n "$1" && ! "$1" =~ ^0+$ ]]; then
   base_ref=$1
-  merge_base=$(git merge-base "$base_ref" HEAD)
+  if ! merge_base=$(git merge-base "$base_ref" HEAD 2>/dev/null); then
+    fail "" "Cannot find a merge base between $base_ref and HEAD (history rewritten or not fetched); refusing to skip the immutability check."
+    echo "Migration check failed with $errors error(s)."
+    exit 1
+  fi
   echo "Immutability: comparing HEAD with merge base $merge_base ($base_ref)."
   changes=0
   # --find-renames so a rename shows as R (not as A + D) and gets its own message.
@@ -102,6 +110,12 @@ if [[ $# -ge 1 && -n "$1" ]]; then
 else
   echo "Immutability: skipped (no base ref given)."
 fi
+
+# --- 3. Nothing Flyway could pick up outside the checked folder ------------------------------
+while IFS= read -r path; do
+  [[ -z "$path" ]] && continue
+  fail "$path" "Migration outside $MIGRATION_DIR: Flyway would run it but this check can't see it. Put SQL migrations in $MIGRATION_DIR/<module>/ (MIGRATIONS §2)."
+done < <(git ls-files -- 'backend/src/test/resources/db/migration/*' 'backend/src/main/java/**/V[0-9]*__*.java' 'backend/src/main/java/**/R__*.java' 'backend/src/main/resources/db/**/*.sql' | grep -v "^$MIGRATION_DIR/" || true)
 
 if [[ $errors -gt 0 ]]; then
   echo "Migration check failed with $errors error(s)."

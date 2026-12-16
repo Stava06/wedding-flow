@@ -19,9 +19,10 @@ permissions:
   contents: read
 
 concurrency:
-  # One run per PR (or per branch on push). A new push to a PR cancels its superseded run;
-  # runs on main are never cancelled, so every merged commit gets a complete result.
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # PRs: one group per PR, so a new push cancels the superseded run.
+  # Push to main: one group per commit. GitHub keeps only one *pending* run per group, so a
+  # shared group would silently drop the middle commit when several PRs merge in a row.
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -83,11 +84,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # On pull requests: conventions + "no applied migration is modified, renamed or deleted"
-      # against the merge base with the target branch. On push to main: conventions only.
+      # Conventions always (unique versions across the merged tree catch two PRs that both
+      # added the same version). Immutability: on pull requests against the merge base with
+      # the target branch; on push to main against the commit main pointed to before the push
+      # (github.event.before), so a change that reached main without a PR is still caught.
       - name: Check migrations
         env:
-          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
         run: .github/scripts/check-migrations.sh "$BASE_REF"
 
   compose:
