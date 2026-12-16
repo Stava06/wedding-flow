@@ -1,0 +1,61 @@
+import type { RouteObject } from 'react-router';
+import { LandingPage } from '../pages/LandingPage';
+import { NotFoundPage, SignedOutPage } from '../pages/NotFoundPage';
+import { PlaceholderPage } from '../shell/Page';
+import { PortalLayout, PortalPageLayout } from '../shell/PortalLayout';
+import { PublicLayout } from '../shell/PublicLayout';
+import { RootLayout } from '../shell/RootLayout';
+import { WeddingLayout } from '../shell/WeddingLayout';
+
+/** The route table of UX.md §2.2. Every screen is a placeholder until its slice. Paths carry ids only. */
+export const routes: RouteObject[] = [
+  {
+    element: <RootLayout />,
+    children: [
+      {
+        element: <PublicLayout />,
+        children: [
+          { index: true, element: <LandingPage /> },
+          { path: 'rsvp', element: <PlaceholderPage titleKey="rsvp.title" /> },
+          { path: 'invite', element: <PlaceholderPage titleKey="invite.title" /> },
+          { path: 'signed-out', element: <SignedOutPage /> },
+          { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+      {
+        element: <PortalLayout />,
+        children: [
+          {
+            element: <PortalPageLayout />,
+            children: [
+              { path: 'app', element: <PlaceholderPage titleKey="app.title" /> },
+              { path: 'weddings', element: <PlaceholderPage titleKey="weddings.title" /> },
+              { path: 'weddings/new', element: <PlaceholderPage titleKey="weddingNew.title" /> },
+              { path: 'account', element: <PlaceholderPage titleKey="account.title" /> },
+              { path: 'account/delete', element: <PlaceholderPage titleKey="accountDelete.title" /> },
+            ],
+          },
+          {
+            path: 'weddings/:weddingId',
+            element: <WeddingLayout />,
+            children: [
+              { index: true, element: <PlaceholderPage titleKey="dashboard.title" /> },
+              { path: 'guests', element: <PlaceholderPage titleKey="guests.title" /> },
+              { path: 'households/new', element: <PlaceholderPage titleKey="householdNew.title" /> },
+              { path: 'households/:householdId', element: <PlaceholderPage titleKey="household.title" /> },
+              { path: 'import', element: <PlaceholderPage titleKey="import.title" /> },
+              { path: 'import/:importId', element: <PlaceholderPage titleKey="importResult.title" /> },
+              { path: 'invitations', element: <PlaceholderPage titleKey="invitations.title" /> },
+              { path: 'invitations/:invitationId', element: <PlaceholderPage titleKey="invitation.title" /> },
+              { path: 'seating', element: <PlaceholderPage titleKey="seating.title" /> },
+              { path: 'seating/print', element: <PlaceholderPage titleKey="seatingPrint.title" /> },
+              { path: 'settings', element: <PlaceholderPage titleKey="settings.title" /> },
+              { path: 'settings/members', element: <PlaceholderPage titleKey="members.title" /> },
+              { path: 'settings/danger', element: <PlaceholderPage titleKey="danger.title" /> },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+];
