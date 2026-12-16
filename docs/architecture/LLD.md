@@ -51,7 +51,7 @@ public record WeddingId(UUID value) { }      // also UserId, WorkspaceId, Househ
                                               // ImportBatchId, MemberInviteId, EmailMessageId
 
 public enum WeddingRole { VIEWER, EDITOR, OWNER;  public boolean atLeast(WeddingRole r) { … } }
-public enum AccessIntent { READ, WRITE, DELETE }   // DELETE: deletion paths, allowed on ARCHIVED (§6.7)
+public enum AccessIntent { READ, WRITE, DELETE }   // DELETE: only the endpoints listed in §3.2
 public enum WeddingStatus { PLANNING, COMPLETED, ARCHIVED, CANCELLED }
 
 /** Result of WeddingAccess.require; immutable; bound to the current thread by TenantContext. */
@@ -152,7 +152,8 @@ public interface Workspaces {
 public interface Accounts {
     /** Deletes workspace memberships, the personal workspace and the profile, in the caller's
      *  transaction. Precondition: no wedding references the workspace any more (deferred XFK
-     *  fails the commit otherwise). Publishes AccountDeleted (durable). Called only by wedding's
+     *  fails the commit otherwise). Records audit ACCOUNT_DELETED (the identity → audit edge,
+     *  HLD §5.1) and publishes AccountDeleted (durable). Called only by wedding's
      *  AccountDeletionService (§6.8). */
     void deleteAccount(UserId self);
 }
@@ -176,7 +177,17 @@ Internal: `UserProvisioning.ensureProvisioned(OidcIdentity) → UserId` (CONC §
 | `InviteToken` | VO | 32 random bytes; `TokenCodec` (shared with `invitation`, lives in `platform.crypto`) does base64url ⇄ bytes, SHA-256, AES-256-GCM with AAD = `wedding_id‖id` (DBD §4.4) |
 | `RsvpWindow` | VO | `status`, `deadline`, `zone`; `isOpen(Clock)` = `PLANNING` ∧ today-in-zone ≤ deadline |
 
-`WeddingAccess` rules: not a member → 404 `not-found`; role below `minRole` → 403 `forbidden`; `intent = WRITE` on `ARCHIVED` → 409 `wedding-archived` (WED-4); `READ` and `DELETE` are allowed on every status. On success it calls `TenantContext.bindWedding` (§8) and returns the `WeddingContext`. It is called as the **first statement inside** the application service's transaction (§7.1), so the membership read and the work share a transaction.
+`WeddingAccess` rules: not a member → 404 `not-found`; role below `minRole` → 403 `forbidden`; `intent = WRITE` on `ARCHIVED` → 409 `wedding-archived` (WED-4); `READ` and `DELETE` are allowed on every status.
+
+**`AccessIntent.DELETE` is used by exactly these use cases**, because each is a privacy or lifecycle duty that must stay possible on a read-only wedding:
+
+| Use case | Endpoint | Min role | Why not `WRITE` |
+|---|---|---|---|
+| Wedding deletion (WED-6, D-28) | `DELETE /api/v1/weddings/{id}` | `OWNER` | An archived or cancelled wedding must still be deletable |
+| Single-guest erasure (PRV-3, `GuestErased`) | `POST /api/v1/weddings/{id}/guests/{guestId}/erasure` | `EDITOR` | A right-to-erasure request must be honoured between archiving (event + 30 days) and retention (event + 12 months), and on a `CANCELLED` wedding |
+| Account deletion internals (D-17, §6.8) | `DELETE /api/v1/users/me` (per wedding, inside the service; case B calls the WED-6 path) | the user's own role | Leaving or deleting must work on every status |
+
+Every other change on an `ARCHIVED` wedding, **including ordinary guest and household deletion** (`DELETE …/guests/{id}`, `DELETE …/households/{id}`, GST-1/2/8), uses `WRITE` and gets 409. An ArchUnit rule (R15) pins the list: only `WeddingDeletionService`, `GuestErasureService` and `AccountDeletionService` may pass `AccessIntent.DELETE`. Q-L3 (`CANCELLED` read-only) would block `WRITE` only, so it doesn't affect this list. On success it calls `TenantContext.bindWedding` (§8) and returns the `WeddingContext`. It is called as the **first statement inside** the application service's transaction (§7.1), so the membership read and the work share a transaction.
 
 **Public API**
 ```java
@@ -431,7 +442,7 @@ public record AuditDetails(Map<String, UUID> ids, Map<String, Integer> counts) {
     public static AuditDetails none() { … }
 }
 ```
-Retention (D-30): the daily `audit.purge_expired_entries()` definer function (fixed `interval '24 months'`; `wf_app` has no `DELETE`), §4.5.
+Retention (D-30): the daily `audit.purge_expired_audit_entries()` definer function, as already specified in TEN §4.3 and MIGRATIONS V4 (fixed `interval '24 months'`; `wf_app` has no `DELETE`), §4.5.
 
 ### 3.8 `dashboard`
 
@@ -516,7 +527,7 @@ All are `@Scheduled` methods with **no advisory lock** (CONC §11, applied to HL
 | Import purge | `guest` | hourly | `purge_expired_import_batches()` |
 | Idempotency purge | `platform` | hourly | `purge_expired_idempotency_keys()` |
 | Invite purge | `wedding` | daily | `purge_closed_member_invites()` |
-| **Audit purge (D-30)** | `audit` | daily | `audit.purge_expired_entries()`: new definer function, fixed `interval '24 months'`, returns the count. Added to V4 (DB delta Δ2, §13) |
+| **Audit purge (D-30)** | `audit` | daily | `audit.purge_expired_audit_entries()` (TEN §4.3, MIGRATIONS V4): fixed `interval '24 months'`, returns the count |
 | Registry housekeeping | `platform` | 5 min / daily | §4.4 |
 
 ---
@@ -873,7 +884,7 @@ sequenceDiagram
     S->>DB: COMMIT, every deferred FK satisfied
     S-->>B: 204
 ```
-`AccessIntent` gets a third value, `DELETE`, which skips the archived-is-read-only rule: an `ARCHIVED` wedding can still be deleted (PRV, WED-6). Durable events still in flight for `w` find no rows and complete as no-ops (§4.1).
+`AccessIntent.DELETE` (scope in §3.2) skips the archived-is-read-only rule, so an `ARCHIVED` or `CANCELLED` wedding can still be deleted (WED-6). Durable events still in flight for `w` find no rows and complete as no-ops (§4.1).
 
 ### 6.8 Account deletion (D-17, PRV-4): the three cases
 
@@ -884,7 +895,8 @@ Classification, computed under the locks in step 3:
 | Case | Condition | Action |
 |---|---|---|
 | **A. Own wedding with a co-owner** | `wedding.workspace_id` = the user's personal workspace, and another `OWNER` exists | **Transfer**: `workspace_id` := the personal workspace of the other owner with the earliest membership (`created_at`, then `user_id`); remove the user's membership; audit `WEDDING_TRANSFERRED` |
-| **B. Own wedding without a co-owner** | in the user's workspace, no other `OWNER` | **Delete** through §6.7 (`WeddingDeleted`), listed in the preview as lost |
+| **A′. Own workspace, not a member** | `wedding.workspace_id` = the user's personal workspace, but the user is no longer a member (a co-owner removed them). Every wedding keeps ≥ 1 `OWNER` (CONC §12), so another owner always exists | **Transfer** as in A (no membership to remove); audit `WEDDING_TRANSFERRED`. Found through `weddings_in_my_personal_workspace()`, since RLS hides the wedding from a non-member |
+| **B. Own wedding without a co-owner** | in the user's workspace, the user is a member, no other `OWNER` | **Delete** through §6.7 (`WeddingDeleted`), listed in the preview as lost |
 | **C. Other weddings** | the user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check (CONC §12). If the user is that wedding's last `OWNER`, the whole deletion is refused with 409 `last-owner` naming the wedding; the preview shows it as a blocker so the user can promote someone first |
 
 ```mermaid
@@ -902,9 +914,9 @@ sequenceDiagram
     S->>S: recompute preview, hash must equal previewHash, else 409 stale-version
     loop weddings ascending id
         S->>DB: bindWedding(x) runs set_config again, [L1] SELECT wedding FOR UPDATE
-        alt case A
+        alt case A or A-prime
             S->>DB: co_owner_personal_workspace_id(x, other owner) then UPDATE wedding workspace_id
-            S->>DB: DELETE own wedding_member row, audit WEDDING_TRANSFERRED
+            S->>DB: DELETE own wedding_member row if any, audit WEDDING_TRANSFERRED
         else case B
             S->>WD: delete(x) (WeddingDeleted, cancelAll, audit WEDDING_DELETED)
         else case C
@@ -920,8 +932,18 @@ sequenceDiagram
     Note over ID,K: AccountDeleted consumer deletes the Keycloak user and any other sessions of the subject
 ```
 - If the Keycloak deletion fails, the consumer is retried by the registry. Until then a fresh login would provision a new, empty profile (a new `app_user` row): accepted, and visible in the health metric for failed publications.
-- Two DB functions are needed beyond TEN §4.3 (DB delta Δ3, §13): `wedding.weddings_in_my_personal_workspace()` (the user may own the workspace of a wedding they are no longer a member of, which RLS hides from them) and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)`, which replaces `identity.personal_workspace_id` and returns an id only when `p_user_id` is an `OWNER` of `p_wedding_id` and the caller (`ctx_user_id()`) is a member of it. That is the "restrict to co-owners of the caller" follow-up from the Phase 2 review. Both take their cutoff-free inputs from the context, so they can't be steered to other users' data.
-- TEN test T14 is extended to the three cases plus the blocker.
+- Two DB functions are needed beyond TEN §4.3 (DB delta Δ3, §13). Both are `SECURITY DEFINER` functions in the `wedding` schema that **read `identity.workspace`**: a cross-module read inside a definer function, in the allowed DAG direction (`wedding → identity`), returning ids only. TEN §4.3 should say so when Δ3 is folded in.
+  - `wedding.weddings_in_my_personal_workspace() RETURNS SETOF uuid`: ids of the weddings whose `workspace_id` is the personal workspace of `ctx_user_id()` (case A′ needs it, because RLS hides a wedding from a non-member).
+  - `wedding.co_owner_personal_workspace_id(p_wedding_id uuid, p_user_id uuid) RETURNS uuid` replaces `identity.personal_workspace_id`. It returns `p_user_id`'s personal workspace id only when **`p_user_id` is an `OWNER` of `p_wedding_id`**, and **either** `ctx_user_id()` is a member of `p_wedding_id` **or** the wedding's `workspace_id` is `ctx_user_id()`'s personal workspace (case A′). Otherwise it returns NULL. That is the "restrict to co-owners of the caller" follow-up from the Phase 2 review.
+  - The caller is identified only through `app.user_id`, so neither function can be pointed at another user's data.
+- **TEN test T14, extended** (to fold into TEN §7 with Δ3), one account deletion per scenario:
+  1. a shared own wedding → transferred to the co-owner's personal workspace (case A);
+  2. an own-workspace wedding the user is no longer a member of → transferred (case A′);
+  3. **two own weddings without a co-owner, deleted in the same account deletion** → both fully gone, the commit passes every deferred FK (exercises the per-wedding rebinding of the end phase, §7.4);
+  4. a membership in another workspace → removed (case C);
+  5. the user is the last `OWNER` of a wedding in another workspace → 409 `last-owner`, nothing changed;
+  6. afterwards the co-owner sees only their own data, and the user's workspace, memberships and profile are gone.
+- **What the user is told** (preview and the 204 confirmation, PRV-4): "Your account and data are deleted. Your sign-in is removed shortly after; if you sign in again before that, you'll start with a new, empty account." This covers the window before the `AccountDeleted` consumer has deleted the Keycloak user.
 
 ### 6.9 Retention job (PRV-2, D-11/D-23, US-08)
 
@@ -989,12 +1011,16 @@ final class TransientDbErrorPredicate implements MethodRetryPredicate {
 
 ```java
 public interface EndOfTransaction {
-    /** Runs action after the producer's work, before commit, in ascending order.
+    /** Runs action after the producer's work, before commit, sorted by (order, registration sequence).
+     *  Captures TenantContext.wedding() at registration and rebinds it before the action runs.
      *  Requires an active transaction. Exceptions roll the transaction back. */
     void run(int order, Runnable action);
 }
 ```
-Implemented with one `TransactionSynchronization` per transaction whose `beforeCommit` first calls `EntityManager.flush()` (so pending JPA writes of the producer have taken their row locks), then runs the registered actions. Spring triggers `beforeCommit` before the transaction manager's commit, and an exception there rolls back. Used only by the in-transaction listeners marked "End phase" in §4.2.
+- **Mechanism:** one `TransactionSynchronization` per transaction. Its `beforeCommit` first calls `EntityManager.flush()` (so pending JPA writes of the producer have taken their row locks), then runs the registered actions. Spring triggers `beforeCommit` before the transaction manager's commit, and an exception there rolls back. Used only by the in-transaction listeners marked "End phase" in §4.2.
+- **Tenant per action:** `run` stores `(order, seq, TenantContext.wedding(), action)`. Before each action, if its wedding differs from the one currently bound, the phase calls `bindWedding(itsWedding)` (which runs `set_config(…, true)`, §8.2). After the last action it rebinds the wedding that was bound when the phase started. This makes a transaction that touches several weddings correct under RLS: account deletion (§6.8) with two or more case-B weddings registers each wedding's end-phase deletions under its own id. Without the capture, every action would run under the last wedding bound in the loop, delete 0 rows of the others, and fail the deferred FKs at commit. Test: T14 scenario 3 and §8.3.
+- **Ordering across weddings:** actions are sorted by `order` first, so two weddings' L5 deletions run before either's L6/L7 ones. Lock levels therefore never go back up, even across weddings (CONC §0.2).
+- **Why not `@TransactionalEventListener(phase = BEFORE_COMMIT)`:** Spring Modulith's registry records every `@TransactionalEventListener` by default [src: Modulith "Events"], so each in-transaction event would get a registry row that means nothing; a listener can't take its upward locks at publish time *and* write at commit with one annotation; and phase listeners can't be ordered with the producer's own end-phase actions (wedding's `cancelAll` must run after the listeners'). The explicit API keeps both halves in one listener method, visible in code review.
 
 ### 7.5 Email worker transactions
 1. **Claim** (autocommit statement): `claim_due_emails(limit, lease)`; the definer function crosses weddings by design (TEN §4.3).
@@ -1030,7 +1056,10 @@ public final class TenantAwareJpaDialect extends HibernateJpaDialect {
 
 `DefaultTenantContext.bindWedding(w)`:
 1. sets the `ThreadLocal` value;
-2. if `TransactionSynchronizationManager.isActualTransactionActive()`, runs `select set_config('app.wedding_id', :w, true)` through `JdbcClient` immediately (same connection), and registers an `afterCompletion` synchronization that restores the previous value of the `ThreadLocal`.
+2. if `TransactionSynchronizationManager.isActualTransactionActive()`:
+   - if another wedding is already bound in this transaction, first `EntityManager.flush()`, so pending JPA writes of the previous wedding are written under **its** context (RLS would otherwise hide those rows from the flush);
+   - runs `select set_config('app.wedding_id', :w, true)` through `JdbcClient` immediately (same connection);
+   - on the **first** bind of the transaction only, registers **one** `afterCompletion` synchronization that restores the `ThreadLocal` value captured at that first bind. Later binds in the same transaction register nothing, so the original value is restored however often the transaction rebinds (account deletion, the end phase), and nothing leaks to a reused executor or scheduler thread.
 
 This covers the three "learned mid-transaction" cases (TEN §6.2: provisioning's `app.user_id`, the public RSVP's wedding from the token, wedding creation's new id), `@ApplicationModuleListener` consumers (their `REQUIRES_NEW` transaction is opened by the proxy **before** the method body can bind), and account deletion's per-wedding rebinding.
 
@@ -1042,6 +1071,7 @@ This covers the three "learned mid-transaction" cases (TEN §6.2: provisioning's
 - A transaction started with no context, then `bindWedding` → `current_setting('app.wedding_id')` is set for the rest of that transaction and empty in the next one on the same pooled connection.
 - An `@ApplicationModuleListener` for wedding A writes rows that carry A and sees none of B (T10).
 - A `REQUIRES_NEW` test-only transaction inside a bound request sees the same context.
+- One transaction binds A, then B, then registers end-phase actions under each: each action's SQL sees only its own wedding's rows, pending JPA writes of A are flushed before the switch to B, and after completion the thread's `TenantContext.wedding()` is the value from before the transaction (T14 scenario 3 is the end-to-end version).
 
 ---
 
@@ -1162,42 +1192,45 @@ com.weddingflow
 │   ├── crypto/    TokenCodec (SHA-256, AES-GCM, key ring from WF_TOKEN_KEYS)
 │   └── events/    EventPublicationHousekeeping, health indicators
 ├── identity/                                  CurrentUser, Workspaces, Accounts, AccountDeleted, …
-│   └── internal/{domain,persistence,app,security,keycloak}
+│   └── internal/{domain,persistence,app,security,keycloak,listeners}
 ├── wedding/                                   WeddingAccess, WeddingQueries, events
-│   └── internal/{domain,persistence,app,web,jobs,email}
+│   └── internal/{domain,persistence,app,web,jobs,email,listeners}
 ├── guest/                                     GuestQueries, GuestLocks, GuestCommands, GuestFacetProvider, events
-│   └── internal/{domain,persistence,app,web,jobs,importing}
+│   └── internal/{domain,persistence,app,web,jobs,importing,listeners}
 ├── invitation/                                InvitationQueries, RsvpQueries, RsvpSubmitted
-│   └── internal/{token,delivery,response,web,publicweb,email,facet}
+│   └── internal/{token,delivery,response}/{app,persistence} + internal/{web,publicweb,email,facet,listeners}
 ├── seating/                                   SeatingQueries
 │   └── internal/{domain,persistence,app,web,facet,listeners}
 ├── notification/                              OutboundEmails, EmailContentProvider, EmailRequest, events
-│   └── internal/{queue,worker,transport}
+│   └── internal/{app (OutboundEmails impl, worker transactions), persistence (queue SQL), transport, jobs}
 ├── audit/                                     AuditLog, AuditEntry, AuditAction
-│   └── internal/
+│   └── internal/{app,persistence}
 └── dashboard/
     └── internal/{app,web}
 ```
 Spring Modulith treats a module's base package as its API and every sub-package as internal unless it is a `@NamedInterface`. No named interfaces are needed in the MVP; the explicit `internal` segment makes the rule visible in imports.
+
+Package roles used by the rules below (any depth under `internal`): `..app..` = application services **and** the implementations of the module's API interfaces (incl. the `MANDATORY` ones of §7.1) and the email worker's transactions; `..persistence..` = repositories and every `JdbcClient` statement; `..listeners..` = in-transaction and durable event listeners; `..web..`/`..publicweb..` = controllers; `..jobs..` = `@Scheduled` triggers that only call `..app..`.
 
 ### 11.2 Rules
 
 | # | Rule | Tool |
 |---|---|---|
 | R1 | No cycles; no access to another module's internal packages; only the DAG of HLD §5.1 | `ApplicationModules.of(WeddingFlowApplication.class).verify()` |
-| R2 | Allowed dependencies per module, declared with `@ApplicationModule(allowedDependencies = …)` in each `package-info.java` (e.g. `guest`: `wedding`, `audit`) | Modulith verify |
+| R2 | Allowed dependencies per module, declared with `@ApplicationModule(allowedDependencies = …)` in each `package-info.java` (e.g. `guest`: `wedding`, `audit`; `identity`: `audit`, see HLD §5.1) | Modulith verify |
 | R3 | No `@Entity`, `@Embeddable` or `Repository` type in a module's base (API) package | ArchUnit |
 | R4 | Controllers live in `..internal.web..` / `..internal.publicweb..`; no controller method returns or accepts an `@Entity` type | ArchUnit |
 | R5 | Only `invitation.internal.publicweb` maps paths under `/api/v1/public`; no other controller does | ArchUnit + a request-mapping test |
-| R6 | `JdbcClient`/`JdbcTemplate`/`EntityManager` only in `..internal.persistence..`, `..internal.queue..` and `platform..`; SQL strings in a module reference only that module's schema (`<module>.`), `platform.ctx_*`, or its own definer functions | ArchUnit + a SQL-text scan test |
+| R6 | `JdbcClient`/`JdbcTemplate`/`EntityManager` only in `..internal..persistence..` and `platform..` (the `EntityManager.flush()` calls of §7.4/§8.2 live in `platform`); SQL strings in a module reference only that module's schema (`<module>.`), `platform.ctx_*`, or its own definer functions | ArchUnit + a SQL-text scan test |
 | R7 | No string-concatenated SQL: `JdbcClient.sql(…)` arguments are compile-time constants | ArchUnit (constant-argument check), TEN §3.5 |
-| R8 | `@Transactional` only on `..internal.app..` classes and on durable listeners; never on controllers | ArchUnit |
+| R8 | `@Transactional` (incl. via `@ApplicationModuleListener`) only on classes in `..internal..app..`, `..internal..listeners..` and `platform.idempotency..`; never in `..web..`, `..publicweb..`, `..jobs..` or `..persistence..` | ArchUnit |
 | R9 | Every `Update*Request`/`Patch*Request` record has a `long version` component | ArchUnit/reflection (ADR-005) |
-| R10 | Event records: in a module's base package, are `record`s, contain only typed ids, enums, numbers, booleans, `Instant`, `LocalDate` and collections of those (no `String` fields except named reason codes) | ArchUnit (guards "no PII in events", HLD §6) |
+| R10 | Event records: in a module's base package, are `record`s, contain only typed ids, enums, numbers, booleans, `Instant`, `LocalDate` and collections of those. No `String` fields, except an explicit allow-list: `reasonCode` (`EmailFailed`), `providerMessageId` (`EmailDispatched`, an opaque provider id) and `AccountDeleted.subject` (`OidcSubject`: issuer URL + Keycloak subject, pseudonymous, needed to delete the Keycloak user) | ArchUnit (guards "no PII in events", HLD §6) |
 | R11 | Application code never calls `set_config(…, false)`, `SET app.`, `SET ROLE` | SQL-text scan test (TEN §6.4) |
-| R12 | `@Retryable`/`@RetryOnTransientDbError` only on `..internal.app..` public methods that are also `@Transactional` | ArchUnit |
+| R12 | `@Retryable`/`@RetryOnTransientDbError` only on `..internal..app..` public methods that are also `@Transactional` | ArchUnit |
 | R13 | `MANDATORY` propagation on the module API implementations listed in §7.1 | ArchUnit |
 | R14 | Types named `*Token*` in `invitation` and `wedding` override `toString` without the value | ArchUnit + log-scanning test (HLD §9.1) |
+| R15 | `AccessIntent.DELETE` is referenced only by `WeddingDeletionService`, `GuestErasureService` and `AccountDeletionService` (§3.2) | ArchUnit |
 
 Modulith's `Documenter` generates the module canvas into `target/` for review; it isn't committed.
 
@@ -1249,8 +1282,7 @@ JDK 25 has no UUIDv7 factory. **Recommended:** a small in-house generator (RFC 9
 | Δ | Change | Migration |
 |---|---|---|
 | Δ1 | `notification.reap_dead_emails()` also returns `kind, content_ref, request_ref` (ids), so `EmailFailed` can be published in the reaping transaction (§7.5) | V5 |
-| Δ2 | New `audit.purge_expired_entries()` (definer, fixed 24 months, D-30) | V4 |
-| Δ3 | `wedding.weddings_in_my_personal_workspace()` and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)` (context-checked) replace `identity.personal_workspace_id` (§6.8) | V3 |
+| Δ3 | `wedding.weddings_in_my_personal_workspace()` and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)` replace `identity.personal_workspace_id` (§6.8). Context-checked: `p_user_id` must be an `OWNER`, and the caller must be a member **or** own the wedding's workspace. Both are definer functions in `wedding` that read `identity.workspace` (a cross-module read, stated in TEN §4.3 when folded in); T14 extended to the six scenarios of §6.8 | V3 |
 | Δ4 | `AccessIntent.DELETE` and `invalid-invite`, `name-taken`, `invite-pending`, `payload-too-large`, `unauthenticated`, `internal-error` Problem types | Phase 4 catalog |
 
-**Recommended:** accept; the orchestrator folds Δ1–Δ3 into TEN §4.3 (an accepted gate document, so not edited in this PR) before the slices that write V3–V5.
+(There is no Δ2: the audit purge function `audit.purge_expired_audit_entries()` already exists in TEN §4.3.) **Recommended:** accept; the orchestrator folds Δ1 and Δ3 into TEN §4.3 (an accepted gate document, so not edited in this PR) before the slices that write V3–V5.

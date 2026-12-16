@@ -4,7 +4,7 @@
 |---|---|
 | Status | **ACCEPTED** (Phase 1 gate approved by the owner 2026-12-16); **amended in Phase 3** (proposed, see [§14](#14-amended-in-phase-3)) |
 | Last updated | 2026-12-16 |
-| Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope); binding decisions D-01…D-25 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)) |
+| Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope); binding decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)) |
 | ADRs | [001 Style](../adr/ADR-001-architecture-style.md) · [002 Stack](../adr/ADR-002-technology-stack.md) · [003 Tenancy](../adr/ADR-003-multi-tenancy.md) · [004 Auth](../adr/ADR-004-authentication.md) · [005 API](../adr/ADR-005-api-design.md) · [006 Hosting](../adr/ADR-006-hosted-demo-topology.md) |
 
 This document fixes the **shape** of the system: its containers, modules, the dependencies between them, its events, and its security boundaries. It does not fix tables, columns, indexes or locking (Phase 2, `docs/database/`), or class-level design and state machines (Phase 3, [LLD](LLD.md)). Where something belongs to a later phase, it is listed in [§13 Inputs for Phase 2 and later](#13-inputs-for-phase-2-and-later).
@@ -140,6 +140,7 @@ flowchart BT
     identity
     notification
     audit
+    identity --> audit
     wedding --> identity
     wedding --> notification
     wedding --> audit
@@ -160,7 +161,7 @@ flowchart BT
     dashboard --> audit
 ```
 
-Topological order (no cycles): `identity`, `notification`, `audit` → `wedding` → `guest` → `invitation` → `seating` → `dashboard`.
+Topological order (no cycles): `notification`, `audit` → `identity` → `wedding` → `guest` → `invitation` → `seating` → `dashboard`.
 
 **Dependency inversion is used three times** to keep the graph acyclic:
 1. `guest` defines `GuestFacetProvider`. `invitation` (RSVP status) and `seating` (seated / needs attention) implement it, so the guest list (GST-3) can filter and show those facets without `guest` depending on either module. At the design ceiling of 1,000 guests, filtering by an id set returned by the provider is cheap. Revisit if a planner-wide guest search is ever needed.
@@ -215,7 +216,7 @@ Then `identity` deletes the workspace memberships, the personal workspace and th
 
 ## 6. Event catalog v0
 
-The full catalog (v1: payload records, listeners, phases, idempotency) is in [LLD §4](LLD.md#4-event-catalog-v1); this section keeps the overview. Conventions: events are immutable Java records in the producer's public API package. They carry **IDs and minimal facts, never PII and never tokens**, because durable events are serialized as JSON into `event_publication`. Every event carries `weddingId` and `occurredAt`. Async consumers run in their own transaction, after the producer commits, and set the tenant context from `weddingId` before touching data.
+The full catalog (v1: payload records, listeners, phases, idempotency) is in [LLD §4](LLD.md#4-event-catalog-v1); this section keeps the overview. Conventions: events are immutable Java records in the producer's public API package. They carry **IDs and minimal facts, never PII and never tokens**, because durable events are serialized as JSON into `event_publication`. Every event carries `weddingId` and `occurredAt`, except the user-scoped `AccountDeleted` (no `weddingId`; amended in Phase 3). Async consumers run in their own transaction, after the producer commits, and set the tenant context from `weddingId` before touching data.
 
 ### 6.1 Durable (async) events
 
@@ -534,11 +535,12 @@ Proposed in the Phase 3 LLD PR (2026-12-16); they take effect when that PR is me
 
 | Section | Change | Source |
 |---|---|---|
-| Header, intro | Links to the LLD; status notes the amendments | — |
+| Header, intro | Links to the LLD; status notes the amendments; scope cites D-01…D-34 | D-26…D-34 |
+| §5.1 | New edge `identity → audit` (`Accounts.deleteAccount` records `ACCOUNT_DELETED`); topological order updated | D-17 |
 | §4.1 | `wedding`: `WeddingDeleted`, account-deletion orchestration; `guest`: `GuestHouseholdChanged`; `notification`: `cancelAll(weddingId)` | D-27, D-28 |
 | §5.2 | New rows for `GuestHouseholdChanged`, `WeddingDeleted`, account deletion; the lock-order paragraph replaced by the global order | D-27, D-28, **D-29** |
 | §5.3 (new) | Account deletion: the three cases (transfer, delete, remove membership with the last-owner check) | D-17, Phase 2 review |
-| §6 | Pointer to LLD §4 (catalog v1); `EmailFailed` atomic with the status change and the reaper; `seating` removed as a `WeddingRetentionDue` consumer; `AccountDeleted` added; `HouseholdDeleted` phases; `GuestErased` consumers corrected; `GuestHouseholdChanged` and `WeddingDeleted` added | D-27, D-28, CONCURRENCY §11, Phase 2 review |
+| §6 | Pointer to LLD §4 (catalog v1); `AccountDeleted` is the one event without `weddingId`; `EmailFailed` atomic with the status change and the reaper; `seating` removed as a `WeddingRetentionDue` consumer; `AccountDeleted` added; `HouseholdDeleted` phases; `GuestErased` consumers corrected; `GuestHouseholdChanged` and `WeddingDeleted` added | D-27, D-28, CONCURRENCY §11, Phase 2 review |
 | §7.1 | Back-channel logout is a must-have, with the design reference | D-24 |
 | §9.1 | The token is the raw 32 bytes; base64url is transport only; ciphertext layout | DATABASE_DESIGN §4.4, Phase 2 review |
 | §10 | Singleton advisory lock dropped in favour of conditional writes; reaper publishes `EmailFailed` atomically; audit purge job | CONCURRENCY §11, D-30, Phase 2 review |
