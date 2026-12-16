@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 2, awaiting the initial-schema gate 🔒) |
+| Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
 | Last updated | 2026-12-16 |
-| Decisions applied | D-04, D-10, D-14, D-20, **D-21**, D-22; [ADR-003](../adr/ADR-003-multi-tenancy.md); proposed [ADR-008](../adr/ADR-008-migrations-and-db-roles.md), [ADR-009](../adr/ADR-009-database-tenant-isolation.md) |
+| Decisions applied | D-04, D-10, D-14, D-20, **D-21**, D-22; [ADR-003](../adr/ADR-003-multi-tenancy.md); accepted [ADR-008](../adr/ADR-008-migrations-and-db-roles.md), [ADR-009](../adr/ADR-009-database-tenant-isolation.md) |
 | Tables referenced | [DATABASE_DESIGN](DATABASE_DESIGN.md) |
 
 PostgreSQL behaviour cited as `[PG: page]` = `https://www.postgresql.org/docs/18/<page>.html`, checked 2026-12-16.
@@ -51,7 +51,7 @@ Scenario (US-06, third bullet): wedding A's request tries to seat guest `g_B` (o
 ### 2.2 Cross-household integrity (RSVP-2)
 The public RSVP body contains guest ids, which are client-supplied. Composite FKs on `wedding_id` stop a household from answering for a guest of **another wedding**, but not for a guest of **another household in the same wedding** (an intra-wedding IDOR). Today that is enforced by the application: under the household lock, the RSVP transaction re-reads the household's members and rejects any id that isn't one of them ([CONCURRENCY §5](CONCURRENCY.md#5-household-rsvp-rsvp-4569-us-05) step 5), and test T3b covers it.
 
-A database backstop is possible: `FOREIGN KEY (wedding_id, household_id, guest_id) REFERENCES guest.guest (wedding_id, household_id, id)` with a matching `UNIQUE` on `guest.guest`. But it targets neither a primary key nor a `(wedding_id, id)` key, so it falls outside **D-20** as worded. It is proposed as a narrow exception in **Q-21** (recommended). If it's accepted, moving a guest between households (GST-8, a should-have) has to move or delete the answer in the same transaction, which needs an in-transaction event the HLD doesn't list yet (Q-16).
+A database backstop is possible: `FOREIGN KEY (wedding_id, household_id, guest_id) REFERENCES guest.guest (wedding_id, household_id, id)` with a matching `UNIQUE` on `guest.guest`. But it targets neither a primary key nor a `(wedding_id, id)` key, so it falls outside **D-20** as worded. **Decided (D-32): adopted** as the single exception to D-20; see DATABASE_DESIGN `guest.guest` for the DDL. The application check stays, so the API returns a clean error before the FK would fire at commit. Because of this FK, moving a guest between households (GST-8) must delete the guest's answer in the same transaction, which is what the `GuestHouseholdChanged` in-transaction event does (D-27).
 
 ### 2.3 Constraint checks bypass RLS: the covert-channel review
 "Referential integrity checks, such as unique or primary key constraints and foreign key references, always bypass row security" [PG: ddl-rowsecurity]; the FK check runs as the referenced table's owner (`ri_triggers.c`, REL_18_STABLE: "we'll do the check as that table's owner"). This is what makes cross-module FKs work under RLS. It also opens existence oracles, reviewed here:
@@ -234,6 +234,7 @@ Acceptance then runs with `app.wedding_id` = the returned wedding and `app.user_
 | `notification.purge_finished_emails()` | Deletes `SENT/FAILED/CANCELLED` rows with `finished_at < now() - interval '90 days'` (HLD §10); returns the count | daily |
 | `guest.purge_expired_import_batches()` | Deletes `PREVIEWED` batches with `expires_at < now()` (`expires_at` is set at insert to `created_at + 24 h` and can't be later than that: `CHECK (expires_at <= created_at + interval '24 hours')`); returns the count | hourly |
 | `platform.purge_expired_idempotency_keys()` | Deletes rows with `expires_at < now()` (`CHECK (expires_at <= created_at + interval '24 hours')`) | hourly |
+| `audit.purge_expired_audit_entries()` | Deletes rows with `occurred_at < now() - interval '24 months'` (D-30; interval fixed in the body); returns the count. The only way audit rows are removed: `wf_app` keeps `INSERT` only | daily |
 | `wedding.purge_closed_member_invites()` | Deletes invites accepted, revoked or expired more than `interval '30 days'` ago | daily |
 | `identity.personal_workspace_id(p_user_id uuid)` | `uuid` of that user's personal workspace, or NULL. Id only; used only by the D-17 transfer (§3.3) | account deletion |
 
@@ -369,7 +370,7 @@ All run against PostgreSQL 18 in Testcontainers with the real roles. The app und
 | T1 | Generated API suite: every wedding-scoped operation in the OpenAPI spec, called as a member of another wedding → 404 and no side effects (ADR-003 §8, PRD §8.3) | Layers 1–2 | 7.1+ |
 | T2 | For each wedding-owned table: with context A, `SELECT` returns only A's rows; with no context, 0 rows; `INSERT` with `wedding_id = B` under context A → `42501` | RLS `USING`/`WITH CHECK` | 7.6 |
 | T3 | Insert a seat assignment `(A, table_A, guest_B)` → `23503` at commit; an RSVP answer with a meal option of wedding B → `23503` | Composite FKs (SEAT-6, RSVP-3) | 7.5, 7.8 |
-| T3b | Public `PUT /rsvp` with a guest id of another household of the same wedding → 409 and nothing written (app rule; also `23503` if Q-21 is accepted) | RSVP-2 | 7.5 |
+| T3b | Public `PUT /rsvp` with a guest id of another household of the same wedding → 409 and nothing written (app rule). **T3c:** the same insert by direct SQL as `wf_app`, bypassing the app check → `23503` at commit (D-32 FK) | RSVP-2 | 7.5 |
 | T4 | Catalog: `pg_roles.rolbypassrls` is false for `wf_app`/`wf_readonly` and true for `wf_owner`; no relation or function is owned by `wf_app` | D-21 roles | V1 |
 | T5 | Catalog: every table with a `wedding_id` column has `relrowsecurity` **and** `relforcerowsecurity` and at least one policy (except `audit_entry`'s insert-only shape); every FK whose two tables are in different schemas is `condeferrable AND condeferred`, has `confdeltype = 'a'` (NO ACTION), and references a PK or `(wedding_id, …)` key | D-10, D-20 | 7.6 (FK part: V1) |
 | T6 | Privilege matrix: `has_table_privilege` for every (role, table, privilege) equals §5.3 exactly; `PUBLIC` has nothing | Grants | V1 |

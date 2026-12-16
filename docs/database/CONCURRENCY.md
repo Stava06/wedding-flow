@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 2, awaiting the initial-schema gate 🔒) |
+| Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
 | Last updated | 2026-12-16 |
 | Requirements | IAM-3/US-01, SEAT-4/5/6/7/8, D-15, D-19, RSVP-4/5/6/9, INV-4/6, GST-5/9, WED-2/3/4, PRV-2, PRD §6 Concurrency, PRD §8.4 |
 | Resolves | HLD §13 items 5, 11 (lock order, plus-one removal, `40P01`/`40001` retry) |

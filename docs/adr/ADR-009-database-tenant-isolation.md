@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 2 initial-schema gate approved by the owner) |
 | Deciders | Product owner (approval), database architect (proposal) |
 | Related | ADR-003 (Accepted: wedding is the isolation unit; RLS after the first slice), D-10, D-14, D-20, D-21, D-22, IAM-5, SEAT-6, RSVP-2, US-02; HLD §8, R2; [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md) |
 
@@ -19,7 +19,7 @@ Choose the context mechanism, the policy model and the escape hatches, so that a
 | Policy key for membership tables | (a) **User-keyed policies (`app.user_id`) plus wedding-keyed ones**; (b) a `SECURITY DEFINER` membership lookup | **(a)** for `wedding_member`, `wedding` (members can see their weddings), `workspace`, `workspace_member`: plain SQL stays usable for `/users/me` |
 | Public token and invite lookup | (a) **Narrow `SECURITY DEFINER` functions `token_hash → ids`**; (b) a permissive policy on `token_hash` | **(a)**. (b) would need a context-free policy on a tenant table |
 | Cross-wedding jobs | (a) **Definer discovery and purge functions returning ids or counts; the work runs per wedding with context set**; (b) a job role with `BYPASSRLS`; (c) `BYPASSRLS` on `wf_app` | **(a)**. (b) puts a full-bypass credential in the runtime and needs a second pool; (c) defeats RLS |
-| Cross-household guard for RSVP answers | (a) App rule under the household lock; (b) a 3-column composite FK `(wedding_id, household_id, guest_id)` | **(a) now**, (b) proposed as a D-20 exception (Q-21) |
+| Cross-household guard for RSVP answers | (a) App rule under the household lock; (b) a 3-column composite FK `(wedding_id, household_id, guest_id)` | **Both (D-32):** (b) adopted as the single D-20 exception; (a) stays as the first line for clean 4xx errors |
 
 ## Decision
 1. **Context:** a transaction-begin hook runs `SELECT set_config('app.user_id', ?, true), set_config('app.wedding_id', ?, true)`; binding a context inside an open transaction calls the same thing. Session-level `SET`/`set_config(…, false)`, `SET ROLE` and `SET SESSION AUTHORIZATION` are banned in application code.
@@ -43,4 +43,4 @@ Transaction-local settings are the only carrier that is both parameterizable and
 - **Definer functions are privileged code.** Mitigation: hardening checks in tests (`prosecdef`, `proconfig`, no `PUBLIC` execute), ids-only results, review of every change.
 
 ## Status
-Proposed — awaiting the Phase 2 initial-schema gate 🔒.
+Accepted — Phase 2 initial-schema gate approved by the owner on 2026-12-16 (with decisions D-26…D-34).

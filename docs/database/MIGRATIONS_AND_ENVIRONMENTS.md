@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 2, awaiting the initial-schema gate 🔒) |
+| Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
 | Last updated | 2026-12-16 |
-| Decisions applied | CLAUDE.md (Flyway only, `ddl-auto: validate`, no edits to applied migrations, no `clean` on shared environments, versions assigned by the orchestrator); D-10, D-21, D-25; HLD §13.9; proposed [ADR-008](../adr/ADR-008-migrations-and-db-roles.md) |
+| Decisions applied | CLAUDE.md (Flyway only, `ddl-auto: validate`, no edits to applied migrations, no `clean` on shared environments, versions assigned by the orchestrator); D-10, D-21, D-25; HLD §13.9; accepted [ADR-008](../adr/ADR-008-migrations-and-db-roles.md) |
 
 PostgreSQL behaviour cited as `[PG: page]` = `https://www.postgresql.org/docs/18/<page>.html`, checked 2026-12-16.
 
@@ -111,12 +111,12 @@ GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
 | V1 | Phase 6 foundation | Schema grants, `platform.ctx_*` functions, `spring_session*`, `event_publication`, `idempotency_key` + `purge_expired_idempotency_keys` | — |
 | V2 | 7.1 identity & workspace | `identity.app_user`, `workspace`, `workspace_member` | (added in V9) |
 | V3 | 7.2 wedding | `wedding.wedding`, `meal_option`, `wedding_member`, `member_invite`; `resolve_member_invite_token`, `lifecycle_due`, `retention_due`, `purge_closed_member_invites` | (V9) |
-| V4 | 7.2 wedding | `audit.audit_entry` (first audited actions: membership changes, PRV-5) | (V9) |
+| V4 | 7.2 wedding | `audit.audit_entry` (first audited actions: membership changes, PRV-5) + `purge_expired_audit_entries` (D-30) | (V9) |
 | V5 | **7.2** wedding (see note) | `notification.email_message`, `email_attempt`; `claim_due_emails`, `reap_dead_emails`, `sent_count_today`, `purge_finished_emails` | (V9) |
-| V6 | 7.3 guests & households + CSV | `guest.household`, `guest`, `tag`, `guest_tag`, `import_batch`; `purge_expired_import_batches` | (V9) |
+| V6 | 7.3 guests & households + CSV | `guest.household`, `guest` (incl. `uq_guest_wedding_household_id`, D-32), `tag`, `guest_tag`, `import_batch`; `purge_expired_import_batches` | (V9) |
 | V7 | 7.3 (see note, Q-23) | `invitation.invitation` (token and delivery columns) + `resolve_invitation_token` | (V9) |
 | — | 7.4 invitations | No new tables: sending, reveal and regenerate use V5 and V7 | |
-| V8 | 7.5 public RSVP | `invitation.rsvp_response`, `rsvp_submission` | (V9) |
+| V8 | 7.5 public RSVP | `invitation.rsvp_response` (incl. the D-32 household FK), `rsvp_submission` | (V9) |
 | V9 | **7.6 RLS switched on** | `ENABLE` + `FORCE ROW LEVEL SECURITY` and policies on every table from V2–V8 (TENANCY §3) | ✓ |
 | V10 | 7.8 manual seating | `seating.seating_plan`, `seating_table`, `seat_assignment` **with RLS and policies in the same migration** | ✓ |
 | — | 7.7 dashboard, 7.9 email notifications | No new tables expected. Index additions, if measurements require them, get their own numbers | |
