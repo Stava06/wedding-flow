@@ -5,7 +5,7 @@
 | Status | **PROPOSED** (Phase 3, awaiting the owner's review) |
 | Last updated | 2026-12-16 |
 | Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope). Class-level design, module APIs, events, state machines, critical flows, transactions, RLS hook, security configuration, error mapping, package rules |
-| Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7) |
+| Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7), and **D-35…D-40** (owner's answers to this LLD's questions, 2026-12-16, §13; to be recorded in OPEN_QUESTIONS by the orchestrator) |
 
 Short names used below: **CONC** = CONCURRENCY, **TEN** = TENANCY_AND_SECURITY, **DBD** = DATABASE_DESIGN. Lock levels `L0…L8` are CONC §0.2 (D-29). Framework behaviour was checked against the official reference docs on 2026-12-16; sources are cited inline as `[src: …]`. Anything not settled by a source is a **Phase 6 spike item** (§12).
 
@@ -177,17 +177,17 @@ Internal: `UserProvisioning.ensureProvisioned(OidcIdentity) → UserId` (CONC §
 | `InviteToken` | VO | 32 random bytes; `TokenCodec` (shared with `invitation`, lives in `platform.crypto`) does base64url ⇄ bytes, SHA-256, AES-256-GCM with AAD = `wedding_id‖id` (DBD §4.4) |
 | `RsvpWindow` | VO | `status`, `deadline`, `zone`; `isOpen(Clock)` = `PLANNING` ∧ today-in-zone ≤ deadline |
 
-`WeddingAccess` rules: not a member → 404 `not-found`; role below `minRole` → 403 `forbidden`; `intent = WRITE` on `ARCHIVED` → 409 `wedding-archived` (WED-4); `READ` and `DELETE` are allowed on every status.
+`WeddingAccess` rules: not a member → 404 `not-found`; role below `minRole` → 403 `forbidden`; `intent = WRITE` on `ARCHIVED` (WED-4) **or `CANCELLED` (D-37)** → 409 `wedding-archived` (Phase 4 may rename it `wedding-read-only`); `READ` (including the GST-7 export) and `DELETE` are allowed on every status. On success it calls `TenantContext.bindWedding` (§8) and returns the `WeddingContext`. It is called as the **first statement inside** the application service's transaction (§7.1), so the membership read and the work share a transaction.
 
 **`AccessIntent.DELETE` is used by exactly these use cases**, because each is a privacy or lifecycle duty that must stay possible on a read-only wedding:
 
 | Use case | Endpoint | Min role | Why not `WRITE` |
 |---|---|---|---|
 | Wedding deletion (WED-6, D-28) | `DELETE /api/v1/weddings/{id}` | `OWNER` | An archived or cancelled wedding must still be deletable |
-| Single-guest erasure (PRV-3, `GuestErased`) | `POST /api/v1/weddings/{id}/guests/{guestId}/erasure` | `EDITOR` | A right-to-erasure request must be honoured between archiving (event + 30 days) and retention (event + 12 months), and on a `CANCELLED` wedding |
+| Single-guest erasure (PRV-3, `GuestErased`) | `POST /api/v1/weddings/{id}/guests/{guestId}/erasure` | `EDITOR` | A right-to-erasure request must be honoured between archiving (event + 30 days) and retention (event + 12 months), and on a `CANCELLED` wedding (D-37) |
 | Account deletion internals (D-17, §6.8) | `DELETE /api/v1/users/me` (per wedding, inside the service; case B calls the WED-6 path) | the user's own role | Leaving or deleting must work on every status |
 
-Every other change on an `ARCHIVED` wedding, **including ordinary guest and household deletion** (`DELETE …/guests/{id}`, `DELETE …/households/{id}`, GST-1/2/8), uses `WRITE` and gets 409. An ArchUnit rule (R15) pins the list: only `WeddingDeletionService`, `GuestErasureService` and `AccountDeletionService` may pass `AccessIntent.DELETE`. Q-L3 (`CANCELLED` read-only) would block `WRITE` only, so it doesn't affect this list. On success it calls `TenantContext.bindWedding` (§8) and returns the `WeddingContext`. It is called as the **first statement inside** the application service's transaction (§7.1), so the membership read and the work share a transaction.
+Every other change on an `ARCHIVED` or `CANCELLED` wedding, **including ordinary guest and household deletion** (`DELETE …/guests/{id}`, `DELETE …/households/{id}`, GST-1/2/8), uses `WRITE` and gets 409. An ArchUnit rule (R15) pins the list: only `WeddingDeletionService`, `GuestErasureService` and `AccountDeletionService` may pass `AccessIntent.DELETE`. This list is exactly what D-37 keeps allowed on a cancelled wedding (deletion and PRV-3 erasure), together with `READ` for the export.
 
 **Public API**
 ```java
@@ -476,9 +476,9 @@ Conventions (HLD §6): records in the producer's API package; ids and minimal fa
 
 A plain `@EventListener` is invoked synchronously by `ApplicationEventPublisher.publishEvent`, so its exception propagates to the publisher and rolls back the transaction (standard Spring event multicasting). These events are not in the registry (only `@TransactionalEventListener`s are [src: Modulith "Events"]). They are callbacks that keep the dependency direction acyclic; their order matters, so each row gives the protocol.
 
-**Phases.** A listener runs either **immediately** (at publish time) or in the **end-of-transaction phase** (`EndOfTransaction.run`, §7.4), which runs after the producer has finished and before commit. The end phase exists because of a lock-order defect found while designing GST-8 (§13, Q-L1): CONC §7's household deletion deletes the invitation, and with it every answer (L5), *before* the guest module locks the household (L3). A concurrent couple-initiated guest deletion holds L3 → L4 and then waits for that guest's answer row at L5, while the household deletion waits for L3: a deadlock. The fix is the rule:
+**Phases.** A listener runs either **immediately** (at publish time) or in the **end-of-transaction phase** (`EndOfTransaction.run`, §7.4), which runs after the producer has finished and before commit. The end phase exists because of a lock-order defect found while designing GST-8 (§13, Q-L1, **decided as D-35**): CONC §7's household deletion deletes the invitation, and with it every answer (L5), *before* the guest module locks the household (L3). A concurrent couple-initiated guest deletion holds L3 → L4 and then waits for that guest's answer row at L5, while the household deletion waits for L3: a deadlock. The fix is the rule:
 
-> **A listener that locks a level above the producer's rows takes only those locks immediately (the producer publishes first, CONC §7). Its writes to levels below the producer's run in the end phase.**
+> **Rule (D-35): a listener that locks a level above the producer's rows takes only those locks immediately (the producer publishes first, CONC §7). Its writes to levels below the producer's run in the end phase.**
 
 | Event | Published | Listener (order) | Immediately | End phase | Lock trace |
 |---|---|---|---|---|---|
@@ -549,7 +549,7 @@ stateDiagram-v2
     Deleted --> [*]
 ```
 - Every transition is `UPDATE wedding SET status = :to, <ts> = now() WHERE id = :w AND status = :from`; 0 rows → the transition already happened (job) or 409 `stale-version` (user action). Deletion is a hard delete (§6.7), not a state.
-- Orthogonal flag: `retention_published_at` (set once; §4.5). Writes (`intent = WRITE`) are rejected for `ARCHIVED` (WED-4). What a `CANCELLED` wedding accepts is Q-L3.
+- Orthogonal flag: `retention_published_at` (set once; §4.5). Writes (`intent = WRITE`) are rejected for `ARCHIVED` (WED-4) and `CANCELLED` (D-37); deletion, PRV-3 erasure (`DELETE`) and reads, including the export, stay allowed (§3.2).
 
 ### 5.2 Invitation: delivery facts and RSVP facts
 
@@ -844,14 +844,14 @@ sequenceDiagram
     I->>E: register end phase: delete answers of the moved guests
     S->>DB: [L4] SELECT guests ORDER BY id FOR UPDATE
     S->>S: version and household match the request, else 409 stale-version
-    S->>DB: UPDATE guest SET household_id = T (JPA, version + 1)
+    S->>DB: UPDATE guest SET household_id = T, origin PLUS_ONE becomes MANUAL (JPA, version + 1)
     S->>DB: INSERT audit GUESTS_MOVED (ids, counts)
     E->>DB: flush, then [L5] DELETE rsvp_response WHERE guest_id IN moved
     S->>DB: COMMIT (D-32 FK satisfied: no answer row points at the old household)
 ```
 - Bumping both versions makes every open RSVP form of the affected households fail with `stale-rsvp` and reload.
 - A seated guest keeps the seat. Having no answer now, the guest isn't flagged (D-15 flags declines); the guest list filter "seated + no answer" shows it.
-- A moved `PLUS_ONE` guest: Q-L4.
+- **A moved `PLUS_ONE` guest becomes `MANUAL` (D-38)** in the same `UPDATE`: the couple now manages it, so it never counts against the target household's allowance and can't be removed by that household's next RSVP.
 
 ### 6.7 Wedding deletion (WED-6, D-28)
 
@@ -897,7 +897,7 @@ Classification, computed under the locks in step 3:
 | **A. Own wedding with a co-owner** | `wedding.workspace_id` = the user's personal workspace, and another `OWNER` exists | **Transfer**: `workspace_id` := the personal workspace of the other owner with the earliest membership (`created_at`, then `user_id`); remove the user's membership; audit `WEDDING_TRANSFERRED` |
 | **A′. Own workspace, not a member** | `wedding.workspace_id` = the user's personal workspace, but the user is no longer a member (a co-owner removed them). Every wedding keeps ≥ 1 `OWNER` (CONC §12), so another owner always exists | **Transfer** as in A (no membership to remove); audit `WEDDING_TRANSFERRED`. Found through `weddings_in_my_personal_workspace()`, since RLS hides the wedding from a non-member |
 | **B. Own wedding without a co-owner** | in the user's workspace, the user is a member, no other `OWNER` | **Delete** through §6.7 (`WeddingDeleted`), listed in the preview as lost |
-| **C. Other weddings** | the user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check (CONC §12). If the user is that wedding's last `OWNER`, the whole deletion is refused with 409 `last-owner` naming the wedding; the preview shows it as a blocker so the user can promote someone first |
+| **C. Other weddings** | the user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check (CONC §12). If the user is that wedding's last `OWNER`, the whole deletion is refused (**D-39**) with 409 `last-owner` naming the wedding; the preview shows it as a blocker so the user can promote someone first |
 
 ```mermaid
 sequenceDiagram
@@ -999,7 +999,7 @@ final class TransientDbErrorPredicate implements MethodRetryPredicate {
 }
 ```
 - Applied to every write use case of CONC §1–§16 and §6 here. Not applied to durable listeners (the registry retries) or to the email worker (its own backoff).
-- **Deviation from CONC §0.3: `55P03` is not retried on the server.** It already means a 5-second lock wait; a server-side retry would turn a 5 s failure into 10 s+ for a user-facing request whose budget is 300 ms. It maps to 503 `temporarily-unavailable` with `Retry-After: 1`, and the SPA's mutation handler retries once. (Q-L2.)
+- **`55P03` is not retried on the server (D-36, amends CONC §0.3).** It already means a 5-second lock wait; a server-side retry would turn a 5 s failure into 10 s+ for a user-facing request whose budget is 300 ms. It maps to 503 `temporarily-unavailable` with `Retry-After: 1`, and the SPA's mutation handler retries once. `40P01` and `40001` are still retried on the server.
 - Safe because nothing leaves the process before commit (emails are queued, events and audit are in the transaction).
 - A `RetryListener` counts retries per SQLSTATE (`db.retries{sqlstate}`), which the concurrency tests read to assert "no `40P01`" (CONC §0.4).
 - Deferred-FK and unique violations raised at **commit** surface from the transaction interceptor, which is inside the retry advice, so they are classified the same way (by SQLSTATE in the cause chain, whatever the wrapper type).
@@ -1257,28 +1257,42 @@ Modulith's `Documenter` generates the module canvas into `target/` for review; i
 
 ## 13. Open questions raised by the LLD
 
-### Q-L1 — Lock-order defect in CONC §7 household deletion, fixed by the end-of-transaction phase
+The owner answered Q-L1…Q-L5 and Q-L8 on 2026-12-16, all with the recommended option; they are **D-35…D-40** (the orchestrator records them in OPEN_QUESTIONS and amends CONCURRENCY §0.3/§7 and TENANCY §4.3 in a separate PR). Q-L6 and Q-L7 stay open for the Phase 6 dependency gate.
+
+### Q-L1 — Lock-order defect in CONC §7 household deletion, fixed by the end-of-transaction phase — **Decided (D-35)**
+**Decision (2026-12-16):** adopt the end-of-transaction rule: listeners lock top-down at once and delete lower-level rows before commit (§4.2, §7.4).
+
 CONC §7 has `HouseholdDeleted` delete the invitation (cascading the answers at L5) **before** the guest module locks the household (L3). A concurrent couple-initiated deletion of one of its guests holds L3 → L4 and then waits for that guest's answer row (L5), while the household deletion waits for L3: a two-party deadlock. PostgreSQL resolves it with `40P01` and the retry makes the outcome correct, but CONC claims deadlock freedom and the tests assert no `40P01`. The same shape would have hit D-27's move. **Recommended:** adopt the rule in §4.2 (listeners lock upward immediately, write downward in the end phase, §7.4) and the corrected `HouseholdDeleted` trace; add test "household deletion vs deletion of one of its guests, both forced orders, no `40P01`" to CONC §7. CONC is an accepted gate document, so it isn't edited in this PR; the owner decides, and the orchestrator applies the change.
 
-### Q-L2 — `55P03` not retried on the server
+### Q-L2 — `55P03` not retried on the server — **Decided (D-36)**
+**Decision (2026-12-16):** return 503 with `Retry-After: 1`; the SPA retries once; `40P01`/`40001` are still retried on the server (§7.2).
+
 CONC §0.3 says "retry once". §7.2 maps it straight to 503 + `Retry-After: 1` and lets the SPA retry, because a server retry doubles a 5-second wait. **Recommended:** accept; update CONC §0.3 in the next DB-docs PR.
 
-### Q-L3 — What may change in a `CANCELLED` wedding?
+### Q-L3 — What may change in a `CANCELLED` wedding? — **Decided (D-37)**
+**Decision (2026-12-16):** read-only like `ARCHIVED`; wedding deletion, PRV-3 single-guest erasure and the export stay allowed (§3.2 `AccessIntent` list, §5.1).
+
 WED-4 only makes `ARCHIVED` read-only. After cancellation, RSVPs are already blocked (INV-7), but the couple could still edit guests, seat people and send nothing. **Recommended:** treat `CANCELLED` like `ARCHIVED` for `WRITE` intents (409 `wedding-archived`, renamed `wedding-read-only` in Phase 4); exports and deletion stay allowed.
 
-### Q-L4 — A plus-one moved to another household (GST-8)
+### Q-L4 — A plus-one moved to another household (GST-8) — **Decided (D-38)**
+**Decision (2026-12-16):** the moved guest becomes `MANUAL` (§6.6).
+
 A `PLUS_ONE` guest moved by the couple would count against the target household's allowance and could be removed by that household's next RSVP. **Recommended:** a moved guest's `origin` becomes `MANUAL` (the couple now manages it), so it never counts as a plus-one again.
 
-### Q-L5 — Account deletion when the user is the last owner of a wedding in someone else's workspace
+### Q-L5 — Account deletion when the user is the last owner of a wedding in someone else's workspace — **Decided (D-39)**
+**Decision (2026-12-16):** block the deletion with 409 `last-owner`, shown as a blocker in the preview (§6.8 case C).
+
 §6.8 case C refuses the whole deletion with `last-owner`. The alternative is to delete that wedding as in case B, but it lives in another user's workspace, so deleting it would destroy someone else's data. **Recommended:** refuse and show it as a blocker in the preview.
 
-### Q-L6 — CSV parser dependency (Phase 6 dependency approval)
+### Q-L6 — CSV parser dependency (Phase 6 dependency approval) — **Open**
 GST-5 needs a streaming RFC 4180 parser with strict decoding. **Recommended:** FastCSV (MIT, no transitive dependencies) or Apache Commons CSV (Apache-2.0); versions and licences checked at the Phase 6 dependency gate. A hand-written parser is not recommended (quoting edge cases are a classic source of injection bugs).
 
-### Q-L7 — UUIDv7 generator
+### Q-L7 — UUIDv7 generator — **Open**
 JDK 25 has no UUIDv7 factory. **Recommended:** a small in-house generator (RFC 9562 §5.7, monotonic within a millisecond) with property tests, rather than a dependency; decide at the Phase 6 gate.
 
-### Q-L8 — DB deltas to apply when the migrations are written (no schema redesign)
+### Q-L8 — DB deltas to apply when the migrations are written (no schema redesign) — **Decided (D-40)**
+**Decision (2026-12-16):** accept Δ1 and Δ3 (with the review fix: the caller may be a member **or** the owner of the wedding's workspace); Δ2 dropped in favour of the existing `audit.purge_expired_audit_entries()`. The orchestrator folds them into TENANCY §4.3.
+
 | Δ | Change | Migration |
 |---|---|---|
 | Δ1 | `notification.reap_dead_emails()` also returns `kind, content_ref, request_ref` (ids), so `EmailFailed` can be published in the reaping transaction (§7.5) | V5 |
