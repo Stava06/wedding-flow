@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 3, awaiting the owner's review) |
+| Status | **ACCEPTED** (Phase 3; the owner approved the combined Phase 3+4 gate on 2026-12-16) |
 | Last updated | 2026-12-16 |
 | Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope). Class-level design, module APIs, events, state machines, critical flows, transactions, RLS hook, security configuration, error mapping, package rules |
 | Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7), and **D-35…D-40** (owner's answers to this LLD's questions, 2026-12-16, §13; recorded in OPEN_QUESTIONS); **D-41…D-47** (owner's answers to the [API design](../api/API.md)'s questions, 2026-12-16; applied here by the Phase 4 bookkeeping PR, API.md §C4) |
@@ -1004,7 +1004,7 @@ Spring Framework 7 has built-in `@Retryable` (`org.springframework.resilience.an
            jitter = 5, maxDelay = 200)                       // ≈ 10 ms, 50 ms: 3 attempts in total
 public @interface RetryOnTransientDbError { }
 
-/** MethodRetryPredicate: walks the cause chain for an SQLException's SQLSTATE. */
+/** MethodRetryPredicate: walks the cause chain for an SQLException's SQLSTATE, or a ConcurrentMoveDetected in the chain. */
 final class TransientDbErrorPredicate implements MethodRetryPredicate {
     // retry: 40P01 deadlock_detected, 40001 serialization_failure, ConcurrentMoveDetected
     // never: 55P03 lock_not_available, 57014 query_canceled, 23xxx, 42501, DomainProblem
@@ -1020,7 +1020,7 @@ public final class ConcurrentMoveDetected extends RuntimeException { }
 - **`55P03` is not retried on the server (D-36, amends CONC §0.3).** It already means a 5-second lock wait; a server-side retry would turn a 5 s failure into 10 s+ for a user-facing request whose budget is 300 ms. It maps to 503 `temporarily-unavailable` with `Retry-After: 1`, and the SPA's mutation handler retries once. `40P01` and `40001` are still retried on the server.
 - Safe because nothing leaves the process before commit (emails are queued, events and audit are in the transaction).
 - **`ConcurrentMoveDetected` (Phase 4, PR #11 review)** is the one non-SQLSTATE retry signal. Guest deletion (single and bulk, CONC §7) throws it when its `… AND household_id = :h FOR UPDATE` matches 0 rows but the guest still exists in another household: the attempt rolls back and the next one re-reads `household_id` and locks again in order. Re-locking inside the same transaction is not allowed, because it would take a second L3 after L4. When the 3 attempts are used up, it maps to 503 `temporarily-unavailable` (§10), like an exhausted `40P01`. It doesn't change D-36: `55P03`/`57014` are still never retried on the server.
-- A `RetryListener` counts retries per SQLSTATE (`db.retries{sqlstate}`), and `ConcurrentMoveDetected` under its own label (`db.retries{sqlstate="none", cause="concurrent-move"}`), which the concurrency tests read to assert "no `40P01`" and to see the move re-runs separately (CONC §0.4).
+- A `RetryListener` counts retries per SQLSTATE (`db.retries{cause="sqlstate", sqlstate}`), and `ConcurrentMoveDetected` under its own label (`db.retries{cause="concurrent-move", sqlstate="none"}`); every `db.retries` meter carries the same tag keys, as Micrometer's Prometheus registry requires, which the concurrency tests read to assert "no `40P01`" and to see the move re-runs separately (CONC §0.4).
 - Deferred-FK and unique violations raised at **commit** surface from the transaction interceptor, which is inside the retry advice, so they are classified the same way (by SQLSTATE in the cause chain, whatever the wrapper type).
 
 ### 7.3 Optimistic versions (CONC §10)

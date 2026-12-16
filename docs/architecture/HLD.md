@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **ACCEPTED** (Phase 1 gate approved by the owner 2026-12-16); **amended in Phases 3 and 4** (proposed, see [§14](#14-amended-in-phase-3)) |
+| Status | **ACCEPTED** (Phase 1 gate approved by the owner 2026-12-16); **amended in Phases 3 and 4** (accepted with the combined Phase 3+4 gate, 2026-12-16; see [§14](#14-amended-in-phase-3)) |
 | Last updated | 2026-12-16 |
 | Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope); binding decisions D-01…D-47 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)) |
 | ADRs | [001 Style](../adr/ADR-001-architecture-style.md) · [002 Stack](../adr/ADR-002-technology-stack.md) · [003 Tenancy](../adr/ADR-003-multi-tenancy.md) · [004 Auth](../adr/ADR-004-authentication.md) · [005 API](../adr/ADR-005-api-design.md) · [006 Hosting](../adr/ADR-006-hosted-demo-topology.md) |

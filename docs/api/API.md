@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 4, awaiting the owner's combined Phase 3 + 4 API gate) |
+| Status | **ACCEPTED** (Phase 4; the owner approved the combined Phase 3 + 4 API gate on 2026-12-16) |
 | Last updated | 2026-12-16 |
 | Scope | Every MVP endpoint ([PRD §7](../product/PRD.md#7-mvp-scope)) plus the should-haves the LLD already designs (WED-6, GST-8, PRV-4). Standards in Part A, endpoints in Part B |
 | Binding inputs | [PRD](../product/PRD.md); D-01…D-40 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); **D-41…D-47**, the owner's answers to this document's questions (2026-12-16, [Decisions](#decisions-raised-by-the-api-design-d-41d-47); recorded in OPEN_QUESTIONS by the Phase 4 bookkeeping PR); ADR-001…009 (esp. [ADR-004](../adr/ADR-004-authentication.md), [ADR-005](../adr/ADR-005-api-design.md)); [HLD](../architecture/HLD.md) §13 "Phase 4"; [LLD](../architecture/LLD.md) §3, §9, §10; `docs/database/*` |
@@ -142,7 +142,7 @@ CSP notes:
 - Deprecation: `Deprecation: @<unix-time>` (RFC 9745) and `Sunset: <HTTP-date>` (RFC 8594) on deprecated operations, plus `deprecated: true` in the spec; Sunset no earlier than 6 months after the Deprecation date once a mobile client exists (Phase 11). The breaking-change check (`oasdiff` against `main`, ADR-005 §2) is a Phase 6 dependency-gate item.
 
 ### A16. ADR-005 amendments (Phase 4)
-**Flag for the orchestrator:** ADR-005 is Accepted and is not edited here. These amendments take effect with the API gate; ADR-005 should get a "Amended by API.md §A16" note in a bookkeeping PR.
+**Done (PR #11):** ADR-005 carries "Amended by API.md §A16" notes; the amendments took effect with the combined Phase 3+4 API gate (approved 2026-12-16).
 
 | # | ADR-005 says | Amendment | Source |
 |---|---|---|---|

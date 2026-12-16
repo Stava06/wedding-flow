@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 4, with [API.md](../api/API.md) and [PROBLEM_TYPES](../api/PROBLEM_TYPES.md)) |
+| Status | **ACCEPTED** (Phase 4, combined Phase 3+4 gate approved 2026-12-16; with [API.md](../api/API.md) and [PROBLEM_TYPES](../api/PROBLEM_TYPES.md)) |
 | Last updated | 2026-12-16 |
 | Scope | The MVP of [PRD §7](../product/PRD.md#7-mvp-scope) on the hosted-demo topology ([ADR-006](../adr/ADR-006-hosted-demo-topology.md)). Phase 11 mobile Bearer path is out of scope (not registered, HLD §7.5) |
 | Method | STRIDE per trust boundary; every mitigation traces to a decision (D-xx), an ADR/design section, and a test. Test ids: `T1…T14` = [TENANCY §7](../database/TENANCY_AND_SECURITY.md#7-tests-that-prove-isolation); `CONC §n` = the tests of that [CONCURRENCY](../database/CONCURRENCY.md) section; `S1…S12` = [LLD §12](../architecture/LLD.md#12-phase-6-spike-items) spikes; `AT-nn` = API security tests defined in §7 below |

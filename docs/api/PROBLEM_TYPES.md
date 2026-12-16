@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 4, with [API.md](API.md)) |
+| Status | **ACCEPTED** (Phase 4, with [API.md](API.md); combined Phase 3+4 gate approved 2026-12-16) |
 | Last updated | 2026-12-16 |
 | Inputs | [ADR-005 §3](../adr/ADR-005-api-design.md) (amended by [API.md §A16](API.md#a16-adr-005-amendments-phase-4)); [LLD §10](../architecture/LLD.md#10-error-handling-exception--problem-type) (exception mapping); [CONCURRENCY §0.3](../database/CONCURRENCY.md#03-error-mapping-and-retry); D-22, D-26, D-33, D-36, D-37, D-46, D-47 |
 
