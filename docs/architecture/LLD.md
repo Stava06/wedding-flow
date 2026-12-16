@@ -5,7 +5,7 @@
 | Status | **PROPOSED** (Phase 3, awaiting the owner's review) |
 | Last updated | 2026-12-16 |
 | Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope). Class-level design, module APIs, events, state machines, critical flows, transactions, RLS hook, security configuration, error mapping, package rules |
-| Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-25 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md)) and D-26…D-34 (recorded by PR #7) |
+| Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7) |
 
 Short names used below: **CONC** = CONCURRENCY, **TEN** = TENANCY_AND_SECURITY, **DBD** = DATABASE_DESIGN. Lock levels `L0…L8` are CONC §0.2 (D-29). Framework behaviour was checked against the official reference docs on 2026-12-16; sources are cited inline as `[src: …]`. Anything not settled by a source is a **Phase 6 spike item** (§12).
 
@@ -1223,7 +1223,7 @@ Modulith's `Documenter` generates the module canvas into `target/` for review; i
 ## 13. Open questions raised by the LLD
 
 ### Q-L1 — Lock-order defect in CONC §7 household deletion, fixed by the end-of-transaction phase
-CONC §7 has `HouseholdDeleted` delete the invitation (cascading the answers at L5) **before** the guest module locks the household (L3). A concurrent couple-initiated deletion of one of its guests holds L3 → L4 and then waits for that guest's answer row (L5), while the household deletion waits for L3: a two-party deadlock. PostgreSQL resolves it with `40P01` and the retry makes the outcome correct, but CONC claims deadlock freedom and the tests assert no `40P01`. The same shape would have hit D-27's move. **Recommended:** adopt the rule in §4.2 (listeners lock upward immediately, write downward in the end phase, §7.4) and the corrected `HouseholdDeleted` trace; add test "household deletion vs deletion of one of its guests, both forced orders, no `40P01`" to CONC §7. CONC isn't edited here because PR #7 owns that file.
+CONC §7 has `HouseholdDeleted` delete the invitation (cascading the answers at L5) **before** the guest module locks the household (L3). A concurrent couple-initiated deletion of one of its guests holds L3 → L4 and then waits for that guest's answer row (L5), while the household deletion waits for L3: a two-party deadlock. PostgreSQL resolves it with `40P01` and the retry makes the outcome correct, but CONC claims deadlock freedom and the tests assert no `40P01`. The same shape would have hit D-27's move. **Recommended:** adopt the rule in §4.2 (listeners lock upward immediately, write downward in the end phase, §7.4) and the corrected `HouseholdDeleted` trace; add test "household deletion vs deletion of one of its guests, both forced orders, no `40P01`" to CONC §7. CONC is an accepted gate document, so it isn't edited in this PR; the owner decides, and the orchestrator applies the change.
 
 ### Q-L2 — `55P03` not retried on the server
 CONC §0.3 says "retry once". §7.2 maps it straight to 503 + `Retry-After: 1` and lets the SPA retry, because a server retry doubles a 5-second wait. **Recommended:** accept; update CONC §0.3 in the next DB-docs PR.
@@ -1251,4 +1251,4 @@ JDK 25 has no UUIDv7 factory. **Recommended:** a small in-house generator (RFC 9
 | Δ3 | `wedding.weddings_in_my_personal_workspace()` and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)` (context-checked) replace `identity.personal_workspace_id` (§6.8) | V3 |
 | Δ4 | `AccessIntent.DELETE` and `invalid-invite`, `name-taken`, `invite-pending`, `payload-too-large`, `unauthenticated`, `internal-error` Problem types | Phase 4 catalog |
 
-**Recommended:** the orchestrator folds Δ1–Δ3 into TEN §4.3 after PR #7 merges (TEN is owned by PR #7 now).
+**Recommended:** accept; the orchestrator folds Δ1–Δ3 into TEN §4.3 (an accepted gate document, so not edited in this PR) before the slices that write V3–V5.
