@@ -1,0 +1,59 @@
+# WeddingFlow backend configuration (all profiles).
+# Design: docs/database/MIGRATIONS_AND_ENVIRONMENTS.md §2 (Flyway), §5.4 (connection strings),
+# §5.5 (pool); LLD §4.4 (event registry). No secrets here: passwords come from the environment
+# (names match .env.example).
+spring:
+  application:
+    name: weddingflow
+  threads:
+    virtual:
+      enabled: true                     # ADR-002: Spring MVC on virtual threads
+
+  # Runtime DataSource: always wf_app (NOBYPASSRLS, owns nothing). TENANCY §5.1.
+  datasource:
+    url: ${weddingflow.db.url}?ApplicationName=wf-app&reWriteBatchedInserts=true&logServerErrorDetail=false
+    username: wf_app
+    password: ${WF_APP_PASSWORD}
+    hikari:
+      pool-name: wf-app
+      maximum-pool-size: 10             # §5.5: fixed pool of 10
+      minimum-idle: 10
+      connection-timeout: 5000          # ms (5 s); Hikari binds plain longs
+      max-lifetime: 1800000             # 30 min
+      keepalive-time: 300000            # 5 min
+
+  # Flyway connects as wf_owner through its own connection (spring.flyway.url/user/password),
+  # never through the runtime pool. §2, §4, ADR-008.
+  flyway:
+    enabled: true
+    url: ${weddingflow.db.url}?ApplicationName=wf-migrate
+    user: wf_owner
+    password: ${WF_OWNER_PASSWORD}
+    schemas: platform,identity,wedding,guest,invitation,seating,notification,audit
+    default-schema: platform            # flyway_schema_history lives in platform
+    create-schemas: true                # schemas created by, and owned by, wf_owner
+    clean-disabled: true
+    validate-on-migrate: true
+    out-of-order: false
+    baseline-on-migrate: false
+    locations: classpath:db/migration
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+  # Spring Modulith JDBC event publication registry. The table is created by Flyway V1,
+  # never by Modulith (MIGRATIONS §1 rule 1, DATABASE_DESIGN §4.6, LLD §4.4).
+  modulith:
+    events:
+      jdbc:
+        schema: platform
+        schema-initialization:
+          enabled: false
+      republish-outstanding-events-on-restart: false
+
+weddingflow:
+  db:
+    # Base JDBC URL without parameters; each pool appends its own (§5.4).
+    url: jdbc:postgresql://${WF_DB_HOST:localhost}:${WF_DB_PORT:5432}/weddingflow
