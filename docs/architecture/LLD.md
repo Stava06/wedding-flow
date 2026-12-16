@@ -5,9 +5,9 @@
 | Status | **PROPOSED** (Phase 3, awaiting the owner's review) |
 | Last updated | 2026-12-16 |
 | Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope). Class-level design, module APIs, events, state machines, critical flows, transactions, RLS hook, security configuration, error mapping, package rules |
-| Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7), and **D-35…D-40** (owner's answers to this LLD's questions, 2026-12-16, §13; recorded in OPEN_QUESTIONS) |
+| Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7), and **D-35…D-40** (owner's answers to this LLD's questions, 2026-12-16, §13; recorded in OPEN_QUESTIONS); **D-41…D-47** (owner's answers to the [API design](../api/API.md)'s questions, 2026-12-16; applied here by the Phase 4 bookkeeping PR, API.md §C4) |
 
-Short names used below: **CONC** = CONCURRENCY, **TEN** = TENANCY_AND_SECURITY, **DBD** = DATABASE_DESIGN. Lock levels `L0…L8` are CONC §0.2 (D-29). Framework behaviour was checked against the official reference docs on 2026-12-16; sources are cited inline as `[src: …]`. Anything not settled by a source is a **Phase 6 spike item** (§12).
+Short names used below: **CONC** = CONCURRENCY, **TEN** = TENANCY_AND_SECURITY, **DBD** = DATABASE_DESIGN. Lock levels `L0…L8` (plus `L1a`, co-owner invites, added in Phase 4) are CONC §0.2 (D-29). Framework behaviour was checked against the official reference docs on 2026-12-16; sources are cited inline as `[src: …]`. Anything not settled by a source is a **Phase 6 spike item** (§12).
 
 This document is not code. The Java below is signature-level: it fixes names, types and contracts, not implementations.
 
@@ -51,7 +51,8 @@ public record WeddingId(UUID value) { }      // also UserId, WorkspaceId, Househ
                                               // ImportBatchId, MemberInviteId, EmailMessageId
 
 public enum WeddingRole { VIEWER, EDITOR, OWNER;  public boolean atLeast(WeddingRole r) { … } }
-public enum AccessIntent { READ, WRITE, DELETE }   // DELETE: only the endpoints listed in §3.2
+public enum AccessIntent { READ, WRITE, DELETE, MEMBERSHIP }   // DELETE: only the endpoints listed in §3.2;
+                                                             // MEMBERSHIP (D-47): role changes and leaving, §3.2
 public enum WeddingStatus { PLANNING, COMPLETED, ARCHIVED, CANCELLED }
 
 /** Result of WeddingAccess.require; immutable; bound to the current thread by TenantContext. */
@@ -84,6 +85,7 @@ public record Page<T>(List<T> items, int page, int size, long totalItems) { }
 | `TenantAwareJpaDialect` | RLS context at transaction begin (§8) |
 | `DefaultTenantContext` | `TenantContext` implementation (§8) |
 | `@RetryOnTransientDbError` | Composed `@Retryable` (§7.2) |
+| `ConcurrentMoveDetected` | Retryable signal for a re-checked row lock that matched 0 rows because a concurrent move committed (§7.2; Phase 4) |
 | `SqlStates` | `Optional<String> sqlState(Throwable)` walking the cause chain; used by retry and error mapping |
 | `EndOfTransaction` | `void run(int order, Runnable action)`: end-of-transaction phase for in-transaction listeners (§7.4) |
 | `IdempotentExecutor` | Idempotency-Key protocol (CONC §8 step 1 and 4) |
@@ -172,22 +174,24 @@ Internal: `UserProvisioning.ensureProvisioned(OidcIdentity) → UserId` (CONC §
 |---|---|---|
 | `Wedding` | Aggregate root | Lifecycle transitions only as in §5.1 (conditional `UPDATE … WHERE status = :from`); `rsvp_deadline ≤ event_date` (DB CHECK); status/timestamp consistency (DB CHECKs); `time_zone` is a valid `ZoneId` and `currency` a valid ISO 4217 code (app, on write) |
 | `MealOption` | Entity, own table | Active names unique per wedding (DB partial unique); "delete" = retire (app rule, DBD §4.2) |
-| `WeddingMember` | Entity | ≥ 1 `OWNER` per wedding (L1 lock protocol, CONC §12) |
-| `MemberInvite` | Aggregate root | Single use, 7-day expiry, revocable (DB checks + conditional update); one pending invite per address (DB partial unique); **accepted only by the invited verified email (D-26, app rule)** |
+| `WeddingMember` | Entity | ≥ 1 `OWNER` per wedding **while the wedding is `PLANNING`/`COMPLETED`** (L1 lock protocol, CONC §12). On `ARCHIVED`/`CANCELLED` the last `OWNER` may leave (D-47); demoting the last `OWNER` without leaving is refused on every status |
+| `MemberInvite` | Aggregate root | Single use, 7-day expiry, revocable (DB checks + conditional update); one pending invite per address (DB partial unique); **accepted only by the invited verified email (D-26, app rule)**; **not acceptable on an `ARCHIVED`/`CANCELLED` wedding** (status checked after binding, generic `invalid-invite`); pending invites are **revoked by cancellation and by the `→ ARCHIVED` transition** in the same transaction (§5.1, §5.4) |
 | `InviteToken` | VO | 32 random bytes; `TokenCodec` (shared with `invitation`, lives in `platform.crypto`) does base64url ⇄ bytes, SHA-256, AES-256-GCM with AAD = `wedding_id‖id` (DBD §4.4) |
 | `RsvpWindow` | VO | `status`, `deadline`, `zone`; `isOpen(Clock)` = `PLANNING` ∧ today-in-zone ≤ deadline |
 
-`WeddingAccess` rules: not a member → 404 `not-found`; role below `minRole` → 403 `forbidden`; `intent = WRITE` on `ARCHIVED` (WED-4) **or `CANCELLED` (D-37)** → 409 `wedding-archived` (Phase 4 may rename it `wedding-read-only`); `READ` (including the GST-7 export) and `DELETE` are allowed on every status. On success it calls `TenantContext.bindWedding` (§8) and returns the `WeddingContext`. It is called as the **first statement inside** the application service's transaction (§7.1), so the membership read and the work share a transaction.
+`WeddingAccess` rules: not a member → 404 `not-found`; role below `minRole` → 403 `forbidden`; `intent = WRITE` on `ARCHIVED` (WED-4) **or `CANCELLED` (D-37)** → 409 `wedding-archived` (Phase 4 kept the slug for both statuses, API.md §A16 item 3); `READ` (including the GST-7 export), `DELETE` and **`MEMBERSHIP` (D-47)** are allowed on every status. On success it calls `TenantContext.bindWedding` (§8) and returns the `WeddingContext`. It is called as the **first statement inside** the application service's transaction (§7.1), so the membership read and the work share a transaction.
 
-**One binding without `require`:** account-deletion case A′ (§6.8) calls `TenantContext.bindWedding` for a wedding the user is no longer a member of, so the usual membership check is skipped. That is safe only because the wedding id comes from `wedding.weddings_in_my_personal_workspace()`, a definer function keyed on the caller's own `app.user_id`; it is never taken from the request.
+**One binding without `require`:** account-deletion case A′ (§6.8) calls `TenantContext.bindWedding` for a wedding the user is no longer a member of, so the usual membership check is skipped. This covers both A′ outcomes: the **transfer**, and (Phase 4, D-47) the **deletion** of an A′ wedding left without any `OWNER`, which calls the WED-6 deletion internals directly instead of `require(OWNER, DELETE)` (the user isn't a member, so `require` would return 404). That is safe only because the wedding id comes from `wedding.weddings_in_my_personal_workspace()`, a definer function keyed on the caller's own `app.user_id`; it is never taken from the request. The wedding belongs to the user's own workspace, so deleting it is D-17's "delete the other weddings after a warning", and the preview lists it under `deletions`.
+
+**`AccessIntent.MEMBERSHIP` (D-47)** is used only by `updateMemberRole` and `removeMember` (including leaving), in `MembershipService` (API.md §B2). It passes on every status, so on a read-only wedding an `OWNER` can still promote someone and any member, including the last `OWNER`, can leave. It is a separate value rather than more `DELETE` use cases because promoting someone is not a deletion, and the `DELETE` list below stays exactly D-37's privacy and lifecycle duties. ArchUnit R15 pins it too.
 
 **`AccessIntent.DELETE` is used by exactly these use cases**, because each is a privacy or lifecycle duty that must stay possible on a read-only wedding:
 
 | Use case | Endpoint | Min role | Why not `WRITE` |
 |---|---|---|---|
-| Wedding deletion (WED-6, D-28) | `DELETE /api/v1/weddings/{id}` | `OWNER` | An archived or cancelled wedding must still be deletable |
+| Wedding deletion (WED-6, D-28) | `POST /api/v1/weddings/{id}/deletion` (API.md §A16 item 5) | `OWNER` | An archived or cancelled wedding must still be deletable |
 | Single-guest erasure (PRV-3, `GuestErased`) | `POST /api/v1/weddings/{id}/guests/{guestId}/erasure` | `EDITOR` | A right-to-erasure request must be honoured between archiving (event + 30 days) and retention (event + 12 months), and on a `CANCELLED` wedding (D-37) |
-| Account deletion internals (D-17, §6.8) | `DELETE /api/v1/users/me` (per wedding, inside the service; case B calls the WED-6 path) | the user's own role | Leaving or deleting must work on every status |
+| Account deletion internals (D-17, §6.8) | `POST /api/v1/users/me/deletion` (API.md §A16 item 5; per wedding, inside the service; case B, and case A′ without an `OWNER`, call the WED-6 deletion internals directly, never `require(OWNER, …)`) | the user's own role (none in case A′) | Leaving or deleting must work on every status |
 
 Every other change on an `ARCHIVED` or `CANCELLED` wedding, **including ordinary guest and household deletion** (`DELETE …/guests/{id}`, `DELETE …/households/{id}`, GST-1/2/8), uses `WRITE` and gets 409. An ArchUnit rule (R15) pins the list: only `WeddingDeletionService`, `GuestErasureService` and `AccountDeletionService` may pass `AccessIntent.DELETE`. This list is exactly what D-37 keeps allowed on a cancelled wedding (deletion and PRV-3 erasure), together with `READ` for the export.
 
@@ -219,7 +223,7 @@ public record WeddingDeleted(WeddingId weddingId, Optional<UserId> deletedBy,
 public record MembershipChanged(WeddingId weddingId, UserId userId, Optional<WeddingRole> role,
                                 Change change, Instant occurredAt) { }             // durable, no MVP consumer
 ```
-`wedding` also implements `notification.EmailContentProvider` for `MEMBER_INVITE`, and hosts `GET /api/v1/users/me` (IAM-4) and the account-deletion endpoints (§6.8), because both need wedding data and `identity` sits below `wedding`.
+`wedding` also implements `notification.EmailContentProvider` for `MEMBER_INVITE`. **Render check (Phase 4, PR #10 review):** it returns `Cancel` (reason codes `WEDDING_READ_ONLY`, `INVITE_NOT_PENDING`) when the wedding is `ARCHIVED`/`CANCELLED` or the invite is no longer pending (revoked, accepted or expired), so an invite created in the race with cancellation (CONC §15.1) never mails a dead link. `wedding` also hosts `GET /api/v1/users/me` (IAM-4) and the account-deletion endpoints (§6.8), because both need wedding data and `identity` sits below `wedding`.
 
 ### 3.3 `guest`
 
@@ -551,7 +555,8 @@ stateDiagram-v2
     Deleted --> [*]
 ```
 - Every transition is `UPDATE wedding SET status = :to, <ts> = now() WHERE id = :w AND status = :from`; 0 rows → the transition already happened (job) or 409 `stale-version` (user action). Deletion is a hard delete (§6.7), not a state.
-- Orthogonal flag: `retention_published_at` (set once; §4.5). Writes (`intent = WRITE`) are rejected for `ARCHIVED` (WED-4) and `CANCELLED` (D-37); deletion, PRV-3 erasure (`DELETE`) and reads, including the export, stay allowed (§3.2).
+- Orthogonal flag: `retention_published_at` (set once; §4.5). Writes (`intent = WRITE`) are rejected for `ARCHIVED` (WED-4) and `CANCELLED` (D-37); deletion, PRV-3 erasure (`DELETE`), membership changes (`MEMBERSHIP`, D-47: role changes and leaving, including the last `OWNER` leaving) and reads, including the export, stay allowed (§3.2).
+- **Invite revocation (Phase 4, PR #10 review):** `PLANNING → CANCELLED` and `COMPLETED → ARCHIVED` revoke every pending co-owner invite (§5.4) and cancel its queued `MEMBER_INVITE` email (`OutboundEmails.cancel`, in `notification`; the call direction `wedding → notification` is allowed) in the same transaction. Lock order L1 → L1a → L8 (CONC §0.2).
 
 ### 5.2 Invitation: delivery facts and RSVP facts
 
@@ -614,13 +619,14 @@ stateDiagram-v2
     [*] --> PENDING: owner invites (token hash + ciphertext, email enqueued)
     PENDING --> ACCEPTED: accept by the signed-in user whose verified email matches (D-26)
     PENDING --> REVOKED: owner revokes, or a new invite to the same address
+    PENDING --> REVOKED: wedding cancelled or archived (same transaction, §5.1)
     PENDING --> EXPIRED: 7 days passed (computed, not stored)
     EXPIRED --> REVOKED: a new invite to the same address revokes it
     ACCEPTED --> [*]: purged 30 days after closing
     REVOKED --> [*]: purged 30 days after closing
     EXPIRED --> [*]: purged 30 days after expiry
 ```
-Accept and revoke null the token columns in the same `UPDATE`. Every failed acceptance (unknown, expired, revoked, already used, **email mismatch or unverified email**) returns the same 404 `invalid-invite`. A mismatch also emits the security log event `INVITE_EMAIL_MISMATCH` (invite id only). If the user is already a member, acceptance consumes the invite and keeps the higher of the two roles.
+Accept and revoke null the token columns in the same `UPDATE`. Every failed acceptance (unknown, expired, revoked, already used, **email mismatch or unverified email**, **or a wedding that is `ARCHIVED`/`CANCELLED`**, checked after binding as a backstop for the race of CONC §15.1) returns the same 404 `invalid-invite`. A mismatch also emits the security log event `INVITE_EMAIL_MISMATCH` (invite id only). If the user is already a member, acceptance consumes the invite and keeps the higher of the two roles.
 
 ### 5.5 Import batch (GST-5, CONC §9)
 
@@ -868,7 +874,7 @@ sequenceDiagram
     participant N as OutboundEmails
     participant A as AuditLog
     participant DB as PostgreSQL
-    B->>S: DELETE /weddings/w, body confirmName
+    B->>S: POST /weddings/w/deletion, body confirmName
     S->>DB: BEGIN, require(w, OWNER, DELETE intent bypasses archived check)
     S->>S: confirmName equals display name (case-sensitive, trimmed), else 400
     S->>DB: [L1] SELECT wedding FOR UPDATE
@@ -890,16 +896,16 @@ sequenceDiagram
 
 ### 6.8 Account deletion (D-17, PRV-4): the three cases
 
-`identity` is below `wedding`, so `wedding` orchestrates (HLD §5.3, added in this PR) and calls `identity.Accounts.deleteAccount` at the end. The endpoints live in `wedding`: `GET /api/v1/users/me/deletion-preview` and `DELETE /api/v1/users/me` (body: the typed confirmation `DELETE`, plus the preview's `previewHash` so the user confirms exactly what they saw).
+`identity` is below `wedding`, so `wedding` orchestrates (HLD §5.3, added in this PR) and calls `identity.Accounts.deleteAccount` at the end. The endpoints live in `wedding`: `GET /api/v1/users/me/deletion-preview` and `POST /api/v1/users/me/deletion` (API.md §B1, §A16 item 5; body: the typed confirmation `DELETE`, plus the preview's `previewHash` so the user confirms exactly what they saw).
 
 Classification, computed under the locks in step 3:
 
 | Case | Condition | Action |
 |---|---|---|
 | **A. Own wedding with a co-owner** | `wedding.workspace_id` = the user's personal workspace, and another `OWNER` exists | **Transfer**: `workspace_id` := the personal workspace of the other owner with the earliest membership (`created_at`, then `user_id`); remove the user's membership; audit `WEDDING_TRANSFERRED` |
-| **A′. Own workspace, not a member** | `wedding.workspace_id` = the user's personal workspace, but the user is no longer a member (a co-owner removed them). Every wedding keeps ≥ 1 `OWNER` (CONC §12), so another owner always exists | **Transfer** as in A (no membership to remove); audit `WEDDING_TRANSFERRED`. Found through `weddings_in_my_personal_workspace()`, since RLS hides the wedding from a non-member |
-| **B. Own wedding without a co-owner** | in the user's workspace, the user is a member, no other `OWNER` | **Delete** through §6.7 (`WeddingDeleted`), listed in the preview as lost |
-| **C. Other weddings** | the user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check (CONC §12). If the user is that wedding's last `OWNER`, the whole deletion is refused (**D-39**) with 409 `last-owner` naming the wedding; the preview shows it as a blocker so the user can promote someone first |
+| **A′. Own workspace, not a member** | `wedding.workspace_id` = the user's personal workspace, but the user is no longer a member (a co-owner removed them). A `PLANNING`/`COMPLETED` wedding keeps ≥ 1 `OWNER` (CONC §12); an `ARCHIVED`/`CANCELLED` one may have none left (D-47) | **Transfer** as in A (no membership to remove); audit `WEDDING_TRANSFERRED`. **If no `OWNER` exists** (`co_owner_personal_workspace_id` returns NULL; only possible on a read-only wedding, so `DELETE` intent would pass anyway): **delete** as in case B, listed under the preview's `deletions` (D-17's warning), binding without `require` (§3.2). Found through `weddings_in_my_personal_workspace()`, since RLS hides the wedding from a non-member |
+| **B. Own wedding without a co-owner** | in the user's workspace, the user is a member, no other `OWNER` | **Delete** through §6.7's deletion internals (`WeddingDeleted`), listed in the preview as lost. The account-deletion service calls them with the user's own role, **not** through `require(OWNER, DELETE)`: since D-47 the user can be a non-`OWNER` member of their own ownerless read-only wedding (demoted to `EDITOR`, then the last `OWNER` left), and `require(OWNER, …)` would return 403. The wedding is in the user's own workspace, so D-17 applies |
+| **C. Other weddings** | the user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check (CONC §12). If the user is the last `OWNER` of a `PLANNING`/`COMPLETED` wedding, the whole deletion is refused (**D-39**) with 409 `last-owner` naming the wedding; the preview shows it as a blocker so the user can promote someone first. **On an `ARCHIVED`/`CANCELLED` wedding (D-47)** the membership is removed even when the user is the last `OWNER` (no 409); the preview marks it `leavesWithoutOwner = true`, and the wedding stays with its workspace, read-only, until retention or the workspace owner's account deletion (case A′) |
 
 ```mermaid
 sequenceDiagram
@@ -910,20 +916,20 @@ sequenceDiagram
     participant ID as identity.Accounts
     participant DB as PostgreSQL
     participant K as Keycloak (after commit)
-    B->>S: DELETE /users/me (confirmation, previewHash)
+    B->>S: POST /users/me/deletion (confirmation, previewHash)
     S->>DB: BEGIN, app.user_id bound by the hook
     S->>DB: weddings_in_my_personal_workspace() and own memberships (ids only)
     S->>S: recompute preview, hash must equal previewHash, else 409 stale-version
     loop weddings ascending id
         S->>DB: bindWedding(x) runs set_config again, [L1] SELECT wedding FOR UPDATE
-        alt case A or A-prime
+        alt case A or A-prime with an OWNER
             S->>DB: co_owner_personal_workspace_id(x, other owner) then UPDATE wedding workspace_id
             S->>DB: DELETE own wedding_member row if any, audit WEDDING_TRANSFERRED
-        else case B
+        else case B, or A-prime without any OWNER (D-47)
             S->>WD: delete(x) (WeddingDeleted, cancelAll, audit WEDDING_DELETED)
         else case C
-            S->>DB: count owners, last owner means 409 last-owner (whole tx rolls back)
-            S->>DB: DELETE own wedding_member row, audit MEMBER_REMOVED
+            S->>DB: count owners, last owner of a PLANNING or COMPLETED wedding means 409 last-owner (whole tx rolls back)
+            S->>DB: DELETE own wedding_member row (also as last OWNER of a read-only wedding, D-47), audit MEMBER_REMOVED
         end
     end
     S->>ID: deleteAccount(user)
@@ -944,7 +950,10 @@ sequenceDiagram
   2. an own-workspace wedding the user is no longer a member of → transferred (case A′);
   3. **two own weddings without a co-owner, deleted in the same account deletion** → both fully gone, the commit passes every deferred FK (exercises the per-wedding rebinding of the end phase, §7.4);
   4. a membership in another workspace → removed (case C);
-  5. the user is the last `OWNER` of a wedding in another workspace → 409 `last-owner`, nothing changed;
+  5. the user is the last `OWNER` of a `PLANNING`/`COMPLETED` wedding in another workspace → 409 `last-owner`, nothing changed;
+  5a. **D-47:** the user is the last `OWNER` of a **cancelled** wedding in another workspace → the deletion succeeds and the membership is removed; the wedding stays, without an `OWNER`;
+  5b. **D-47, case A′ without an `OWNER`:** the user was removed from a wedding in their own workspace, which was then cancelled and whose last `OWNER` left → the preview lists it under `deletions`, the account deletion deletes the wedding, and every deferred FK passes;
+  5c. **D-47, case B with a non-`OWNER` user:** the workspace owner was demoted to `EDITOR` of their own wedding, which was then cancelled and whose last `OWNER` left → the preview lists it under `deletions`, the account deletion deletes it (no 403), and every deferred FK passes;
   6. afterwards the co-owner sees only their own data, and the user's workspace, memberships and profile are gone.
 - **What the user is told** (preview and the 204 confirmation, PRV-4): "Your account and data are deleted. Your sign-in is removed shortly after; if you sign in again before that, you'll start with a new, empty account." This covers the window before the `AccountDeleted` consumer has deleted the Keycloak user.
 
@@ -997,14 +1006,21 @@ public @interface RetryOnTransientDbError { }
 
 /** MethodRetryPredicate: walks the cause chain for an SQLException's SQLSTATE. */
 final class TransientDbErrorPredicate implements MethodRetryPredicate {
-    // retry: 40P01 deadlock_detected, 40001 serialization_failure
+    // retry: 40P01 deadlock_detected, 40001 serialization_failure, ConcurrentMoveDetected
     // never: 55P03 lock_not_available, 57014 query_canceled, 23xxx, 42501, DomainProblem
 }
+
+/** platform.tx. Thrown by a service whose re-checked row lock (e.g. guest L4 with
+ *  `household_id = :h`, CONC §7) matched 0 rows although the row still exists, because a
+ *  concurrent move committed in between. Not a DomainProblem: it never reaches the client
+ *  while attempts remain. Unchecked, carries no ids or PII. */
+public final class ConcurrentMoveDetected extends RuntimeException { }
 ```
 - Applied to every write use case of CONC §1–§16 and §6 here. Not applied to durable listeners (the registry retries) or to the email worker (its own backoff).
 - **`55P03` is not retried on the server (D-36, amends CONC §0.3).** It already means a 5-second lock wait; a server-side retry would turn a 5 s failure into 10 s+ for a user-facing request whose budget is 300 ms. It maps to 503 `temporarily-unavailable` with `Retry-After: 1`, and the SPA's mutation handler retries once. `40P01` and `40001` are still retried on the server.
 - Safe because nothing leaves the process before commit (emails are queued, events and audit are in the transaction).
-- A `RetryListener` counts retries per SQLSTATE (`db.retries{sqlstate}`), which the concurrency tests read to assert "no `40P01`" (CONC §0.4).
+- **`ConcurrentMoveDetected` (Phase 4, PR #11 review)** is the one non-SQLSTATE retry signal. Guest deletion (single and bulk, CONC §7) throws it when its `… AND household_id = :h FOR UPDATE` matches 0 rows but the guest still exists in another household: the attempt rolls back and the next one re-reads `household_id` and locks again in order. Re-locking inside the same transaction is not allowed, because it would take a second L3 after L4. When the 3 attempts are used up, it maps to 503 `temporarily-unavailable` (§10), like an exhausted `40P01`. It doesn't change D-36: `55P03`/`57014` are still never retried on the server.
+- A `RetryListener` counts retries per SQLSTATE (`db.retries{sqlstate}`), and `ConcurrentMoveDetected` under its own label (`db.retries{sqlstate="none", cause="concurrent-move"}`), which the concurrency tests read to assert "no `40P01`" and to see the move re-runs separately (CONC §0.4).
 - Deferred-FK and unique violations raised at **commit** surface from the transaction interceptor, which is inside the retry advice, so they are classified the same way (by SQLSTATE in the cause chain, whatever the wrapper type).
 
 ### 7.3 Optimistic versions (CONC §10)
@@ -1086,7 +1102,7 @@ This covers the three "learned mid-transaction" cases (TEN §6.2: provisioning's
 |---|---|---|---|
 | 1 | **Public RSVP** | `/api/v1/public/**` | `sessionManagement(STATELESS)`; `securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))`, so the session is never read or written; `requestCache(NullRequestCache)`; CSRF off; `PublicRateLimitFilter` then `InvitationTokenFilter` before `AnonymousAuthenticationFilter`; every request requires an `InvitationAuthentication`; failures → 404 `invalid-invitation` Problem (never 401, RSVP-7) |
 | — | (Bearer, Phase 11) | `Authorization: Bearer` | Not registered in the MVP (HLD §7.5) |
-| 2 | **BFF** | everything else | `oauth2Login`, `oidcLogout(backChannel)`, `logout`, CSRF `spa()`, `__Host-SESSION` via Spring Session JDBC, XHR entry point = 401 Problem |
+| 2 | **BFF** | everything else | `oauth2Login`, `oidcLogout(backChannel)`, `logout`, CSRF `spa()` with the cookie `__Host-XSRF-TOKEN` (D-45), `__Host-SESSION` via Spring Session JDBC, XHR entry point = 401 Problem |
 
 BFF chain, as a configuration sketch:
 ```java
@@ -1111,7 +1127,7 @@ http.securityMatcher("/**")
 ```
 
 Decisions behind it:
-- **`csrf.spa()`** is Spring Security's documented SPA configuration (cookie-stored token, BREACH-safe resolution of the header value) [src: Spring Security reference, "CSRF", https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html, 2026-12-16]. It replaces the hand-assembled `CookieCsrfTokenRepository` + handler of ADR-004 §4; the behaviour is the same.
+- **`csrf.spa()`** is Spring Security's documented SPA configuration (cookie-stored token, BREACH-safe resolution of the header value) [src: Spring Security reference, "CSRF", https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html, 2026-12-16]. It replaces the hand-assembled `CookieCsrfTokenRepository` + handler of ADR-004 §4; the behaviour is the same. **Cookie name `__Host-XSRF-TOKEN` (D-45)**: `Secure`, `Path=/`, no `Domain`, so a sibling subdomain can't plant a token; the header stays `X-XSRF-TOKEN` (API.md §A10). Whether `spa()` accepts a repository customised to that name, and whether the cookie is re-issued after login and logout, are spike S10's assertions (§12).
 - **No persisted refresh or access token:** a no-op `OAuth2AuthorizedClientRepository` (`save` and `remove` do nothing, `load` returns `null`). The app never calls downstream APIs with the user's token (ADR-004 §2). The session keeps only the `SecurityContext` with the `OidcUser`, whose ID token is needed for `id_token_hint` and whose `sid` claim is needed for back-channel logout. Spike S6 confirms that `oauth2Login` works with it and that `spring_session_attributes` then contains no `OAuth2AuthorizedClient`.
 - **Principal name = `sub`** (`user-name-attribute: sub`), so Spring Session's principal-name index (`spring_session.principal_name`) holds the Keycloak subject. Back-channel logout and account deletion use it.
 - **Absolute lifetime (D-24: 7 days)**: Spring Session has only an idle timeout (24 h via `maxInactiveInterval`). `AbsoluteSessionLifetimeFilter` compares `WF_AUTH_TIME` (set at login) with the clock and invalidates the session after 7 days → 401.
@@ -1156,18 +1172,19 @@ All responses are `application/problem+json` (ADR-005 §3) with `type = https://
 
 | Source | Condition | Problem `slug` | Status | Notes |
 |---|---|---|---|---|
-| `DomainProblem` | any | its `ProblemType` | its status | Domain rules, e.g. `capacity-exceeded`, `guest-not-attending`, `seat-changed`, `capacity-below-assigned`, `stale-rsvp`, `rsvp-closed`, `last-owner`, `import-not-committable`, `wedding-archived` |
+| `DomainProblem` | any | its `ProblemType` | its status | Domain rules, e.g. `capacity-exceeded`, `guest-not-attending`, `seat-changed`, `capacity-below-assigned`, `stale-rsvp`, `rsvp-closed`, `last-owner`, `import-not-committable`, `wedding-archived`; added in Phase 4: `wedding-not-planning`, `invitation-revoked`, and `conflict` with a `code` for other state rules (`ALLOWANCE_BELOW_PLUS_ONES`, `ANONYMIZED`) ([PROBLEM_TYPES](../api/PROBLEM_TYPES.md)) |
 | `WeddingAccess` | not a member / role too low | `not-found` / `forbidden` | 404 / 403 | IAM-5 |
+| `MethodArgumentTypeMismatchException` (malformed path variable, e.g. a non-UUID id), `NoResourceFoundException` (no handler) | | `not-found` | 404 | Added in Phase 4 (PROBLEM_TYPES §4) |
 | `InvitationTokenFilter` | unknown, malformed, revoked, expired token | `invalid-invitation` | 404 | identical body for every cause (RSVP-7) |
 | Invite acceptance | any failure incl. email mismatch (D-26) | `invalid-invite` *new* | 404 | identical body |
 | `MethodArgumentNotValidException`, `HandlerMethodValidationException`, `HttpMessageNotReadableException`, missing header | | `validation-failed` | 400 | `errors[]` with JSON pointers; missing `Idempotency-Key` → `code = IDEMPOTENCY_KEY_REQUIRED` (D-33) |
 | `MaxUploadSizeExceededException` | CSV > 1 MB | `payload-too-large` *new* | 413 | GST-5 |
 | `ObjectOptimisticLockingFailureException` / `OptimisticLockException` | flush-time version race | `stale-version` | 409 | `currentVersion` when known |
-| SQLSTATE `23505` | by constraint name: `seat_assignment_plan_id_guest_id_key` → `guest-already-seated`; the `(wedding_id, lower(name))` indexes → `name-taken` *new*; `member_invite` pending index → `invite-pending` *new*; anything else | as listed; else `conflict` | 409 | A `ConstraintProblemMap` in each module registers its own constraint names; unknown names are logged as bugs |
+| SQLSTATE `23505` | by constraint name: `seat_assignment_plan_id_guest_id_key` → `guest-already-seated`; the `(wedding_id, lower(name))` indexes and `seating_table`'s D-46 index `(wedding_id, plan_id, lower(name))` → `name-taken` *new*; `member_invite` pending index → `invite-pending` *new*; anything else | as listed; else `conflict` | 409 | A `ConstraintProblemMap` in each module registers its own constraint names; unknown names are logged as bugs |
 | SQLSTATE `23503` | deferred FK at commit | `not-found` (public path: `stale-rsvp`) | 404 / 409 | CONC §0.3 |
 | SQLSTATE `23514` | CHECK missed by validation | `validation-failed` | 400 | logged at ERROR as a bug |
 | SQLSTATE `42501` | RLS `WITH CHECK` / missing privilege | `not-found` | 404 | security log event |
-| SQLSTATE `40P01`, `40001` | after the retries | `temporarily-unavailable` *new* | 503 | |
+| SQLSTATE `40P01`, `40001`; `ConcurrentMoveDetected` (§7.2) | after the retries | `temporarily-unavailable` *new* | 503 | `Retry-After: 1` |
 | SQLSTATE `55P03`, `57014` | lock or statement timeout | `temporarily-unavailable` | 503 | `Retry-After: 1` |
 | `IdempotentExecutor` | key reused by another user or body | `idempotency-key-reused` *new* | 422 | |
 | Rate limiter | bucket empty | `rate-limited` | 429 | `Retry-After` |
@@ -1189,7 +1206,7 @@ com.weddingflow
 ├── shared/                                   ids, WeddingContext, TenantContext, ProblemType, Page
 ├── platform/                                 (shared module)
 │   ├── tenancy/   TenantAwareJpaDialect, DefaultTenantContext, TenantUserFilter
-│   ├── tx/        RetryOnTransientDbError, TransientDbErrorPredicate, EndOfTransaction, SqlStates
+│   ├── tx/        RetryOnTransientDbError, TransientDbErrorPredicate, ConcurrentMoveDetected, EndOfTransaction, SqlStates
 │   ├── idempotency/ IdempotentExecutor
 │   ├── web/       ProblemDetailsAdvice, ConstraintProblemMap, RateLimiter
 │   ├── crypto/    TokenCodec (SHA-256, AES-GCM, key ring from WF_TOKEN_KEYS)
@@ -1233,7 +1250,7 @@ Package roles used by the rules below (any depth under `internal`): `..app..` = 
 | R12 | `@Retryable`/`@RetryOnTransientDbError` only on `..internal..app..` public methods that are also `@Transactional` | ArchUnit |
 | R13 | `MANDATORY` propagation on the module API implementations listed in §7.1 | ArchUnit |
 | R14 | Types named `*Token*` in `invitation` and `wedding` override `toString` without the value | ArchUnit + log-scanning test (HLD §9.1) |
-| R15 | `AccessIntent.DELETE` is referenced only by `WeddingDeletionService`, `GuestErasureService`, `AccountDeletionService` (§3.2) and the `WeddingAccess` implementation, which has to evaluate it (besides the `AccessIntent` enum's own declaration) | ArchUnit |
+| R15 | `AccessIntent.DELETE` is referenced only by `WeddingDeletionService`, `GuestErasureService`, `AccountDeletionService` (§3.2) and the `WeddingAccess` implementation, which has to evaluate it (besides the `AccessIntent` enum's own declaration). **`AccessIntent.MEMBERSHIP` (D-47)** is referenced only by `MembershipService` and the `WeddingAccess` implementation | ArchUnit |
 
 Modulith's `Documenter` generates the module canvas into `target/` for review; it isn't committed.
 
@@ -1252,7 +1269,7 @@ Modulith's `Documenter` generates the module canvas into `target/` for review; i
 | S7 | Back-channel logout with JDBC sessions (§9.2 items 1–5) | All five pass | ADR-004 fallback (shorter absolute lifetime), owner decision |
 | S8 | Public chain never touches `spring_session` | SQL statement counter shows 0 session statements on `/api/v1/public/**` | Exclude the path from `SessionRepositoryFilter` |
 | S9 | Keycloak admin API user deletion with a client-credentials service account limited to `manage-users` | Deletes a user; 404 on repeat is treated as success | Manual deletion runbook |
-| S10 | `csrf.spa()` with the SPA (cookie refresh after login and logout) | Mutations after login/logout succeed without a reload | Explicit repository + handler (ADR-004 §4) |
+| S10 | `csrf.spa()` with the SPA and the `__Host-XSRF-TOKEN` cookie (D-45, API.md §A10) | (1) `spa()` accepts a cookie repository customised to `__Host-XSRF-TOKEN` (`Secure`, `Path=/`, no `Domain`); (2) the cookie is set on `GET /api/v1/users/me` after login and after logout; (3) mutations then succeed without a reload | Explicit `CookieCsrfTokenRepository` + handler (ADR-004 §4) plus a filter that loads the deferred token on every response |
 | S11 | `EndOfTransaction`: `beforeCommit` runs before the JPA flush at commit, its `flush()` takes the row locks, an exception rolls back | Unit + Testcontainers test; CONC §7 test (d) and the new tests of Q-L1 without `40P01` | — |
 | S12 | Schema-qualified `platform.spring_session` (DBD §4.6) | Works with `setTableName` | `search_path` for `wf_app` |
 

@@ -118,7 +118,7 @@ GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
 | — | 7.4 invitations | No new tables: sending, reveal and regenerate use V5 and V7 | |
 | V8 | 7.5 public RSVP | `invitation.rsvp_response` (incl. the D-32 household FK), `rsvp_submission` | (V9) |
 | V9 | **7.6 RLS switched on** | `ENABLE` + `FORCE ROW LEVEL SECURITY` and policies on every table from V2–V8 (TENANCY §3) | ✓ |
-| V10 | 7.8 manual seating | `seating.seating_plan`, `seating_table`, `seat_assignment` **with RLS and policies in the same migration** | ✓ |
+| V10 | 7.8 manual seating | `seating.seating_plan`, `seating_table`, `seat_assignment` **with RLS and policies in the same migration**; unique index `seating_table (wedding_id, plan_id, lower(name))` (D-46, DATABASE_DESIGN §4.5) | ✓ |
 | — | 7.7 dashboard, 7.9 email notifications | No new tables expected. Index additions, if measurements require them, get their own numbers | |
 
 **Note on V5 (e-mail queue in slice 7.2):** IAM-6 (a must-have in slice 7.2) sends the co-owner invite **by e-mail**, and HLD §6.3 routes that e-mail through `notification.email_message` with render-at-send-time. So the queue, the worker and the Mailpit transport (NTF-1) ship in 7.2, not 7.4. The alternative, copy-link-only invites until 7.4, was rejected: it would ship IAM-6 incomplete, need a temporary "reveal invite link" endpoint that 7.4 would then remove, and leave 7.2's demo without its e-mail step. `notification` depends on no other module (HLD §5.1), so moving it earlier creates no dependency problem. Slice 7.4 then reuses the queue for invitations.
