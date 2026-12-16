@@ -24,6 +24,8 @@
         <!-- Not in the Boot BOM (ADR-002): imported separately below. -->
         <spring-modulith.version>2.2.0</spring-modulith.version>
         <archunit.version>1.5.1</archunit.version>
+        <!-- ADR-002: springdoc 3.x targets Boot 4; not in the Boot BOM. -->
+        <springdoc.version>3.3.0</springdoc.version>
     </properties>
 
     <dependencyManagement>
@@ -54,6 +56,24 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- BFF authentication (ADR-004, LLD §9): Spring Security with oauth2Login against
+             Keycloak, sessions in PostgreSQL through Spring Session JDBC (HLD §7.2). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-session-jdbc</artifactId>
+        </dependency>
+
+        <!-- Code-first OpenAPI (D-12, API.md §C1): the spec only, no Swagger UI. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+            <version>${springdoc.version}</version>
         </dependency>
 
         <!-- Flyway: Boot 4 moved its auto-configuration into spring-boot-flyway (pulled in by
@@ -87,6 +107,16 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-client-test</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
