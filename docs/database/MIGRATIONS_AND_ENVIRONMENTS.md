@@ -143,7 +143,7 @@ Flyway connects **as** `wf_owner`, so it can't create `wf_owner`. "Only superuse
 Bootstrap script (draft; the same file is used locally, in Testcontainers and on the demo VM):
 ```sh
 #!/bin/sh
-# db/bootstrap/01-roles-and-databases.sh — run once by the postgres superuser.
+# backend/db/bootstrap/01-roles-and-databases.sh (outside src/main/resources, so not in the app jar) — run once by the postgres superuser.
 set -eu
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
      -v owner_pw="$WF_OWNER_PASSWORD" -v app_pw="$WF_APP_PASSWORD" \
@@ -191,7 +191,7 @@ services:
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql        # PG 18+ images: mount here, not …/data
-      - ./backend/src/main/resources/db/bootstrap:/docker-entrypoint-initdb.d:ro
+      - ./backend/db/bootstrap:/docker-entrypoint-initdb.d:ro
     ports: ["127.0.0.1:5432:5432"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 5s }
 volumes: { pgdata: {} }

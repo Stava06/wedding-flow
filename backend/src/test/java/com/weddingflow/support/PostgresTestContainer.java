@@ -14,7 +14,7 @@ import org.testcontainers.utility.MountableFile;
  * and removed by Testcontainers when the JVM exits.
  *
  * <p>The container runs the <em>same</em> bootstrap script as Compose and the demo VM
- * ({@code db/bootstrap/01-roles-and-databases.sh}), so the roles {@code wf_owner},
+ * ({@code backend/db/bootstrap/01-roles-and-databases.sh}), so the roles {@code wf_owner},
  * {@code wf_app}, {@code wf_readonly} and {@code keycloak} and the {@code weddingflow} database
  * exist exactly as they do elsewhere. Passwords are random per run and passed as container
  * environment variables, like {@code .env} does for Compose.
@@ -31,6 +31,14 @@ public final class PostgresTestContainer {
     public static final String APP_PASSWORD = testPassword("app");
     public static final String READONLY_PASSWORD = testPassword("readonly");
     public static final String KEYCLOAK_PASSWORD = testPassword("keycloak");
+
+    /**
+     * The bootstrap script lives outside {@code src/main/resources} so it never ships in the
+     * application jar. Maven runs tests with the module directory ({@code backend/}) as the
+     * working directory.
+     */
+    private static final java.nio.file.Path BOOTSTRAP_SCRIPT =
+            java.nio.file.Path.of("db", "bootstrap", "01-roles-and-databases.sh").toAbsolutePath();
 
     private static final PostgreSQLContainer CONTAINER = start();
 
@@ -53,7 +61,7 @@ public final class PostgresTestContainer {
                 .withEnv("KEYCLOAK_DB_PASSWORD", KEYCLOAK_PASSWORD)
                 // Copied, not bind-mounted: works the same on Colima, Docker Desktop and CI.
                 .withCopyFileToContainer(
-                        MountableFile.forClasspathResource("db/bootstrap/01-roles-and-databases.sh", 0755),
+                        MountableFile.forHostPath(BOOTSTRAP_SCRIPT, 0755),
                         "/docker-entrypoint-initdb.d/01-roles-and-databases.sh");
         container.start();
         return container;

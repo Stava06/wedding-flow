@@ -22,7 +22,7 @@ Run from `backend/`:
 | `./mvnw -B verify -Dit.test=V1CatalogIT` | One integration test class |
 
 The integration tests start **one** `postgres:18.7-alpine` container per JVM, run the same bootstrap
-script as Compose (`src/main/resources/db/bootstrap/01-roles-and-databases.sh`) with random
+script as Compose (`db/bootstrap/01-roles-and-databases.sh`) with random
 per-run passwords, let Flyway migrate as `wf_owner`, and connect the application as `wf_app`.
 Testcontainers removes the container when the JVM exits.
 
@@ -63,7 +63,7 @@ There is no HTTP API yet.
   per HLD §5.1.
 - `src/main/resources/db/migration/<module>/V<n>__<module>_<what>.sql`: Flyway migrations, one
   global version sequence; numbers are assigned by the orchestrator (MIGRATIONS §1, §2).
-- `src/main/resources/db/bootstrap/`: superuser bootstrap for roles and databases. Not a Flyway
+- `db/bootstrap/` (outside `src/main/resources`, so it is not packaged into the jar): superuser bootstrap for roles and databases. Not a Flyway
   location.
 
 ## Configuration
