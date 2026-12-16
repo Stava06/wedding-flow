@@ -4,7 +4,7 @@
 |---|---|
 | Status | **ACCEPTED** (Phase 1 gate approved by the owner 2026-12-16); **amended in Phase 3** (proposed, see [§14](#14-amended-in-phase-3)) |
 | Last updated | 2026-12-16 |
-| Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope); binding decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)) |
+| Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope); binding decisions D-01…D-40 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)) |
 | ADRs | [001 Style](../adr/ADR-001-architecture-style.md) · [002 Stack](../adr/ADR-002-technology-stack.md) · [003 Tenancy](../adr/ADR-003-multi-tenancy.md) · [004 Auth](../adr/ADR-004-authentication.md) · [005 API](../adr/ADR-005-api-design.md) · [006 Hosting](../adr/ADR-006-hosted-demo-topology.md) |
 
 This document fixes the **shape** of the system: its containers, modules, the dependencies between them, its events, and its security boundaries. It does not fix tables, columns, indexes or locking (Phase 2, `docs/database/`), or class-level design and state machines (Phase 3, [LLD](LLD.md)). Where something belongs to a later phase, it is listed in [§13 Inputs for Phase 2 and later](#13-inputs-for-phase-2-and-later).
@@ -102,7 +102,7 @@ Base package `com.weddingflow`. Each module exposes a public API package and kee
 |---|---|---|---|---|
 | 0 | `shared` (shared kernel, not a business module) | Typed IDs (`WeddingId`, `GuestId`…), `Money`, Problem-type constants, pagination types, `Clock`, `WeddingContext` holder | Value types only; no Spring beans with business logic | — |
 | 1 | `identity` | User profile (keyed by OIDC `iss`+`sub`), **workspace and workspace membership**, idempotent first-login provisioning, Spring Security configuration (BFF login/logout, CSRF, session) | `CurrentUser current()`; `UserDirectory` (profile by id or verified email); `Workspaces` (`personalWorkspaceOf(userId)`, `isMember`) | IAM-1…3, IAM-7, D-04 |
-| 2 | `wedding` | Wedding aggregate (details, timezone, currency, deadline, language), lifecycle `PLANNING→COMPLETED→ARCHIVED` / `CANCELLED`, meal options, **wedding membership and co-owner invites** (invite token stored as hash + AES-GCM copy, like invitation tokens), the tenant access guard (including the WED-4 read-only rule for `ARCHIVED`), `GET /users/me` | `WeddingAccess.require(weddingId, minRole, intent) → WeddingContext` (404 when not a member; 409 `wedding-archived` for writes to an `ARCHIVED` wedding); `WeddingQueries` (public details, status, tz, deadline, meal options, locale); implements `EmailContentProvider` (co-owner invite email, IAM-6); events `WeddingStatusChanged`, `WeddingRetentionDue`, in-transaction `WeddingDeleted` (D-28); orchestrates account deletion (§5.3) | IAM-4…6, WED-1…5, WED-7 |
+| 2 | `wedding` | Wedding aggregate (details, timezone, currency, deadline, language), lifecycle `PLANNING→COMPLETED→ARCHIVED` / `CANCELLED`, meal options, **wedding membership and co-owner invites** (invite token stored as hash + AES-GCM copy, like invitation tokens), the tenant access guard (including the WED-4 read-only rule for `ARCHIVED`, extended to `CANCELLED` by D-37), `GET /users/me` | `WeddingAccess.require(weddingId, minRole, intent) → WeddingContext` (404 when not a member; 409 `wedding-archived` for writes to an `ARCHIVED` or `CANCELLED` wedding, D-37; wedding deletion, PRV-3 erasure and the export stay allowed); `WeddingQueries` (public details, status, tz, deadline, meal options, locale); implements `EmailContentProvider` (co-owner invite email, IAM-6); events `WeddingStatusChanged`, `WeddingRetentionDue`, in-transaction `WeddingDeleted` (D-28); orchestrates account deletion (§5.3) | IAM-4…6, WED-1…5, WED-7 |
 | 3 | `guest` | Households, guests, tags, CSV import (preview → commit), duplicate detection, plus-one creation, guest erasure | `HouseholdQueries`, `GuestQueries` (household members, seat requirement, existence-in-wedding); `GuestCommands.addPlusOne(...)`; SPI `GuestFacetProvider` (implemented by `invitation` and `seating`); in-transaction events `HouseholdCreated`, `HouseholdDeleted`, `GuestDeleted`, `GuestSeatRequirementChanged`, `GuestErased`, `GuestHouseholdChanged` (D-27) | GST-1…6, GST-9, PRV-1, PRV-3 |
 | 4 | `invitation` (includes RSVP) | Invitation per household, token hash + encrypted copy, delivery state, reveal/revoke/regenerate link, send requests, **public RSVP**, RSVP responses and history, deadline enforcement | `InvitationQueries` (state counts); `RsvpQueries` (attendance by guest ids, counts, meal totals, per-guest answers for export; `lockAttendanceForSeating(guestId)` takes `FOR SHARE` on the household's invitation row, see §5.2); implements `EmailContentProvider` and `GuestFacetProvider`; event `RsvpSubmitted` | INV-1…8, RSVP-1…10, NTF-5 (content) |
 | 5 | `seating` | The single seating plan, tables, assignments, attention flags (D-15), capacity invariants | `SeatingQueries` (seated guest ids, progress, attention count); implements `GuestFacetProvider` | SEAT-1…9 |
@@ -177,7 +177,7 @@ Topological order (no cycles): `notification`, `audit` → `identity` → `weddi
 | Any module → `wedding.WeddingAccess.require` | Sync | Authorization must happen before the business logic runs, and its result decides 404 |
 | `invitation` → `guest` (household members, add plus-one) | Sync, in the RSVP transaction | RSVP-4 creates guests atomically with the submission; the allowance check is guest data |
 | `seating` → `invitation.RsvpQueries.lockAttendanceForSeating` (is the guest attending?) | Sync, **with a shared lock** | SEAT-7: only attending guests may be newly assigned (or moved). Closes the D-15 write skew; see below |
-| `guest` → `invitation`: `GuestHouseholdChanged` (GST-8 move, D-27) | In-transaction event, published **before** `guest` locks anything | `invitation` locks both households' invitations, bumps their `rsvp_version` and deletes the moved guests' answers, so the D-32 FK holds at commit ([LLD §6.6](LLD.md#66-guest-move-to-another-household-gst-8-d-27)) |
+| `guest` → `invitation`: `GuestHouseholdChanged` (GST-8 move, D-27) | In-transaction event, published **before** `guest` locks anything | `invitation` immediately locks the invitations of every source household and the target (ascending id) and bumps their `rsvp_version`; it deletes the moved guests' answers in the end-of-transaction phase (D-35), so the D-32 FK holds at commit. A moved `PLUS_ONE` guest becomes `MANUAL` in the same update (D-38) ([LLD §6.6](LLD.md#66-guest-move-to-another-household-gst-8-d-27)) |
 | `wedding` → `invitation`, `guest`, `seating`: `WeddingDeleted` (WED-6, D-28) | In-transaction event | Each module deletes its own rows in the deleting transaction (D-20). `notification` sits below `wedding`, so `wedding` calls `OutboundEmails.cancelAll(weddingId)` directly instead |
 | `wedding` → `identity.Accounts.deleteAccount` (account deletion, D-17) | Sync, same transaction | `wedding` orchestrates, because `identity` is below it (§5.3) |
 | `guest` → `invitation`: `HouseholdCreated` | **In-transaction event** (plain `@EventListener`) | INV-1 says the invitation is created *together with* the household. A failure rolls both back. Works for a 2,000-row import in one transaction |
@@ -202,13 +202,14 @@ If the RSVP transaction holds the lock first, the assignment waits, then sees th
 
 ### 5.3 Account deletion (D-17, PRV-4; amended in Phase 3)
 
-`identity` is at the bottom of the DAG, so `wedding` orchestrates the deletion in **one transaction** and calls `identity.Accounts.deleteAccount` last. The endpoints (`GET /users/me/deletion-preview`, `DELETE /users/me`) live in `wedding`, like `GET /users/me`. Each wedding is handled under its wedding-row lock, in ascending id order:
+`identity` sits below `wedding` in the DAG (it depends only on `audit`, §5.1), so `wedding` orchestrates the deletion in **one transaction** and calls `identity.Accounts.deleteAccount` last. The endpoints (`GET /users/me/deletion-preview`, `DELETE /users/me`) live in `wedding`, like `GET /users/me`. Each wedding is handled under its wedding-row lock, in ascending id order:
 
 | Case | Condition | Action |
 |---|---|---|
 | Own wedding **with** a co-owner | The wedding belongs to the user's personal workspace and another `OWNER` exists | **Transfer** it to that co-owner's personal workspace (the earliest-joined other owner), then remove the user's membership |
+| Own workspace, **no longer a member** (A′) | The wedding belongs to the user's personal workspace, but a co-owner removed the user. Another `OWNER` always exists (CONCURRENCY §12) | **Transfer** it as above (no membership to remove). The wedding is found through `wedding.weddings_in_my_personal_workspace()`, because RLS hides it from a non-member; the target workspace comes from `wedding.co_owner_personal_workspace_id(…)` (D-40) |
 | Own wedding **without** a co-owner | In the user's workspace, no other `OWNER` | **Delete** it (WED-6 path, `WeddingDeleted`), after the warning listing what will be lost |
-| Other weddings | The user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check. If the user is that wedding's last `OWNER`, the whole deletion is refused (409 `last-owner`) and the preview shows it as a blocker |
+| Other weddings | The user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check. **Blocker (D-39):** if the user is that wedding's last `OWNER`, the whole deletion is refused (409 `last-owner`, naming the wedding) and the preview shows it as a blocker, so the user can promote someone first. That wedding isn't the user's to delete |
 
 Then `identity` deletes the workspace memberships, the personal workspace and the profile, and publishes the durable `AccountDeleted`, whose consumer deletes the Keycloak user and the user's remaining sessions after commit. Details and the sequence diagram: [LLD §6.8](LLD.md#68-account-deletion-d-17-prv-4-the-three-cases).
 
@@ -239,7 +240,7 @@ The full catalog (v1: payload records, listeners, phases, idempotency) is in [LL
 | `GuestDeleted` | `guest` | `seating`, `invitation` | Delete the assignment (GST-9) and the guest's responses |
 | `GuestSeatRequirementChanged` | `guest` | `seating` | Re-check capacity; throw a conflict to roll back if it would exceed it |
 | `GuestErased` | `guest` | `invitation` | Scrub dietary notes and history text; keep anonymous counts (`seating` holds no PII) |
-| `GuestHouseholdChanged` (D-27) | `guest` | `invitation` | GST-8 move. Lock the invitations of every source household and the target (ascending id), bump each `rsvp_version`; at the end of the transaction delete the moved guests' answers |
+| `GuestHouseholdChanged` (D-27) | `guest` | `invitation` | GST-8 move. Lock the invitations of every source household and the target (ascending id), bump each `rsvp_version`; at the end of the transaction delete the moved guests' answers (D-35). A moved `PLUS_ONE` guest becomes `MANUAL` (D-38) |
 | `WeddingDeleted` (D-28) | `wedding` | `invitation`, `guest`, `seating` | Each module deletes all its rows of the wedding in the same transaction; `wedding` then calls `OutboundEmails.cancelAll(weddingId)` |
 
 ### 6.3 Why emails with links are rendered at send time
@@ -410,7 +411,7 @@ All jobs are Spring `@Scheduled` methods in the owning module. Cluster safety us
 | Wedding lifecycle (WED-3/4) | `wedding` | Hourly | `PLANNING→COMPLETED` once the event's local date has passed (00:00 on the day after the event, wedding tz; D-23). `COMPLETED→ARCHIVED` at event date + 30 days (D-11). Publishes `WeddingStatusChanged` | Conditional update `WHERE status = :from`; a repeat matches 0 rows |
 | Retention / anonymization (PRV-2, D-11) | `wedding` (trigger) + each owning module (work) | Daily | For weddings with event date + 12 months passed (and `retention_published_at IS NULL`), publish `WeddingRetentionDue`. Consumers replace names, contacts and notes with placeholders, delete RSVP history free text and import batches, and keep counts. `CANCELLED` weddings: 12 months after the earlier of the cancellation date and the event date (D-23) | Consumers filter on `anonymized_at IS NULL`; registry retries |
 | Email reaper | `notification` | With the dispatcher | `reap_dead_emails()` marks messages whose 6th lease expired as `FAILED` and returns them; the worker publishes `EmailFailed{permanent}` for each **in the same transaction**, so no reaped message is left without its event (amended in Phase 3) | Conditional on `status = 'SENDING'` and an expired lease |
-| Audit purge (D-30) | `audit` | Daily | Delete audit entries older than 24 months through a definer function with a fixed interval (the app role can't delete audit rows) | Pure delete by age |
+| Audit purge (D-30) | `audit` | Daily | Delete audit entries older than 24 months through the definer function `audit.purge_expired_audit_entries()`, whose interval is fixed in its body (the app role can't delete audit rows; TENANCY §4.3) | Pure delete by age |
 | Email record purge | `notification` | Daily | Delete sent or cancelled email rows (recipient addresses are PII) older than 90 days (proposal) | Pure delete by age |
 | CSV import preview purge | `guest` | Hourly | Delete uncommitted import previews older than 24 h (they hold PII) | Pure delete by age |
 | Event publication housekeeping | `platform` | Every 5 min / daily | Resubmit incomplete publications older than 5 min; purge completed ones older than 7 days | Registry semantics |
@@ -546,3 +547,13 @@ Proposed in the Phase 3 LLD PR (2026-12-16); they take effect when that PR is me
 | §10 | Singleton advisory lock dropped in favour of conditional writes; reaper publishes `EmailFailed` atomically; audit purge job | CONCURRENCY §11, D-30, Phase 2 review |
 | §12.2 | R6 counts 7 in-transaction events; R10 references D-29 | D-27…D-29 |
 | §13 item 5 | Old lock order marked superseded | D-29 |
+
+**Follow-up amendments after the LLD merged (owner answers of 2026-12-16 to LLD §13):**
+
+| Section | Change | Source |
+|---|---|---|
+| Header | Scope cites D-01…D-40 | D-35…D-40 |
+| §4.1 | `wedding`: 409 for writes to a `CANCELLED` wedding as well as an `ARCHIVED` one; deletion, PRV-3 erasure and the export stay allowed | D-37 |
+| §5.3 | `identity` described as below `wedding` (no longer "at the bottom", since `identity → audit`); case A′ (own workspace, no longer a member: transfer via `co_owner_personal_workspace_id`); the last-owner blocker | D-39, D-40 |
+| §10 | Audit purge job listed (`audit.purge_expired_audit_entries()`) | D-30 |
+| §5.2, §6 | `GuestHouseholdChanged` rows: answers deleted in the end-of-transaction phase; a moved plus-one becomes `MANUAL` | D-35, D-38 |

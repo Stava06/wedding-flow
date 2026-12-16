@@ -577,7 +577,7 @@ erDiagram
     TAG ||--o{ GUEST_TAG : "(wedding_id, tag_id)"
     HOUSEHOLD ||--|| INVITATION : "(wedding_id, household_id) XFK, unique"
     INVITATION ||--o{ RSVP_RESPONSE : "(wedding_id, household_id)"
-    GUEST ||--o| RSVP_RESPONSE : "(wedding_id, guest_id) XFK"
+    GUEST ||--o| RSVP_RESPONSE : "(wedding_id, household_id, guest_id) XFK, D-32"
     MEAL_OPTION ||--o{ RSVP_RESPONSE : "(wedding_id, meal_option_id) XFK"
     INVITATION ||--o{ RSVP_SUBMISSION : "(wedding_id, invitation_id)"
     WEDDING ||--|| SEATING_PLAN : "wedding_id (XFK), unique"

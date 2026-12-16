@@ -110,9 +110,9 @@ GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
 |---|---|---|---|
 | V1 | Phase 6 foundation | Schema grants, `platform.ctx_*` functions, `spring_session*`, `event_publication`, `idempotency_key` + `purge_expired_idempotency_keys` | — |
 | V2 | 7.1 identity & workspace | `identity.app_user`, `workspace`, `workspace_member` | (added in V9) |
-| V3 | 7.2 wedding | `wedding.wedding`, `meal_option`, `wedding_member`, `member_invite`; `resolve_member_invite_token`, `lifecycle_due`, `retention_due`, `purge_closed_member_invites` | (V9) |
+| V3 | 7.2 wedding | `wedding.wedding`, `meal_option`, `wedding_member`, `member_invite`; `resolve_member_invite_token`, `lifecycle_due`, `retention_due`, `purge_closed_member_invites`, `weddings_in_my_personal_workspace`, `co_owner_personal_workspace_id` (D-40 Δ3; both read `identity.workspace` from V2, TENANCY §4.3) | (V9) |
 | V4 | 7.2 wedding | `audit.audit_entry` (first audited actions: membership changes, PRV-5) + `purge_expired_audit_entries` (D-30) | (V9) |
-| V5 | **7.2** wedding (see note) | `notification.email_message`, `email_attempt`; `claim_due_emails`, `reap_dead_emails`, `sent_count_today`, `purge_finished_emails` | (V9) |
+| V5 | **7.2** wedding (see note) | `notification.email_message`, `email_attempt`; `claim_due_emails`, `reap_dead_emails` (returns `kind, content_ref, request_ref` too, D-40 Δ1), `sent_count_today`, `purge_finished_emails` | (V9) |
 | V6 | 7.3 guests & households + CSV | `guest.household`, `guest` (incl. `uq_guest_wedding_household_id`, D-32), `tag`, `guest_tag`, `import_batch`; `purge_expired_import_batches` | (V9) |
 | V7 | 7.3 (see note, Q-23) | `invitation.invitation` (token and delivery columns) + `resolve_invitation_token` | (V9) |
 | — | 7.4 invitations | No new tables: sending, reveal and regenerate use V5 and V7 | |
