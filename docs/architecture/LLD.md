@@ -66,6 +66,7 @@ public interface TenantContext {
     void bindUser(UserId user);            // request filter, provisioning
     void bindWedding(WeddingId wedding);   // WeddingAccess, public token resolution, async listeners
     <T> T callAs(WeddingId wedding, Supplier<T> work);   // jobs: bind, run, restore
+    void clear();                          // slice 7.1: the request filter's finally block (no thread-local leak)
 }
 
 public enum ProblemType { … }              // §10; slug + HTTP status + title key
@@ -136,7 +137,7 @@ public interface CurrentUser {
     UserId id();
     OidcSubject subject();                        // (issuer, subject)
     Optional<String> verifiedEmail();             // lower-cased, only if the ID token says email_verified
-    String displayName();
+    Optional<String> displayName();               // slice 7.1: Optional, the claim may be absent (Me.user.displayName is nullable)
     Locale locale();
 }
 public interface CurrentUserProvider { CurrentUser current(); }   // 401 Problem if no authenticated user
@@ -150,6 +151,12 @@ public interface Workspaces {
     WorkspaceId personalWorkspaceOf(UserId self);                 // only the caller's own (RLS-visible)
     List<WorkspaceSummary> workspacesOf(UserId self);             // GET /users/me
 }
+
+// slice 7.1: the caller's own profile for GET /users/me (hosted in wedding, §3.2), which
+// UserDirectory's member-list summaries don't cover (emailVerified, locale)
+public interface UserProfiles { UserProfile profileOf(UserId self); }
+public record UserProfile(UserId id, Optional<String> displayName, Optional<String> email,
+                          boolean emailVerified, String locale) { }
 
 public interface Accounts {
     /** Deletes workspace memberships, the personal workspace and the profile, in the caller's
@@ -1118,7 +1125,9 @@ http.securityMatcher("/**")
     .oidcLogout(o -> o.backChannel(b -> b.logoutHandler(sessionDeletingBackChannelHandler)))
     .logout(l -> l.logoutUrl("/logout")                                       // POST + CSRF
         .logoutSuccessHandler(oidcClientInitiatedLogoutSuccessHandler))      // RP-initiated, id_token_hint
-    .csrf(c -> c.spa())
+    .csrf(c -> c.spa()
+        .csrfTokenRepository(hostPrefixedCookieRepository)              // __Host-XSRF-TOKEN, D-45
+        .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())) // slice 7.1, see below
     .sessionManagement(s -> s.sessionFixation(f -> f.changeSessionId()))
     .exceptionHandling(e -> e.defaultAuthenticationEntryPointFor(
         problemEntryPoint(401), PathPatternRequestMatcher.withDefaults().matcher("/api/**")))
@@ -1127,7 +1136,7 @@ http.securityMatcher("/**")
 ```
 
 Decisions behind it:
-- **`csrf.spa()`** is Spring Security's documented SPA configuration (cookie-stored token, BREACH-safe resolution of the header value) [src: Spring Security reference, "CSRF", https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html, 2026-12-16]. It replaces the hand-assembled `CookieCsrfTokenRepository` + handler of ADR-004 §4; the behaviour is the same. **Cookie name `__Host-XSRF-TOKEN` (D-45)**: `Secure`, `Path=/`, no `Domain`, so a sibling subdomain can't plant a token; the header stays `X-XSRF-TOKEN` (API.md §A10). Whether `spa()` accepts a repository customised to that name, and whether the cookie is re-issued after login and logout, are spike S10's assertions (§12).
+- **`csrf.spa()`** is Spring Security's documented SPA configuration (cookie-stored token, BREACH-safe resolution of the header value) [src: Spring Security reference, "CSRF", https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html, 2026-12-16]. It replaces the hand-assembled `CookieCsrfTokenRepository` + handler of ADR-004 §4; the behaviour is the same. **Cookie name `__Host-XSRF-TOKEN` (D-45)**: `Secure`, `Path=/`, no `Domain`, so a sibling subdomain can't plant a token; the header stays `X-XSRF-TOKEN` (API.md §A10). Whether `spa()` accepts a repository customised to that name, and whether the cookie is re-issued after login and logout, are spike S10's assertions (§12). **Slice 7.1 finding:** `spa()`'s request handler compares the `X-XSRF-TOKEN` header plain but a `_csrf` form field as an XOR-masked token, which the SPA can't derive from the cookie, so the top-level logout form POST of API.md §A10 always got 403. The BFF chain therefore keeps `spa()`'s repository and replaces only the handler with the plain `CsrfTokenRequestAttributeHandler`: header or form field, both compared plain with the cookie (double submit). BREACH masking protects tokens rendered into response bodies; this token never is. A `CsrfCookieFilter` after `CsrfFilter` loads the deferred token on every response, so the rotated cookie is re-issued after login and logout.
 - **No persisted refresh or access token:** a no-op `OAuth2AuthorizedClientRepository` (`save` and `remove` do nothing, `load` returns `null`). The app never calls downstream APIs with the user's token (ADR-004 §2). The session keeps only the `SecurityContext` with the `OidcUser`, whose ID token is needed for `id_token_hint` and whose `sid` claim is needed for back-channel logout. Spike S6 confirms that `oauth2Login` works with it and that `spring_session_attributes` then contains no `OAuth2AuthorizedClient`.
 - **Principal name = `sub`** (`user-name-attribute: sub`), so Spring Session's principal-name index (`spring_session.principal_name`) holds the Keycloak subject. Back-channel logout and account deletion use it.
 - **Absolute lifetime (D-24: 7 days)**: Spring Session has only an idle timeout (24 h via `maxInactiveInterval`). `AbsoluteSessionLifetimeFilter` compares `WF_AUTH_TIME` (set at login) with the clock and invalidates the session after 7 days → 401.
@@ -1205,10 +1214,11 @@ com.weddingflow
 ├── WeddingFlowApplication                    @Modulithic(sharedModules = {"shared", "platform"})
 ├── shared/                                   ids, WeddingContext, TenantContext, ProblemType, Page
 ├── platform/                                 (shared module)
-│   ├── tenancy/   TenantAwareJpaDialect, DefaultTenantContext, TenantUserFilter
-│   ├── tx/        RetryOnTransientDbError, TransientDbErrorPredicate, ConcurrentMoveDetected, EndOfTransaction, SqlStates
+│   ├── tenancy/   TenantAwareJpaDialect, DefaultTenantContext, TenancyConfiguration (TenantUserFilter: identity's ProvisioningFilter, slice 7.1)
+│   ├── tx/        @NamedInterface("tx"): RetryOnTransientDbError, TransientDbErrorPredicate, ConcurrentMoveDetected, EndOfTransaction, SqlStates
 │   ├── idempotency/ IdempotentExecutor
-│   ├── web/       ProblemDetailsAdvice, ConstraintProblemMap, RateLimiter
+│   ├── web/       @NamedInterface("web"): ProblemDetailsAdvice, Problems, ProblemResponseWriter, @ProblemTypes, TraceIdFilter, ConstraintProblemMap, RateLimiter
+│   ├── openapi/   OpenApiConfiguration (springdoc customisation, internal)
 │   ├── crypto/    TokenCodec (SHA-256, AES-GCM, key ring from WF_TOKEN_KEYS)
 │   └── events/    EventPublicationHousekeeping, health indicators
 ├── identity/                                  CurrentUser, Workspaces, Accounts, AccountDeleted, …
@@ -1228,7 +1238,7 @@ com.weddingflow
 └── dashboard/
     └── internal/{app,web}
 ```
-Spring Modulith treats a module's base package as its API and every sub-package as internal unless it is a `@NamedInterface`. No named interfaces are needed in the MVP; the explicit `internal` segment makes the rule visible in imports.
+Spring Modulith treats a module's base package as its API and every sub-package as internal unless it is a `@NamedInterface`. Business modules need no named interfaces; the explicit `internal` segment makes the rule visible in imports. **Correction (slice 7.1):** `platform`'s sub-packages are internal too, even though `platform` is a shared module, so the sub-packages other modules use are named interfaces: `platform.web` (`@NamedInterface("web")`) and `platform.tx` (`@NamedInterface("tx")`), and a module that uses one declares it, for example `allowedDependencies = {"audit", "shared", "platform", "platform :: web"}` for `identity`. Verified: without `"platform :: web"` Modulith `verify()` fails with "depends on named interface(s) 'platform :: web'". Each later platform sub-package used by a module (`idempotency`, `crypto`, …) gets the same treatment; `ModularityTest` checks that the module part of every such entry is an HLD §5.1 arrow.
 
 Package roles used by the rules below (any depth under `internal`): `..app..` = application services **and** the implementations of the module's API interfaces (incl. the `MANDATORY` ones of §7.1) and the email worker's transactions; `..persistence..` = repositories and every `JdbcClient` statement; `..listeners..` = in-transaction and durable event listeners; `..web..`/`..publicweb..` = controllers; `..jobs..` = `@Scheduled` triggers that only call `..app..`.
 
@@ -1272,6 +1282,17 @@ Modulith's `Documenter` generates the module canvas into `target/` for review; i
 | S10 | `csrf.spa()` with the SPA and the `__Host-XSRF-TOKEN` cookie (D-45, API.md §A10) | (1) `spa()` accepts a cookie repository customised to `__Host-XSRF-TOKEN` (`Secure`, `Path=/`, no `Domain`); (2) the cookie is set on `GET /api/v1/users/me` after login and after logout; (3) mutations then succeed without a reload | Explicit `CookieCsrfTokenRepository` + handler (ADR-004 §4) plus a filter that loads the deferred token on every response |
 | S11 | `EndOfTransaction`: `beforeCommit` runs before the JPA flush at commit, its `flush()` takes the row locks, an exception rolls back | Unit + Testcontainers test; CONC §7 test (d) and the new tests of Q-L1 without `40P01` | — |
 | S12 | Schema-qualified `platform.spring_session` (DBD §4.6) | Works with `setTableName` | `search_path` for `wf_app` |
+
+**Outcomes recorded in slice 7.1** (tests in `backend/src/test`; "real Keycloak" = a throwaway Compose stack with the committed realm, Keycloak 26.8.3):
+
+| # | Outcome |
+|---|---|
+| S1 | **Pass.** `TenancyConfiguration` registers a `HibernateJpaVendorAdapter` subclass returning `TenantAwareJpaDialect`; Boot's JPA properties are copied onto it; `TenantContextIT` (bind before/inside the transaction, restore, no leak across 20 pooled transactions) passes. Boot 4.2 detail: `getJpaDialect()` must be declared with the covariant return type `HibernateJpaDialect` |
+| S6 | **Pass** (fake IdP in `BffLoginFlowIT` and real Keycloak). With the no-op authorized-client repository, `spring_session_attributes` holds only `SPRING_SECURITY_CONTEXT` (≈4.8 KB with Keycloak; contains the `OidcIdToken`, needed for `id_token_hint` and `sid`), `WF_USER_ID` and `WF_AUTH_TIME`; no `OAuth2AuthorizedClient`, access or refresh token |
+| S7 | **Pass (1)–(5).** (1) real Keycloak admin "sign out" of a user deleted both of that user's app sessions and the next XHR got 401 (also with the fake IdP: logout token without `sid`); (2) a logout token with `sid` ends only the matching session (`BffLoginFlowIT`, and Keycloak's RP-initiated logout of one browser left the other signed in); (3) one back-channel call ends all matching sessions (one handler invocation per token, logged as `sessions_ended=<n>`); (4) by construction: the registry stores nothing, and a fresh registry instance finds sessions created before it (`aFreshRegistryFindsSessionsCreatedBeforeIt`); a real process restart wasn't scripted; (5) the endpoint needs no CSRF token or cookie. A logout token not signed by the realm → 400, sessions kept. Locally Keycloak reaches the app through `host.docker.internal` (Compose `extra_hosts: host-gateway`), verified on Colima |
+| S8 | **Partial.** The public-chain stub (slice 7.1) is stateless and answers the generic 404 without `Set-Cookie`, even with a session cookie; the SQL statement counter assertion comes with the real public endpoint in slice 7.5 |
+| S10 | **Pass with the handler change above.** (1) `spa()` accepts the `__Host-XSRF-TOKEN` repository (`Secure`, `Path=/`, no `Domain`, not `HttpOnly`); (2) after login the rotated cookie is set by the time `getMe` answers, and after logout the 401 response sets a fresh one; (3) an unsafe request with the cookie value in `X-XSRF-TOKEN`, and the logout form with it in `_csrf`, pass CSRF |
+| S12 | **Pass.** `spring.session.jdbc.table-name: platform.spring_session` works with `initialize-schema: never` (tables from Flyway V1) |
 
 ---
 
