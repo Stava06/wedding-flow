@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 2, awaiting the initial-schema gate 🔒) |
+| Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
 | Last updated | 2026-12-16 |
 | Decisions applied | D-04, D-10, D-14, D-20, **D-21**, D-22; [ADR-003](../adr/ADR-003-multi-tenancy.md); proposed [ADR-008](../adr/ADR-008-migrations-and-db-roles.md), [ADR-009](../adr/ADR-009-database-tenant-isolation.md) |
 | Tables referenced | [DATABASE_DESIGN](DATABASE_DESIGN.md) |
@@ -51,7 +51,7 @@ Scenario (US-06, third bullet): wedding A's request tries to seat guest `g_B` (o
 ### 2.2 Cross-household integrity (RSVP-2)
 The public RSVP body contains guest ids, which are client-supplied. Composite FKs on `wedding_id` stop a household from answering for a guest of **another wedding**, but not for a guest of **another household in the same wedding** (an intra-wedding IDOR). Today that is enforced by the application: under the household lock, the RSVP transaction re-reads the household's members and rejects any id that isn't one of them ([CONCURRENCY §5](CONCURRENCY.md#5-household-rsvp-rsvp-4569-us-05) step 5), and test T3b covers it.
 
-A database backstop is possible: `FOREIGN KEY (wedding_id, household_id, guest_id) REFERENCES guest.guest (wedding_id, household_id, id)` with a matching `UNIQUE` on `guest.guest`. But it targets neither a primary key nor a `(wedding_id, id)` key, so it falls outside **D-20** as worded. It is proposed as a narrow exception in **Q-21** (recommended). If it's accepted, moving a guest between households (GST-8, a should-have) has to move or delete the answer in the same transaction, which needs an in-transaction event the HLD doesn't list yet (Q-16).
+A database backstop is possible: `FOREIGN KEY (wedding_id, household_id, guest_id) REFERENCES guest.guest (wedding_id, household_id, id)` with a matching `UNIQUE` on `guest.guest`. But it targets neither a primary key nor a `(wedding_id, id)` key, so it falls outside **D-20** as worded. **Decided (D-32): adopted** as the single exception to D-20; see DATABASE_DESIGN `guest.guest` for the DDL. The application check stays, so the API returns a clean error before the FK would fire at commit. If it's accepted, moving a guest between households (GST-8, a should-have) has to move or delete the answer in the same transaction, which needs an in-transaction event the HLD doesn't list yet (Q-16).
 
 ### 2.3 Constraint checks bypass RLS: the covert-channel review
 "Referential integrity checks, such as unique or primary key constraints and foreign key references, always bypass row security" [PG: ddl-rowsecurity]; the FK check runs as the referenced table's owner (`ri_triggers.c`, REL_18_STABLE: "we'll do the check as that table's owner"). This is what makes cross-module FKs work under RLS. It also opens existence oracles, reviewed here:

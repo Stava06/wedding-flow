@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 2, awaiting the initial-schema gate 🔒) |
+| Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
 | Last updated | 2026-12-16 |
 | Scope | MVP tables only ([PRD §7](../product/PRD.md#7-mvp-scope)). Nothing for deferred features (vendors, budget, tasks, seating optimizer, planner workspaces) |
 | Inputs | [HLD §13](../architecture/HLD.md#13-inputs-for-phase-2-and-later); decisions D-01…D-25 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); [ADR-003](../adr/ADR-003-multi-tenancy.md), [ADR-005](../adr/ADR-005-api-design.md) |
@@ -273,7 +273,7 @@ Indexes: `UNIQUE (wedding_id, id)` (FK target and every scoped lookup); `(weddin
 | `created_at`, `updated_at` | timestamptz | no | `now()` | |
 
 - The default of `needs_seat` for an infant is `false` (GST-2). The app sets it explicitly on insert; the DB default `true` is the safe value for adults and children, and the CHECK rejects `false` for them.
-- Index `(wedding_id, household_id)` serves household member lists. Proving at the DB level that an RSVP answer belongs to a member of **its** household would need `U(wedding_id, household_id, id)` as an FK target, which D-20 doesn't allow across modules (only a PK or `(wedding_id, id)`). It is proposed as an exception in **Q-21**; until then the household check is an application rule ([TENANCY §2.2](TENANCY_AND_SECURITY.md#22-cross-household-integrity-rsvp-2)).
+- Index `(wedding_id, household_id)` serves household member lists. Proving at the DB level that an RSVP answer belongs to a member of **its** household would need `U(wedding_id, household_id, id)` as an FK target, which D-20 doesn't allow across modules (only a PK or `(wedding_id, id)`). **Decided (D-32):** this is allowed as the one D-20 exception. `guest.guest` gets `UNIQUE (wedding_id, household_id, id)` (`uq_guest_wedding_household_id`), and `invitation.rsvp_response` gets `FOREIGN KEY (wedding_id, household_id, guest_id) REFERENCES guest.guest (wedding_id, household_id, id) DEFERRABLE INITIALLY DEFERRED` (`fk_rsvp_response_guest_household`), so `rsvp_response` carries `household_id NOT NULL`. The application check in [TENANCY §2.2](TENANCY_AND_SECURITY.md#22-cross-household-integrity-rsvp-2) stays as the first line (clean 4xx errors).
 - The normalized keys are computed in Java (Unicode NFKD, strip diacritics, collapse whitespace, lower-case) rather than as generated columns, because `unaccent` isn't `IMMUTABLE`. They are PII and are cleared on anonymization.
 
 | Query pattern | Index |
@@ -548,7 +548,7 @@ Created by Flyway (never by framework auto-initialization: `spring.session.jdbc.
 - `CHECK ((actor_kind = 'USER') = (actor_user_id IS NOT NULL))`.
 - Append-only is enforced by **privileges**: the app role has `INSERT` only, no `SELECT/UPDATE/DELETE` ([TENANCY §5](TENANCY_AND_SECURITY.md#5-database-roles-and-grants)). Rows are inserted with app-generated ids, so no `RETURNING` (which would need `SELECT`) is required.
 - Indexes: `(wedding_id, occurred_at)`, `(actor_user_id, occurred_at)` for ops investigations and erasure replay ([OPERATIONS §2](OPERATIONS.md#2-backup-and-restore)).
-- Retention of audit rows is an open question (Q-19).
+- Audit rows are kept for **24 months** and then deleted by a daily purge (D-30).
 
 ---
 

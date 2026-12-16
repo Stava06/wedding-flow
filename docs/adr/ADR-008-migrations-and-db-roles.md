@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 2 initial-schema gate approved by the owner) |
 | Deciders | Product owner (approval), database architect (proposal) |
 | Related | CLAUDE.md (Flyway only, `ddl-auto: validate`, no edits to applied migrations, no `clean` on shared environments, orchestrator-assigned versions); **D-21**; D-10; ADR-002 (Flyway 12.11 via the Boot BOM, PostgreSQL 18); ADR-006; [MIGRATIONS_AND_ENVIRONMENTS](../database/MIGRATIONS_AND_ENVIRONMENTS.md); [TENANCY_AND_SECURITY §5](../database/TENANCY_AND_SECURITY.md#5-database-roles-and-grants) |
 
@@ -42,4 +42,4 @@ The bootstrap/migration split follows from what PostgreSQL allows (only superuse
 - **Owner password reuse across environments.** Mitigation: per-environment secrets in `.env` (never committed).
 
 ## Status
-Proposed — awaiting the Phase 2 initial-schema gate 🔒.
+Accepted — Phase 2 initial-schema gate approved by the owner on 2026-12-16 (with decisions D-26…D-34).

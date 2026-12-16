@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 2 initial-schema gate approved by the owner) |
 | Deciders | Product owner (approval), database architect (proposal) |
 | Related | CLAUDE.md ("a schema per module"), HLD §4–5 and §13.1, ADR-001, ADR-003, D-20; [DATABASE_DESIGN §2](../database/DATABASE_DESIGN.md#2-schema-per-module-layout) |
 
@@ -41,4 +41,4 @@ Option A gives the visibility and tooling hooks of real separation at almost no 
 - Spring Session and Modulith table locations need configuration (`setTableName("platform.spring_session")`, `spring.modulith.events.jdbc.schema=platform`). Whether Spring Session accepts a schema-qualified name isn't documented: a Phase 6 spike item, with `search_path` as the fallback.
 
 ## Status
-Proposed — awaiting the Phase 2 initial-schema gate 🔒.
+Accepted — Phase 2 initial-schema gate approved by the owner on 2026-12-16 (with decisions D-26…D-34).

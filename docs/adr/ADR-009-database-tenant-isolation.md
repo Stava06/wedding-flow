@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (2026-12-16) |
+| Status | **Accepted** (2026-12-16, Phase 2 initial-schema gate approved by the owner) |
 | Deciders | Product owner (approval), database architect (proposal) |
 | Related | ADR-003 (Accepted: wedding is the isolation unit; RLS after the first slice), D-10, D-14, D-20, D-21, D-22, IAM-5, SEAT-6, RSVP-2, US-02; HLD §8, R2; [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md) |
 
@@ -43,4 +43,4 @@ Transaction-local settings are the only carrier that is both parameterizable and
 - **Definer functions are privileged code.** Mitigation: hardening checks in tests (`prosecdef`, `proconfig`, no `PUBLIC` execute), ids-only results, review of every change.
 
 ## Status
-Proposed — awaiting the Phase 2 initial-schema gate 🔒.
+Accepted — Phase 2 initial-schema gate approved by the owner on 2026-12-16 (with decisions D-26…D-34).

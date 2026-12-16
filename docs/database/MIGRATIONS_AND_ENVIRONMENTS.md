@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **PROPOSED** (Phase 2, awaiting the initial-schema gate 🔒) |
+| Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
 | Last updated | 2026-12-16 |
 | Decisions applied | CLAUDE.md (Flyway only, `ddl-auto: validate`, no edits to applied migrations, no `clean` on shared environments, versions assigned by the orchestrator); D-10, D-21, D-25; HLD §13.9; proposed [ADR-008](../adr/ADR-008-migrations-and-db-roles.md) |
 
