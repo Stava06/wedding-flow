@@ -10,6 +10,33 @@ Candidates: Amazon SES, Resend, Postmark, Brevo, Mailgun. Compared in [ADR-006](
 ### Q-14 — Build tool (Phase 6)
 **Recommended:** Maven (wrapper), for its declarative build and the springdoc Maven plugin used by the drift check. Gradle is equally viable; this is the owner's preference.
 
+### Q-15 — Must a co-owner invite be accepted by the invited e-mail address? (blocks slice 7.2)
+IAM-6 sends an invite to an address; anyone holding the link and signed in could accept it. [TENANCY §4.2](database/TENANCY_AND_SECURITY.md#42-co-owner-invite-lookup-iam-6-hld-85). **Recommended:** yes: acceptance requires the signed-in user's **verified** e-mail (from Keycloak) to equal the invite's address, case-insensitively; otherwise the same generic "invite not valid" response. The owner re-invites if the partner signs up with another address. This stops a forwarded or leaked link from granting `OWNER`.
+
+### Q-16 — Moving a guest to another household (GST-8, should-have) needs a new in-transaction event
+The guest's RSVP answer is filed under the old household's invitation. HLD §6.2 has no event for "household changed", so `invitation` can't move or drop the answer in the same transaction. **Recommended:** add `GuestHouseholdChanged` (in-transaction; the `invitation` listener deletes the guest's answer and bumps both households' `rsvp_version`) in the Phase 3 LLD, or leave "move" out of GST-8 for the MVP.
+
+### Q-17 — Wedding deletion (WED-6, should-have) needs a `WeddingDeleted` in-transaction event
+With D-20's deferrable `NO ACTION` FKs, deleting a wedding needs `guest`, `invitation` and `seating` to delete their rows in the same transaction, and `notification` to cancel and purge queued mail. HLD §6.2 doesn't list this event. **Recommended:** add `WeddingDeleted` (in-transaction) to the Phase 3 event catalog together with `OutboundEmails.cancelAll(weddingId)`; the concurrency caveat is in [CONCURRENCY §15](database/CONCURRENCY.md#15-accepted-races-documented-no-lock).
+
+### Q-18 — Amend HLD §5.2's seating lock order (blocks slice 7.8)
+HLD §5.2 says a seat assignment locks the seating table **before** the invitation row. Once the guest row is locked too (needed to read `needs_seat` consistently, D-19), that order allows a three-way deadlock between an assignment, an RSVP that removes a plus-one, and a `needs_seat` change ([CONCURRENCY §0.2](database/CONCURRENCY.md#02-the-lock-hierarchy-deadlock-freedom)). **Recommended:** adopt the global order invitation → household → guest → seating table → seat assignment, and update HLD §5.2 in the Phase 3 LLD. The D-15 write-skew fix is unchanged.
+
+### Q-19 — Retention of the audit log
+`audit.audit_entry` holds no PII by design (ids only), but actor ids are pseudonymous personal data, and the table survives wedding deletion (D-20). **Recommended:** keep audit entries for 24 months, then delete them with a daily purge; review before any real-customer launch.
+
+### Q-20 — Backups versus erasure and anonymization
+Backups (14 daily + 8 weekly, ADR-006) keep guest PII for up to about 8 weeks after it was anonymized or erased in the live database. A full restore can undo up to 24 h of erasures (PRV-3) when the old database is unreadable. [OPERATIONS §2.3](database/OPERATIONS.md#23-privacy-duties-after-a-restore). **Recommended:** accept both for the demo: disclose the backup retention in the privacy notice (PRV-6), re-run retention right after every restore, and replay `GUEST_ERASED` audit entries when the old database is still readable.
+
+### Q-21 — Allow one more cross-module FK key shape: `(wedding_id, household_id, id)` (D-20 exception)
+D-20 limits cross-module FKs to a primary key or a `(wedding_id, id)` key. A DB-level guarantee that an RSVP answer belongs to a member of **its own** household (RSVP-2, against an intra-wedding IDOR through client-supplied guest ids) needs `invitation.rsvp_response (wedding_id, household_id, guest_id) → guest.guest (wedding_id, household_id, id)`. The design currently enforces this in the application only ([TENANCY §2.2](database/TENANCY_AND_SECURITY.md#22-cross-household-integrity-rsvp-2)). **Recommended:** allow this single exception. It's still key-only and deferrable, costs one extra unique index on `guest.guest`, and makes GST-8 depend on Q-16.
+
+### Q-22 — Make `Idempotency-Key` required on invitation send and import commit
+ADR-005 §5 calls the header optional. INV-4 ("a retried send never emails the same household twice for the same request") can't hold for a client that doesn't send one. **Recommended:** required on `POST …/invitations/send` and `POST …/imports/{id}/commit` (400 when missing); confirm in Phase 4.
+
+### Q-23 — Create the invitation table in slice 7.3 instead of 7.4
+INV-1 creates the invitation in the same transaction as its household. If 7.3 ships households before the invitation table exists, 7.4 must backfill invitations, which needs the AES key and so can't be a SQL migration ([MIGRATIONS §3](database/MIGRATIONS_AND_ENVIRONMENTS.md#3-planned-migration-sequence-proposal-numbers-are-assigned-by-the-orchestrator)). **Recommended:** move `invitation.invitation` and the `HouseholdCreated` listener into slice 7.3 (sending, reveal and regenerate stay in 7.4). In the same spirit, the e-mail queue (`notification`) moves into slice 7.2, because IAM-6 co-owner invites are e-mailed (MIGRATIONS §3, V5). Orchestrator and owner decide.
+
 ### Q-01 — Final product name and domain (low priority)
 
 ## Resolved

@@ -1,0 +1,123 @@
+# WeddingFlow — Database Operations
+
+| | |
+|---|---|
+| Status | **PROPOSED** (Phase 2, awaiting the initial-schema gate 🔒). Nothing here is provisioned; the demo VM is a Phase 10 item and needs separate approval (D-25, CLAUDE.md) |
+| Last updated | 2026-12-16 |
+| Decisions applied | D-11, D-23 (retention), D-25 / ADR-006 (single VM, off-site `pg_dump`), PRD §6 (RPO ≤ 24 h, RTO ≤ 4 h, restore tested before the public demo), CLAUDE.md (synthetic data only) |
+
+PostgreSQL behaviour cited as `[PG: page]` = `https://www.postgresql.org/docs/18/<page>.html`, checked 2026-12-16.
+
+---
+
+## 1. What runs where (demo)
+One PostgreSQL 18 container on the demo VM holds two databases: `weddingflow` (owner `wf_owner`) and `keycloak` (owner `keycloak`). Roles and connection details are in [MIGRATIONS_AND_ENVIRONMENTS §4–5](MIGRATIONS_AND_ENVIRONMENTS.md#4-how-roles-are-created). Expected size: well under 1 GB (ADR-006).
+
+---
+
+## 2. Backup and restore
+
+### 2.1 Nightly encrypted backup (ADR-006)
+| Item | Design |
+|---|---|
+| Schedule | Daily 02:30 UTC, host cron on the VM |
+| What | `pg_dump -Fc` of `weddingflow` and of `keycloak`, plus `pg_dumpall --globals-only --no-role-passwords` (roles and attributes, **without** password hashes; passwords are re-set from the secrets at restore time). ADR-006 says `--globals-only`; adding `--no-role-passwords` is a refinement so the off-site copy holds no credential hashes |
+| As whom | The `postgres` superuser over the container's local socket (`docker compose exec -T postgres …`). A superuser bypasses RLS, so `pg_dump` (which by default sets `row_security` to off and throws an error if the user can't bypass row security [PG: app-pgdump]) sees every row |
+| Encryption | Streamed through `age` to the backup **public** key: `pg_dump … \| age -R /etc/weddingflow/backup-recipients.txt -o <file>.age`. No plaintext dump touches the disk. The private key lives **off the VM** (the owner's password manager plus one offline copy) |
+| Upload | `rclone copy` to Cloudflare R2 (or Backblaze B2) free tier (ADR-006). Use a bucket key that **can write but not delete**, where the provider supports it (B2 application keys have per-capability permissions), so a compromised VM can't erase the backups |
+| Retention | 14 daily + 8 weekly copies (ADR-006), enforced by **bucket lifecycle rules**, not by the VM |
+| Manifest | The script also writes `<file>.manifest.json` (dump size, `pg_dump` version, Flyway's latest applied version, row counts per table), encrypted the same way, for restore verification |
+| Monitoring | The script runs with `set -euo pipefail`. On success it pings a heartbeat URL (free uptime service, chosen in Phase 10); a missed ping alerts. A dump smaller than a sanity threshold fails the run |
+| Cost | €0 (free-tier object storage, ADR-006) |
+
+**RPO ≤ 24 h** follows from the daily schedule. Optional provider VM snapshots (Hetzner +20%, ADR-006) shorten RTO but aren't needed to meet it.
+
+### 2.2 Restore runbook (RTO ≤ 4 h)
+| Step | Action | Budget |
+|---|---|---|
+| 1 | Provision a VM (or reuse the damaged one), install Docker and Compose, clone the deployment repo | 45 min |
+| 2 | Restore `.env` secrets from the password manager (DB role passwords, token keys `WF_TOKEN_KEYS`, client secrets) | 15 min |
+| 3 | Start `postgres` only with a **fresh** volume: the bootstrap script (MIGRATIONS §4) creates roles and empty databases | 5 min |
+| 4 | Download the chosen `*.age` files; decrypt with the private key on the operator's machine or via a stdin pipe | 10 min |
+| 5 | `pg_restore --exit-on-error --single-transaction -U postgres -d weddingflow weddingflow.dump` (and the same for `keycloak`). Owners are preserved because the roles already exist; the globals dump is reference only | 10 min |
+| 6 | Run the `migrate` service: Flyway `validate`, then `migrate` if the image is newer than the dump | 5 min |
+| 7 | Compare row counts with the manifest; start `app`, `keycloak`, `caddy`; smoke test (login with the demo account, open the dashboard, open one RSVP link) | 30 min |
+| 8 | Post-restore data duties (§2.3); DNS change if the IP changed (TTL 300 s) | 30 min |
+| | **Total** | **≈ 2.5 h** (inside the 4 h RTO) |
+
+**Restore test:** done once before the public demo (PRD §6) and then quarterly, onto a scratch environment (a local Compose stack is enough), following the runbook verbatim and timing each step. The result (date, backup used, duration, problems) goes into an ops log. A backup is only counted as working once a restore of it has succeeded, which also proves that the `age` private key is still available.
+
+### 2.3 Privacy duties after a restore
+- **Re-run retention** right after the restore. The retention and lifecycle jobs are idempotent (CONCURRENCY §11), so anything that became due since the backup is anonymized again.
+- **Erasures (PRV-3) made after the backup are lost with the data.** If the pre-incident database is still readable (a logical error rather than a lost disk), replay its `audit_entry` rows with `action = 'GUEST_ERASED'` and `occurred_at` after the backup time. If the database is gone, up to 24 h of erasures may be undone. That's a known gap, raised as Q-20.
+- **Backups contain PII for up to their retention** (8 weeks), including data already anonymized in the live database. To be disclosed in the privacy notice (PRV-6, A-10). Q-20.
+
+---
+
+## 3. Retention and anonymization (D-11, D-23, PRV-2)
+
+| Rule | Implementation |
+|---|---|
+| `PLANNING → COMPLETED` at 00:00 the day after the event, in the wedding's zone (D-23) | Hourly lifecycle job: `wedding.lifecycle_due()` (cutoffs fixed inside the definer function) → per wedding, a conditional `UPDATE … WHERE status = :from` + `WeddingStatusChanged` |
+| `COMPLETED → ARCHIVED` at event + 30 days, read-only (D-11, WED-4) | Same job, `(event_date + 30)` in the wedding's zone. Read-only is enforced by `WeddingAccess` (ADR-003) |
+| Guest PII anonymized 12 months after the event; for `CANCELLED`, after the earlier of the cancellation date and the event date (D-11, D-23) | Daily retention job → `wedding.retention_due()` → per wedding: set `retention_published_at` + publish `WeddingRetentionDue` → `guest` and `invitation` consumers anonymize their own rows (`WHERE anonymized_at IS NULL`). Exact columns: [DATABASE_DESIGN §6](DATABASE_DESIGN.md#6-pii-inventory-and-retention). Concurrency: [CONCURRENCY §11](CONCURRENCY.md#11-retention-and-anonymization-job-prv-2-d-11-d-23-us-08) |
+| Aggregates kept (PRV-2) | `age_group`, `needs_seat`, `attending`, `meal_option_id`, assignments and tables are kept, so DSH counts don't change (US-08) |
+| Transient PII | Import previews: nulled on commit/cancel, deleted after 24 h. Email rows: deleted 90 days after finishing. All purge cutoffs are fixed inside the purge functions (TENANCY §4.3). Closed co-owner invites: deleted after 30 days. Idempotency keys: 24 h. Sessions: 24 h idle / 7 d (D-24) |
+| Erasure on request (PRV-3) | `GuestErased` (in-transaction): the same column treatment for one guest, plus history scrubbing; audit `GUEST_ERASED` (ids only) |
+
+**Observability:** an Actuator health contributor and a metric report (a) weddings returned by `retention_due` that are still unpublished after 48 h, and (b) incomplete `WeddingRetentionDue` publications (HLD §6.4). Either one alerts. Placeholders are fixed strings (`'Guest'`, `'Household'`), so the export (GST-7) of an anonymized wedding is visibly anonymized.
+
+---
+
+## 4. DBeaver and ad-hoc access
+
+| Rule | Detail |
+|---|---|
+| Role | **`wf_readonly`** only. It can't write (`default_transaction_read_only`, SELECT-only grants), can't read sessions, and is subject to RLS (TENANCY §5.4) |
+| Network | Postgres is published only on the VM's `127.0.0.1`. DBeaver connects through an SSH tunnel (DBeaver's built-in SSH tunnel, or `ssh -L 15432:127.0.0.1:5432 <vm>`), key-based SSH only |
+| DBeaver settings | Connection type "Production" (colour-coded, confirms SQL execution), "Read-only connection" checked, auto-commit on, and "Open separate connection for each editor" **off**, so a context set with `set_config` applies to the editor you're typing in |
+| Reading wedding data after slice 7.6 | `SELECT set_config('app.wedding_id', '<wedding uuid>', false);` once per session; run it again to switch. The wedding list (`wedding.wedding`) and `audit.audit_entry` are readable without it |
+| Never | Connect as `wf_app` (that's the runtime's credential), as `wf_owner` (except for a migration repair, as break-glass), or as `postgres` (except for backup/restore). Every break-glass session is written up in the ops log |
+| Data handling | Don't export result sets to local files. The data is synthetic (CLAUDE.md), but the habit matters for a future real deployment |
+| Audit trail | `log_connections = on` records every session (user, time, client). Statement-level audit (e.g. `pgaudit`) isn't installed: it's an extension and not justified for a synthetic-data demo |
+
+---
+
+## 5. Synthetic seed data
+
+- **Synthetic only** (CLAUDE.md). Domains are RFC 2606 / RFC 6761 reserved names (`example.com`, `*.test`). Names come from small embedded lists of common EN and HE first and last names in the repo. No faker library: that would be a dependency needing approval, and the lists are enough.
+- **Not Flyway.** Seed data isn't schema; putting it in migrations would ship it to every environment's history. Seeding is an application component active only with the `dev-seed` profile (LOCAL, DEMO).
+- **Through the modules' public APIs, not raw SQL.** Invariants, events (`HouseholdCreated` → invitation), token hashing and encryption (D-14) all run as in production, so seeded RSVP links work and seeding exercises the real code paths.
+- **Deterministic:** a fixed random seed per scenario, so screenshots, E2E tests (PRD §8.2) and bug reports are reproducible. Idempotent: the seeder skips a scenario whose marker wedding already exists.
+- **Scenarios:**
+
+  | Scenario | Purpose |
+  |---|---|
+  | `couple-demo` | "Dana & Alex": ~180 guests in ~70 households, tags, 4 meal options, ~60% responded (some declined, some plus-ones), 15 tables with about half the attending guests seated, 2 flagged seats (D-15). The account the hosted demo shows |
+  | `capacity-max` | 1,000 guests, 100 tables (A-03 ceiling) for the performance targets (PRD §6: list ≤ 500 ms, dashboard ≤ 500 ms) and the Phase 10 load test |
+  | `lifecycle` | Weddings in every status, including one past retention, to exercise the jobs |
+
+- **Seeded households have no contact e-mail on the demo VM**, so nothing seeded can make a real provider send to a reserved domain (bounces hurt sender reputation, ADR-006 R4). Locally, Mailpit catches everything, so local seeds use `*.test` addresses.
+- **Keycloak:** the realm import JSON holds the synthetic demo users (HLD §11.1). User ids are fixed, so the seeder can link profiles deterministically.
+- **Tests** don't use the seeder: each test builds its own wedding with builders (TENANCY §7 relies on per-test weddings).
+
+---
+
+## 6. Main operational risks
+
+| # | Risk | Likelihood / impact | Mitigation |
+|---|---|---|---|
+| O1 | Backups silently failing (expired bucket key, full disk, changed image) | Medium / high | Heartbeat alert on every run; quarterly restore test; manifest row-count check |
+| O2 | Loss of the `age` private key → every backup is unreadable | Low / critical | Two offline copies; the restore test proves the key works |
+| O3 | Owner credential exposure | Low / high | Only the one-shot `migrate` container holds it (ADR-008); the runtime has only `wf_app` |
+| O4 | Disk full (Postgres volume, Docker logs, WAL) | Medium / high | Docker log rotation; disk alert at 80%; dumps streamed off the box, never kept locally |
+| O5 | Connection exhaustion (pool too small under lock contention, or Keycloak's pool too large) | Low / medium | Fixed pools (MIGRATIONS §5.5); `lock_timeout`/`statement_timeout`; Hikari pending-thread metric |
+| O6 | Retention job stuck → PII kept past 12 months (D-11) | Low / high (compliance) | Health contributor + metric (§3); idempotent re-run |
+| O7 | Event publication backlog (incomplete `RsvpSubmitted` → missing D-15 flags) | Low / medium | HLD §6.4 resubmission + `events.incomplete.count` alert |
+| O8 | Email queue backlog under the 100/day free-tier cap (ADR-006 R4) | High for big sends | Queue depth and oldest-pending-age metrics; the couple sees `SENDING`; copy-link fallback (INV-5) |
+| O9 | Keycloak and the app compete for one Postgres | Low / medium | Separate databases and pools; Postgres memory limits (MIGRATIONS §5.5) |
+| O10 | Erasures lost on a full restore; PII lingering in backups (§2.3) | Low / medium (compliance) | Q-20; post-restore retention re-run; privacy-notice disclosure |
+| O11 | A migration that locks a hot table during deploy | Low at A-03 scale | `lock_timeout` in every migration; expand/contract; the old app keeps serving if the migration fails |
+| O12 | PostgreSQL major upgrade (18 → 19) when Keycloak supports it (ADR-002) | Planned | `pg_dump`/`pg_restore` into a new major (the same path as the restore runbook) after a restore test; not in the MVP |
+
+Routine maintenance: autovacuum with default settings is sufficient at this size. No `pg_stat_statements` (an extension needing `shared_preload_libraries`). Slow queries are visible through `log_min_duration_statement = 500ms` (without parameters, MIGRATIONS §5.5).
