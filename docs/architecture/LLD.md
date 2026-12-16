@@ -179,6 +179,8 @@ Internal: `UserProvisioning.ensureProvisioned(OidcIdentity) → UserId` (CONC §
 
 `WeddingAccess` rules: not a member → 404 `not-found`; role below `minRole` → 403 `forbidden`; `intent = WRITE` on `ARCHIVED` (WED-4) **or `CANCELLED` (D-37)** → 409 `wedding-archived` (Phase 4 may rename it `wedding-read-only`); `READ` (including the GST-7 export) and `DELETE` are allowed on every status. On success it calls `TenantContext.bindWedding` (§8) and returns the `WeddingContext`. It is called as the **first statement inside** the application service's transaction (§7.1), so the membership read and the work share a transaction.
 
+**One binding without `require`:** account-deletion case A′ (§6.8) calls `TenantContext.bindWedding` for a wedding the user is no longer a member of, so the usual membership check is skipped. That is safe only because the wedding id comes from `wedding.weddings_in_my_personal_workspace()`, a definer function keyed on the caller's own `app.user_id`; it is never taken from the request.
+
 **`AccessIntent.DELETE` is used by exactly these use cases**, because each is a privacy or lifecycle duty that must stay possible on a read-only wedding:
 
 | Use case | Endpoint | Min role | Why not `WRITE` |
@@ -936,7 +938,8 @@ sequenceDiagram
   - `wedding.weddings_in_my_personal_workspace() RETURNS SETOF uuid`: ids of the weddings whose `workspace_id` is the personal workspace of `ctx_user_id()` (case A′ needs it, because RLS hides a wedding from a non-member).
   - `wedding.co_owner_personal_workspace_id(p_wedding_id uuid, p_user_id uuid) RETURNS uuid` replaces `identity.personal_workspace_id`. It returns `p_user_id`'s personal workspace id only when **`p_user_id` is an `OWNER` of `p_wedding_id`**, and **either** `ctx_user_id()` is a member of `p_wedding_id` **or** the wedding's `workspace_id` is `ctx_user_id()`'s personal workspace (case A′). Otherwise it returns NULL. That is the "restrict to co-owners of the caller" follow-up from the Phase 2 review.
   - The caller is identified only through `app.user_id`, so neither function can be pointed at another user's data.
-- **TEN test T14, extended** (to fold into TEN §7 with Δ3), one account deletion per scenario:
+- **Case A′ binds without `WeddingAccess.require`** (§3.2): the user isn't a member, so `bindWedding(x)` is called for a wedding id that passed no membership check. This is safe only because `x` comes from the caller-keyed definer function `weddings_in_my_personal_workspace()`, never from the request.
+- **TEN test T14, extended** (folded into TEN §7 with Δ3, D-40), one account deletion per scenario:
   1. a shared own wedding → transferred to the co-owner's personal workspace (case A);
   2. an own-workspace wedding the user is no longer a member of → transferred (case A′);
   3. **two own weddings without a co-owner, deleted in the same account deletion** → both fully gone, the commit passes every deferred FK (exercises the per-wedding rebinding of the end phase, §7.4);
@@ -1019,7 +1022,7 @@ public interface EndOfTransaction {
 ```
 - **Mechanism:** one `TransactionSynchronization` per transaction. Its `beforeCommit` first calls `EntityManager.flush()` (so pending JPA writes of the producer have taken their row locks), then runs the registered actions. Spring triggers `beforeCommit` before the transaction manager's commit, and an exception there rolls back. Used only by the in-transaction listeners marked "End phase" in §4.2.
 - **Tenant per action:** `run` stores `(order, seq, TenantContext.wedding(), action)`. Before each action, if its wedding differs from the one currently bound, the phase calls `bindWedding(itsWedding)` (which runs `set_config(…, true)`, §8.2). After the last action it rebinds the wedding that was bound when the phase started. This makes a transaction that touches several weddings correct under RLS: account deletion (§6.8) with two or more case-B weddings registers each wedding's end-phase deletions under its own id. Without the capture, every action would run under the last wedding bound in the loop, delete 0 rows of the others, and fail the deferred FKs at commit. Test: T14 scenario 3 and §8.3.
-- **Ordering across weddings:** actions are sorted by `order` first, so two weddings' L5 deletions run before either's L6/L7 ones. Lock levels therefore never go back up, even across weddings (CONC §0.2).
+- **Ordering across weddings:** actions are sorted by `order` first, so two weddings' L5 deletions run before either's L6/L7 ones, and within each wedding the levels still go only downward (CONC §0.2). Across weddings they do go back up (wedding B's L1–L4 locks are taken in the loop before wedding A's end-phase L5 deletions run). That is still deadlock-free because every row lock is scoped to one wedding, and the only transaction that locks rows of several weddings (account deletion, §6.8) takes each wedding's L1 lock (`FOR UPDATE`) first, before any other lock of that wedding, in ascending wedding id. A single-wedding transaction only ever waits inside its own wedding, so it can't close a cycle through another wedding; two multi-wedding transactions meet first at the L1 lock of the lowest wedding they share, and the later one waits there holding only locks of lower-id weddings.
 - **Why not `@TransactionalEventListener(phase = BEFORE_COMMIT)`:** Spring Modulith's registry records every `@TransactionalEventListener` by default [src: Modulith "Events"], so each in-transaction event would get a registry row that means nothing; a listener can't take its upward locks at publish time *and* write at commit with one annotation; and phase listeners can't be ordered with the producer's own end-phase actions (wedding's `cancelAll` must run after the listeners'). The explicit API keeps both halves in one listener method, visible in code review.
 
 ### 7.5 Email worker transactions
@@ -1230,7 +1233,7 @@ Package roles used by the rules below (any depth under `internal`): `..app..` = 
 | R12 | `@Retryable`/`@RetryOnTransientDbError` only on `..internal..app..` public methods that are also `@Transactional` | ArchUnit |
 | R13 | `MANDATORY` propagation on the module API implementations listed in §7.1 | ArchUnit |
 | R14 | Types named `*Token*` in `invitation` and `wedding` override `toString` without the value | ArchUnit + log-scanning test (HLD §9.1) |
-| R15 | `AccessIntent.DELETE` is referenced only by `WeddingDeletionService`, `GuestErasureService` and `AccountDeletionService` (§3.2) | ArchUnit |
+| R15 | `AccessIntent.DELETE` is referenced only by `WeddingDeletionService`, `GuestErasureService`, `AccountDeletionService` (§3.2) and the `WeddingAccess` implementation, which has to evaluate it (besides the `AccessIntent` enum's own declaration) | ArchUnit |
 
 Modulith's `Documenter` generates the module canvas into `target/` for review; it isn't committed.
 
