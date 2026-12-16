@@ -1,0 +1,106 @@
+# WeddingFlow CI. Design: docs/database/MIGRATIONS_AND_ENVIRONMENTS.md §1 (rules 2, 3, 10),
+# §2 (layout), §5.2 (TEST environment); backend/README.md ("Continuous integration").
+#
+# Still to come, in the PRs that introduce what they check:
+#   - OpenAPI drift check (contracts/openapi.yaml vs. springdoc output), once the API exists.
+#   - Frontend job (lint, type-check, tests, build), once the SPA exists.
+#
+# Third-party actions are pinned to full commit SHAs (tags are mutable); the comment names the
+# release tag the SHA was resolved from.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per PR (or per branch on push). A new push to a PR cancels its superseded run;
+  # runs on main are never cancelled, so every merged commit gets a complete result.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # MIGRATIONS §5.2: container reuse is allowed locally, never in CI. This is the
+      # environment form of testcontainers.reuse.enable; set explicitly so a future
+      # .withReuse(true) can't take effect here.
+      TESTCONTAINERS_REUSE_ENABLE: "false"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            backend/.mvn/wrapper/maven-wrapper.properties
+
+      - name: Show Docker version (Testcontainers needs the runner's daemon)
+        run: docker version --format 'client {{.Client.Version}}, server {{.Server.Version}}'
+
+      # Unit and architecture tests (Surefire, *Test), then the Testcontainers tests
+      # (Failsafe, *IT): clean Flyway migrate, ddl-auto validate, runtime role wf_app, catalog checks.
+      - name: Build and test (./mvnw -B verify)
+        run: ./mvnw -B -ntp verify
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-reports
+          path: |
+            backend/target/surefire-reports/
+            backend/target/failsafe-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  migrations:
+    name: Migration conventions and immutability
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out (full history, for the merge base)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # On pull requests: conventions + "no applied migration is modified, renamed or deleted"
+      # against the merge base with the target branch. On push to main: conventions only.
+      - name: Check migrations
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: .github/scripts/check-migrations.sh "$BASE_REF"
+
+  compose:
+    name: Compose file is valid
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: docker compose config
+        run: |
+          cp .env.example .env
+          docker compose config -q
