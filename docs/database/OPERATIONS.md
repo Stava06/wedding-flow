@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Nothing here is provisioned; the demo VM is a Phase 10 item and needs separate approval (D-25, CLAUDE.md) Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
+| Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Nothing here is provisioned; the demo VM is a Phase 10 item and needs separate approval (D-25, CLAUDE.md). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
 | Last updated | 2026-12-16 |
 | Decisions applied | D-11, D-23 (retention), D-25 / ADR-006 (single VM, off-site `pg_dump`), PRD §6 (RPO ≤ 24 h, RTO ≤ 4 h, restore tested before the public demo), CLAUDE.md (synthetic data only) |
 
