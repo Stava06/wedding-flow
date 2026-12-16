@@ -473,14 +473,14 @@ A plain `@EventListener` is invoked synchronously by `ApplicationEventPublisher.
 |---|---|---|---|---|---|
 | `HouseholdCreated` | after the household insert | `invitation` | insert invitation with a new token (INV-1) | — | new rows only |
 | `HouseholdDeleted` | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitation (L2) | `OutboundEmails.cancel(INVITATION)` and `cancel(RSVP_CONFIRMATION)`; `DELETE invitation` (cascades submissions; answers are already gone through `GuestDeleted`) | L2 → [guest: L3 → L4 asc → `GuestDeleted` per member → L5, L7] → L2 row delete, L8 |
-| `GuestDeleted` | after L3 (couple) or under L2 (RSVP plus-one removal) and after L4 `FOR UPDATE` | `seating` (1), `invitation` (2) | `DELETE seat_assignment` (L7, no L6, CONC §7); `DELETE rsvp_response` (L5) | — | L3/L2 → L4 → L5, L7 |
+| `GuestDeleted` | after L3 (couple) or under L2 (RSVP plus-one removal) and after L4 `FOR UPDATE` | `invitation` (1), `seating` (2) | `DELETE rsvp_response` (L5); `DELETE seat_assignment` (L7, no L6, CONC §7) | — | L3/L2 → L4 → L5 → L7 |
 | `GuestSeatRequirementChanged` | after L4 `FOR NO KEY UPDATE` | `seating` | read assignment; L6; capacity check or throw `capacity-exceeded`; update `takes_seat` (L7) | — | L4 → L6 → L7 (CONC §13) |
 | `GuestErased` | after L3 → L4 | `invitation` | `dietary_notes = NULL` (L5); scrub `rsvp_submission.changes` of the household (L5) | — | L3 → L4 → L5. `seating` has nothing to erase |
 | `GuestHouseholdChanged` (D-27) | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitations of every source household and the target, ascending id (L2); `rsvp_version = rsvp_version + 1` on each | `DELETE rsvp_response WHERE guest_id IN (:moved)` (L5) | L2 asc → [guest: L4 asc `FOR UPDATE`, update `household_id`] → L5 |
-| `WeddingDeleted` (D-28) | after `wedding` locks the wedding row (L1 `FOR UPDATE`) | `invitation` (1), `guest` (2), `seating` (3) | each: `SELECT id … WHERE wedding_id = :w ORDER BY id FOR UPDATE` on its top table, then set-based deletes of all its rows | — | L1 → L2 → L5 → L3 → L4 → L6 → L7; then `wedding` calls `OutboundEmails.cancelAll` (L8) directly |
+| `WeddingDeleted` (D-28) | after `wedding` locks the wedding row (L1 `FOR UPDATE`) | `invitation` (1), `guest` (2), `seating` (3) | `invitation`: `SELECT id FROM invitation … ORDER BY id FOR UPDATE` (L2). `guest`: lock households, then guests, by id (L3, L4), and delete all its rows | `invitation` (order 1): delete answers, history, invitations (L5, L2 rows). `seating` (order 2): delete the plan, cascading tables and assignments (L6, L7) | L1 → L2 → L3 → L4 → L5 → L6 → L7 → L8; `wedding`'s own end-phase action (order 3) calls `OutboundEmails.cancelAll` (L8) and deletes its own rows |
 
 Notes:
-- **`notification` never listens** to `WeddingDeleted`: it sits below `wedding` (HLD §5.1), so `wedding` calls `OutboundEmails.cancelAll(weddingId)` itself, after publishing.
+- **`notification` never listens** to `WeddingDeleted`: it sits below `wedding` (HLD §5.1), so `wedding` calls `OutboundEmails.cancelAll(weddingId)` itself, in its own end-phase action after the listeners'.
 - **`WeddingDeleted` ordering** is still exposed to CONC §15.2's accepted race (a concurrent writer's deferred FK check at commit). The `ORDER BY id FOR UPDATE` pre-locks keep the deletion itself in hierarchy order; the D-20 deferred FKs make the listener order irrelevant for correctness.
 - **Listener order** within one event is fixed with `@Order` on the listener methods, so the lock trace above is deterministic.
 - **The guest move doesn't take L3.** It modifies no household row; the target household's FK check takes `FOR KEY SHARE`, which conflicts only with a household deletion, and that deletion holds the same invitation's L2 first. Serialization against RSVPs and seat assignments happens at L2 (§6.6).
@@ -770,8 +770,8 @@ sequenceDiagram
     S->>S: every guestId is a member, plus-ones at most allowance
     loop removed plus-ones, ascending id
         S->>G: [L4] removePlusOne, publishes GuestDeleted
-        G->>ST: [L7] DELETE seat_assignment of that guest
-        G->>DB: [L5] DELETE rsvp_response of that guest (invitation listener)
+        G->>DB: [L5] DELETE rsvp_response of that guest (invitation listener, order 1)
+        G->>ST: [L7] DELETE seat_assignment of that guest (order 2)
     end
     S->>G: [L4] addPlusOne for new entries
     S->>DB: [L5] upsert rsvp_response rows, INSERT rsvp_submission (diff)
@@ -860,14 +860,16 @@ sequenceDiagram
     S->>S: confirmName equals display name (case-sensitive, trimmed), else 400
     S->>DB: [L1] SELECT wedding FOR UPDATE
     S->>INV: WeddingDeleted (in-transaction), order 1
-    INV->>DB: [L2] lock invitations by id, delete responses, submissions, invitations
+    INV->>DB: [L2] lock invitations by id, register end-phase deletion
     S->>G: order 2
     G->>DB: [L3, L4] lock households and guests by id, delete guest_tag, guests, households, tags, import batches
-    S->>ST: order 3
-    ST->>DB: [L6, L7] delete plan (cascades tables and assignments)
-    S->>N: cancelAll(w), delete queued and finished email rows
-    S->>DB: DELETE wedding (cascades meal options, members, member invites)
+    S->>ST: order 3, registers end-phase deletion only
     S->>A: record WEDDING_DELETED (audit row has no FK and survives, D-20)
+    Note over S,DB: end phase, before commit
+    INV->>DB: [L5] delete answers and history, then invitations (order 1)
+    ST->>DB: [L6, L7] delete plan, cascading tables and assignments (order 2)
+    S->>N: [L8] cancelAll(w), delete the wedding's email rows (order 3)
+    S->>DB: DELETE wedding, cascading meal options, members, member invites (order 3)
     S->>DB: COMMIT, every deferred FK satisfied
     S-->>B: 204
 ```
