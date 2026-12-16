@@ -34,7 +34,7 @@ docker compose up -d --wait # PostgreSQL 18, Keycloak 26.8, Mailpit
 
 | Service | Address | Notes |
 |---|---|---|
-| PostgreSQL | `127.0.0.1:5432`, database `weddingflow` | Roles `wf_owner` (Flyway, `BYPASSRLS`), `wf_app` (runtime), `wf_readonly` (tools) are created on first start by `backend/src/main/resources/db/bootstrap/` ([design](docs/database/MIGRATIONS_AND_ENVIRONMENTS.md#4-how-roles-are-created)) |
+| PostgreSQL | `127.0.0.1:5432`, database `weddingflow` | Roles `wf_owner` (Flyway, `BYPASSRLS`), `wf_app` (runtime), `wf_readonly` (tools) are created on first start by `backend/db/bootstrap/` ([design](docs/database/MIGRATIONS_AND_ENVIRONMENTS.md#4-how-roles-are-created)) |
 | Keycloak | http://localhost:8180 | Dev mode on its own `keycloak` database; admin credentials from `.env` |
 | Mailpit | http://localhost:8025 | Catches all outgoing email (SMTP on `127.0.0.1:1025`) |
 
