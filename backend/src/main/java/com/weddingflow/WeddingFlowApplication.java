@@ -2,6 +2,7 @@ package com.weddingflow;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.modulith.Modulithic;
 
 /**
@@ -9,6 +10,7 @@ import org.springframework.modulith.Modulithic;
  * (HLD §4.1, LLD §11.1); {@code shared} and {@code platform} are shared modules.
  */
 @SpringBootApplication
+@ConfigurationPropertiesScan
 @Modulithic(sharedModules = {"shared", "platform"})
 public class WeddingFlowApplication {
 
