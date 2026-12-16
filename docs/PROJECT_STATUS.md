@@ -8,7 +8,7 @@ _Last updated: 2026-12-16_
 ## Done
 - Phase 5: UX design ([UX.md](ux/UX.md), [DESIGN_TOKENS](ux/DESIGN_TOKENS.md), [ACCESSIBILITY_AND_I18N](ux/ACCESSIBILITY_AND_I18N.md), wireframes) merged in PR #14 (2026-12-16). Owner answers recorded as D-52…D-58; A-11 confirmed. The UX API gaps G-1…G-8 (UX.md §13) are not yet in API.md.
 - Phase 4: API design ([API.md](api/API.md), [PROBLEM_TYPES](api/PROBLEM_TYPES.md), [THREAT_MODEL](security/THREAT_MODEL.md)) merged in PR #10 (2026-12-16). Owner answers recorded as D-41…D-47 and applied to OPEN_QUESTIONS, ADR-004/005/006 (amendment notes), HLD, LLD, CONCURRENCY, DATABASE_DESIGN, MIGRATIONS and TENANCY_AND_SECURITY (API.md §C4), together with the PR #10 re-review's follow-ups. Combined Phase 3+4 gate approved 2026-12-16.
-- Phase 3: low-level design ([LLD](architecture/LLD.md)) merged in PR #8 (2026-12-16). Owner answers to LLD §13 recorded as D-35…D-40 and applied to CONCURRENCY, TENANCY_AND_SECURITY, OPERATIONS, MIGRATIONS, DATABASE_DESIGN and HLD; Q-L6 (CSV parser) and Q-L7 (UUIDv7 generator) stay open for the Phase 6 dependency gate. Combined Phase 3+4 gate approved 2026-12-16.
+- Phase 3: low-level design ([LLD](architecture/LLD.md)) merged in PR #8 (2026-12-16). Owner answers to LLD §13 recorded as D-35…D-40 and applied to CONCURRENCY, TENANCY_AND_SECURITY, OPERATIONS, MIGRATIONS, DATABASE_DESIGN and HLD; Q-L6 (CSV parser) and Q-L7 (UUIDv7 generator) were answered at the Phase 6 dependency gate (D-49, D-50). Combined Phase 3+4 gate approved 2026-12-16.
 - Phase 2: database design (`docs/database/`, ADR-007…009) merged in PR #6 and approved 2026-12-16, with decisions D-26…D-34.
 - **Docker installed** (owner-initiated, 2026-12-16): Docker CLI 29.10 + Colima 0.10.3 (VZ VM, 4 CPU / 8 GB / 60 GB) + Compose 5.8.1, via Homebrew. `docker run hello-world` passes. The VM image was downloaded manually (resumable `curl`, SHA-512 verified) because GitHub downloads kept resetting on this network. Start with `colima start` after a reboot. **JDK and Maven are still not installed.**
 - Phase 1: HLD + ADR-001…006 accepted 2026-12-16 (PRs #1–#4), with gate decisions D-20…D-25.
@@ -19,7 +19,7 @@ _Last updated: 2026-12-16_
 - Drafted [PRD](product/PRD.md), [ASSUMPTIONS](ASSUMPTIONS.md), [OPEN_QUESTIONS](OPEN_QUESTIONS.md) and [ROADMAP](ROADMAP.md).
 
 ## In progress
-- Phase 6: local infrastructure stack (Compose: PostgreSQL 18.7, Keycloak 26.8.3, Mailpit; DB bootstrap): PR #15, owner-merged.
+- Phase 6: local infrastructure stack (Compose: PostgreSQL 18.7, Keycloak 26.8.3, Mailpit; DB bootstrap): PR #15, awaiting the owner's merge.
 - Phase 6: backend scaffold (Maven wrapper, Spring Boot 4.2 + Modulith on Java 25, Flyway V1, Testcontainers) starts once JDK 25 is installed.
 
 ## Waiting on

@@ -10,7 +10,7 @@
 
 The UI uses only data the API provides. Where a screen would need more, it is listed as a gap in [§13](#13-api-gaps-found-by-the-ux-design) and the screen is designed to work without it.
 
-Contents: [1 Principles](#1-design-principles) · [2 IA and routes](#2-information-architecture) · [3 Navigation](#3-navigation-model) · [4 Global states](#4-global-screen-states) · [5 Roles and read-only](#5-roles-and-read-only-weddings) · [6 Screens](#6-screens) · [7 Validation and errors](#7-form-validation-and-error-display) · [8 Concurrency, retries, session](#8-concurrency-retries-and-session) · [9 Toasts](#9-notifications-and-toasts) · [10 Flows](#10-key-user-flows) · [11 Wireframes](#11-wireframes) · [12 Privacy rules in the UI](#12-privacy-and-security-rules-in-the-ui) · [13 API gaps](#13-api-gaps-found-by-the-ux-design) · [14 Open questions](#14-open-questions-raised-by-the-ux-design)
+Contents: [1 Principles](#1-design-principles) · [2 IA and routes](#2-information-architecture) · [3 Navigation](#3-navigation-model) · [4 Global states](#4-global-screen-states) · [5 Roles and read-only](#5-roles-and-read-only-weddings) · [6 Screens](#6-screens) · [7 Validation and errors](#7-form-validation-and-error-display) · [8 Concurrency, retries, session](#8-concurrency-retries-and-session) · [9 Toasts](#9-notifications-and-toasts) · [10 Flows](#10-key-user-flows) · [11 Wireframes](#11-wireframes) · [12 Privacy rules in the UI](#12-privacy-and-security-rules-in-the-ui) · [13 API gaps](#13-api-gaps-found-by-the-ux-design) · [14 Questions (decided)](#14-questions-raised-by-the-ux-design)
 
 ---
 
@@ -420,7 +420,7 @@ Lists don't need merging: they refetch. Bulk move uses `staleIds` (§6.5). The R
 ### 8.3 Session expiry (24 h idle, 7 d absolute, back-channel logout; D-24)
 - Detected reactively by 401 `unauthenticated` from any API call (the session's remaining time isn't exposed and isn't needed: an idle limit above 20 h is exempt from 2.2.1).
 - **Background read (polling, page load) → 401:** store the current path in `sessionStorage` (`wf.returnTo`, a path without query values that could hold PII) and navigate top-level to `/oauth2/authorization/keycloak`. After sign-in, `/app` restores the path (API.md §A14).
-- **User write → 401, or any 401 while a form is dirty:** don't navigate away. Show a modal: "Your session has ended. Sign in again to continue. Your unsaved changes on this page can't be kept after signing in." Actions: "Copy my changes" (copies the form's values as plain text to the clipboard) and "Sign in again" (as above). Drafts are deliberately **not** stored in browser storage: they contain guest PII (§12; open question UX-Q2).
+- **User write → 401, or any 401 while a form is dirty:** don't navigate away. Show a modal: "Your session has ended. Sign in again to continue. Your unsaved changes on this page can't be kept after signing in." Actions: "Copy my changes" (copies the form's values as plain text to the clipboard) and "Sign in again" (as above). Drafts are deliberately **not** stored in browser storage: they contain guest PII (§12; open question UX-Q2, decided as D-53).
 - Keycloak SSO usually signs the user straight back in without a password prompt within its own session (aligned lifetimes, D-24), so the round trip is a couple of redirects.
 - **Sign-out in another tab:** the next poll gets 401 → the same handling. A `storage` event (`wf.signedOut` timestamp written on logout) makes other open tabs show the signed-out state immediately instead of at the next poll.
 
@@ -674,7 +674,7 @@ Low-fidelity, hand-written SVG (system font, no external assets), English LTR at
 ---
 
 ## 12. Privacy and security rules in the UI
-- **Tokens** (RSVP and invite): read from the fragment, removed with `history.replaceState` before any other work, sent only in the `Authorization: Invitation` header (RSVP) or the request body (invite). Kept in `sessionStorage` for the tab only: invite ≤ 1 h and deleted on every terminal outcome **and on logout** (the logout handler clears `wf.invite` before posting `/logout`, API.md §B2 step 4); RSVP for the tab's life, deleted on `invalid-invitation` and overwritten when a new fragment arrives (open question UX-Q1). Never in `localStorage`, logs, error reports, analytics (there are none) or toasts.
+- **Tokens** (RSVP and invite): read from the fragment, removed with `history.replaceState` before any other work, sent only in the `Authorization: Invitation` header (RSVP) or the request body (invite). Kept in `sessionStorage` for the tab only: invite ≤ 1 h and deleted on every terminal outcome **and on logout** (the logout handler clears `wf.invite` before posting `/logout`, API.md §B2 step 4); RSVP for the tab's life, deleted on `invalid-invitation` and overwritten when a new fragment arrives (D-52). Never in `localStorage`, logs, error reports, analytics (there are none) or toasts.
 - **Revealed links** (Copy link) live only in the popover's state and the clipboard.
 - **No PII in URLs:** routes carry ids only; the guest-list **name search is kept out of the SPA URL** (other filters are in the query string, which only holds enum values and tag ids). A full page load sends the path and query to Caddy, whose access log would otherwise record guest names. The API's own `listGuests?q=` has the same exposure; see gap G-4.
 - **No PII in browser storage:** `localStorage` holds only theme, language, checklist dismissal and the RSVP language choice; `sessionStorage` holds `returnTo` paths, ids, idempotency keys, excluded import row numbers and the tokens above. Form drafts are not stored (§8.3).
@@ -692,9 +692,9 @@ None of these blocks Phase 5; each screen above works without the change. All pr
 
 | ID | Gap | Where it hurts | Proposed resolution |
 |---|---|---|---|
-| G-1 | **The couple can't see a guest's current RSVP answer details** (meal choice, dietary notes) anywhere except the CSV export and the history diff. `GuestListItem` has only `rsvpStatus`; `Guest`/`HouseholdDetail` have no answer | Household editor (meal column), guest list (meal filter), answering a caterer's "who is the vegetarian?" without exporting | Add `rsvp: { attending, mealOptionId, dietaryNotes, answeredAt } \| null` to `HouseholdDetail.members[]`, and `mealOptionId` (not notes) to `GuestListItem` plus a `mealOptionId` filter. Who may read `dietaryNotes` is open question UX-Q6 |
+| G-1 | **The couple can't see a guest's current RSVP answer details** (meal choice, dietary notes) anywhere except the CSV export and the history diff. `GuestListItem` has only `rsvpStatus`; `Guest`/`HouseholdDetail` have no answer | Household editor (meal column), guest list (meal filter), answering a caterer's "who is the vegetarian?" without exporting | Add `rsvp: { attending, mealOptionId, dietaryNotes, answeredAt } \| null` to `HouseholdDetail.members[]`, and `mealOptionId` (not notes) to `GuestListItem` plus a `mealOptionId` filter. Who may read `dietaryNotes` is open question UX-Q6, decided as D-57 |
 | G-2 | **The vocabulary of field-level codes isn't catalogued:** `errors[].code` in `validation-failed`, `ImportRow.errors[].code`, and `Invitation.lastFailureCode` are free strings in the docs | The SPA needs a closed list to translate (ACCESSIBILITY_AND_I18N §4.1); otherwise every field error falls back to a generic text | Add a "Field error codes" table to PROBLEM_TYPES (e.g. `REQUIRED`, `TOO_LONG`, `TOO_SHORT`, `OUT_OF_RANGE`, `INVALID_FORMAT`, `INVALID_EMAIL`, `INVALID_PHONE`, `INVALID_TIME_ZONE`, `INVALID_CURRENCY`, `DATE_IN_PAST`, `DEADLINE_AFTER_EVENT`, `NEEDS_SEAT_REQUIRED`, `TOO_MANY_PLUS_ONES`, `MEAL_NOT_ACTIVE`, `UNKNOWN_VALUE`) and a list of `lastFailureCode` values (e.g. `BOUNCED`, `REJECTED`, `INVALID_RECIPIENT`, `PROVIDER_ERROR`); the test of PROBLEM_TYPES §1 can cover them |
-| G-3 | **No way to change the portal language:** `Me.user.locale` comes from Keycloak at login and there is no `PATCH /users/me` | The account menu's language switch | MVP: a client-side preference in `localStorage` overrides `Me.user.locale` (no API change). Later: `PATCH /api/v1/users/me { locale }`. Open question UX-Q4 |
+| G-3 | **No way to change the portal language:** `Me.user.locale` comes from Keycloak at login and there is no `PATCH /users/me` | The account menu's language switch | MVP: a client-side preference in `localStorage` overrides `Me.user.locale` (no API change). Later: `PATCH /api/v1/users/me { locale }`. Open question UX-Q4, decided as D-55 |
 | G-4 | **`listGuests?q=` puts a guest's name in the request URI**, which THREAT_MODEL §8.5 ("PII never in URLs") doesn't account for; Caddy access logs and any URI-logging layer would record it | Search on the guest list, households and invitations (`q`) | Either redact the query string of `/api/**` in Caddy's access log and the app's request logging (cheapest, no contract change), or move search to a POST body. Recommended: redaction, plus a line in THREAT_MODEL §8.5 |
 | G-5 | `Invitation` has no member or answer counts | Invitations list can't show "2 of 3 attending" per household | Optional: add `memberCount` and `attendingCount`. Low priority; the list works without it |
 | G-6 | DSH-5 recent activity's response shape isn't defined (should-have; API.md §B8 names only the path) | Dashboard activity panel | Define `ActivityItem = { invitationId, householdName, submittedAt, attending, declined }` when DSH-5 is scheduled; the slot is hidden until then |
@@ -703,22 +703,23 @@ None of these blocks Phase 5; each screen above works without the change. All pr
 
 ---
 
-## 14. Open questions raised by the UX design
+## 14. Questions raised by the UX design
+All decided by the owner on 2026-12-16 (D-52…D-57; A-11 confirmed as D-58, [OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)).
 Each lists alternatives and a recommendation. They don't block the UX design's review; they are for the owner's answer at the Phase 5 gate.
 
-### UX-Q1 — Where does the RSVP page keep the token after removing it from the URL?
+### UX-Q1 — Where does the RSVP page keep the token after removing it from the URL? — **Decided (D-52: B, sessionStorage per tab)**
 After `replaceState` (D-22) the token is gone from the address bar, so a reload, an iOS tab discard or a back-navigation loses it.
 - **A. Memory only:** most private; but a reload shows "open your link again", which will hit older guests (P2) on mobile regularly.
 - **B. `sessionStorage` for the tab (recommended):** survives reload and tab restore in the same tab; gone when the tab closes; same exposure as the invite token (API.md §B2: script on our origin only, which could read memory anyway); deleted on `invalid-invitation`. A new fragment (the guest opens a newer link in the same tab) overwrites the stored token.
 - **C. `localStorage` ("remember on this device"):** guests can come back from a bookmark; but the token persists on shared or borrowed devices indefinitely, and a forwarded-link risk becomes a device risk.
 **Recommendation: B.**
 
-### UX-Q2 — Session expiry with unsaved changes: keep drafts?
+### UX-Q2 — Session expiry with unsaved changes: keep drafts? — **Decided (D-53: A, no drafts)**
 - **A. Don't store drafts (recommended):** the modal of §8.3 offers "Copy my changes" before signing in again; no guest PII in browser storage. Expiry is rare (24 h idle).
 - **B. Store the dirty form in `sessionStorage`** and restore it after sign-in: smoother, but puts guest PII (names, contact details, notes) in browser storage and needs a cleanup protocol.
 **Recommendation: A**; revisit if users report losing work.
 
-### UX-Q3 — How does the couple record an answer they got by phone?
+### UX-Q3 — How does the couple record an answer they got by phone? — **Decided (D-54: A, the household's link)**
 Not in the PRD: the couple has no endpoint to answer for a guest.
 - **A. Copy the household's link and fill in the RSVP page (recommended for the MVP):** no new API. Side effects the owner should accept:
   - the submission is recorded like a guest's (RSVP-9 history can't tell who typed it), and the first open sets `OPENED`;
@@ -728,18 +729,18 @@ Not in the PRD: the couple has no endpoint to answer for a guest.
 - **B. A couple-side "Record answer" endpoint** (`PUT …/invitations/{id}/rsvp`, EDITOR+, audited, history marked "entered by <member>"): clearer history; new endpoint, new tests, new authorization row.
 **Recommendation: A for the MVP**, with a hint in the invitation menu ("Answering for a guest? Open their link"). B as a post-MVP item.
 
-### UX-Q4 — Portal language preference (gap G-3)
+### UX-Q4 — Portal language preference (gap G-3) — **Decided (D-55: A, browser-local now)**
 - **A. Browser-local override (recommended for the MVP):** `localStorage` beats `Me.user.locale`; no API change; doesn't follow the user across devices.
 - **B. `PATCH /users/me { locale }`:** follows the user and lets emails to the couple use it; needs an endpoint and a decision on Keycloak sync.
 **Recommendation: A now, B when couple-facing emails (NTF-3) are built.**
 
-### UX-Q5 — Dark mode in the MVP?
+### UX-Q5 — Dark mode in the MVP? — **Decided (D-56: A, light and dark)**
 The tokens define both themes (DESIGN_TOKENS §1).
 - **A. Ship light and dark (recommended):** costs only the second token set and running axe and visual snapshots in both themes; a visible quality signal for a portfolio.
 - **B. Light only:** halves visual-test runs; dark mode later needs a contrast re-check of every screen.
 **Recommendation: A.**
 
-### UX-Q6 — Who may see guests' dietary notes in the portal (if G-1 is adopted)?
+### UX-Q6 — Who may see guests' dietary notes in the portal (if G-1 is adopted)? — **Decided (D-57: B, EDITOR+ only)**
 Dietary notes can reveal health or religion (THREAT_MODEL §8.2). Today the only bulk access is the export, restricted to `EDITOR`+ (D-42).
 - **A. Every member, including `VIEWER` (simplest):** consistent with VIEWERs reading guest notes today.
 - **B. `EDITOR`+ only (recommended):** consistent with D-42's reasoning for the most sensitive data; VIEWERs still see meal choices and counts.

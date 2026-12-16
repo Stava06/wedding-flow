@@ -36,7 +36,7 @@ This document is not code. The Java below is signature-level: it fixes names, ty
 
 ### 1.3 Time and ids
 - `java.time.Clock` bean, injected everywhere; tests use a fixed clock. Instants are `Instant`; wedding-local values are `LocalDate`/`LocalTime` + `ZoneId`.
-- Ids are UUIDv7, generated in Java before insert (DBD §1). `shared.Ids.newId()` wraps the generator, chosen in Phase 6 (JDK 25 has no UUIDv7 factory; a 20-line generator or a library is an owner decision, Q-L7).
+- Ids are UUIDv7, generated in Java before insert (DBD §1). `shared.Ids.newId()` wraps the generator, an in-house RFC 9562 §5.7 generator (JDK 25 has no UUIDv7 factory; decided as D-50, answer to Q-L7).
 
 ---
 
@@ -721,7 +721,7 @@ sequenceDiagram
     S->>DB: COMMIT
     C-->>B: 200 result counts
 ```
-Any failure rolls back everything (all-or-nothing, CONC §9). The CSV parser is a dependency choice (Q-L6).
+Any failure rolls back everything (all-or-nothing, CONC §9). The CSV parser is FastCSV (D-49, answer to Q-L6).
 
 ### 6.3 Invitation send with a required Idempotency-Key (INV-4, D-33)
 
@@ -1277,7 +1277,7 @@ Modulith's `Documenter` generates the module canvas into `target/` for review; i
 
 ## 13. Open questions raised by the LLD
 
-The owner answered Q-L1…Q-L5 and Q-L8 on 2026-12-16, all with the recommended option; they are **D-35…D-40** (the orchestrator records them in OPEN_QUESTIONS and amends CONCURRENCY §0.3/§7 and TENANCY §4.3 in a separate PR). Q-L6 and Q-L7 stay open for the Phase 6 dependency gate.
+The owner answered Q-L1…Q-L5 and Q-L8 on 2026-12-16, all with the recommended option; they are **D-35…D-40** (the orchestrator records them in OPEN_QUESTIONS and amends CONCURRENCY §0.3/§7 and TENANCY §4.3 in a separate PR). Q-L6 and Q-L7 were answered at the Phase 6 dependency gate on 2026-12-16 as **D-49** (FastCSV) and **D-50** (in-house UUIDv7).
 
 ### Q-L1 — Lock-order defect in CONC §7 household deletion, fixed by the end-of-transaction phase — **Decided (D-35)**
 **Decision (2026-12-16):** adopt the end-of-transaction rule: listeners lock top-down at once and delete lower-level rows before commit (§4.2, §7.4).
@@ -1304,10 +1304,10 @@ A `PLUS_ONE` guest moved by the couple would count against the target household'
 
 §6.8 case C refuses the whole deletion with `last-owner`. The alternative is to delete that wedding as in case B, but it lives in another user's workspace, so deleting it would destroy someone else's data. **Recommended:** refuse and show it as a blocker in the preview.
 
-### Q-L6 — CSV parser dependency (Phase 6 dependency approval) — **Open**
+### Q-L6 — CSV parser dependency (Phase 6 dependency approval) — **Decided (D-49): FastCSV**
 GST-5 needs a streaming RFC 4180 parser with strict decoding. **Recommended:** FastCSV (MIT, no transitive dependencies) or Apache Commons CSV (Apache-2.0); versions and licences checked at the Phase 6 dependency gate. A hand-written parser is not recommended (quoting edge cases are a classic source of injection bugs).
 
-### Q-L7 — UUIDv7 generator — **Open**
+### Q-L7 — UUIDv7 generator — **Decided (D-50): in-house generator**
 JDK 25 has no UUIDv7 factory. **Recommended:** a small in-house generator (RFC 9562 §5.7, monotonic within a millisecond) with property tests, rather than a dependency; decide at the Phase 6 gate.
 
 ### Q-L8 — DB deltas to apply when the migrations are written (no schema redesign) — **Decided (D-40)**
