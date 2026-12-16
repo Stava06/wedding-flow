@@ -32,8 +32,6 @@ Nothing in this document has been installed, run or provisioned. Docker, the JDK
 
 ```
 backend/src/main/resources/db/
-  bootstrap/                 # NOT a Flyway location: role/database bootstrap, run by the superuser (§4)
-    01-roles-and-databases.sh
   migration/                 # Flyway location (scanned recursively)
     platform/   V1__platform_baseline.sql
     identity/   V2__identity_users_and_workspaces.sql
@@ -44,6 +42,7 @@ backend/src/main/resources/db/
     invitation/ V7__invitation_core.sql
     ...
 ```
+The role and database bootstrap lives in `backend/db/bootstrap/`: it is not a Flyway location and is not packaged into the app jar (§4).
 - Per-module folders keep ownership visible in reviews (CODEOWNERS-style). Flyway scans subfolders of a location, so `classpath:db/migration` finds them all. Versions are still one global sequence; the folder is just organization.
 - File name: `V<n>__<module>_<what>.sql`; `<module>` must match the folder (checked by a small CI script).
 

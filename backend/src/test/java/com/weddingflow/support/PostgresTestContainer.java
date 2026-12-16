@@ -51,6 +51,10 @@ public final class PostgresTestContainer {
 
     @SuppressWarnings("resource") // lives for the whole JVM; Testcontainers' reaper removes it
     private static PostgreSQLContainer start() {
+        if (!java.nio.file.Files.isRegularFile(BOOTSTRAP_SCRIPT)) {
+            throw new IllegalStateException("Bootstrap script not found at " + BOOTSTRAP_SCRIPT
+                    + "; run the tests with backend/ as the working directory");
+        }
         PostgreSQLContainer container = new PostgreSQLContainer(DockerImageName.parse(IMAGE))
                 .withDatabaseName("postgres")
                 .withUsername(SUPERUSER)
