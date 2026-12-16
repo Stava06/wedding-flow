@@ -146,9 +146,16 @@ CREATE POLICY workspace_visible ON identity.workspace FOR SELECT TO wf_app
                     WHERE m.workspace_id = workspace.id AND m.user_id = platform.ctx_user_id()));
 CREATE POLICY workspace_create_personal ON identity.workspace FOR INSERT TO wf_app
   WITH CHECK (personal_for_user_id = platform.ctx_user_id());
+-- the MVP only has personal workspaces: only their own user may rename or delete them (D-17/PRV-4)
+CREATE POLICY workspace_modify_personal ON identity.workspace FOR UPDATE TO wf_app
+  USING (personal_for_user_id = platform.ctx_user_id())
+  WITH CHECK (personal_for_user_id = platform.ctx_user_id());
+CREATE POLICY workspace_delete_personal ON identity.workspace FOR DELETE TO wf_app
+  USING (personal_for_user_id = platform.ctx_user_id());
 ```
 - The policy on `wedding` reads `wedding_member`, whose policies only reference its own columns, so there is no policy recursion.
 - `UPDATE`/`DELETE` of a wedding need the `FOR ALL` policy (`id = ctx`) because an `UPDATE` also applies the `UPDATE` policy's `USING`; membership alone grants `SELECT` only [PG: sql-createpolicy].
+- **Account deletion end to end (D-17, PRV-4, a should-have)**, one transaction with `app.user_id` = the deleting user. (1) For every wedding the user is a member of, rebind `app.wedding_id` (`set_config(…, true)` again) and either transfer it, by setting `wedding.workspace_id` to the co-owner's personal workspace, or delete it (the WED-6 path, Q-17). Then delete the user's `wedding_member` row (the `member_in_context` policy). The co-owner's workspace id isn't visible under `workspace_visible`, so it comes from a definer function `identity.personal_workspace_id(p_user_id) RETURNS uuid`, which returns an id only (the XFK on `wedding.workspace_id` would accept any existing workspace anyway). (2) Delete the user's `workspace_member` rows (`workspace_member_self`). (3) Delete the personal workspace: `workspace_delete_personal` matches by `personal_for_user_id`, so it still works after the membership row is gone. A membership-based policy wouldn't. (4) Delete `identity.app_user` (no RLS). This order keeps every FK satisfied: `workspace.personal_for_user_id → app_user` is intra-module `NO ACTION`, and the D-20 `wedding_member.user_id` and `wedding.workspace_id` FKs are checked at commit. Actor columns and audit rows keep the old user id as a pseudonymous value. Test: T14.
 - **Creating a wedding:** the app generates the id, binds it as `app.wedding_id`, then inserts the wedding and the creator's `OWNER` membership. The XFK to `identity.workspace` is checked by PostgreSQL as the owner, so it isn't hidden by RLS; that the workspace is the caller's own is an **app rule** (personal workspace from `Workspaces.personalWorkspaceOf`), tested, not a policy. A restrictive policy was considered and rejected: the D-17 transfer legitimately moves a wedding into *another* user's workspace.
 
 ### 3.4 Tables without RLS, and why
@@ -215,37 +222,49 @@ Acceptance then runs with `app.wedding_id` = the returned wedding and `app.user_
 ### 4.3 Cross-wedding job discovery and purges (HLD §10, ADR-003 §7)
 **How jobs run without BYPASSRLS.** The scheduled jobs live in the same JVM and use the same `wf_app` pool. They never read tenant tables across weddings directly. Each job calls one discovery function that returns **ids only**, then processes each wedding in its own transaction with `app.wedding_id` bound, under normal RLS. A separate job role with `BYPASSRLS` was rejected: it would put a full-bypass credential in the runtime and need a second `DataSource`, in exchange for saving a handful of functions.
 
+**Cutoffs are computed inside each function, never passed in.** These functions bypass RLS across **all** weddings, so a wrong time argument (a test `Clock` leaking into production, a sign error, `now()` where `now() - 90 days` was meant) would purge or, worse, irreversibly anonymize every tenant at once, and RLS can't catch it. So none of them takes a time parameter. Each one uses `pg_catalog.now()` and a **fixed interval written into the function body**. Changing a retention period is a reviewed migration, not a configuration value. Tests control time through fixture data (event dates, `created_at`/`finished_at` values in the past), never through a parameter. The only remaining parameters (batch size and lease) are clamped to fixed bounds.
+
 | Function | Returns / does | Used by |
 |---|---|---|
-| `wedding.lifecycle_due(p_now timestamptz)` | `(wedding_id, from_status, to_status)` for `PLANNING` weddings with `(event_date + 1)::timestamp AT TIME ZONE time_zone <= p_now` (D-23: 00:00 the day after the event, wedding tz), and `COMPLETED` ones with `(event_date + 30)::timestamp AT TIME ZONE time_zone <= p_now` (WED-4, D-11) | lifecycle job (hourly) |
-| `wedding.retention_due(p_now timestamptz)` | `(wedding_id)` where `retention_published_at IS NULL` and the anchor date + 12 months has passed: anchor = `event_date` for `COMPLETED`/`ARCHIVED`; `LEAST((cancelled_at AT TIME ZONE time_zone)::date, event_date)` for `CANCELLED` (D-23) | retention job (daily) |
-| `notification.claim_due_emails(p_limit int, p_lease interval)` | Atomically claims up to `LEAST(p_limit, 100)` due rows (`PENDING` and `not_before <= now()`, or `SENDING` with an expired lease) with `FOR UPDATE SKIP LOCKED`, sets `status = 'SENDING'`, `claimed_until = now() + p_lease`, returns `(id, wedding_id)` | email dispatcher (every 5 s) |
-| `notification.sent_count_since(p_since timestamptz)` | `integer`: attempts since `p_since` (daily provider quota, ADR-006) | email dispatcher |
-| `notification.purge_finished_emails(p_before timestamptz)` | Deletes `SENT/FAILED/CANCELLED` rows with `finished_at < p_before` (90 days); returns the count | daily |
-| `guest.purge_expired_import_batches(p_now timestamptz)` | Deletes `PREVIEWED` batches with `expires_at < p_now`; nulls `preview` of any other leftover; returns the count | hourly |
-| `platform.purge_expired_idempotency_keys(p_now timestamptz)` | Deletes rows with `expires_at < p_now` | hourly |
-| `wedding.purge_closed_member_invites(p_before timestamptz)` | Deletes accepted/revoked/expired invites closed before `p_before` (30 days) | daily |
+| `wedding.lifecycle_due()` | `(wedding_id, from_status, to_status)` for `PLANNING` weddings with `(event_date + 1)::timestamp AT TIME ZONE time_zone <= now()` (D-23: 00:00 the day after the event, wedding tz), and `COMPLETED` ones with `(event_date + 30)::timestamp AT TIME ZONE time_zone <= now()` (WED-4, D-11) | lifecycle job (hourly) |
+| `wedding.retention_due()` | `(wedding_id)` where `retention_published_at IS NULL` and `(anchor + interval '12 months')::timestamp AT TIME ZONE time_zone <= now()`, anchor = `event_date` for `COMPLETED`/`ARCHIVED`, `LEAST((cancelled_at AT TIME ZONE time_zone)::date, event_date)` for `CANCELLED` (D-11, D-23). `PLANNING` weddings are never returned | retention job (daily) |
+| `notification.claim_due_emails(p_limit int, p_lease interval)` | Atomically claims up to `LEAST(GREATEST(p_limit, 1), 100)` due rows with `attempts < 6` (`PENDING` and `not_before <= now()`, or `SENDING` with an expired lease), `FOR UPDATE SKIP LOCKED`; sets `status = 'SENDING'`, `attempts = attempts + 1`, `claimed_until = now() + LEAST(GREATEST(p_lease, '1 minute'), '15 minutes')`; returns `(id, wedding_id, attempts)` | email dispatcher (every 5 s) |
+| `notification.reap_dead_emails()` | Marks `SENDING` rows with an expired lease and `attempts >= 6` as `FAILED` (`last_error_code = 'MAX_ATTEMPTS'`, `finished_at = now()`); returns `(id, wedding_id)` so the worker can publish `EmailFailed{permanent = true}` for each | email dispatcher |
+| `notification.sent_count_today()` | `integer`: attempts since 00:00 UTC today (daily provider quota, ADR-006). Read-only, a count | email dispatcher |
+| `notification.purge_finished_emails()` | Deletes `SENT/FAILED/CANCELLED` rows with `finished_at < now() - interval '90 days'` (HLD §10); returns the count | daily |
+| `guest.purge_expired_import_batches()` | Deletes `PREVIEWED` batches with `expires_at < now()` (`expires_at` is set at insert to `created_at + 24 h` and can't be later than that: `CHECK (expires_at <= created_at + interval '24 hours')`); returns the count | hourly |
+| `platform.purge_expired_idempotency_keys()` | Deletes rows with `expires_at < now()` (`CHECK (expires_at <= created_at + interval '24 hours')`) | hourly |
+| `wedding.purge_closed_member_invites()` | Deletes invites accepted, revoked or expired more than `interval '30 days'` ago | daily |
+| `identity.personal_workspace_id(p_user_id uuid)` | `uuid` of that user's personal workspace, or NULL. Id only; used only by the D-17 transfer (§3.3) | account deletion |
+
+A tampered or buggy caller can at most ask for "now", which only does what the schedule would do anyway. Test T7b checks this in the catalog (none of these functions has a `timestamptz`, `date` or `interval` argument except the clamped `p_lease`) and in behaviour (fixtures just inside each boundary are untouched).
 
 Draft of the claim function, the most delicate one:
 ```sql
 CREATE FUNCTION notification.claim_due_emails(p_limit integer, p_lease interval)
-RETURNS TABLE (id uuid, wedding_id uuid)
+RETURNS TABLE (id uuid, wedding_id uuid, attempts smallint)
 LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
   UPDATE notification.email_message m
-     SET status = 'SENDING', claimed_until = pg_catalog.now() + p_lease, updated_at = pg_catalog.now()
+     SET status        = 'SENDING',
+         attempts      = m.attempts + 1,                 -- counted at claim: a message that crashes
+                                                         -- the worker still uses up its attempts
+         claimed_until = pg_catalog.now()
+                         + LEAST(GREATEST(p_lease, interval '1 minute'), interval '15 minutes'),
+         updated_at    = pg_catalog.now()
    WHERE m.id IN (SELECT e.id
                     FROM notification.email_message e
-                   WHERE (e.status = 'PENDING' AND e.not_before <= pg_catalog.now())
-                      OR (e.status = 'SENDING' AND e.claimed_until < pg_catalog.now())
+                   WHERE e.attempts < 6
+                     AND (   (e.status = 'PENDING' AND e.not_before <= pg_catalog.now())
+                          OR (e.status = 'SENDING' AND e.claimed_until < pg_catalog.now()))
                    ORDER BY e.not_before
-                   LIMIT LEAST(p_limit, 100)
+                   LIMIT LEAST(GREATEST(p_limit, 1), 100)
                      FOR UPDATE SKIP LOCKED)
-  RETURNING m.id, m.wedding_id
+  RETURNING m.id, m.wedding_id, m.attempts
 $$;
 ```
-After claiming, the worker handles each message in its own transaction with `app.wedding_id = wedding_id`: render through the SPI (which re-validates the source and may cancel), call the provider outside any DB transaction, then record the attempt and the outcome under RLS.
+After claiming, the worker handles each message in its own transaction with `app.wedding_id = wedding_id`: render through the SPI (which re-validates the source and may cancel), call the provider outside any DB transaction, then record the attempt (`attempt_no` = the returned `attempts`) and the outcome under RLS. A transient failure sets `status = 'PENDING'` and a backoff `not_before` (HLD §10). On the 6th failed attempt the row becomes `FAILED`. A message whose processing keeps crashing the worker therefore stops after 6 claims: its last lease expires, `reap_dead_emails` marks it `FAILED`, and it is never claimed again (the `attempts < 6` filter).
 
 **Event-driven work** (`RsvpSubmitted`, `WeddingRetentionDue`, `EmailDispatched`, …) needs no function: every durable event carries `weddingId` (HLD §6), and the listener binds it before touching data.
 
@@ -262,7 +281,7 @@ After claiming, the worker handles each message in its own transaction with `app
 | `wf_readonly` | `LOGIN … NOBYPASSRLS NOINHERIT`; `default_transaction_read_only = on` | The operator, through DBeaver over an SSH tunnel ([OPERATIONS §4](OPERATIONS.md#4-dbeaver-and-ad-hoc-access)) | nothing |
 | `keycloak` | `LOGIN NOSUPERUSER …` | Keycloak | Database `keycloak` only; no `CONNECT` on `weddingflow` |
 
-- Only a superuser (or a `BYPASSRLS` role) can create a `BYPASSRLS` role [PG: sql-createrole]. So `wf_owner` is created by the superuser bootstrap, never by Flyway, which connects *as* `wf_owner` and can't create itself ([MIGRATIONS §4](MIGRATIONS_AND_ENVIRONMENTS.md#4-how-roles-are-created)).
+- "Only superuser roles or roles with `BYPASSRLS` can specify `BYPASSRLS`" [PG: sql-createrole]; the bootstrap uses the superuser. So `wf_owner` is created by the superuser bootstrap, never by Flyway, which connects *as* `wf_owner` and can't create itself ([MIGRATIONS §4](MIGRATIONS_AND_ENVIRONMENTS.md#4-how-roles-are-created)).
 - Role attributes such as `BYPASSRLS` aren't inherited through membership [PG: sql-createrole]. `wf_app` being a member of no role (checked by test T11) means it can't `SET ROLE` into anything either.
 - **FORCE under D-21:** `wf_owner` has `BYPASSRLS`, which overrides FORCE, and `wf_app`/`wf_readonly` aren't owners, so FORCE filters no current role. It's kept so that a future owner without `BYPASSRLS` would be filtered by default (ADR-003 §5).
 
@@ -311,14 +330,16 @@ No `CREATE` on any schema for `wf_app` or `wf_readonly`. No `ALTER DEFAULT PRIVI
 | `invitation.rsvp_submission` | S I U D | S | U: scrub (PRV-3); D: retention |
 | `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment` | S I U D | S | |
 | `notification.email_message` | S I U D | S | D: `cancelAll` on wedding deletion |
-| `notification.email_attempt` | S I | S | append-only |
+| `notification.email_attempt` | S I | S | append-only; D by cascade from `email_message` (runs as the owner) |
 | `audit.audit_entry` | **I** | S | append-only by privilege (PRV-5) |
-| `platform.idempotency_key` | S I | — | purge by function |
+| `platform.idempotency_key` | S I **U** | — | U: the placeholder row is completed in the same transaction (CONCURRENCY §8); purge by function |
 | `platform.event_publication` | S I U D | S | Modulith registry |
 | `platform.spring_session`, `platform.spring_session_attributes` | S I U D | **—** | bearer credentials |
 | `platform.flyway_schema_history` | — | S | |
 
 Functions: `EXECUTE` on `platform.ctx_*` to `wf_app, wf_readonly`; on every `SECURITY DEFINER` function in §4 to `wf_app` only.
+
+`identity.workspace` keeps `S I U D` for `wf_app`; `UPDATE`/`DELETE` are usable only through the personal-workspace policies in §3.3.
 
 ### 5.4 The read-only role under RLS
 `wf_readonly` is subject to the same wedding-keyed policies. After slice 7.6, reading one wedding's data takes an explicit, deliberate step: `SELECT set_config('app.wedding_id', '<uuid>', false);` in the DBeaver session. It's a session-level setting, acceptable for a human session but **forbidden in application code** (§6). Cross-wedding visibility is limited to the `wedding.wedding` list (`wedding_ops_overview`) and `audit.audit_entry`, which hold no guest PII, plus `identity.app_user` (account holders' profiles; no RLS, §3.4). Without a context it sees no rows of `workspace`/`workspace_member` (no policy for it there). This matches P5 (operator access "tightly limited"). It is friction, not a hard wall, since the operator can set any wedding id. Connections are logged (`log_connections = on`, [OPERATIONS §4](OPERATIONS.md#4-dbeaver-and-ad-hoc-access)).
@@ -353,9 +374,11 @@ All run against PostgreSQL 18 in Testcontainers with the real roles. The app und
 | T5 | Catalog: every table with a `wedding_id` column has `relrowsecurity` **and** `relforcerowsecurity` and at least one policy (except `audit_entry`'s insert-only shape); every FK whose two tables are in different schemas is `condeferrable AND condeferred`, has `confdeltype = 'a'` (NO ACTION), and references a PK or `(wedding_id, …)` key | D-10, D-20 | 7.6 (FK part: V1) |
 | T6 | Privilege matrix: `has_table_privilege` for every (role, table, privilege) equals §5.3 exactly; `PUBLIC` has nothing | Grants | V1 |
 | T7 | Definer functions: `prosecdef`, `proconfig` contains `search_path=pg_catalog, pg_temp`, owner `wf_owner`, `has_function_privilege('public', …, 'EXECUTE')` false; behaviour: unknown, revoked and malformed hashes return no row | §4 hardening | 7.2, 7.5 |
+| T7b | Definer functions can't be steered across tenants: the catalog check shows no time-typed argument on any §4.3 function except the clamped `p_lease`; fixtures just inside each boundary (a wedding 11 months 29 days after its event, an e-mail finished 89 days ago, an import 23 h old) are neither returned nor deleted; `claim_due_emails(1000000, '10 years')` claims ≤ 100 rows with a lease ≤ 15 minutes; a row claimed 6 times without an attempt record ends `FAILED` and is never claimed again | §4.3 | 7.2, 7.4 |
 | T8 | Pool leak: on a 1-connection pool, run a transaction with context A, then a transaction with no context → `current_setting('app.wedding_id', true)` is `NULL` or `''`, and reads return 0 rows | §6 | V1 (hook), 7.6 |
 | T9 | D-21 backfill: with FORCE RLS on, a migration-style `UPDATE` run as `wf_owner` touches every row; the same `UPDATE` as `wf_app` without context touches 0 | BYPASSRLS vs FORCE | 7.6 |
 | T10 | Async listener: deliver an event for wedding A and assert the listener's writes carry A and that it reads nothing of B | §6.3 | 7.5 |
 | T11 | `pg_auth_members` has no row with `member = wf_app`; `SET ROLE wf_owner` as `wf_app` → `42501` | No escalation | V1 |
 | T12 | As `wf_app`: `UPDATE`/`DELETE`/`SELECT` on `audit.audit_entry` → `42501` | Append-only audit | 7.2 |
 | T13 | As `wf_readonly`: any `INSERT` → `25006`; `SELECT` on `platform.spring_session` → `42501`; `set_config` works | Ops role | V1 |
+| T14 | Account deletion (D-17) with a shared and an unshared wedding → the shared wedding moves to the co-owner's personal workspace, the other is deleted, the user's workspace, memberships and profile are gone, the commit passes every deferred FK, and the co-owner sees only their own data | §3.3 | PRV-4 slice |

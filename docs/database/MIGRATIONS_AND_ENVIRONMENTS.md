@@ -39,8 +39,9 @@ backend/src/main/resources/db/
     identity/   V2__identity_users_and_workspaces.sql
     wedding/    V3__wedding_core.sql
     audit/      V4__audit_log.sql
-    guest/      V5__guest_households_guests_tags_import.sql
-    invitation/ V6__invitation_core.sql
+    notification/ V5__notification_email_queue.sql
+    guest/      V6__guest_households_guests_tags_import.sql
+    invitation/ V7__invitation_core.sql
     ...
 ```
 - Per-module folders keep ownership visible in reviews (CODEOWNERS-style). Flyway scans subfolders of a location, so `classpath:db/migration` finds them all. Versions are still one global sequence; the folder is just organization.
@@ -96,7 +97,7 @@ GRANT SELECT ON platform.event_publication TO wf_readonly;
 
 -- API idempotency keys (+ purge function, TENANCY §4.3)
 CREATE TABLE platform.idempotency_key ( ... );
-GRANT SELECT, INSERT ON platform.idempotency_key TO wf_app;
+GRANT SELECT, INSERT, UPDATE ON platform.idempotency_key TO wf_app;   -- UPDATE completes the placeholder row (CONCURRENCY §8)
 
 GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
 ```
@@ -111,15 +112,18 @@ GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
 | V2 | 7.1 identity & workspace | `identity.app_user`, `workspace`, `workspace_member` | (added in V9) |
 | V3 | 7.2 wedding | `wedding.wedding`, `meal_option`, `wedding_member`, `member_invite`; `resolve_member_invite_token`, `lifecycle_due`, `retention_due`, `purge_closed_member_invites` | (V9) |
 | V4 | 7.2 wedding | `audit.audit_entry` (first audited actions: membership changes, PRV-5) | (V9) |
-| V5 | 7.3 guests & households + CSV | `guest.household`, `guest`, `tag`, `guest_tag`, `import_batch`; `purge_expired_import_batches` | (V9) |
-| V6 | 7.3 (see note) | `invitation.invitation` (token and delivery columns) + `resolve_invitation_token` | (V9) |
-| V7 | 7.4 invitations | `notification.email_message`, `email_attempt`; `claim_due_emails`, `sent_count_since`, `purge_finished_emails` | (V9) |
+| V5 | **7.2** wedding (see note) | `notification.email_message`, `email_attempt`; `claim_due_emails`, `reap_dead_emails`, `sent_count_today`, `purge_finished_emails` | (V9) |
+| V6 | 7.3 guests & households + CSV | `guest.household`, `guest`, `tag`, `guest_tag`, `import_batch`; `purge_expired_import_batches` | (V9) |
+| V7 | 7.3 (see note, Q-23) | `invitation.invitation` (token and delivery columns) + `resolve_invitation_token` | (V9) |
+| — | 7.4 invitations | No new tables: sending, reveal and regenerate use V5 and V7 | |
 | V8 | 7.5 public RSVP | `invitation.rsvp_response`, `rsvp_submission` | (V9) |
 | V9 | **7.6 RLS switched on** | `ENABLE` + `FORCE ROW LEVEL SECURITY` and policies on every table from V2–V8 (TENANCY §3) | ✓ |
 | V10 | 7.8 manual seating | `seating.seating_plan`, `seating_table`, `seat_assignment` **with RLS and policies in the same migration** | ✓ |
 | — | 7.7 dashboard, 7.9 email notifications | No new tables expected. Index additions, if measurements require them, get their own numbers | |
 
-**Note on V6:** INV-1 says the invitation is created *together with* its household (in-transaction `HouseholdCreated`, HLD §6.2). If slice 7.3 ships households without the invitation table, slice 7.4 has to create invitations for every existing household, and that needs the AES key, so it can't be a SQL migration (rule 9). Recommendation: create `invitation.invitation` and its listener in 7.3 (V6), and leave sending, reveal and regenerate to 7.4. The alternative (table in 7.4 plus an application backfill job) works too, but it adds a one-off job for local data only.
+**Note on V5 (e-mail queue in slice 7.2):** IAM-6 (a must-have in slice 7.2) sends the co-owner invite **by e-mail**, and HLD §6.3 routes that e-mail through `notification.email_message` with render-at-send-time. So the queue, the worker and the Mailpit transport (NTF-1) ship in 7.2, not 7.4. The alternative, copy-link-only invites until 7.4, was rejected: it would ship IAM-6 incomplete, need a temporary "reveal invite link" endpoint that 7.4 would then remove, and leave 7.2's demo without its e-mail step. `notification` depends on no other module (HLD §5.1), so moving it earlier creates no dependency problem. Slice 7.4 then reuses the queue for invitations.
+
+**Note on V7:** INV-1 says the invitation is created *together with* its household (in-transaction `HouseholdCreated`, HLD §6.2). If slice 7.3 ships households without the invitation table, slice 7.4 has to create invitations for every existing household, and that needs the AES key, so it can't be a SQL migration (rule 9). Recommendation: create `invitation.invitation` and its listener in 7.3 (V7), and leave sending, reveal and regenerate to 7.4. The alternative (table in 7.4 plus an application backfill job) works too, but it adds a one-off job for local data only.
 
 **Slice 7.6 and later tables:** from V9 on, a catalog test (TENANCY T5) fails the build if any table with a `wedding_id` column lacks `relrowsecurity`/`relforcerowsecurity` or a policy. That's why V10 has to carry its own policies.
 
@@ -127,7 +131,7 @@ GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
 
 ## 4. How roles are created
 
-Flyway connects **as** `wf_owner`, so it can't create `wf_owner`. A `BYPASSRLS` role can only be created by a superuser (or a `BYPASSRLS` role) [PG: sql-createrole], and roles are cluster-wide objects that don't belong in a per-database migration history anyway. So:
+Flyway connects **as** `wf_owner`, so it can't create `wf_owner`. "Only superuser roles or roles with `BYPASSRLS` can specify `BYPASSRLS`" [PG: sql-createrole], and roles are cluster-wide objects that don't belong in a per-database migration history anyway. So:
 
 | Object | Created by | When |
 |---|---|---|
@@ -218,11 +222,12 @@ volumes: { pgdata: {} }
 | Role | Used by | LOCAL | DEMO (inside the Compose network) |
 |---|---|---|---|
 | `wf_owner` | Flyway | `jdbc:postgresql://localhost:5432/weddingflow?ApplicationName=wf-migrate` | `jdbc:postgresql://postgres:5432/weddingflow?ApplicationName=wf-migrate` (migrate container only) |
-| `wf_app` | App runtime | `jdbc:postgresql://localhost:5432/weddingflow?ApplicationName=wf-app&reWriteBatchedInserts=true` | `jdbc:postgresql://postgres:5432/weddingflow?ApplicationName=wf-app&reWriteBatchedInserts=true` |
+| `wf_app` | App runtime | `jdbc:postgresql://localhost:5432/weddingflow?ApplicationName=wf-app&reWriteBatchedInserts=true&logServerErrorDetail=false` | `jdbc:postgresql://postgres:5432/weddingflow?ApplicationName=wf-app&reWriteBatchedInserts=true&logServerErrorDetail=false` |
 | `wf_readonly` | DBeaver | `localhost:5432/weddingflow` | `localhost:15432/weddingflow` through `ssh -L 15432:127.0.0.1:5432 vm` |
 | `keycloak` | Keycloak | `jdbc:postgresql://localhost:5432/keycloak` | `jdbc:postgresql://postgres:5432/keycloak` |
 | `postgres` | Bootstrap, backups, break-glass | local socket in the container | `docker compose exec postgres …` (local socket) |
 
+- `logServerErrorDetail=false`: pgjdbc's property "Whether to include server error details in exceptions and log messages (for example inlined query parameters)", default `true` (https://jdbc.postgresql.org/documentation/use/, checked 2026-12-16). Without it, a unique violation's `Detail: Key (wedding_id, email)=(…, x@y) already exists` would be copied into `PSQLException`/`DataIntegrityViolationException` messages, which the app may log. The server-side `log_error_verbosity = terse` (§5.5) covers the Postgres log; this covers the application's. Constraint names (not details) are still available for mapping errors to Problem types.
 - `ApplicationName` makes each client identifiable in `pg_stat_activity` and the logs. `reWriteBatchedInserts` lets pgjdbc collapse batched inserts (CSV import, §9 of CONCURRENCY).
 - Traffic inside the single-host Docker network isn't TLS-encrypted. That's accepted for the demo (same host, isolated bridge network); TLS becomes required if the database ever moves off the host.
 

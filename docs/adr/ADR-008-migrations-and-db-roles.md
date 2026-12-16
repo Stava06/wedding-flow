@@ -7,7 +7,7 @@
 | Related | CLAUDE.md (Flyway only, `ddl-auto: validate`, no edits to applied migrations, no `clean` on shared environments, orchestrator-assigned versions); **D-21**; D-10; ADR-002 (Flyway 12.11 via the Boot BOM, PostgreSQL 18); ADR-006; [MIGRATIONS_AND_ENVIRONMENTS](../database/MIGRATIONS_AND_ENVIRONMENTS.md); [TENANCY_AND_SECURITY §5](../database/TENANCY_AND_SECURITY.md#5-database-roles-and-grants) |
 
 ## Context
-D-21 fixed the shape: a dedicated migration/owner role with `BYPASSRLS`, used only for migrations; an app runtime role without bypass; `FORCE ROW LEVEL SECURITY` kept as defence in depth. Still open: how roles come into existence (Flyway can't create the role it connects as, and only a superuser can create a `BYPASSRLS` role, per the PostgreSQL 18 `CREATE ROLE` reference), where migrations run, how versions are organized across 8 modules, and which change rules apply.
+D-21 fixed the shape: a dedicated migration/owner role with `BYPASSRLS`, used only for migrations; an app runtime role without bypass; `FORCE ROW LEVEL SECURITY` kept as defence in depth. Still open: how roles come into existence (Flyway can't create the role it connects as, and only superusers or roles that already have `BYPASSRLS` can create a `BYPASSRLS` role, per the PostgreSQL 18 `CREATE ROLE` reference; WeddingFlow uses the superuser), where migrations run, how versions are organized across 8 modules, and which change rules apply.
 
 ## Problem
 Define the migration pipeline and the role model so that the schema is reproducible in every environment, a compromised runtime can't change the schema or bypass RLS, and multi-module development doesn't produce migration conflicts.

@@ -35,7 +35,7 @@ D-20 limits cross-module FKs to a primary key or a `(wedding_id, id)` key. A DB-
 ADR-005 §5 calls the header optional. INV-4 ("a retried send never emails the same household twice for the same request") can't hold for a client that doesn't send one. **Recommended:** required on `POST …/invitations/send` and `POST …/imports/{id}/commit` (400 when missing); confirm in Phase 4.
 
 ### Q-23 — Create the invitation table in slice 7.3 instead of 7.4
-INV-1 creates the invitation in the same transaction as its household. If 7.3 ships households before the invitation table exists, 7.4 must backfill invitations, which needs the AES key and so can't be a SQL migration ([MIGRATIONS §3](database/MIGRATIONS_AND_ENVIRONMENTS.md#3-planned-migration-sequence-proposal-numbers-are-assigned-by-the-orchestrator)). **Recommended:** move `invitation.invitation` and the `HouseholdCreated` listener into slice 7.3 (sending, reveal and regenerate stay in 7.4). Orchestrator and owner decide.
+INV-1 creates the invitation in the same transaction as its household. If 7.3 ships households before the invitation table exists, 7.4 must backfill invitations, which needs the AES key and so can't be a SQL migration ([MIGRATIONS §3](database/MIGRATIONS_AND_ENVIRONMENTS.md#3-planned-migration-sequence-proposal-numbers-are-assigned-by-the-orchestrator)). **Recommended:** move `invitation.invitation` and the `HouseholdCreated` listener into slice 7.3 (sending, reveal and regenerate stay in 7.4). In the same spirit, the e-mail queue (`notification`) moves into slice 7.2, because IAM-6 co-owner invites are e-mailed (MIGRATIONS §3, V5). Orchestrator and owner decide.
 
 ### Q-01 — Final product name and domain (low priority)
 

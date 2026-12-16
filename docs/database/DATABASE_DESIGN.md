@@ -150,7 +150,7 @@ Legend for the "Key" column: **PK**; **U** unique; **FK→** intra-module FK; **
 | `time_zone` | text | no | | `≤ 64`; validated as an IANA zone by the app | WED-1, D-23 |
 | `venue_name` | text | yes | | `≤ 200` | WED-1 |
 | `venue_address` | text | yes | | `≤ 500` (free text) | WED-1 |
-| `currency` | char(3) | no | | `~ '^[A-Z]{3}$'`; validated against ISO 4217 by the app | WED-1 |
+| `currency` | text | no | | `~ '^[A-Z]{3}$'` (`text` + CHECK like every other string; `char(3)` is blank-padded `bpchar` and would need a `columnDefinition` to pass Hibernate `validate`); validated against ISO 4217 by the app | WED-1 |
 | `rsvp_deadline` | date | yes | | `rsvp_deadline <= event_date` | WED-1, RSVP-5: the **last day** answers are accepted, inclusive, in `time_zone` |
 | `expected_guest_count` | integer | yes | | `BETWEEN 0 AND 5000` (sanity bound) | WED-1 |
 | `locale` | text | no | `'en'` | `IN ('en','he')` | RSVP-10, A-09 |
@@ -212,7 +212,7 @@ Query patterns and indexes:
 | `email` | text | no | | `≤ 320`; stored lower-cased |
 | `role` | text | no | | `IN ('OWNER','EDITOR')` (IAM-6: co-owner or editor) |
 | `token_hash` | bytea | yes | | **U**; `octet_length = 32` (SHA-256) |
-| `token_ciphertext` | bytea | yes | | `octet_length = 60` = 12-byte nonce ‖ 32-byte ciphertext ‖ 16-byte GCM tag; AAD = `wedding_id‖id` |
+| `token_ciphertext` | bytea | yes | | `octet_length = 60`; same encoding as `invitation.token_ciphertext` (§4.4, token encoding); AAD = `wedding_id‖id` |
 | `token_kid` | text | yes | | `≤ 32`; key id for rotation |
 | `expires_at` | timestamptz | no | | `created_at + 7 days` (IAM-6) |
 | `accepted_at` | timestamptz | yes | | |
@@ -307,7 +307,7 @@ PK `(wedding_id, guest_id, tag_id)`; index `(wedding_id, tag_id)` for the tag fi
 | `preview` | jsonb | yes | | Parsed rows, per-row errors and duplicate warnings. **PII.** Set to `NULL` on commit or cancel |
 | `result` | jsonb | yes | | Counts only (households/guests created), no PII |
 | `created_by_user_id` | uuid | no | | actor column |
-| `expires_at` | timestamptz | no | | `created_at + 24 h` (HLD §10) |
+| `expires_at` | timestamptz | no | | `created_at + 24 h` (HLD §10); `CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours')`, so no caller can extend a preview's life |
 | `committed_at` | timestamptz | yes | | |
 | `version` | bigint | no | `0` | |
 | `created_at` | timestamptz | no | `now()` | |
@@ -349,6 +349,11 @@ CHECK ((token_hash IS NULL) = (revoked_at IS NOT NULL OR anonymized_at IS NOT NU
 CHECK (delivery_status <> 'SENDING' OR send_request_id IS NOT NULL)
 ```
 
+**Token encoding (D-14, INV-2; applies to `wedding.member_invite` too).** The token **is** 32 random bytes from `SecureRandom`. The link carries them as 43 base64url characters without padding (HLD §9.1), but that text form is only a transport encoding:
+- `token_hash = SHA-256(raw 32 bytes)`. The server base64url-decodes what it receives first. Anything that isn't exactly 43 valid characters decoding to 32 bytes gets the generic `invalid-invitation` 404 without a DB lookup.
+- `token_ciphertext = nonce (12 bytes) ‖ AES-256-GCM(key[kid], nonce, plaintext = raw 32 bytes, AAD = wedding_id‖id) ‖ tag (16 bytes)` = **60 bytes**, which is what `CHECK (octet_length(token_ciphertext) = 60)` pins. The AAD is the two UUIDs' 16-byte binary forms concatenated (32 bytes).
+- This refines HLD §9.1's "plaintext = token": encrypting the 43-character text instead would give 71 bytes and fail the CHECK, which is intended. Any format change is a migration.
+
 **INV-3 state representation.** The PRD lists seven display states. They are stored as **independent facts** instead of one enum: `delivery_status` (the email pipeline), `first_opened_at`, `last_responded_at`, `revoked_at`. The display state is derived with a fixed precedence: `REVOKED` > `RESPONDED` > `OPENED` > `delivery_status`. Why: these facts are written by different, concurrent flows (email worker events, the public RSVP, the couple's revoke). With one enum column, a late `EmailFailed` would overwrite `RESPONDED`, or a re-send would erase `OPENED`. Separate columns make each flow's update commutative. The Phase 3 state machine covers `delivery_status` only.
 
 **Revoke vs regenerate (INV-6):** revoke sets `revoked_at` and nulls the three token columns, so the old hash no longer exists and lookups fail at once. Regenerate writes a new hash, ciphertext and kid, clears `revoked_at`, and increments `token_generation`, all in one `UPDATE`.
@@ -371,7 +376,7 @@ One row per guest who has answered. "No answer" = no row.
 | `meal_option_id` | uuid | yes | | `CHECK (attending OR meal_option_id IS NULL)` |
 | `dietary_notes` | text | yes | | `char_length ≤ 500` (RSVP-3); `CHECK (attending OR dietary_notes IS NULL)` |
 | `answered_at` | timestamptz | no | `now()` | |
-| `submission_id` | uuid | no | | the `rsvp_submission` that last wrote it |
+| `submission_id` | uuid | no | | the `rsvp_submission` that last wrote it. **Deliberately no FK:** retention deletes `rsvp_submission` rows (HLD §10) while the answers stay for the aggregates (PRV-2) |
 | `created_at`, `updated_at` | timestamptz | no | `now()` | |
 
 FKs:
@@ -389,7 +394,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 - PK `(wedding_id, guest_id)` serves attendance by guest ids (D-15 consumer, SEAT-7 checks). Index `(wedding_id, household_id)` for the household form. Aggregates (DSH-1/2) scan `wedding_id`; ≤ 1,000 rows.
 - The answer must be for an active (not retired) meal option. That's an app rule: retiring must not invalidate old answers, so it can't be a constraint.
 
-#### `invitation.rsvp_submission` — RSVP history (RSVP-9, DSH-5)
+#### `invitation.rsvp_submission` — RSVP history (RSVP-9)
 | Column | Type | Null | Default | Key / check |
 |---|---|---|---|---|
 | `id` | uuid | no | | PK |
@@ -402,7 +407,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `scrubbed_at` | timestamptz | yes | | |
 
 - "Who answered" (RSVP-9) is the household link; guests have no identity (A-08), so no IP or device data is stored (PRV-1 minimization).
-- Index `(wedding_id, submitted_at DESC)` for DSH-5 (last 20) and `(wedding_id, invitation_id, submitted_at DESC)` for the per-household history.
+- Index `(wedding_id, invitation_id, submitted_at DESC)` for the per-household history (RSVP-9). The should-have DSH-5 (last 20 across the wedding) would add `(wedding_id, submitted_at DESC)` in its own slice; it isn't created for the MVP.
 
 ### 4.5 `seating`
 
@@ -470,11 +475,13 @@ FOREIGN KEY (wedding_id, guest_id)
 | `user_id` | uuid | no | | who sent it; a different user replaying the key gets 422 |
 | `endpoint` | text | no | | e.g. `POST /weddings/{id}/invitations/send` |
 | `request_hash` | bytea | no | | SHA-256 of method + route + canonical body |
-| `response_status` | smallint | no | | |
+| `response_status` | smallint | no | | `CHECK (response_status = 0 OR response_status BETWEEN 200 AND 599)`. **`0` = placeholder** written by the first statement of the guarded transaction and replaced before it commits |
 | `response_body` | jsonb | yes | | Small summary (ids, counts). **Never tokens or PII** |
 | `created_at` | timestamptz | no | `now()` | |
-| `expires_at` | timestamptz | no | | `created_at + 24 h` |
+| `expires_at` | timestamptz | no | | `created_at + 24 h`; `CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours')` |
 
+- `CHECK (response_status <> 0 OR response_body IS NULL)`. A committed row with status `0` can't occur, because the placeholder and its replacement are in the same transaction. If one is ever read, it's treated as a server error (500), never replayed.
+- `wf_app` needs `UPDATE` on this table to replace the placeholder (TENANCY §5.3).
 - PK `(wedding_id, idem_key)` is the `ON CONFLICT` arbiter. The row is inserted **in the same transaction** as the work it guards, so a concurrent duplicate blocks on the unique index until the first commits, then replays its stored response. There's no `IN_PROGRESS` state to get stuck ([CONCURRENCY §8](CONCURRENCY.md#8-idempotent-invitation-send-inv-4)).
 - Index `(expires_at)` for the purge.
 
@@ -492,7 +499,7 @@ Created by Flyway (never by framework auto-initialization: `spring.session.jdbc.
 #### `notification.email_message` — the email queue (NTF-1/2, INV-4, NTF-5, D-18, HLD §6.3/§13.7)
 | Column | Type | Null | Default | Key / check |
 |---|---|---|---|---|
-| `id` | uuid | no | | PK |
+| `id` | uuid | no | | PK; U(`wedding_id`,`id`) (target of `email_attempt`'s composite FK) |
 | `wedding_id` | uuid | no | | **no FK** (see below) |
 | `kind` | text | no | | `IN ('INVITATION','MEMBER_INVITE','RSVP_CONFIRMATION')` |
 | `content_ref` | uuid | no | | invitation id / invite id / household id; rendered at send time through `EmailContentProvider` |
@@ -503,7 +510,7 @@ Created by Flyway (never by framework auto-initialization: `spring.session.jdbc.
 | `idempotency_key` | text | yes | | **U**; e.g. `inv:{invitationId}:{requestId}` (INV-4) |
 | `coalesce_key` | text | yes | | e.g. `rsvp-confirm:{householdId}` (D-18) |
 | `status` | text | no | `'PENDING'` | `IN ('PENDING','SENDING','SENT','FAILED','CANCELLED')` |
-| `attempts` | smallint | no | `0` | `BETWEEN 0 AND 6` (HLD §10: at most 6) |
+| `attempts` | smallint | no | `0` | `BETWEEN 0 AND 6` (HLD §10: at most 6). **Incremented at claim time**, so a message that crashes the worker still uses up its attempts; at 6 it is no longer claimable and becomes `FAILED` (`MAX_ATTEMPTS`) when its last lease expires (TENANCY §4.3) |
 | `not_before` | timestamptz | no | `now()` | next eligible send time (backoff, coalescing) |
 | `first_enqueued_at` | timestamptz | no | `now()` | for the 15-minute coalescing cap |
 | `claimed_until` | timestamptz | yes | | lease for a `SENDING` row; an expired lease is re-claimable after a crash |
@@ -520,7 +527,7 @@ Created by Flyway (never by framework auto-initialization: `spring.session.jdbc.
 **The `notification` FK question (HLD §13.11): no FK to `wedding.wedding`, like `audit`.** Reasons: (1) `notification` sits *below* `wedding` in the DAG (`wedding → notification`), and an FK would make the lower module's schema depend on the higher one; (2) the rows are a transient queue: the 90-day purge removes them, and each message is re-validated at render time, which cancels it when its source is gone (HLD §6.3), so an orphan can never send; (3) wedding deletion (WED-6) calls `OutboundEmails.cancelAll(weddingId)` and deletes the rows through `notification`'s own API, which respects the dependency direction. Cost: the DB doesn't prove `wedding_id` exists. It is still the RLS key, so a wrong value hides the row from the wedding's context instead of leaking it.
 
 #### `notification.email_attempt` (NTF-2: "every email attempt is recorded")
-`id` PK, `wedding_id`, `message_id` FK→`email_message(id)` `ON DELETE CASCADE`, `attempt_no smallint`, `attempted_at timestamptz`, `outcome text IN ('SENT','TRANSIENT_FAILURE','PERMANENT_FAILURE','CANCELLED')`, `error_code text ≤ 64`, `provider_message_id text`; `UNIQUE (message_id, attempt_no)`. Index `(attempted_at)` for the daily-quota count (ADR-006: Resend's 100/day cap).
+`id` PK, `wedding_id`, `message_id` with FK `(wedding_id, message_id)` → `email_message(wedding_id, id)` `ON DELETE CASCADE` (the project's composite-FK rule; both rows' `wedding_id` must agree), `attempt_no smallint`, `attempted_at timestamptz`, `outcome text IN ('SENT','TRANSIENT_FAILURE','PERMANENT_FAILURE','CANCELLED')`, `error_code text ≤ 64`, `provider_message_id text`; `UNIQUE (message_id, attempt_no)`. Index `(attempted_at)` for the daily-quota count (ADR-006: Resend's 100/day cap).
 
 ### 4.8 `audit`
 
