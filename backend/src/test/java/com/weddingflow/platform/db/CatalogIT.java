@@ -21,16 +21,17 @@ import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.PostgresTestContainer;
 
 /**
- * Catalog checks for the V1 objects, derived from TENANCY_AND_SECURITY §5 and §7 (T4, T5 FK
- * part, T6, T7/T7b for the V1 definer function, T11, T13) and the context-function contract of
- * §3.1. Extends the Spring base class so that Flyway has migrated the database first; the checks
+ * Catalog checks for every migration (V1 platform baseline, V2 identity, …), derived from
+ * TENANCY_AND_SECURITY §5 and §7 (T4, T5 FK part, T6, T7/T7b for the definer functions, T11, T13)
+ * and the context-function contract of §3.1. Renamed from {@code V1CatalogIT} with V2: the
+ * matrix below grows with each migration. Extends the Spring base class so that Flyway has migrated the database first; the checks
  * themselves use plain JDBC as the superuser (catalog reads only) and as the runtime roles.
  *
  * <p>Every check that enumerates objects is closed-world: a new table or function in a module
  * schema fails here until its expected grants are added. That is intended (TENANCY §5.2: no
  * default privileges, every grant explicit).
  */
-class V1CatalogIT extends AbstractPostgresIT {
+class CatalogIT extends AbstractPostgresIT {
 
     private static final List<String> MODULE_SCHEMAS = List.of(
             "platform", "identity", "wedding", "guest", "invitation", "seating", "notification", "audit");
@@ -41,15 +42,29 @@ class V1CatalogIT extends AbstractPostgresIT {
     /** Roles checked in the privilege matrix; "public" is the PUBLIC pseudo-role. */
     private static final List<String> GRANTEE_ROLES = List.of("wf_app", "wf_readonly", "keycloak", "public");
 
-    /** TENANCY §5.3 rows for the V1 tables. Missing role = no privilege at all. */
+    private static final Set<String> SIUD = Set.of("SELECT", "INSERT", "UPDATE", "DELETE");
+
+    /** TENANCY §5.3 rows, per migration. Missing role = no privilege at all. */
     private static final Map<String, Map<String, Set<String>>> TABLE_MATRIX = Map.of(
+            // V1
             "platform.spring_session", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE", "DELETE")),
             "platform.spring_session_attributes", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE", "DELETE")),
             "platform.event_publication", Map.of(
                     "wf_app", Set.of("SELECT", "INSERT", "UPDATE", "DELETE"),
                     "wf_readonly", Set.of("SELECT")),
             "platform.idempotency_key", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE")),
-            "platform.flyway_schema_history", Map.of("wf_readonly", Set.of("SELECT")));
+            "platform.flyway_schema_history", Map.of("wf_readonly", Set.of("SELECT")),
+            // V2
+            "identity.app_user", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")),
+            "identity.workspace", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")),
+            "identity.workspace_member", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")));
+
+    /**
+     * Sequences and their grants (USAGE, SELECT, UPDATE). The design uses application-generated
+     * UUIDv7 keys, so there are none; a sequence created by a future migration (for example by an
+     * identity column) fails the closed-world check until it is listed here with its grants.
+     */
+    private static final Map<String, Map<String, Set<String>>> SEQUENCE_MATRIX = Map.of();
 
     /** TENANCY §5.3 "Functions": EXECUTE grantees per V1 function. */
     private static final Map<String, Set<String>> FUNCTION_EXECUTE = Map.of(
@@ -188,6 +203,32 @@ class V1CatalogIT extends AbstractPostgresIT {
                      WHERE n.nspname = ANY (?) AND cl.relkind IN ('r', 'p', 'v', 'm', 'f')
                     """, MODULE_SCHEMAS)).containsExactlyInAnyOrderElementsOf(TABLE_MATRIX.keySet());
         }
+    }
+
+    /** Closed world for sequences too (PR #18 review): none may appear without its grants. */
+    @Test
+    void everySequenceInTheModuleSchemasIsInTheMatrixWithExactGrants() throws SQLException {
+        List<String> mismatches = new ArrayList<>();
+        try (Connection c = PostgresTestContainer.connectAsSuperuser()) {
+            assertThat(strings(c, """
+                    SELECT n.nspname || '.' || cl.relname
+                      FROM pg_catalog.pg_class cl JOIN pg_catalog.pg_namespace n ON n.oid = cl.relnamespace
+                     WHERE n.nspname = ANY (?) AND cl.relkind = 'S'
+                    """, MODULE_SCHEMAS)).containsExactlyInAnyOrderElementsOf(SEQUENCE_MATRIX.keySet());
+            for (var sequence : SEQUENCE_MATRIX.entrySet()) {
+                for (String role : GRANTEE_ROLES) {
+                    Set<String> granted = sequence.getValue().getOrDefault(role, Set.of());
+                    for (String privilege : List.of("USAGE", "SELECT", "UPDATE")) {
+                        boolean actual = bool(c, "SELECT pg_catalog.has_sequence_privilege(?, ?, ?)",
+                                role, sequence.getKey(), privilege);
+                        if (actual != granted.contains(privilege)) {
+                            mismatches.add("%s %s on %s".formatted(role, privilege, sequence.getKey()));
+                        }
+                    }
+                }
+            }
+        }
+        assertThat(mismatches).isEmpty();
     }
 
     @Test
