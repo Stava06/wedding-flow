@@ -83,7 +83,7 @@ flowchart LR
 |---|---|---|---|
 | TM-S1 | Stolen or fixed session cookie | `__Host-SESSION; HttpOnly; Secure; SameSite=Lax`; session id rotated at login; 24 h idle / 7 d absolute; back-channel logout deletes JDBC sessions; account deletion deletes all sessions | D-09, D-24, ADR-004 §3, LLD §9.1–9.2; S6, S7 |
 | TM-S2 | Google login auto-linked to an existing password account by email → takeover | First-broker-login never auto-links; link requires re-authentication (§6); E2E test | D-16, ADR-004 §1, HLD §7.1; AT-17 |
-| TM-S3 | Credential stuffing / brute force on the login form | Keycloak brute-force detection, password policy (§6); app limits on login start/callback (L1/L2) | ADR-004; API.md §A8; D-433 |
+| TM-S3 | Credential stuffing / brute force on the login form | Keycloak brute-force detection, password policy (§6); app limits on login start/callback (L1/L2) | ADR-004; API.md §A8; D-43 |
 | TM-S4 | Guessing or enumerating invitation tokens | 256-bit random token; lookup by SHA-256 hash via a definer function; generic 404 for every cause; failed-lookup bucket P2 | INV-2, D-14, D-22, RSVP-7, US-04; T7, AT-03, AT-04 |
 | TM-S5 | Leaked/forwarded co-owner invite grants OWNER | Accept only with the invited, verified email (case-insensitive); single use; 7-day expiry; owner-only creation and revocation; not acceptable on a read-only wedding, and pending invites are revoked when the wedding is cancelled or archived; generic `invalid-invite`; U2 bucket | IAM-6, D-26, LLD §5.4; T7, AT-09 |
 | TM-S6 | Spoofed `X-Forwarded-For` to dodge per-IP limits or poison logs | Caddy ignores incoming `X-Forwarded-*` (no `trusted_proxies`); app trusts the header only from Caddy's pinned subnet | HLD §9.2, API.md §A8; AT-11 |
