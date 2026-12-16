@@ -292,7 +292,7 @@ After claiming, the worker handles each message in its own transaction with `app
 Runtime safety settings (bootstrap, `ALTER ROLE … SET`):
 ```sql
 ALTER ROLE wf_app      SET statement_timeout = '15s';
-ALTER ROLE wf_app      SET lock_timeout = '5s';                 -- bounds lock waits; 55P03 → retryable (CONCURRENCY §0)
+ALTER ROLE wf_app      SET lock_timeout = '5s';                 -- bounds lock waits; 55P03 → 503 + Retry-After, the SPA retries (CONCURRENCY §0.3, D-36)
 ALTER ROLE wf_app      SET idle_in_transaction_session_timeout = '60s';
 ALTER ROLE wf_readonly SET default_transaction_read_only = on;
 ALTER ROLE wf_readonly SET statement_timeout = '60s';
