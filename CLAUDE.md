@@ -50,7 +50,13 @@ WeddingFlow is a multi-tenant SaaS for planning and running weddings. It is a po
     2. The PR isn't a draft, is mergeable, and any CI checks pass.
     3. If the PR records owner decisions (new D-xx entries, confirmed assumptions, ADR or gate status changes), its body quotes the owner's answers verbatim.
     Tell the owner after every such merge, and record the PR number in `docs/PROJECT_STATUS.md`.
-  - **Every other PR** is merged **only by the owner**. That includes code, migrations, build, CI, infrastructure, dependencies, `contracts/`, and any change to `CLAUDE.md`, `.claude/**`, `.gitignore` or `.github/**` (apart from the PR template), because these define the agents' rules and permissions or protect secrets.
+  - **CI PRs (owner decision, 2026-12-16: "all ci PR's can be approved by the reviewer agent").** A CI PR is one where **every** changed path is under `.github/workflows/` or `.github/scripts/`, or is a Markdown file under `docs/` or `README.md`/`backend/README.md`/`web/README.md` that documents the CI change. The orchestrator may squash-merge it under the same conditions 1–2 as a docs-only planning PR, and only when the PR also:
+    1. keeps every workflow's token at `permissions: contents: read` (no write scopes, no `id-token`);
+    2. adds no `pull_request_target`, `workflow_run` or self-hosted runner, and uses no `secrets.*` other than `GITHUB_TOKEN`;
+    3. pins every third-party action to a full commit SHA that the reviewer verified against its tag, and adds no deploy, publish or release step;
+    4. changes no other path (code, migrations, `contracts/`, `CLAUDE.md`, `.claude/**`, `.gitignore`, `CODEOWNERS` or other `.github/**` files).
+    If any of these doesn't hold, the owner merges it. Tell the owner after every such merge.
+  - **Every other PR** is merged **only by the owner**. That includes code, migrations, build, infrastructure, dependencies, `contracts/`, and any change to `CLAUDE.md`, `.claude/**`, `.gitignore` or `.github/**` other than the PR template and CI PRs as defined above, because these define the agents' rules and permissions or protect secrets.
   - **Merging is not gate approval.** Phase gates (MVP scope, architecture, initial DB schema, moving to implementation, tool installs, paid services, deployment) still require the owner's explicit answer, even when the PR that records them has merged.
   - Author and reviewer agents never merge. Nobody force-pushes or rewrites `main`.
 
