@@ -1,0 +1,59 @@
+# Local development stack (Phase 6). The Spring Boot app runs on the host
+# (./mvnw spring-boot:run) and the SPA dev server on the host as well.
+# Design: docs/database/MIGRATIONS_AND_ENVIRONMENTS.md §5.1, HLD §11.1.
+# Copy .env.example to .env first. Every port binds to 127.0.0.1 only.
+name: weddingflow
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      WF_OWNER_PASSWORD: ${WF_OWNER_PASSWORD:?set it in .env}
+      WF_APP_PASSWORD: ${WF_APP_PASSWORD:?set it in .env}
+      WF_READONLY_PASSWORD: ${WF_READONLY_PASSWORD:?set it in .env}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set it in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql   # PG 18+ images: mount here, not .../data
+      - ./backend/src/main/resources/db/bootstrap:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      # -h 127.0.0.1: during first start the image runs a temporary, socket-only server
+      # while the bootstrap scripts run; checking TCP waits for the real server.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d weddingflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: ["start-dev", "--http-port=8180"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set it in .env}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?set it in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set it in .env}
+      KC_HEALTH_ENABLED: "true"
+    ports: ["127.0.0.1:8180:8180"]
+    restart: on-failure
+    healthcheck:
+      # The image has no curl; probe the management port (9000) with bash's /dev/tcp.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 20s
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:1025:1025"   # SMTP for the app
+      - "127.0.0.1:8025:8025"   # web UI: http://localhost:8025
+
+volumes:
+  pgdata: {}
