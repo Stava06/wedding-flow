@@ -1,0 +1,23 @@
+{
+  "_comment": [
+    "PLACEHOLDER ONLY: not imported. Google sign-in (ADR-004 §1, D-16) is configured per",
+    "environment once a Google OAuth client exists. To try it locally, add this object to the",
+    "realm's identityProviders array (or create it in the admin console) with your own client id",
+    "and a secret from the environment; never commit real credentials. Hardening per",
+    "THREAT_MODEL §6: trustEmail off, first-broker-login links an existing email only after",
+    "re-authentication, sync mode IMPORT."
+  ],
+  "alias": "google",
+  "providerId": "google",
+  "enabled": false,
+  "trustEmail": false,
+  "storeToken": false,
+  "linkOnly": false,
+  "firstBrokerLoginFlowAlias": "first broker login",
+  "config": {
+    "clientId": "<google-oauth-client-id>",
+    "clientSecret": "${WF_GOOGLE_CLIENT_SECRET}",
+    "syncMode": "IMPORT",
+    "defaultScope": "openid profile email"
+  }
+}
