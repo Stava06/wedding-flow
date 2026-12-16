@@ -9,8 +9,8 @@ Each phase ends with an **approval gate** (🔒). No phase starts before the pre
 | 2 | Database design | `database/` docs; ERD for the MVP; independent security review | 🔒 Initial schema | ✅ Approved 2026-12-16 (ADR-007…009 Accepted; D-26…D-34) |
 | 3 | Low-level design | `architecture/LLD.md`: domain models, module APIs, state machines, sequence diagrams for critical flows | — | Done (PR #8; gate approved 2026-12-16) |
 | 4 | API design | `api/API.md`, authorization matrix, Problem Details catalog, draft OpenAPI | 🔒 API (combined with 3) | Done (PR #10; gate approved 2026-12-16) |
-| 5 | UX | Information architecture, wireframes (couple portal, RSVP page, seating), design tokens, RTL rules | — | In progress |
-| 6 | Foundation | Monorepo, Spring Boot 4.2 + Modulith 2.2 on Java 25 (ADR-002), React app, Docker Compose (Postgres 18, Keycloak, Mailpit), Flyway V1, Testcontainers, CI incl. Modulith verify + OpenAPI drift check | 🔒 Tool installs; move to implementation | Not started |
+| 5 | UX | Information architecture, wireframes (couple portal, RSVP page, seating), design tokens, RTL rules | — | Done (PR #14) |
+| 6 | Foundation | Monorepo, Spring Boot 4.2 + Modulith 2.2 on Java 25 (ADR-002), React app, Docker Compose (Postgres 18, Keycloak, Mailpit), Flyway V1, Testcontainers, CI incl. Modulith verify + OpenAPI drift check | 🔒 Tool installs; move to implementation | In progress (started 2026-12-16 on the owner's instruction) |
 | 7 | MVP slices | 7.1 identity and workspace → 7.2 wedding → 7.3 guests and households + CSV → 7.4 invitations → 7.5 public RSVP → 7.6 RLS switched on → 7.7 dashboard → 7.8 manual seating → 7.9 email notifications | Demo per slice | Not started |
 | 8 | Seating engine | Constraints, greedy baseline, CP-SAT, async jobs, plan versions, benchmarks | 🔒 Solver dependency | Not started |
 | 9 | More modules | Vendors, budget, tasks and timeline, documents, planner workspaces | Per module | Not started |
