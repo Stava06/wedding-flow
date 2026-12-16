@@ -37,7 +37,7 @@ Success-criterion numbers, names and levels were checked against the W3C Recomme
 | Labels | Every input has a visible `<label>`; required fields say "required" in text, not only `*` | 3.3.2 (A) |
 | Data-changing submissions | Deletions, erasure, cancellation and account deletion are **confirmed** (typed confirmation where the API requires it); RSVP answers are **reversible** until the deadline | 3.3.4 (AA) |
 | Redundant entry | The import wizard and multi-step dialogs carry values forward; the household editor pre-fills the last name of a new member from the household's other members | 3.3.7 (A) |
-| Consistent help | A "Help" link sits in the same place (account menu) on every portal page; the RSVP page footer always shows "Questions? Contact <couple names>" | 3.2.6 (A) |
+| Consistent help | A "Help" link sits in the same place (account menu) on every portal page; the RSVP page footer always shows the same text, "Questions? Please contact <couple names>." (UX §6.15) | 3.2.6 (A) |
 | Authentication | Sign-in happens in Keycloak (D-08). Keycloak's login form must allow paste and password managers (no paste-blocking theme); Google sign-in is the non-cognitive alternative. Checked in the Keycloak theme review (THREAT_MODEL §6) | 3.3.8 (AA) |
 | Timing | The only time limit is the 24 h idle session (D-24), above the 20-hour exception of 2.2.1; toasts that carry required information don't auto-dismiss (§2.6) | 2.2.1 (A) |
 | Name, role, value | Native elements first; ARIA only through the component library's tested patterns (DESIGN_TOKENS §10) | 4.1.2 (A) |

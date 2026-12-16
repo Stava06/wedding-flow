@@ -60,14 +60,14 @@ flowchart TD
 | `/app` | Post-login entry | Session | `getMe` | Fixed post-login target (API.md §A14). Restores `wf.returnTo` from `sessionStorage` (a path, never a token); else 0 weddings → `/weddings/new`, 1 → its dashboard, several → `/weddings` |
 | `/weddings` | Wedding picker | Session | `getMe` | Cards from `Me.weddings` (name, date, status badge, my role, "in my workspace" marker) |
 | `/weddings/new` | Create wedding | Session | `createWedding` | Two-step form (§6.3) |
-| `/weddings/:wid` | Dashboard | V | `getDashboard`, `listSeatingAttention` | Index route |
+| `/weddings/:wid` | Dashboard | V | `getDashboard`, `listSeatingAttention`; for the checklist `listMealOptions` and (OWNER) `listMembers` | Index route. Attention items show names only with gap G-8; without it, the count and a link |
 | `/weddings/:wid/guests` | Guest list | V | `listGuests`, `listTags`, `listHouseholds` (move target picker) | Filters in the query string except the name search (§12) |
 | `/weddings/:wid/households/new` | New household | E | `createHousehold` | |
-| `/weddings/:wid/households/:hid` | Household editor | V (read-only for V) | `getHousehold`, `listInvitations?householdId=`, `updateHousehold`, `createGuest`, `updateGuest`, `deleteGuest`, `eraseGuest`, `deleteHousehold` | Guest edit opens in a side panel, no own route |
+| `/weddings/:wid/households/:hid` | Household editor | V (read-only for V) | `getHousehold`, `listGuests?householdId=` (RSVP and seating state per member; client-side join by guest id), `listInvitations?householdId=`, `updateHousehold`, `createGuest`, `updateGuest`, `deleteGuest`, `eraseGuest`, `deleteHousehold` | Guest edit opens in a side panel, no own route |
 | `/weddings/:wid/import` | Import: upload | E | `createImport` | Hidden for VIEWER |
 | `/weddings/:wid/import/:iid` | Import: preview / result | E | `getImport`, `listImportRows`, `commitImport`, `cancelImport` | Reload-safe: state comes from `ImportBatch.status` |
 | `/weddings/:wid/invitations` | Invitations | V | `listInvitations`, `sendInvitations`, `revealInvitationLink`, `regenerateInvitationLink`, `revokeInvitationLink` | `?state=` filter |
-| `/weddings/:wid/invitations/:invitationId` | Invitation detail (side panel over the list) | V | `getInvitation`, `listRsvpSubmissions` | RSVP history (RSVP-9) |
+| `/weddings/:wid/invitations/:invitationId` | Invitation detail (side panel over the list) | V | `getInvitation`, `listRsvpSubmissions`, `getHousehold` (resolves history guest ids to names; one call) | RSVP history (RSVP-9) |
 | `/weddings/:wid/seating` | Seating | V (view-only for V and below 768 px) | `getSeatingPlan`, `listSeatingAttention`, table and assignment ops | `?view=canvas|list` |
 | `/weddings/:wid/seating/print` | Printable chart | V | `getSeatingPlan` | SEAT-10 (should); print stylesheet, no extra API |
 | `/weddings/:wid/settings` | Wedding details, meal options, tags | V (read-only for V) | `getWedding`, `updateWedding`, meal-option and tag ops | Tabs: Details · Meals · Tags |
@@ -135,13 +135,13 @@ A role change (another owner demotes me) shows up on the next `getWedding` refet
 
 ### 5.2 Read-only weddings (`ARCHIVED`, `CANCELLED`; WED-4, D-37, D-47)
 - A persistent banner under the top bar (`readonly.banner` tokens, lock icon, `role="status"` on first show only):
-  - `ARCHIVED`: "This wedding was archived on 12 July 2027 and is read-only. You can still view and export the guest list."
+  - `ARCHIVED`: "This wedding was archived on 12 July 2027 and is read-only." followed by a role-aware line: EDITOR/OWNER "You can still view and export the guest list."; VIEWER "You can still view it." (export is EDITOR+, D-42)
   - `CANCELLED`: "This wedding was cancelled on 3 March 2027 and is read-only. Invitation links no longer work."
 - All `WRITE` actions are hidden (add, edit, import, send, seating edits, settings edits). Forms render as read-only text, not disabled inputs.
-- Still available, matching the `READ`, `DELETE` and `MEMBERSHIP` intents (API.md §B0): viewing everything; **export** (E+); **erase a guest** (E+); **delete the wedding** (O); **change roles** (O) and **leave** (any member, including the last OWNER, D-47). The members page explains this: "This wedding is read-only. You can still change roles or leave."
+- Still available, matching the `READ`, `DELETE` and `MEMBERSHIP` intents (API.md §B0): viewing everything; **export** (E+); **erase a guest** (E+); **delete the wedding** (O); **change roles** (O) and **leave** (any member, including the last OWNER, D-47). The members page explains this by role: OWNER "This wedding is read-only. You can still change roles or leave."; EDITOR/VIEWER "This wedding is read-only. You can still leave it."
 - Co-owner invites: the section shows "Invites can't be sent for a read-only wedding." (pending ones were revoked by the transition, API.md §B3).
-- **Ownerless read-only wedding** (its last OWNER left, D-47): the remaining members see an extra line: "This wedding has no owner. It stays read-only until it's deleted by the workspace owner or anonymized on <date>." The UI can compute "anonymized on" only for `ARCHIVED` (event date + 12 months); for `CANCELLED` it uses the earlier of `cancelledAt` and `eventDate` + 12 months (D-23). No owner-only actions are shown.
-- **`COMPLETED`** (event day passed, not yet archived) is *not* read-only: editing works, but invitation links are dead (INV-7). The Invitations screen shows "The wedding has taken place. Invitation links no longer work." and hides Send / Copy / Regenerate; the dashboard shows "Archives on <completedAt + 30 days>".
+- **Ownerless read-only wedding** (its last OWNER left, D-47): the remaining members see an extra line: "This wedding has no owner. It stays read-only until it's deleted by the workspace owner or anonymized on <date>." The date is computed client-side: `ARCHIVED` → `eventDate` + 12 months; `CANCELLED` → `min(cancelledAt, eventDate)` + 12 months (D-23, THREAT_MODEL §8.4). No owner-only actions are shown.
+- **`COMPLETED`** (event day passed, not yet archived) is *not* read-only: editing works, but invitation links are dead (INV-7). The Invitations screen shows "The wedding has taken place. Invitation links no longer work." and hides Send / Copy / Regenerate; the dashboard shows "Archives on <eventDate + 30 days>" (WED-4; `completedAt` is already the day after the event, D-23).
 - **Status changes while a page is open** (the lifecycle job runs, or a co-owner cancels): the next write gets 409 `wedding-archived` (or `wedding-not-planning`). The SPA refetches `getWedding` and `getMe`, switches the subtree to read-only, keeps the user's unsaved input visible in the (now read-only) form with a "Copy my changes" button, and shows the banner.
 
 ---
@@ -168,15 +168,15 @@ Product name, one-line value proposition, "Sign in" and "Create account" (both t
 - **Headcount**: attending adults / children / infants (DSH-1).
 - **Meals** (DSH-2): bars per meal option with counts; retired options marked "(retired)"; "N attending without a meal choice" (`attendingWithoutMeal`) links to the guest list.
 - **Invitations** (from `invitations` map): a stacked bar with a legend per display state; each segment links to `/invitations?state=…`.
-- **Seating** (DSH-4): seated vs unseated attending guests; seats taken / total capacity; **needs attention** count with the first 3 items from `listSeatingAttention` and a link to seating.
+- **Seating** (DSH-4): seated vs unseated attending guests; seats taken / total capacity; **needs attention** count with the first 3 items from `listSeatingAttention` and a link to seating. `AttentionItem` carries ids only, so the lines read "Dan Levi declined but is seated at Table 4" only once gap G-8 adds `guestName`/`tableName`; until then the dashboard shows "2 seats need attention" with the link (loading the whole `getSeatingPlan` on the dashboard to resolve two names is not worth it). The seating page resolves the names from its own `getSeatingPlan`.
 - Recent activity (DSH-5, should): placeholder slot, hidden until the endpoint exists (gap G-6).
 - Numbers update by polling; `generatedAt` drives "Updated 12 s ago".
 - Empty: zero guests → the checklist dominates; the cards show "—" rather than "0 %".
 
 ### 6.5 Guest list (`/weddings/:wid/guests`) — [wireframe](wireframes/guest-list.svg)
-- **Toolbar:** search by name (`q`, 2–100 chars; fewer than 2 chars → hint "Type at least 2 letters", no request), "Add household", "Import CSV", "Export CSV" (E+; downloads `exportGuests` via a top-level navigation to the endpoint, so the browser handles the file; a toast says "Export started").
+- **Toolbar:** search by name (`q`, 2–100 chars; fewer than 2 chars → hint "Type at least 2 letters", no request), "Add household", "Import CSV", "Export CSV" (E+). The SPA `fetch`es `exportGuests` (same origin, `connect-src 'self'`), and on 200 saves the body as a Blob through a temporary `<a download>` with the file name from `Content-Disposition`; a top-level navigation would replace the SPA with raw Problem JSON on 401/429/503. Errors go through the normal Problem handling (§7): 401 → session expiry (§8.3), 429 (W4) → "You've exported many times in the last hour. Try again in N minutes.", 503 → one retry. The button shows "Preparing export…" while the request runs (≤ 1,000 guests, a small file).
 - **Filters** (chips with a "More filters" disclosure): RSVP status (Attending, Declined, No answer), Seating (Seated, Unseated, Needs attention), Tag (multi-select), Age group, Origin (Manual, Imported, Plus-one). Multiple values in one filter are OR; filters combine with AND (API.md §A3), stated in the disclosure's help text. A quick view "Seated but not answered" applies `seating=SEATED&rsvpStatus=NO_ANSWER` (moved guests, API.md §B4). "Clear filters".
-- **Table columns:** select · Name (last, first) · Household (link to the household editor) · RSVP (badge) · Seating (badge; "Needs attention" in warning) · Age group · Tags (chips, first 3 + "+2") · Origin (icon only for Plus-one, with label). Sort by name, first name, household, created (whitelist, API.md §B4). Page size 50; pagination below.
+- **Table columns:** select · Name (last, first) · Household (link to the household editor) · RSVP (badge) · Seating (badge, with the table name once gap G-8 lands; "Needs attention" in warning) · Age group · Tags (chips, first 3 + "+2") · Origin (icon only for Plus-one, with label). Sort by name, first name, household, created (whitelist, API.md §B4). Page size 50; pagination below.
 - **Bulk-action bar** (after selecting rows; E+): "N selected" · Add tag · Remove tag · Move to household… · Delete… · Clear selection. Selection is per page; "Select all 50 on this page"; there is no "select all matching" because the bulk endpoints take explicit ids (≤ 1,000; move ≤ 100).
   - **Tag:** a dialog with a tag combobox ("Create tag 'University'" inline when no match, `createTag` first).
   - **Move** (GST-8): a dialog to pick the target household (searchable, `listHouseholds?q=`), listing what will happen: "Their RSVP answers will be cleared and their household will need to answer for them again. Seats are kept. Plus-ones become regular guests." (D-27, D-38). Sends each guest's `version` and `fromHouseholdId`. 409 `stale-version` → `staleIds` rows highlighted, "Some guests changed since you selected them. Review and try again." The selection keeps the non-stale guests.
@@ -207,11 +207,11 @@ Product name, one-line value proposition, "Sign in" and "Create account" (both t
 │  Opened 2 days ago · last sent 3 June · generation 1                    │
 │  [Copy link] [Send email] [Regenerate link] [Revoke link] [History →]   │
 │                                                                         │
-│ ⋯ More: Delete household…                                               │
+│ ⋯ More: Delete household…        (table names in "Seat": gap G-8)       │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 - Details form: `updateHousehold` with `version` (§8.1). Lowering "extra guests allowed" below the named plus-ones → 409 `conflict`/`ALLOWANCE_BELOW_PLUS_ONES` shown on the field: "1 plus-one is already named. Remove them first or keep the allowance at 1 or more."
-- Members table: RSVP and seat per member come from `listGuests?householdId=` (which has `rsvpStatus` and `seating`); the current **meal and dietary notes are not available** to the couple (gap G-1), so the column is omitted.
+- Members table: RSVP and seat per member come from `listGuests?householdId=` (which has `rsvpStatus` and `seating`); the current **meal and dietary notes are not available** to the couple (gap G-1), so the column is omitted. The **table name** in the Seat column needs gap G-8 (`GuestListItem.tableName`); without it the column shows the `seating` state only ("Seated", "Needs attention").
 - Member edit: side panel with first/last name (new members pre-fill the household's last name, 3.3.7), age group, "Needs a seat" (shown only for infants, D-19), email, phone, tags, notes. "Erase personal data…" (PRV-3) and "Delete member…" at the bottom of the panel.
 - **Erase vs delete** are explained in their dialogs: Delete removes the guest from the list (and their seat). Erase keeps a placeholder so counts stay right and removes names, contact details, notes and RSVP history text; it's for a guest's GDPR request and can't be undone. Erasing the only member also erases the household (DBD §6). Erased records show "Erased guest" and are read-only except deletion (`ANONYMIZED`).
 - Invitation section (from `listInvitations?householdId=`): display state, timestamps (wedding zone), actions (§6.9). "History" opens the invitation detail.
@@ -225,7 +225,7 @@ Product name, one-line value proposition, "Sign in" and "Create account" (both t
 - **Preview step** (`ImportBatch` + `listImportRows`):
   - Summary: "1,214 rows · 1,202 ready · 12 with errors · 9 possible duplicates"; expiry "This preview is kept until 14:05 tomorrow."
   - Tabs/filter: All · Errors (12) · Possible duplicates (9) (`filter=ERRORS|DUPLICATES`).
-  - Rows table: row number, household, first/last name, email, phone, tags, then a status column. **Error rows** show each `errors[].column` + translated `code` ("Row 41 · phone: not in international format (+…)") and are always excluded (their checkbox is checked-and-locked as "Excluded"). **Duplicate rows** show "Looks like Ruth Levi (already in your list)" (`matchedGuestId` → a link opening that guest in a new panel) or "Same as row 88" (`matchedRowNo`), and an "Exclude" checkbox, unchecked by default (duplicates are warnings, GST-6).
+  - Rows table: row number, household, first/last name, email, phone, tags, then a status column. **Error rows** show each `errors[].column` + translated `code` ("Row 41 · phone: not in international format (+…)") and are always excluded (their checkbox is checked-and-locked as "Excluded"). **Duplicate rows** show "Looks like Ruth Levi (already in your list)" once gap G-8 adds the matched guest's name; until then "Looks like a guest already in your list (open)" (`matchedGuestId` → a link opening that guest in a side panel, one `getGuest` on demand, never one per row) or "Same as row 88" (`matchedRowNo`), and an "Exclude" checkbox, unchecked by default (duplicates are warnings, GST-6).
   - Excluded row numbers are kept in `sessionStorage` keyed by import id (numbers only, no PII), so a reload keeps the choices.
   - Footer: "Import 1,201 rows" (`validCount` minus the excluded duplicates; the household count is known only from `ImportResult`) · "13 rows will be skipped" · "Cancel import".
 - **Commit:** confirmation inline (not a modal): the button turns into "Importing…". `commitImport` with `{ version, excludedRows }` and an `Idempotency-Key` (§10.2).
@@ -268,7 +268,7 @@ Covered in §6.5–6.6; export is also on the read-only banner for E+.
 - **Table card:** name, "7 / 10" seats taken (`seatsTaken` / `capacity`), shape (round/rect outline), guest chips inside (name + age icon; infants without a seat show "no seat"). Full tables get a "Full" label and the warning border.
 - **Assign / move / unassign:** drag-and-drop, pick-and-place, or the keyboard menu (ACCESSIBILITY_AND_I18N §2.7). Flow and errors: §10.5.
 - **Tables:** "Add table" dialog (name 1–50 unique per plan ignoring case, capacity 1–30, shape); new tables appear at the next free grid spot (`posX`/`posY` sent). Edit via the table's menu (name, capacity, shape); lowering capacity below the seated count → field error from 409 `capacity-below-assigned` ("7 guests are seated here. Move some first or keep capacity at 7 or more."). Delete table: "Its 7 guests will become unseated."
-- **Needs attention** (`listSeatingAttention`): "Dan Levi declined on 5 June but is still seated at Table 4." Actions: "Unseat" (`unassignSeat`, resolves it) or "Keep for now" (does nothing server-side; the text explains the flag clears automatically if Dan says yes again). There is no dismiss (API.md §B9).
+- **Needs attention** (`listSeatingAttention`, names joined client-side from the already loaded `getSeatingPlan` by `guestId`/`tableId`): "Dan Levi declined on 5 June but is still seated at Table 4." Actions: "Unseat" (`unassignSeat`, resolves it) or "Keep for now" (does nothing server-side; the text explains the flag clears automatically if Dan says yes again). There is no dismiss (API.md §B9).
 - **List view** (`?view=list`; the only view below 1024 px and the screen-reader-friendly view at any size): tables as sections with their guests; each guest has the "Seat at… / Move to… / Unseat" menu (editable from 768 px, view-only below, PRD §6).
 - **Guests who can't be placed:** `SeatingGuest` includes only attending or seated guests; the panel footer says "Guests appear here once they've said yes."
 - **Print** (SEAT-10, should): `/seating/print` renders tables and names in a print stylesheet.
@@ -322,7 +322,7 @@ Two clearly separated cards; flow in §10.8.
 - Outcomes: 204 → the session is gone → `/signed-out?reason=deleted` "Your account was deleted." 409 `stale-version`/`PREVIEW_CHANGED` → refetch the preview, show "Something changed since you opened this page. Please review again." and clear the typed confirmation. 409 `last-owner` → refetch, the blocker is shown.
 
 ### 6.15 Public RSVP page (`/rsvp#<token>`) — [wireframe](wireframes/rsvp-mobile.svg)
-- **Shell:** no portal chrome. Header: couple names (`partner1Name` & `partner2Name`), language toggle (RSVP-10). Footer: privacy notice link (PRV-6, a dialog with static text naming the couple as controller and the ~8-week backup retention, D-31) and "Questions? Reply to your invitation email." (Reply-To is the couple, A-09).
+- **Shell:** no portal chrome. Header: couple names (`partner1Name` & `partner2Name`), language toggle (RSVP-10). Footer: privacy notice link (PRV-6, a dialog with static text naming the couple as controller and the ~8-week backup retention, D-31) and "Questions? Please contact Dana & Alex." (the couple names; the same text on every state of the page, 3.2.6). It doesn't say "reply to your email", because guests who got the link through Copy link have no email to reply to.
 - **Event block:** display name, date and time in the wedding's zone with the zone named (ACCESSIBILITY_AND_I18N §4.4), venue name and address (plain text; a "Copy address" button; no map embed: no third-party origins, API.md §A12), the couple's `invitationMessage` as escaped plain text with line breaks.
 - **Deadline:** "Please answer by Friday, 30 April 2027." When `closed`: "Answers closed on 30 April 2027. Contact the couple to make changes." and the form renders as a read-only summary.
 - **Form** (`householdName` as the heading, e.g. "For The Levi family"): one card per member (`members`, `PLUS_ONE` members listed under "Your guests"):
@@ -370,7 +370,7 @@ Shown for every `invalid-invitation` cause: "This link isn't valid. It may have 
 | `invalid-invite` | 404 | Invite invalid screen (§6.16) |
 | `method-not-allowed`, `not-acceptable`, `unsupported-media-type` | 405/406/415 | Bugs: generic error toast with `traceId`; logged |
 | `payload-too-large` | 413 | "The file is larger than {maxBytes, number} bytes" (formatted as MB) on the upload; for JSON (shouldn't happen) generic |
-| `stale-version` | 409 | §8.1 (forms), §6.5 (`staleIds` on move), §6.14 (`PREVIEW_CHANGED`), §6.7 (import batch: refetch and show its current status) |
+| `stale-version` | 409 | §8.1 (forms), §6.5 (`staleIds` on move), §6.14 (`PREVIEW_CHANGED`), §6.7 (import batch: refetch and show its current status), seating `assignSeat` (the guest's household changed twice during the request, API.md §B9): snap back, "Ruth's household just changed. Try again.", refetch plan |
 | `wedding-archived` | 409 | Switch to read-only (§5.2), using `weddingStatus` for the banner text |
 | `wedding-not-planning` | 409 | Refetch the wedding; invitations: "The wedding has taken place, so links no longer work."; cancel: "Only a wedding in planning can be cancelled." |
 | `stale-rsvp` | 409 | §10.4 |
@@ -508,7 +508,7 @@ flowchart TD
     A["Invitations: select households"] --> B["Send email..."]
     B --> C["Preflight dialog from current list data"]
     C --> D["Will send: not sent and failed"]
-    C --> E["Already sent or opened: excluded unless re-send is ticked"]
+    C --> E["Already sent, opened or answered: excluded unless re-send is ticked"]
     C --> F["No contact email: listed, offer Copy link"]
     C --> G["Revoked: listed, cannot send"]
     D --> H{"Confirm Send N emails?"}
@@ -528,7 +528,10 @@ flowchart TD
     Q -- "FAILED" --> S["Failed filter count, reason, fix email and resend, or copy link"]
     S --> B
 ```
-- The key lives from "Confirm" until a terminal outcome (202, or a 4xx other than 429), in memory and `sessionStorage` (`wf.send.<weddingId>`: key + the id list, ids only). After a reload, the invitations page finds the pending entry and offers "Your last send may not have finished. Check again" → re-sends with the same key → the stored 202 is replayed, never a second email batch.
+- The key lives from "Confirm" until a terminal outcome (202, or a 4xx other than 429), in memory and `sessionStorage` (`wf.send.<weddingId>`: key, the id list and `createdAt`; ids only). After a reload, the invitations page finds the pending entry:
+  - **younger than 23 h** (inside the API's 24 h replay window, API.md §A6): it offers "Your last send may not have finished. Check again" → re-sends with the same key → a completed request is replayed (the stored 202), never a second email batch;
+  - **23 h or older:** the entry is discarded without any request (the server may have purged the key, so a "retry" could really re-send). The page refetches the list and says "Check the states below; send again only where needed." Any new send is a new user action with a new key and the normal preflight.
+- Preflight wording for answered households: `RESPONDED` rows are in the "already sent" group, with the extra note "N have already answered; they usually don't need the email again."
 - `ALREADY_SENDING` skips are explained: "3 were already being sent." `NO_CONTACT_EMAIL`: "Add an email or copy their link." `REVOKED`: "Regenerate their link first."
 - The provider's daily quota (ADR-006: 100/day on the demo) means a large batch stays `SENDING` for hours; the result says "Emails go out gradually; large batches can take more than a day." (no ETA is available or invented).
 
@@ -579,7 +582,7 @@ flowchart TD
     J --> K
     K --> L{"Response"}
     L -- "201 or 200" --> M["Announce: seated, seats taken"]
-    L -- "409 capacity-exceeded, guest-already-seated, guest-not-attending, seat-changed" --> N["Snap back, explain, refetch plan"]
+    L -- "409 capacity-exceeded, guest-already-seated, guest-not-attending, seat-changed, stale-version" --> N["Snap back, explain, refetch plan"]
     L -- "503 after one retry" --> N
     M --> O["Poll every 10 s, paused while dragging"]
     O --> P{"Seated guest declined?"}
@@ -609,6 +612,7 @@ flowchart TD
     M --> O["Sign out and use another account"]
     O --> A
 ```
+The stored invite entry is also deleted on logout (including "Sign out and use another account"), before the `/logout` form post (API.md §B2 step 4).
 
 ### 10.7 Account deletion with the preview hash (PRV-4, D-17, D-39, D-47)
 ```mermaid
@@ -670,7 +674,7 @@ Low-fidelity, hand-written SVG (system font, no external assets), English LTR at
 ---
 
 ## 12. Privacy and security rules in the UI
-- **Tokens** (RSVP and invite): read from the fragment, removed with `history.replaceState` before any other work, sent only in the `Authorization: Invitation` header (RSVP) or the request body (invite). Kept in `sessionStorage` for the tab only: invite ≤ 1 h and deleted on every terminal outcome (API.md §B2); RSVP for the tab's life and deleted on `invalid-invitation` (open question UX-Q1). Never in `localStorage`, logs, error reports, analytics (there are none) or toasts.
+- **Tokens** (RSVP and invite): read from the fragment, removed with `history.replaceState` before any other work, sent only in the `Authorization: Invitation` header (RSVP) or the request body (invite). Kept in `sessionStorage` for the tab only: invite ≤ 1 h and deleted on every terminal outcome **and on logout** (the logout handler clears `wf.invite` before posting `/logout`, API.md §B2 step 4); RSVP for the tab's life, deleted on `invalid-invitation` and overwritten when a new fragment arrives (open question UX-Q1). Never in `localStorage`, logs, error reports, analytics (there are none) or toasts.
 - **Revealed links** (Copy link) live only in the popover's state and the clipboard.
 - **No PII in URLs:** routes carry ids only; the guest-list **name search is kept out of the SPA URL** (other filters are in the query string, which only holds enum values and tag ids). A full page load sends the path and query to Caddy, whose access log would otherwise record guest names. The API's own `listGuests?q=` has the same exposure; see gap G-4.
 - **No PII in browser storage:** `localStorage` holds only theme, language, checklist dismissal and the RSVP language choice; `sessionStorage` holds `returnTo` paths, ids, idempotency keys, excluded import row numbers and the tokens above. Form drafts are not stored (§8.3).
@@ -695,6 +699,7 @@ None of these blocks Phase 5; each screen above works without the change. All pr
 | G-5 | `Invitation` has no member or answer counts | Invitations list can't show "2 of 3 attending" per household | Optional: add `memberCount` and `attendingCount`. Low priority; the list works without it |
 | G-6 | DSH-5 recent activity's response shape isn't defined (should-have; API.md §B8 names only the path) | Dashboard activity panel | Define `ActivityItem = { invitationId, householdName, submittedAt, attending, declined }` when DSH-5 is scheduled; the slot is hidden until then |
 | G-7 | `RsvpPage` doesn't say whether a confirmation email will be sent (D-18: only when the household has a contact email), deliberately without exposing the address | The confirmation can't say "We've emailed you a summary" | Optional: add `confirmationEmail: boolean` (no PII). Without it, the page doesn't mention email |
+| G-8 | **Names the screens show are returned as ids only:** `GuestListItem.seating` is an enum without the table; `AttentionItem` is `{ guestId, tableId, reason, since }`; `ImportRow.duplicates[]` has `matchedGuestId` but no name | Guest list and household editor ("Seated · Table 2"), dashboard attention lines ("Dan Levi … Table 4"), import preview ("Looks like Ruth Levi"). Resolving them client-side costs a full `getSeatingPlan` (≤ 1,000 guests) on the guest list and dashboard, or one `getGuest` per duplicate row (N+1) | Additive fields: `GuestListItem.tableId: UUID \| null` and `tableName: string \| null`; `AttentionItem.guestName: string` and `tableName: string`; `ImportRow.duplicates[].matchedGuestName: string \| null` (same wedding, same EDITOR+ preview endpoint, so no new exposure). Until then the screens show the state without the name (§6.4–§6.7); the wireframes show the G-8 version and say so |
 
 ---
 
@@ -704,7 +709,7 @@ Each lists alternatives and a recommendation. They don't block the UX design's r
 ### UX-Q1 — Where does the RSVP page keep the token after removing it from the URL?
 After `replaceState` (D-22) the token is gone from the address bar, so a reload, an iOS tab discard or a back-navigation loses it.
 - **A. Memory only:** most private; but a reload shows "open your link again", which will hit older guests (P2) on mobile regularly.
-- **B. `sessionStorage` for the tab (recommended):** survives reload and tab restore in the same tab; gone when the tab closes; same exposure as the invite token (API.md §B2: script on our origin only, which could read memory anyway); deleted on `invalid-invitation`.
+- **B. `sessionStorage` for the tab (recommended):** survives reload and tab restore in the same tab; gone when the tab closes; same exposure as the invite token (API.md §B2: script on our origin only, which could read memory anyway); deleted on `invalid-invitation`. A new fragment (the guest opens a newer link in the same tab) overwrites the stored token.
 - **C. `localStorage` ("remember on this device"):** guests can come back from a bookmark; but the token persists on shared or borrowed devices indefinitely, and a forwarded-link risk becomes a device risk.
 **Recommendation: B.**
 
@@ -715,7 +720,11 @@ After `replaceState` (D-22) the token is gone from the address bar, so a reload,
 
 ### UX-Q3 — How does the couple record an answer they got by phone?
 Not in the PRD: the couple has no endpoint to answer for a guest.
-- **A. Copy the household's link and fill in the RSVP page (recommended for the MVP):** no new API; the submission is recorded like a guest's (RSVP-9 history can't tell who typed it), and it sets `OPENED` on first open.
+- **A. Copy the household's link and fill in the RSVP page (recommended for the MVP):** no new API. Side effects the owner should accept:
+  - the submission is recorded like a guest's (RSVP-9 history can't tell who typed it), and the first open sets `OPENED`;
+  - each submit sends the household the D-18 confirmation summary email (when it has a contact email), as if the guest had answered;
+  - copying the link is an audited reveal (`LINK_REVEALED`, INV-5) and counts against W5;
+  - the submits count against the household token's P3/P4 buckets (30/min reads, 10 writes then 1 per 30 s), which a couple entering many answers in a row for one household could hit.
 - **B. A couple-side "Record answer" endpoint** (`PUT …/invitations/{id}/rsvp`, EDITOR+, audited, history marked "entered by <member>"): clearer history; new endpoint, new tests, new authorization row.
 **Recommendation: A for the MVP**, with a hint in the invitation menu ("Answering for a guest? Open their link"). B as a post-MVP item.
 
