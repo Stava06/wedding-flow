@@ -85,6 +85,7 @@ public record Page<T>(List<T> items, int page, int size, long totalItems) { }
 | `TenantAwareJpaDialect` | RLS context at transaction begin (§8) |
 | `DefaultTenantContext` | `TenantContext` implementation (§8) |
 | `@RetryOnTransientDbError` | Composed `@Retryable` (§7.2) |
+| `ConcurrentMoveDetected` | Retryable signal for a re-checked row lock that matched 0 rows because a concurrent move committed (§7.2; Phase 4) |
 | `SqlStates` | `Optional<String> sqlState(Throwable)` walking the cause chain; used by retry and error mapping |
 | `EndOfTransaction` | `void run(int order, Runnable action)`: end-of-transaction phase for in-transaction listeners (§7.4) |
 | `IdempotentExecutor` | Idempotency-Key protocol (CONC §8 step 1 and 4) |
@@ -190,7 +191,7 @@ Internal: `UserProvisioning.ensureProvisioned(OidcIdentity) → UserId` (CONC §
 |---|---|---|---|
 | Wedding deletion (WED-6, D-28) | `POST /api/v1/weddings/{id}/deletion` (API.md §A16 item 5) | `OWNER` | An archived or cancelled wedding must still be deletable |
 | Single-guest erasure (PRV-3, `GuestErased`) | `POST /api/v1/weddings/{id}/guests/{guestId}/erasure` | `EDITOR` | A right-to-erasure request must be honoured between archiving (event + 30 days) and retention (event + 12 months), and on a `CANCELLED` wedding (D-37) |
-| Account deletion internals (D-17, §6.8) | `POST /api/v1/users/me/deletion` (API.md §A16 item 5; per wedding, inside the service; case B, and case A′ without an `OWNER`, call the WED-6 path) | the user's own role | Leaving or deleting must work on every status |
+| Account deletion internals (D-17, §6.8) | `POST /api/v1/users/me/deletion` (API.md §A16 item 5; per wedding, inside the service; case B, and case A′ without an `OWNER`, call the WED-6 deletion internals directly, never `require(OWNER, …)`) | the user's own role (none in case A′) | Leaving or deleting must work on every status |
 
 Every other change on an `ARCHIVED` or `CANCELLED` wedding, **including ordinary guest and household deletion** (`DELETE …/guests/{id}`, `DELETE …/households/{id}`, GST-1/2/8), uses `WRITE` and gets 409. An ArchUnit rule (R15) pins the list: only `WeddingDeletionService`, `GuestErasureService` and `AccountDeletionService` may pass `AccessIntent.DELETE`. This list is exactly what D-37 keeps allowed on a cancelled wedding (deletion and PRV-3 erasure), together with `READ` for the export.
 
@@ -903,7 +904,7 @@ Classification, computed under the locks in step 3:
 |---|---|---|
 | **A. Own wedding with a co-owner** | `wedding.workspace_id` = the user's personal workspace, and another `OWNER` exists | **Transfer**: `workspace_id` := the personal workspace of the other owner with the earliest membership (`created_at`, then `user_id`); remove the user's membership; audit `WEDDING_TRANSFERRED` |
 | **A′. Own workspace, not a member** | `wedding.workspace_id` = the user's personal workspace, but the user is no longer a member (a co-owner removed them). A `PLANNING`/`COMPLETED` wedding keeps ≥ 1 `OWNER` (CONC §12); an `ARCHIVED`/`CANCELLED` one may have none left (D-47) | **Transfer** as in A (no membership to remove); audit `WEDDING_TRANSFERRED`. **If no `OWNER` exists** (`co_owner_personal_workspace_id` returns NULL; only possible on a read-only wedding, so `DELETE` intent would pass anyway): **delete** as in case B, listed under the preview's `deletions` (D-17's warning), binding without `require` (§3.2). Found through `weddings_in_my_personal_workspace()`, since RLS hides the wedding from a non-member |
-| **B. Own wedding without a co-owner** | in the user's workspace, the user is a member, no other `OWNER` | **Delete** through §6.7 (`WeddingDeleted`), listed in the preview as lost |
+| **B. Own wedding without a co-owner** | in the user's workspace, the user is a member, no other `OWNER` | **Delete** through §6.7's deletion internals (`WeddingDeleted`), listed in the preview as lost. The account-deletion service calls them with the user's own role, **not** through `require(OWNER, DELETE)`: since D-47 the user can be a non-`OWNER` member of their own ownerless read-only wedding (demoted to `EDITOR`, then the last `OWNER` left), and `require(OWNER, …)` would return 403. The wedding is in the user's own workspace, so D-17 applies |
 | **C. Other weddings** | the user is a member of a wedding in another workspace | **Remove the membership** with the last-owner check (CONC §12). If the user is the last `OWNER` of a `PLANNING`/`COMPLETED` wedding, the whole deletion is refused (**D-39**) with 409 `last-owner` naming the wedding; the preview shows it as a blocker so the user can promote someone first. **On an `ARCHIVED`/`CANCELLED` wedding (D-47)** the membership is removed even when the user is the last `OWNER` (no 409); the preview marks it `leavesWithoutOwner = true`, and the wedding stays with its workspace, read-only, until retention or the workspace owner's account deletion (case A′) |
 
 ```mermaid
@@ -952,6 +953,7 @@ sequenceDiagram
   5. the user is the last `OWNER` of a `PLANNING`/`COMPLETED` wedding in another workspace → 409 `last-owner`, nothing changed;
   5a. **D-47:** the user is the last `OWNER` of a **cancelled** wedding in another workspace → the deletion succeeds and the membership is removed; the wedding stays, without an `OWNER`;
   5b. **D-47, case A′ without an `OWNER`:** the user was removed from a wedding in their own workspace, which was then cancelled and whose last `OWNER` left → the preview lists it under `deletions`, the account deletion deletes the wedding, and every deferred FK passes;
+  5c. **D-47, case B with a non-`OWNER` user:** the workspace owner was demoted to `EDITOR` of their own wedding, which was then cancelled and whose last `OWNER` left → the preview lists it under `deletions`, the account deletion deletes it (no 403), and every deferred FK passes;
   6. afterwards the co-owner sees only their own data, and the user's workspace, memberships and profile are gone.
 - **What the user is told** (preview and the 204 confirmation, PRV-4): "Your account and data are deleted. Your sign-in is removed shortly after; if you sign in again before that, you'll start with a new, empty account." This covers the window before the `AccountDeleted` consumer has deleted the Keycloak user.
 
@@ -1004,14 +1006,21 @@ public @interface RetryOnTransientDbError { }
 
 /** MethodRetryPredicate: walks the cause chain for an SQLException's SQLSTATE. */
 final class TransientDbErrorPredicate implements MethodRetryPredicate {
-    // retry: 40P01 deadlock_detected, 40001 serialization_failure
+    // retry: 40P01 deadlock_detected, 40001 serialization_failure, ConcurrentMoveDetected
     // never: 55P03 lock_not_available, 57014 query_canceled, 23xxx, 42501, DomainProblem
 }
+
+/** platform.tx. Thrown by a service whose re-checked row lock (e.g. guest L4 with
+ *  `household_id = :h`, CONC §7) matched 0 rows although the row still exists, because a
+ *  concurrent move committed in between. Not a DomainProblem: it never reaches the client
+ *  while attempts remain. Unchecked, carries no ids or PII. */
+public final class ConcurrentMoveDetected extends RuntimeException { }
 ```
 - Applied to every write use case of CONC §1–§16 and §6 here. Not applied to durable listeners (the registry retries) or to the email worker (its own backoff).
 - **`55P03` is not retried on the server (D-36, amends CONC §0.3).** It already means a 5-second lock wait; a server-side retry would turn a 5 s failure into 10 s+ for a user-facing request whose budget is 300 ms. It maps to 503 `temporarily-unavailable` with `Retry-After: 1`, and the SPA's mutation handler retries once. `40P01` and `40001` are still retried on the server.
 - Safe because nothing leaves the process before commit (emails are queued, events and audit are in the transaction).
-- A `RetryListener` counts retries per SQLSTATE (`db.retries{sqlstate}`), which the concurrency tests read to assert "no `40P01`" (CONC §0.4).
+- **`ConcurrentMoveDetected` (Phase 4, PR #11 review)** is the one non-SQLSTATE retry signal. Guest deletion (single and bulk, CONC §7) throws it when its `… AND household_id = :h FOR UPDATE` matches 0 rows but the guest still exists in another household: the attempt rolls back and the next one re-reads `household_id` and locks again in order. Re-locking inside the same transaction is not allowed, because it would take a second L3 after L4. When the 3 attempts are used up, it maps to 503 `temporarily-unavailable` (§10), like an exhausted `40P01`. It doesn't change D-36: `55P03`/`57014` are still never retried on the server.
+- A `RetryListener` counts retries per SQLSTATE (`db.retries{sqlstate}`), and `ConcurrentMoveDetected` under its own label (`db.retries{sqlstate="none", cause="concurrent-move"}`), which the concurrency tests read to assert "no `40P01`" and to see the move re-runs separately (CONC §0.4).
 - Deferred-FK and unique violations raised at **commit** surface from the transaction interceptor, which is inside the retry advice, so they are classified the same way (by SQLSTATE in the cause chain, whatever the wrapper type).
 
 ### 7.3 Optimistic versions (CONC §10)
@@ -1171,11 +1180,11 @@ All responses are `application/problem+json` (ADR-005 §3) with `type = https://
 | `MethodArgumentNotValidException`, `HandlerMethodValidationException`, `HttpMessageNotReadableException`, missing header | | `validation-failed` | 400 | `errors[]` with JSON pointers; missing `Idempotency-Key` → `code = IDEMPOTENCY_KEY_REQUIRED` (D-33) |
 | `MaxUploadSizeExceededException` | CSV > 1 MB | `payload-too-large` *new* | 413 | GST-5 |
 | `ObjectOptimisticLockingFailureException` / `OptimisticLockException` | flush-time version race | `stale-version` | 409 | `currentVersion` when known |
-| SQLSTATE `23505` | by constraint name: `seat_assignment_plan_id_guest_id_key` → `guest-already-seated`; the `(wedding_id, lower(name))` indexes → `name-taken` *new*; `member_invite` pending index → `invite-pending` *new*; anything else | as listed; else `conflict` | 409 | A `ConstraintProblemMap` in each module registers its own constraint names; unknown names are logged as bugs |
+| SQLSTATE `23505` | by constraint name: `seat_assignment_plan_id_guest_id_key` → `guest-already-seated`; the `(wedding_id, lower(name))` indexes and `seating_table`'s D-46 index `(wedding_id, plan_id, lower(name))` → `name-taken` *new*; `member_invite` pending index → `invite-pending` *new*; anything else | as listed; else `conflict` | 409 | A `ConstraintProblemMap` in each module registers its own constraint names; unknown names are logged as bugs |
 | SQLSTATE `23503` | deferred FK at commit | `not-found` (public path: `stale-rsvp`) | 404 / 409 | CONC §0.3 |
 | SQLSTATE `23514` | CHECK missed by validation | `validation-failed` | 400 | logged at ERROR as a bug |
 | SQLSTATE `42501` | RLS `WITH CHECK` / missing privilege | `not-found` | 404 | security log event |
-| SQLSTATE `40P01`, `40001` | after the retries | `temporarily-unavailable` *new* | 503 | |
+| SQLSTATE `40P01`, `40001`; `ConcurrentMoveDetected` (§7.2) | after the retries | `temporarily-unavailable` *new* | 503 | `Retry-After: 1` |
 | SQLSTATE `55P03`, `57014` | lock or statement timeout | `temporarily-unavailable` | 503 | `Retry-After: 1` |
 | `IdempotentExecutor` | key reused by another user or body | `idempotency-key-reused` *new* | 422 | |
 | Rate limiter | bucket empty | `rate-limited` | 429 | `Retry-After` |
@@ -1197,7 +1206,7 @@ com.weddingflow
 ├── shared/                                   ids, WeddingContext, TenantContext, ProblemType, Page
 ├── platform/                                 (shared module)
 │   ├── tenancy/   TenantAwareJpaDialect, DefaultTenantContext, TenantUserFilter
-│   ├── tx/        RetryOnTransientDbError, TransientDbErrorPredicate, EndOfTransaction, SqlStates
+│   ├── tx/        RetryOnTransientDbError, TransientDbErrorPredicate, ConcurrentMoveDetected, EndOfTransaction, SqlStates
 │   ├── idempotency/ IdempotentExecutor
 │   ├── web/       ProblemDetailsAdvice, ConstraintProblemMap, RateLimiter
 │   ├── crypto/    TokenCodec (SHA-256, AES-GCM, key ring from WF_TOKEN_KEYS)
