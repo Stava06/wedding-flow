@@ -1,8 +1,10 @@
 # WeddingFlow CI. Design: docs/database/MIGRATIONS_AND_ENVIRONMENTS.md §1 (rules 2, 3, 10),
 # §2 (layout), §5.2 (TEST environment); backend/README.md ("Continuous integration").
 #
+# OpenAPI drift check (D-12, ADR-005 §2): OpenApiContractIT writes the springdoc output to
+# backend/target/openapi/openapi.yaml and fails on drift; the step after the build prints the diff.
+#
 # Still to come, in the PRs that introduce what they check:
-#   - OpenAPI drift check (contracts/openapi.yaml vs. springdoc output), once the API exists.
 #   - Frontend job (lint, type-check, tests, build), once the SPA exists.
 #
 # Third-party actions are pinned to full commit SHAs (tags are mutable); the comment names the
@@ -61,6 +63,18 @@ jobs:
       - name: Build and test (./mvnw -B verify)
         run: ./mvnw -B -ntp verify
 
+      # D-12: the committed contract must equal what springdoc generates from the code. The IT
+      # already fails the build on drift; this step shows the diff (also when the build failed).
+      # To accept a change: ./mvnw verify -Dit.test=OpenApiContractIT -Dopenapi.update=true
+      - name: OpenAPI drift check (contracts/openapi.yaml vs. springdoc output)
+        if: ${{ !cancelled() }}
+        run: |
+          if [ ! -f target/openapi/openapi.yaml ]; then
+            echo "::error::target/openapi/openapi.yaml was not generated (OpenApiContractIT did not run)"
+            exit 1
+          fi
+          git diff --no-index --exit-code -- ../contracts/openapi.yaml target/openapi/openapi.yaml
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -69,6 +83,7 @@ jobs:
           path: |
             backend/target/surefire-reports/
             backend/target/failsafe-reports/
+            backend/target/openapi/
           if-no-files-found: ignore
           retention-days: 14
 
