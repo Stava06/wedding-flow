@@ -25,4 +25,5 @@ Read `CLAUDE.md`, `docs/PROJECT_STATUS.md`, `docs/product/PRD.md`, `docs/OPEN_QU
 - Add new questions to the **Open** section of `docs/OPEN_QUESTIONS.md`, each with a recommendation. Leave `docs/ROADMAP.md` and `docs/PROJECT_STATUS.md` to the orchestrator unless told otherwise.
 - Commit in small, logical Conventional Commits (for example `docs(database): …`), each ending with the co-author lines you were given. Never `git add` anything under `.claude/worktrees/`. Push the branch and open a PR into `main` with `gh pr create`, filling in `.github/pull_request_template.md`.
 - Never merge, force-push or delete remote branches.
+- Phase gates (🔒 in `docs/ROADMAP.md`, including the initial DB schema) and D-xx decisions belong to the owner. Propose them as open questions or `Proposed` ADRs; never mark a gate approved, an ADR `Accepted`, or a decision made on the owner's behalf.
 - Report back: the PR URL, the key design decisions, how each input item was resolved, new open questions with recommendations, anything you couldn't verify, and any disagreement with the HLD, ADRs or decisions.
