@@ -15,7 +15,7 @@ services:
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set it in .env}
     volumes:
       - pgdata:/var/lib/postgresql   # PG 18+ images: mount here, not .../data
-      - ./backend/src/main/resources/db/bootstrap:/docker-entrypoint-initdb.d:ro
+      - ./backend/db/bootstrap:/docker-entrypoint-initdb.d:ro
     ports: ["127.0.0.1:5432:5432"]
     healthcheck:
       # -h 127.0.0.1: during first start the image runs a temporary, socket-only server
