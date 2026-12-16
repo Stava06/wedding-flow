@@ -1,0 +1,141 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+/*
+ * Tailwind theme = the design tokens only (DESIGN_TOKENS §9). Every default namespace is reset,
+ * so classes like bg-red-500, p-7 or rounded-xl don't exist; utilities resolve to the --wf-*
+ * variables at use time (@theme inline), so switching the theme only swaps the variables.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-canvas: var(--wf-color-bg-canvas);
+  --color-surface: var(--wf-color-bg-surface);
+  --color-sunken: var(--wf-color-bg-sunken);
+  --color-selected: var(--wf-color-bg-selected);
+  --color-fg: var(--wf-color-text-primary);
+  --color-fg-muted: var(--wf-color-text-secondary);
+  --color-fg-accent: var(--wf-color-text-accent);
+  --color-on-accent: var(--wf-color-text-on-accent);
+  --color-on-danger: var(--wf-color-text-on-danger);
+  --color-accent: var(--wf-color-action-primary);
+  --color-accent-hover: var(--wf-color-action-primary-hover);
+  --color-danger: var(--wf-color-action-danger);
+  --color-success-fg: var(--wf-color-status-success-text);
+  --color-warning-fg: var(--wf-color-status-warning-text);
+  --color-danger-fg: var(--wf-color-status-danger-text);
+  --color-info-fg: var(--wf-color-status-info-text);
+  --color-success-subtle: var(--wf-color-status-success-subtle);
+  --color-warning-subtle: var(--wf-color-status-warning-subtle);
+  --color-danger-subtle: var(--wf-color-status-danger-subtle);
+  --color-info-subtle: var(--wf-color-status-info-subtle);
+  --color-line-subtle: var(--wf-color-border-subtle);
+  --color-line-strong: var(--wf-color-border-strong);
+  --color-focus: var(--wf-color-focus-ring);
+  --color-readonly-fg: var(--wf-color-readonly-banner-text);
+  --color-readonly-bg: var(--wf-color-readonly-banner-bg);
+
+  --spacing-*: initial;
+  --spacing: initial;
+  --spacing-0: var(--wf-space-0);
+  --spacing-1: var(--wf-space-1);
+  --spacing-2: var(--wf-space-2);
+  --spacing-3: var(--wf-space-3);
+  --spacing-4: var(--wf-space-4);
+  --spacing-5: var(--wf-space-5);
+  --spacing-6: var(--wf-space-6);
+  --spacing-8: var(--wf-space-8);
+  --spacing-10: var(--wf-space-10);
+  --spacing-12: var(--wf-space-12);
+  --spacing-16: var(--wf-space-16);
+  --spacing-target-min: var(--wf-size-target-min);
+  --spacing-target: var(--wf-size-target-comfortable);
+  --spacing-control: var(--wf-size-control-md);
+  --spacing-sidebar: var(--wf-size-sidebar);
+  --spacing-topbar: var(--wf-size-topbar);
+
+  --container-*: initial;
+  --container-content: var(--wf-size-content-max);
+  --container-narrow: var(--wf-size-content-narrow);
+
+  --font-*: initial;
+  --font-sans: var(--wf-font-family-sans);
+  --font-mono: var(--wf-font-family-mono);
+  --font-weight-*: initial;
+  --font-weight-regular: var(--wf-font-weight-regular);
+  --font-weight-medium: var(--wf-font-weight-medium);
+  --font-weight-semibold: var(--wf-font-weight-semibold);
+
+  --text-*: initial;
+  --text-xs: var(--wf-font-size-xs);
+  --text-xs--line-height: var(--wf-line-height-xs);
+  --text-sm: var(--wf-font-size-sm);
+  --text-sm--line-height: var(--wf-line-height-sm);
+  --text-md: var(--wf-font-size-md);
+  --text-md--line-height: var(--wf-line-height-md);
+  --text-lg: var(--wf-font-size-lg);
+  --text-lg--line-height: var(--wf-line-height-lg);
+  --text-xl: var(--wf-font-size-xl);
+  --text-xl--line-height: var(--wf-line-height-xl);
+  --text-2xl: var(--wf-font-size-2xl);
+  --text-2xl--line-height: var(--wf-line-height-2xl);
+  --text-3xl: var(--wf-font-size-3xl);
+  --text-3xl--line-height: var(--wf-line-height-3xl);
+
+  --radius-*: initial;
+  --radius-sm: var(--wf-radius-sm);
+  --radius-md: var(--wf-radius-md);
+  --radius-lg: var(--wf-radius-lg);
+  --radius-full: var(--wf-radius-full);
+
+  --shadow-*: initial;
+  --shadow-1: var(--wf-elevation-1);
+  --shadow-2: var(--wf-elevation-2);
+  --shadow-3: var(--wf-elevation-3);
+
+  --ease-*: initial;
+  --ease-standard: var(--wf-motion-easing-standard);
+  --ease-exit: var(--wf-motion-easing-exit);
+
+  /* Breakpoints (§8), mobile-first */
+  --breakpoint-*: initial;
+  --breakpoint-sm: 37.5rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 90rem;
+}
+
+@layer base {
+  html {
+    font-family: var(--wf-font-family-sans);
+    background-color: var(--wf-color-bg-canvas);
+    color: var(--wf-color-text-primary);
+  }
+
+  body {
+    margin: 0;
+    font-size: var(--wf-font-size-md);
+    line-height: var(--wf-line-height-md);
+  }
+
+  /* DESIGN_TOKENS §1.5: never removed. React Aria marks keyboard focus with data-focus-visible. */
+  :focus-visible,
+  [data-focus-visible] {
+    outline: 2px solid var(--wf-color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* ACCESSIBILITY_AND_I18N §3.3: directional icons mirror in RTL. */
+  [dir='rtl'] [data-mirror] {
+    transform: scaleX(-1);
+  }
+
+  /* React Aria's pressable rule, shipped statically instead of injected (src/styles/reactAriaCsp.ts). */
+  [data-react-aria-pressable] {
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+
+  /* DESIGN_TOKENS §7: sticky bars must not cover the focused element (2.4.11). */
+  html {
+    scroll-padding-block-start: var(--wf-size-topbar);
+  }
+}
