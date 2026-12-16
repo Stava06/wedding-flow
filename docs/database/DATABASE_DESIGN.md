@@ -202,7 +202,7 @@ Query patterns and indexes:
 | `created_at`, `updated_at` | timestamptz | no | `now()` | |
 
 - PK `(wedding_id, user_id)` serves `WeddingAccess.require` (one index probe per request). Index `(user_id)` serves `/users/me` and the user-keyed RLS policy.
-- **Invariant: every wedding has at least one `OWNER`.** Not expressible as a constraint. Enforced by locking the wedding row before any membership change ([CONCURRENCY §12](CONCURRENCY.md#12-membership-changes-and-the-last-owner-extra)).
+- **Invariant: every wedding has at least one `OWNER` while it is `PLANNING` or `COMPLETED`.** *(Amended by D-47 / Phase 4, 2026-12-16: on an `ARCHIVED`/`CANCELLED` wedding the last `OWNER` may leave, so the wedding can end without an `OWNER`; demoting the last `OWNER` is refused on every status.)* Not expressible as a constraint. Enforced by locking the wedding row before any membership change ([CONCURRENCY §12](CONCURRENCY.md#12-membership-changes-and-the-last-owner-extra)).
 
 #### `wedding.member_invite` (IAM-6, D-14, HLD §6.3/§13.4)
 | Column | Type | Null | Default | Key / check |
@@ -423,7 +423,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `id` | uuid | no | | PK; U(`wedding_id`,`id`); **U(`wedding_id`,`plan_id`,`id`)** |
 | `wedding_id` | uuid | no | | |
 | `plan_id` | uuid | no | | FK→`seating_plan(wedding_id, id)` `ON DELETE CASCADE` |
-| `name` | text | no | | `1..50` |
+| `name` | text | no | | `1..50`; unique per plan, case-insensitive (D-46) |
 | `capacity` | smallint | no | | `BETWEEN 1 AND 30` (SEAT-2) |
 | `shape` | text | no | `'ROUND'` | `IN ('ROUND','RECT')` |
 | `pos_x`, `pos_y` | integer | no | `0` | canvas units, `BETWEEN -100000 AND 100000` |
@@ -432,6 +432,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 
 - **No `seats_taken` counter column.** Capacity (SEAT-5) is checked by counting under a row lock on this table row ([CONCURRENCY §2](CONCURRENCY.md#2-seat-assignment-under-capacity-seat-5-d-19)). A trigger-maintained counter with `CHECK (seats_taken <= capacity)` was considered: it would make SEAT-5 declarative, but it puts hidden write logic in triggers, conflicts with the entity's JPA `@Version` (a trigger update of the same row either bumps it, causing spurious 409s on rename, or doesn't, leaving a stale entity that can overwrite the counter), and still needs the same lock ordering. At ≤ 30 seats per table, `count(*)` under the lock is ~free.
 - Index: `(wedding_id, plan_id, id)` unique; ≤ 100 tables per wedding.
+- **Unique index `(wedding_id, plan_id, lower(name))`** *(added by D-46 / Phase 4, 2026-12-16)*: two tables named `Family` and `family` in one plan would make the seating chart and the CSV export ambiguous. A duplicate → `23505` → 409 `name-taken` (LLD §10, API.md §B9). Created in V10 with the table, so no data migration is needed.
 
 #### `seating.seat_assignment` (SEAT-4…7, D-15, D-19, GST-9)
 | Column | Type | Null | Default | Key / check |
