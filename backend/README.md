@@ -43,6 +43,24 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 - The bootstrap script is *copied* into the container, not bind-mounted, so it works whether or
   not the checkout is under a directory Colima shares.
 
+## Continuous integration
+`.github/workflows/ci.yml` runs on every pull request to `main` and every push to `main`:
+
+| Job | What it checks |
+|---|---|
+| Backend build and tests | Temurin 25, `./mvnw -B verify` on `ubuntu-latest` with the runner's Docker for Testcontainers. `TESTCONTAINERS_REUSE_ENABLE=false` (no reuse in CI, MIGRATIONS §5.2). Surefire and Failsafe reports are uploaded as the `backend-test-reports` artifact when the job fails |
+| Migration conventions and immutability | `.github/scripts/check-migrations.sh`. Always: every file is `db/migration/<module>/V<n>__<module>_<what>.sql`, `<module>` is one of `spring.flyway.schemas`, versions are unique, no `R__`/`U__` scripts. On PRs also: a migration that exists at the merge base with `main` may not be modified, renamed or deleted; only added files pass (MIGRATIONS §1 rule 2) |
+| Compose file is valid | `docker compose config -q` with `.env.example` copied to `.env` |
+
+Run the migration check locally before pushing (any bash, including macOS's 3.2):
+
+```sh
+git fetch origin
+.github/scripts/check-migrations.sh origin/main
+```
+
+The OpenAPI drift check and the frontend job are added with the code they check.
+
 ## Run locally
 Start the Compose stack from the repository root (see the root `README.md`), then:
 
