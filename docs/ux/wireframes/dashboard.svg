@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 840" width="1280" height="840" role="img" aria-labelledby="t d">
+  <title id="t">Wireframe: couple portal dashboard (desktop, 1280 px)</title>
+  <desc id="d">App shell with top bar and side navigation; getting-started checklist; headline RSVP cards; headcount, meals, invitations and seating panels. Low fidelity, synthetic data.</desc>
+  <style>
+    .page{fill:#FFFFFF} .surf{fill:#F6F5F7} .sel{fill:#F6E7EF}
+    .box{fill:#FFFFFF;stroke:#84808D;stroke-width:1}
+    .line{stroke:#DEDBE3;stroke-width:1}
+    .btn{fill:#8A2C5A} .btnt{font:600 13px system-ui,sans-serif;fill:#FFFFFF}
+    .h1{font:600 22px system-ui,sans-serif;fill:#1B1A1F}
+    .h2{font:600 15px system-ui,sans-serif;fill:#1B1A1F}
+    .t{font:14px system-ui,sans-serif;fill:#1B1A1F}
+    .m{font:12px system-ui,sans-serif;fill:#55525C}
+    .big{font:600 28px system-ui,sans-serif;fill:#1B1A1F}
+    .ok{fill:#1E6B45} .no{fill:#B3261E} .warn{fill:#8A4B00} .info{fill:#1F5CA8} .gray{fill:#84808D}
+    .note{font:italic 12px system-ui,sans-serif;fill:#1F5CA8}
+  </style>
+  <rect class="page" width="1280" height="840"/>
+
+  <!-- Top bar -->
+  <rect class="surf" width="1280" height="56"/>
+  <line class="line" x1="0" y1="56" x2="1280" y2="56"/>
+  <text class="h2" x="24" y="34">WeddingFlow</text>
+  <rect class="box" x="180" y="12" width="230" height="32" rx="8"/>
+  <text class="t" x="194" y="33">Dana &amp; Alex ▾</text>
+  <text class="note" x="420" y="33">wedding switcher (only with 2+ weddings)</text>
+  <rect class="box" x="1140" y="12" width="116" height="32" rx="8"/>
+  <text class="t" x="1154" y="33">Dana C. ▾</text>
+
+  <!-- Side navigation -->
+  <rect class="surf" x="0" y="56" width="240" height="784"/>
+  <line class="line" x1="240" y1="56" x2="240" y2="840"/>
+  <text class="h2" x="24" y="92">Dana &amp; Alex</text>
+  <text class="m" x="24" y="112">Sat 12 Jun 2027 · Lisbon time</text>
+  <rect class="sel" x="12" y="132" width="216" height="36" rx="8"/>
+  <text class="t" x="28" y="155">Dashboard</text>
+  <text class="t" x="28" y="195">Guests</text>
+  <text class="t" x="28" y="235">Invitations</text>
+  <text class="t" x="28" y="275">Seating</text>
+  <text class="t" x="28" y="315">Settings</text>
+  <text class="note" x="24" y="360">current item: aria-current</text>
+
+  <!-- Header -->
+  <text class="h1" x="272" y="100">Dashboard</text>
+  <text class="m" x="1080" y="100">Updated 12 s ago · Refresh</text>
+
+  <!-- Checklist -->
+  <rect class="box" x="272" y="120" width="984" height="88" rx="8"/>
+  <text class="h2" x="292" y="146">Getting started (3 of 5)</text>
+  <text class="t" x="292" y="176">✓ Meal options   ✓ Add guests   ✓ Invite your partner   ○ Send invitations   ○ Create tables</text>
+  <rect class="btn" x="1082" y="160" width="154" height="32" rx="8"/>
+  <text class="btnt" x="1100" y="181">Send invitations</text>
+  <text class="m" x="292" y="198">Dismiss</text>
+
+  <!-- Headline cards -->
+  <g>
+    <rect class="box" x="272" y="228" width="232" height="104" rx="8"/>
+    <text class="m" x="292" y="254">Attending</text>
+    <text class="big" x="292" y="292">118</text>
+    <circle class="ok" cx="480" cy="250" r="6"/>
+    <text class="m" x="292" y="318">guests</text>
+
+    <rect class="box" x="522" y="228" width="232" height="104" rx="8"/>
+    <text class="m" x="542" y="254">Declined</text>
+    <text class="big" x="542" y="292">14</text>
+    <circle class="no" cx="730" cy="250" r="6"/>
+
+    <rect class="box" x="772" y="228" width="232" height="104" rx="8"/>
+    <text class="m" x="792" y="254">No answer</text>
+    <text class="big" x="792" y="292">48</text>
+    <text class="m" x="792" y="318">of 180 invited</text>
+
+    <rect class="box" x="1022" y="228" width="234" height="104" rx="8"/>
+    <text class="m" x="1042" y="254">Response rate</text>
+    <text class="big" x="1042" y="292">62 %</text>
+    <text class="m" x="1042" y="318">31 of 50 households · deadline in 12 days</text>
+  </g>
+  <text class="note" x="272" y="352">response rate = households answered ÷ invited (D-44); every badge has text + icon, never color alone</text>
+
+  <!-- Headcount and meals -->
+  <rect class="box" x="272" y="368" width="480" height="200" rx="8"/>
+  <text class="h2" x="292" y="396">Headcount (attending)</text>
+  <text class="t" x="292" y="428">Adults 104 · Children 11 · Infants 3</text>
+  <text class="h2" x="292" y="468">Meals</text>
+  <text class="t" x="292" y="496">Meat</text><rect class="info" x="400" y="484" width="190" height="14"/><text class="m" x="600" y="496">61</text>
+  <text class="t" x="292" y="522">Fish</text><rect class="info" x="400" y="510" width="110" height="14"/><text class="m" x="520" y="522">35</text>
+  <text class="t" x="292" y="548">Vegetarian</text><rect class="info" x="400" y="536" width="60" height="14"/><text class="m" x="470" y="548">19</text>
+  <text class="m" x="560" y="548">3 without a meal choice →</text>
+
+  <!-- Invitations -->
+  <rect class="box" x="772" y="368" width="484" height="200" rx="8"/>
+  <text class="h2" x="792" y="396">Invitations</text>
+  <rect class="gray" x="792" y="416" width="60" height="20"/>
+  <rect class="info" x="852" y="416" width="220" height="20"/>
+  <rect class="ok" x="1072" y="416" width="140" height="20"/>
+  <rect class="no" x="1212" y="416" width="24" height="20"/>
+  <text class="m" x="792" y="460">○ Not sent 5 · ✉ Sent 14 · ◐ Opened 8 · ✓ Responded 31 · ⚠ Failed 2</text>
+  <text class="note" x="792" y="490">each legend item links to Invitations?state=…</text>
+
+  <!-- Seating -->
+  <rect class="box" x="272" y="588" width="984" height="200" rx="8"/>
+  <text class="h2" x="292" y="616">Seating</text>
+  <text class="t" x="292" y="646">96 of 118 attending guests seated · 102 / 140 seats</text>
+  <rect class="surf" x="292" y="660" width="600" height="14"/>
+  <rect class="ok" x="292" y="660" width="488" height="14"/>
+  <text class="warn" style="font:600 14px system-ui,sans-serif" x="292" y="712">⚠ 2 seats need attention</text>
+  <text class="t" x="292" y="738">Dan Levi declined but is seated at Table 4</text>
+  <text class="t" x="292" y="760">Mira Shah declined but is seated at Family 2</text>
+  <text class="t" x="1120" y="760">Open seating →</text>
+  <text class="note" x="560" y="712">guest and table names need API gap G-8; until then: count + link only</text>
+  <text class="note" x="272" y="816">Recent activity (DSH-5, should) slot hidden until the endpoint exists (UX §13 G-6). Polling every 15 s while visible.</text>
+</svg>
