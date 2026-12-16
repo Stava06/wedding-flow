@@ -1,0 +1,74 @@
+# WeddingFlow frontend CI (web/). Separate from ci.yml so frontend and backend workflows change
+# independently. Same hardening: SHA-pinned actions (the comment names the release tag the SHA was
+# resolved from), read-only token, no persisted credentials, concurrency, timeouts.
+name: Web
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per PR (or per branch on push). A new push to a PR cancels its superseded run;
+  # runs on main are never cancelled.
+  group: web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  web:
+    name: Web lint, typecheck, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # pnpm version from web/package.json "packageManager" (corepack no longer ships with Node 25+).
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # Orval (D-51) from contracts/openapi.yaml; a no-op until the backend commits the spec, after
+      # which a contract change that breaks the SPA fails typecheck below (API.md §C3).
+      - name: Generate API client
+        run: pnpm api:generate
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit, component and accessibility tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      # API.md §A12: the build must work under script-src/style-src 'self' with no 'unsafe-inline'.
+      - name: CSP check (static, dist/)
+        run: pnpm check:csp
+
+      # Headless Chrome (preinstalled on ubuntu-latest) against `vite preview` with the production CSP.
+      - name: CSP check (browser)
+        run: pnpm check:csp:browser
