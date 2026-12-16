@@ -371,7 +371,7 @@ One row per guest who has answered. "No answer" = no row.
 |---|---|---|---|---|
 | `wedding_id` | uuid | no | | PK part |
 | `guest_id` | uuid | no | | PK part |
-| `household_id` | uuid | no | | |
+| `household_id` | uuid | no | | XFK (`wedding_id`,`household_id`,`guest_id`)→`guest.guest(wedding_id, household_id, id)`, deferrable (D-32) |
 | `attending` | boolean | no | | |
 | `meal_option_id` | uuid | yes | | `CHECK (attending OR meal_option_id IS NULL)` |
 | `dietary_notes` | text | yes | | `char_length ≤ 500` (RSVP-3); `CHECK (attending OR dietary_notes IS NULL)` |
