@@ -72,7 +72,22 @@ class ModularityTest {
                 .getAnnotation(ApplicationModule.class);
 
         assertThat(annotation).as("@ApplicationModule on %s", module).isNotNull();
-        assertThat(Set.copyOf(Arrays.asList(annotation.allowedDependencies())))
+        // "platform :: web" names a named interface of platform (LLD §11.1); the module part of
+        // every entry must be an HLD arrow, and the plain module name must be declared too.
+        Set<String> declared = Set.copyOf(Arrays.asList(annotation.allowedDependencies()));
+        assertThat(declared.stream().filter(d -> !d.contains("::")).collect(Collectors.toSet()))
                 .isEqualTo(HLD_ALLOWED_DEPENDENCIES.get(module));
+        assertThat(declared.stream().filter(d -> d.contains("::")).map(d -> d.split("::")[0].strip()))
+                .allMatch(HLD_ALLOWED_DEPENDENCIES.get(module)::contains);
+    }
+
+    /** LLD §11.1: platform exposes its sub-packages as named interfaces, nothing else. */
+    @Test
+    void platformExposesTheNamedInterfacesOfLld() {
+        var platform = MODULES.getModuleByName("platform").orElseThrow();
+        assertThat(platform.getNamedInterfaces().stream()
+                .map(named -> named.getName())
+                .filter(name -> !name.startsWith("<<")))
+                .containsExactlyInAnyOrder("web", "tx");
     }
 }
