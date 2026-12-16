@@ -4,7 +4,7 @@
 |---|---|
 | Status | **Accepted** (2026-12-16, Phase 1 gate approved by the owner) |
 | Related | D-12, WED-2, RSVP-6, SEAT-9, A-11; [HLD §5, §9](../architecture/HLD.md); Phase 4 [`api/API.md`](../api/API.md) |
-| Amendments | *(Amended by API.md §A16 / Phase 4, 2026-12-16, items 1–10; D-33, D-36, D-37, D-41, D-45, D-47. They take effect with the combined Phase 3+4 API gate. The ADR status is unchanged; each affected section carries an inline note.)* |
+| Amendments | *(Amended by API.md §A16 / Phase 4, 2026-12-16, items 1–10; D-33, D-36, D-37, D-41, D-45, D-47. They took effect when the owner approved the combined Phase 3+4 API gate on 2026-12-16. The ADR status is unchanged; each affected section carries an inline note.)* |
 
 ## Context
 One SPA consumes the API now and a mobile app will later (Phase 11). D-12 fixed code-first springdoc with a committed `contracts/openapi.yaml` and a CI drift check. Errors use RFC 9457 Problem Details (CLAUDE.md). Two partners edit the same wedding at the same time (P1), and A-11 picks polling plus version conflicts instead of real-time push.

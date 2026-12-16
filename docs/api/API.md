@@ -142,7 +142,7 @@ CSP notes:
 - Deprecation: `Deprecation: @<unix-time>` (RFC 9745) and `Sunset: <HTTP-date>` (RFC 8594) on deprecated operations, plus `deprecated: true` in the spec; Sunset no earlier than 6 months after the Deprecation date once a mobile client exists (Phase 11). The breaking-change check (`oasdiff` against `main`, ADR-005 §2) is a Phase 6 dependency-gate item.
 
 ### A16. ADR-005 amendments (Phase 4)
-**Flag for the orchestrator:** ADR-005 is Accepted and is not edited here. These amendments take effect with the API gate; ADR-005 should get a "Amended by API.md §A16" note in a bookkeeping PR.
+**Done (PR #11):** ADR-005 carries "Amended by API.md §A16" notes; the amendments took effect with the combined Phase 3+4 API gate (approved 2026-12-16).
 
 | # | ADR-005 says | Amendment | Source |
 |---|---|---|---|

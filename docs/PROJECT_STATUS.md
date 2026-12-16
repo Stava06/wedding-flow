@@ -18,7 +18,7 @@ _Last updated: 2026-12-16_
 - Drafted [PRD](product/PRD.md), [ASSUMPTIONS](ASSUMPTIONS.md), [OPEN_QUESTIONS](OPEN_QUESTIONS.md) and [ROADMAP](ROADMAP.md).
 
 ## In progress
-- Phase 5: UX design (`docs/ux/`), branch `docs/phase-5-ux`.
+- Phase 5: UX design (`docs/ux/`), being written by the UX agent; its PR follows.
 
 ## Waiting on
 - Accepted residual risk (D-47, accepted with Q-A7's option; THREAT_MODEL §9): a read-only wedding can end with no `OWNER` and stays until retention or the workspace owner's account deletion.
