@@ -141,3 +141,4 @@ GRANT EXECUTE ON FUNCTION platform.purge_expired_idempotency_keys() TO wf_app;
 -- Flyway's history table: readable by the operator only (TENANCY §5.3). The app has no grant.
 -- ---------------------------------------------------------------------------------------------
 GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
+-- TEMPORARY: proves the CI immutability check; reverted in the next commit.
