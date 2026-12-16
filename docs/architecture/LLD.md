@@ -472,7 +472,7 @@ A plain `@EventListener` is invoked synchronously by `ApplicationEventPublisher.
 | Event | Published | Listener (order) | Immediately | End phase | Lock trace |
 |---|---|---|---|---|---|
 | `HouseholdCreated` | after the household insert | `invitation` | insert invitation with a new token (INV-1) | — | new rows only |
-| `HouseholdDeleted` | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitation (L2) | `OutboundEmails.cancel(INVITATION)` and `cancel(RSVP_CONFIRMATION)`; `DELETE invitation` (cascades submissions; answers are already gone through `GuestDeleted`) | L2 → [guest: L3 → L4 asc → `GuestDeleted` per member → L5, L7] → L2 row delete, L8 |
+| `HouseholdDeleted` | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitation (L2) | `DELETE invitation` (cascades submissions; answers are already gone through `GuestDeleted`), then `OutboundEmails.cancel(INVITATION)` and `cancel(RSVP_CONFIRMATION)` | L2 → [guest: L3 → L4 asc → `GuestDeleted` per member → L5, L7] → L2 row delete, L5 cascade, L8 |
 | `GuestDeleted` | after L3 (couple) or under L2 (RSVP plus-one removal) and after L4 `FOR UPDATE` | `invitation` (1), `seating` (2) | `DELETE rsvp_response` (L5); `DELETE seat_assignment` (L7, no L6, CONC §7) | — | L3/L2 → L4 → L5 → L7 |
 | `GuestSeatRequirementChanged` | after L4 `FOR NO KEY UPDATE` | `seating` | read assignment; L6; capacity check or throw `capacity-exceeded`; update `takes_seat` (L7) | — | L4 → L6 → L7 (CONC §13) |
 | `GuestErased` | after L3 → L4 | `invitation` | `dietary_notes = NULL` (L5); scrub `rsvp_submission.changes` of the household (L5) | — | L3 → L4 → L5. `seating` has nothing to erase |
