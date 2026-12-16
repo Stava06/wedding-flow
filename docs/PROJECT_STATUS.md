@@ -3,7 +3,7 @@
 _Last updated: 2026-12-16_
 
 ## Current phase
-**Phases 3 and 4 done; the combined Phase 3+4 owner gate (🔒 API) is pending — not approved.** Phase 4 (API design) merged in PR #10 on 2026-12-16; its questions were answered the same day (D-41…D-47), and the follow-up edits to the other docs are in the bookkeeping PR `docs/record-d41-d47`. Phase 3 (low-level design) merged in PR #8 (D-35…D-40). Phase 5 (UX) is next, after the gate. Phase 2 closed: the owner approved the initial database schema on 2026-12-16; ADR-007…009 Accepted.
+**Phases 3 and 4 done; the combined Phase 3+4 owner gate (🔒 API) is pending — not approved.** Phase 4 (API design) merged in PR #10 on 2026-12-16; its questions were answered the same day (D-41…D-47), and the follow-up edits to the other docs are in the bookkeeping PR #11. Phase 3 (low-level design) merged in PR #8 (D-35…D-40). Phase 5 (UX) is next, after the gate. Phase 2 closed: the owner approved the initial database schema on 2026-12-16; ADR-007…009 Accepted.
 
 ## Done
 - Phase 4: API design ([API.md](api/API.md), [PROBLEM_TYPES](api/PROBLEM_TYPES.md), [THREAT_MODEL](security/THREAT_MODEL.md)) merged in PR #10 (2026-12-16). Owner answers recorded as D-41…D-47 and applied to OPEN_QUESTIONS, ADR-004/005/006 (amendment notes), HLD, LLD, CONCURRENCY, DATABASE_DESIGN, MIGRATIONS and TENANCY_AND_SECURITY (API.md §C4), together with the PR #10 re-review's follow-ups. Awaits the combined Phase 3+4 gate.
@@ -18,10 +18,10 @@ _Last updated: 2026-12-16_
 - Drafted [PRD](product/PRD.md), [ASSUMPTIONS](ASSUMPTIONS.md), [OPEN_QUESTIONS](OPEN_QUESTIONS.md) and [ROADMAP](ROADMAP.md).
 
 ## In progress
-- Bookkeeping PR for D-41…D-47 (`docs/record-d41-d47`), awaiting review.
+- PR #11: bookkeeping for D-41…D-47, in review.
 
 ## Waiting on
-- **The owner's combined Phase 3+4 API gate 🔒 (pending; not approved).** Both phases are merged (PR #8, PR #10); merging is not gate approval. D-47 leaves one item for the owner to confirm at the gate: a read-only wedding can end with no `OWNER` and stays until retention or the workspace owner's account deletion (THREAT_MODEL §9).
+- **The owner's combined Phase 3+4 API gate 🔒 (pending; not approved).** Both phases are merged (PR #8, PR #10); merging is not gate approval. Accepted residual risk (D-47, accepted with Q-A7's option; THREAT_MODEL §9): a read-only wedding can end with no `OWNER` and stays until retention or the workspace owner's account deletion.
 - Optional, not blocking: Q-08 (email provider, by deployment), Q-14 (Maven or Gradle, by Phase 6), Q-01 (name).
 - Not blocking Phases 3–5, but blocking the Phase 6 dependency gate: Q-L6 (CSV parser) and Q-L7 (UUIDv7 generator).
 
@@ -38,7 +38,7 @@ No database exists. No migrations have been written.
 None (no code).
 
 ## Next recommended action
-Merge the D-41…D-47 bookkeeping PR, then ask the owner for the combined Phase 3+4 API gate. After the gate: Phase 5 (UX).
+Merge PR #11 (D-41…D-47 bookkeeping), then ask the owner for the combined Phase 3+4 API gate. After the gate: Phase 5 (UX).
 
 ## Git
-GitHub: `Stava06/wedding-flow` (private). All work goes through branches and PRs, reviewed by the `pr-reviewer` agent. The orchestrator squash-merges reviewed docs-only planning PRs; the owner merges everything else (code, config, agent rules). Merged by the orchestrator so far: PR #4 (on the owner's explicit instruction), PR #7, PR #8, PR #9, PR #10. See `CLAUDE.md` → Git and PR workflow.
+GitHub: `Stava06/wedding-flow` (private). All work goes through branches and PRs, reviewed by the `pr-reviewer` agent. The orchestrator squash-merges reviewed docs-only planning PRs; the owner merges everything else (code, config, agent rules). Merged by the orchestrator so far: PR #4 (on the owner's explicit instruction), PR #7, PR #8, PR #9, PR #10, PR #11. See `CLAUDE.md` → Git and PR workflow.

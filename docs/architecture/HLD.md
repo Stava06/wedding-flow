@@ -565,7 +565,7 @@ Proposed in the Phase 3 LLD PR (2026-12-16); they take effect when that PR is me
 | Header | Scope cites D-01…D-47 | D-41…D-47 |
 | §3 | Caddy does no rate limiting (diagram and container table); it keeps the request body limit | D-41 |
 | §4.1 | `wedding`: `WeddingAccess` allows the `MEMBERSHIP` intent (role changes, leaving) on read-only weddings | D-47 |
+| §5.2 | Lock order: co-owner invites (`member_invite`, CONC §0.2 level L1a) between the wedding and the invitation | PR #10 re-review |
 | §5.3 | Account deletion is `POST /api/v1/users/me/deletion`; the last-owner blocker applies only to `PLANNING`/`COMPLETED` weddings, and on a read-only one the membership is removed and the wedding may end without an `OWNER`; case A′ without an `OWNER` deletes the wedding | API.md §A16 item 5, D-47 |
 | §7.3 | CSRF cookie `__Host-XSRF-TOKEN` | D-45 |
-| §5.2 | Lock order: co-owner invites (`member_invite`, CONC §0.2 level L1a) between the wedding and the invitation | PR #10 re-review |
 | §9.2 | Rate limiting is one layer (the app), limits set in API.md §A8; Boot 4 property `server.request.header.forwarded.strategy=web-server` + `server.tomcat.remoteip.internal-proxies` pinned to the Compose subnet | D-41, API.md §A8 |
