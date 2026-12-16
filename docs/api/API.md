@@ -5,12 +5,12 @@
 | Status | **PROPOSED** (Phase 4, awaiting the owner's combined Phase 3 + 4 API gate) |
 | Last updated | 2026-12-16 |
 | Scope | Every MVP endpoint ([PRD §7](../product/PRD.md#7-mvp-scope)) plus the should-haves the LLD already designs (WED-6, GST-8, PRV-4). Standards in Part A, endpoints in Part B |
-| Binding inputs | [PRD](../product/PRD.md); D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)) and **D-35…D-40** (owner's answers to the LLD questions, [LLD §13](../architecture/LLD.md#13-open-questions-raised-by-the-lld), being recorded in a parallel PR); ADR-001…009 (esp. [ADR-004](../adr/ADR-004-authentication.md), [ADR-005](../adr/ADR-005-api-design.md)); [HLD](../architecture/HLD.md) §13 "Phase 4"; [LLD](../architecture/LLD.md) §3, §9, §10; `docs/database/*` |
+| Binding inputs | [PRD](../product/PRD.md); D-01…D-40 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); **D-41…D-47**, the owner's answers to this document's questions (2026-12-16, [Decisions](#decisions-raised-by-the-api-design-d-41d-47); added to OPEN_QUESTIONS by the bookkeeping PR after merge); ADR-001…009 (esp. [ADR-004](../adr/ADR-004-authentication.md), [ADR-005](../adr/ADR-005-api-design.md)); [HLD](../architecture/HLD.md) §13 "Phase 4"; [LLD](../architecture/LLD.md) §3, §9, §10; `docs/database/*` |
 | Companions | [PROBLEM_TYPES](PROBLEM_TYPES.md) (error catalog) · [THREAT_MODEL](../security/THREAT_MODEL.md) (STRIDE, authorization matrix, privacy) |
 
 Framework behaviour was checked against official sources on 2026-12-16; citations are inline as `[src: …]`. Short names: **CONC** = [CONCURRENCY](../database/CONCURRENCY.md), **DBD** = [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), **TEN** = [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md).
 
-**For the orchestrator:** this document amends ADR-005 without editing it ([§A16](#a16-adr-005-amendments-phase-4)), deviates from two LLD paths ([§A16](#a16-adr-005-amendments-phase-4) item 5) and raises one disagreement with HLD/ADR-006 (Caddy rate limiting, [Q-A1](#q-a1--edge-rate-limiting-in-caddy-needs-a-non-standard-build)).
+**For the orchestrator:** this document amends ADR-005 without editing it ([§A16](#a16-adr-005-amendments-phase-4)), changes LLD/HLD/DB-doc details through D-41…D-47 and two path deviations, and lists every follow-up edit for the bookkeeping PR in [§C4](#c4-follow-up-edits-for-the-bookkeeping-pr).
 
 ---
 
@@ -46,7 +46,7 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 - Every editable representation carries `version` (JPA `@Version`, DBD §1): `Wedding`, `MealOption`, `Member`, `Household`, `Guest`, `Tag`, `SeatingTable`, `ImportBatch`.
 - `PATCH` uses JSON Merge Patch (RFC 7396) with `Content-Type: application/merge-patch+json` (anything else → 415). The patch body **must** contain `version` (missing → 400, `code = VERSION_REQUIRED`); `null` clears an optional field; absent fields are unchanged.
 - The service compares the request's `version` with the loaded one before any change (CONC §10 subtlety); a mismatch, or Hibernate's flush-time `OptimisticLockException`, → **409 `stale-version`** with `currentVersion`. Never retried automatically: the SPA refetches and shows "changed by someone else" (ADR-005 consequences).
-- `DELETE` carries no version in the MVP: deleting a row someone just edited is the intended outcome, and every deletion of guest data is audited (PRV-5).
+- **Deletions carry no version**, single or bulk (`DELETE …/{id}`, `bulkDeleteGuests`): deleting a row someone just edited is the intended outcome, and every deletion of guest data is audited (PRV-5). Moves (`moveGuests`) do carry versions, because they are edits whose meaning depends on the current household (D-27).
 - Not optimistic (lock-protected commands, CONC §2–§5): seat assignment/move/unassign (no version; 409 `capacity-exceeded`, `guest-already-seated`, `seat-changed`) and the public RSVP (`rsvpVersion` → 409 `stale-rsvp`).
 
 ### A6. `Idempotency-Key` (INV-4, GST-5, D-33)
@@ -63,10 +63,10 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 
 ### A7. Retries, 503 and lock timeouts
 - Server-side: `40P01`/`40001` are retried inside the app (≤ 3 attempts, LLD §7.2). **`55P03` and `57014` are not** (D-36): they return **503 `temporarily-unavailable` with `Retry-After: 1`**.
-- SPA mutation handler: retry **once** on 503 after `Retry-After`; obey `Retry-After` on 429; never auto-retry 409 or 422; never retry a non-idempotent POST after a network error, except the two `Idempotency-Key` endpoints (same key). `PUT /public/rsvp` is safe to retry: a duplicate gets `stale-rsvp` and reloads the saved answers (CONC §5).
+- SPA mutation handler: retry **once** on 503 after `Retry-After`; obey `Retry-After` on 429; never auto-retry 409 or 422; never retry a non-idempotent POST after a network error. **Exception, the two `Idempotency-Key` endpoints:** the SPA retries with the same key up to 3 times (network error, 503, honouring `Retry-After`), because a replay is harmless; a duplicate of a long `commitImport` (60 s `statement_timeout`) can otherwise wait out the 5 s `lock_timeout` twice and show an error although the first request succeeded. `PUT /public/rsvp` is safe to retry: a duplicate gets `stale-rsvp` and reloads the saved answers (CONC §5).
 
 ### A8. Rate limits
-In-app token buckets (LLD §9.1; ~50 lines, no Bucket4j dependency), in memory with a bounded key map (≤ 100k keys, idle keys evicted after 1 h); move to Postgres if the app is scaled out (HLD §9.2). Exceeded → 429 `rate-limited` + `Retry-After` (seconds). Keys: **IP** = the client address after the trusted-proxy step below, IPv6 aggregated to its /64; **user** = `app_user.id`; **token** = the invitation token hash (never the token).
+**The app's buckets are the only rate limiting in the MVP (D-41):** standard Caddy, no edge rate-limit module; revisit in Phase 10. In-app token buckets (LLD §9.1; ~50 lines, no Bucket4j dependency), in memory with a bounded key map (≤ 100k keys, idle keys evicted after 1 h); move to Postgres if the app is scaled out (HLD §9.2). Exceeded → 429 `rate-limited` + `Retry-After` (seconds). Keys: **IP** = the client address after the trusted-proxy step below, IPv6 aggregated to its /64; **user** = `app_user.id`; **token** = the invitation token hash (never the token).
 
 | Bucket | Applies to | Limit (capacity / refill) | Why |
 |---|---|---|---|
@@ -86,7 +86,7 @@ In-app token buckets (LLD §9.1; ~50 lines, no Bucket4j dependency), in memory w
 
 Keycloak's own brute-force detection protects the password form ([THREAT_MODEL §6](../security/THREAT_MODEL.md#6-keycloak-realm-hardening)).
 
-**Trusted proxies.** The client IP comes from `X-Forwarded-For` only when the TCP peer is Caddy. Caddy "will ignore [`X-Forwarded-*`] values from incoming requests, to prevent spoofing" unless `trusted_proxies` is set [src: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy, 2026-12-16]; with no CDN in front we leave it unset, so the value Caddy forwards is the real peer. The app uses the servlet container's handling (`server.request.header.forwarded.strategy=web-server`, recommended over the framework filter [src: Spring Boot how-to "Running Behind a Front-end Proxy Server", https://docs.spring.io/spring-boot/how-to/webserver.html, 2026-12-16]) with `server.tomcat.remoteip.internal-proxies` pinned to the Compose network's fixed subnet instead of the default private-range pattern. The docs warn against trusting all proxies in production [same src]. Exact property names are re-checked in Phase 6 (the 4.2 appendix page was too large to confirm); test AT-11 sends a spoofed `X-Forwarded-For` directly to the app port and asserts it is ignored.
+**Trusted proxies.** The client IP comes from `X-Forwarded-For` only when the TCP peer is Caddy. Caddy "will ignore [`X-Forwarded-*`] values from incoming requests, to prevent spoofing" unless `trusted_proxies` is set [src: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy, 2026-12-16]; with no CDN in front we leave it unset, so the value Caddy forwards is the real peer. The app uses the servlet container's handling (`server.request.header.forwarded.strategy=web-server`, recommended over the framework filter [src: Spring Boot how-to "Running Behind a Front-end Proxy Server", https://docs.spring.io/spring-boot/how-to/webserver.html, 2026-12-16]) with `server.tomcat.remoteip.internal-proxies` pinned to the Compose network's fixed subnet instead of the default private-range pattern. The docs warn against trusting all proxies in production [same src]. HLD §9.2 still names the Boot 3 property `server.forward-headers-strategy` (§C4). Test AT-11 sends a spoofed `X-Forwarded-For` directly to the app port and asserts it is ignored.
 
 ### A9. Correlation ids
 - Every request gets a trace id (Micrometer tracing into the MDC, HLD §12; if the tracing bridge isn't approved at the Phase 6 dependency gate, a filter generates a random 128-bit id). It appears in every log line, as the `traceId` Problem extension, as the response header **`X-Trace-Id`**, and in `audit_entry.correlation_id` (DBD §4.8).
@@ -95,8 +95,8 @@ Keycloak's own brute-force detection protects the password form ([THREAT_MODEL �
 ### A10. CSRF (BFF)
 - On for every state-changing request on the BFF chain: `POST/PUT/PATCH/DELETE` under `/api/v1/**` (except `/api/v1/public/**`) and `POST /logout`. Missing/invalid token → 403 `forbidden`, `code = CSRF`.
 - Configuration: `csrf(c -> c.spa())`, which since Spring Security 7.0 "creates a cookie-based token repository and a custom request handler to resolve the actual token value instead of the encoded token" [src: `CsrfConfigurer.spa()` Javadoc, https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/web/configurers/CsrfConfigurer.html, 2026-12-16]. The cookie repository's defaults are cookie `XSRF-TOKEN` and header `X-XSRF-TOKEN` [src: Spring Security reference "CSRF", https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html, 2026-12-16]. The SPA echoes the cookie value in `X-XSRF-TOKEN` on every unsafe request.
-- **Proposed hardening (Q-A5):** rename the cookie to `__Host-XSRF-TOKEN` (Secure, Path=/, no Domain), so a sibling subdomain can't plant a token for the double-submit check. Spike S10 checks that `spa()` lets the repository be customised; fallback is the explicit repository + handler of ADR-004 §4.
-- The reference notes the token cookie "will be cleared upon authentication success and logout success" and that new tokens are loaded lazily [same src]. Spike S10 already covers "mutations after login/logout succeed without a reload"; the SPA's bootstrap call is `GET /api/v1/users/me`.
+- **Cookie name `__Host-XSRF-TOKEN` (D-45)** (Secure, Path=/, no Domain), so a sibling subdomain can't plant a token for the double-submit check. The header stays `X-XSRF-TOKEN`.
+- The reference notes the token cookie "will be cleared upon authentication success and logout success", that tokens are loaded lazily, and that "additional work is required to return a fresh cookie" [same src]; the Javadoc doesn't say `spa()` does that work. So the bootstrap is an **explicit spike S10 assertion**: (1) `spa()` accepts a repository customised to `__Host-XSRF-TOKEN`; (2) the `GET /api/v1/users/me` response sets the cookie after login and after logout; (3) mutations then succeed without a reload. If (1) or (2) fails, the fallback is ADR-004 §4's explicit `CookieCsrfTokenRepository` + handler plus a filter that loads the deferred token on every response. Until S10 passes, "`getMe` bootstraps the cookie" is a design target, not a verified fact.
 - Logout is a **top-level form POST** (hidden form with the token in `_csrf`), not XHR, because its 302 goes to Keycloak's end-session endpoint on another origin. CSP `form-action` must therefore allow `https://auth.<domain>` (A12).
 - Exempt: `/api/v1/public/**` (STATELESS chain, credential in `Authorization`, LLD §9.1) and the back-channel logout endpoint (server-to-server, spike S7 item 5).
 - GETs never change business state. Three GETs have bounded side effects, each acceptable without CSRF: `getMe` (idempotent provisioning, IAM-3), `getPublicRsvp` (`first_opened_at`, set once), `exportGuests` (an audit row; a cross-site navigation can only download the file to the victim's own browser).
@@ -138,6 +138,7 @@ CSP notes:
 - Major version in the path (ADR-005 §1). Within `/api/v1` only **additive** changes: new endpoints, new optional request fields, new response fields, new enum values, new Problem types or extension members (RFC 9457 §3.2: clients "MUST ignore any such extensions that they don't recognize").
 - **Breaking** (needs `/api/v2` for the affected resources, plus the owner's approval): removing/renaming a field, endpoint or `operationId`; making an optional request field required; narrowing validation; changing a status code, a Problem `type`, or a field's type or meaning.
 - Why this matters already in the MVP: during a rolling deploy and for hours after it, open SPA tabs run the previous bundle against the new API.
+- **Deploy order: API before SPA.** Unknown request properties are rejected (§A2), so a new bundle that sends a new optional field to an old API would get 400. Each release deploys the app first and swaps the SPA files in Caddy after the app is healthy; a field is used by the SPA only in a release after the one that added it to the API, or in the same release with this order.
 - Deprecation: `Deprecation: @<unix-time>` (RFC 9745) and `Sunset: <HTTP-date>` (RFC 8594) on deprecated operations, plus `deprecated: true` in the spec; Sunset no earlier than 6 months after the Deprecation date once a mobile client exists (Phase 11). The breaking-change check (`oasdiff` against `main`, ADR-005 §2) is a Phase 6 dependency-gate item.
 
 ### A16. ADR-005 amendments (Phase 4)
@@ -152,14 +153,17 @@ CSP notes:
 | 5 | §1: non-CRUD actions are POST sub-resources | Applied to confirmed deletions too: `POST …/deletion` (wedding, WED-6) and `POST /api/v1/users/me/deletion` (PRV-4) replace LLD §3.2/§6.7/§6.8's `DELETE` with a body (RFC 9110 §9.3.5). `AccessIntent.DELETE` and ArchUnit R15 are unchanged | §A1 |
 | 6 | §1: `page`, `size` (max 100), `sort` | `page` 0-based, default `size` 50, `sort=<field>,<dir>` with per-endpoint whitelist and `id` tie-breaker | §A3 |
 | 7 | §5: conditional GET "optional optimization" | Not in the MVP: `no-store` everywhere | §A13 |
-| 8 | (new) | Unknown request properties → 400; clients ignore unknown response properties and enum values | §A2 |
+| 8 | (new) | Unknown request properties → 400; clients ignore unknown response properties and enum values; API deploys before the SPA | §A2, §A15 |
+| 9 | (new) | `__Host-XSRF-TOKEN` CSRF cookie (D-45); no Caddy rate limiting, the app's limits are authoritative (D-41) | §A8, §A10 |
+| 10 | §3 `wedding-archived` for writes to read-only weddings | `AccessIntent.MEMBERSHIP` (role changes, leaving) is allowed on `ARCHIVED`/`CANCELLED`, like `DELETE` (D-47); co-owner invite acceptance on a read-only wedding → 404 `invalid-invite` | §B0, §B2 |
 
 ---
 
 ## Part B — Endpoints
 
 ### B0. How to read the tables
-- **Role · intent** = `WeddingAccess.require(weddingId, minRole, intent)` (LLD §3.2): `V` VIEWER, `E` EDITOR, `O` OWNER; intent `R` READ, `W` WRITE, `D` DELETE. Non-member → 404; role too low → 403; `W` on an `ARCHIVED` or `CANCELLED` wedding → 409 `wedding-archived` (WED-4, D-37). `D` and `R` work on every status. "User" = any signed-in user, no wedding context.
+- **Role · intent** = `WeddingAccess.require(weddingId, minRole, intent)` (LLD §3.2): `V` VIEWER, `E` EDITOR, `O` OWNER; intent `R` READ, `W` WRITE, `D` DELETE, `M` MEMBERSHIP. Non-member → 404; role too low → 403; `W` on an `ARCHIVED` or `CANCELLED` wedding → 409 `wedding-archived` (WED-4, D-37). `R`, `D` and `M` work on every status.
+- **`AccessIntent.MEMBERSHIP` (D-47)** is a new intent value, used only by `updateMemberRole` and `removeMember` (ArchUnit R15 gets a matching rule: only `MembershipService` and the `WeddingAccess` implementation reference it). It is a separate value rather than more `DELETE` use cases because promoting someone is not a deletion, and R15's `DELETE` list stays exactly the privacy/lifecycle duties of D-37. On a read-only wedding it allows: an `OWNER` changing roles (incl. promoting someone to `OWNER`); any member leaving; and **the last `OWNER` leaving** (the ≥ 1 `OWNER` invariant of CONC §12 is relaxed for read-only weddings only). Such a wedding stays owned by its workspace (`wedding.workspace_id`), read-only, and is anonymized by retention (PRV-2) and deleted with the workspace owner's account (LLD §6.8 case A′/B). Demoting the last `OWNER` without leaving still returns `last-owner` on every status, so nobody can leave a wedding with members but no owner by accident. "User" = any signed-in user, no wedding context.
 - **Common errors** (not repeated per row): BFF endpoints: 400 `validation-failed`, 401 `unauthenticated`, 403 `forbidden` (role or CSRF), 404 `not-found`, 429 `rate-limited`, 503 `temporarily-unavailable`, 500 `internal-error`; plus 409 `wedding-archived` on `W`, and 409 `stale-version` on every versioned `PATCH`. Ids from another wedding in path or body → 404 (US-02).
 - **Tx** = transaction and lock notes (lock levels L0–L8, CONC §0.2). Every write is one transaction with `@RetryOnTransientDbError` (LLD §7.2) unless noted.
 - Shared TypeScript-style types:
@@ -179,7 +183,7 @@ type Locale = 'en' | 'he';
 |---|---|---|---|---|---|---|
 | `getMe` | `GET /api/v1/users/me` | User | 200 `Me` | — | Read-only; RLS keyed by `app.user_id` (TEN §3.3). Bootstraps the CSRF cookie (A10) | IAM-3, IAM-4 |
 | `getAccountDeletionPreview` | `GET /api/v1/users/me/deletion-preview` | User | 200 `DeletionPreview` | — | Read-only; classification of LLD §6.8 (cases A, A′, B, C) | PRV-4, D-17, D-39 |
-| `deleteAccount` | `POST /api/v1/users/me/deletion` | User | 204; session invalidated, `Set-Cookie` clears `__Host-SESSION` | 409 `last-owner` (D-39, names the wedding); 409 `stale-version` `code = PREVIEW_CHANGED` (hash mismatch); 400 confirmation ≠ `DELETE` | One tx, weddings in ascending id under L1 (LLD §6.8); Keycloak user deleted after commit by `AccountDeleted` | PRV-4, D-17, D-39, D-40 |
+| `deleteAccount` | `POST /api/v1/users/me/deletion` | User | 204; session invalidated, `Set-Cookie` clears `__Host-SESSION` | 409 `last-owner` (D-39, names the wedding; only for a `PLANNING`/`COMPLETED` wedding in another workspace, because on a read-only one the user may leave, D-47); 409 `stale-version` `code = PREVIEW_CHANGED` (hash mismatch); 400 confirmation ≠ `DELETE` | One tx, weddings in ascending id under L1 (LLD §6.8); Keycloak user deleted after commit by `AccountDeleted` | PRV-4, D-17, D-39, D-40 |
 | — | `POST /logout` | Session | 302 to Keycloak end-session (`id_token_hint`, fixed `post_logout_redirect_uri`) | 403 CSRF | Form post (A10) | IAM-7 |
 
 ```ts
@@ -193,8 +197,9 @@ type DeletionPreview = {
   previewHash: string;   // base64url SHA-256 of the canonical classification (ids, case, counts)
   transfers: { weddingId: UUID; displayName: string; toMemberDisplayName: string | null }[];   // cases A, A′
   deletions: { weddingId: UUID; displayName: string; households: number; guests: number }[]; // case B
-  membershipsRemoved: { weddingId: UUID; displayName: string; role: WeddingRole }[];          // case C
-  blockers: { weddingId: UUID; displayName: string; reason: 'LAST_OWNER' }[];                // D-39
+  membershipsRemoved: { weddingId: UUID; displayName: string; role: WeddingRole;
+                        leavesWithoutOwner: boolean }[];   // case C; true = last OWNER of a read-only wedding (D-47)
+  blockers: { weddingId: UUID; displayName: string; reason: 'LAST_OWNER' }[];   // D-39: PLANNING/COMPLETED only; promote someone first
 };
 type DeleteAccountRequest = { confirmation: 'DELETE'; previewHash: string };
 ```
@@ -204,14 +209,21 @@ type DeleteAccountRequest = { confirmation: 'DELETE'; previewHash: string };
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
 | `listMembers` | `GET …/members` | V · R | 200 `Member[]` | — | ≤ a handful of rows; names from `UserDirectory` | IAM-5 |
-| `updateMemberRole` | `PATCH …/members/{userId}` | O · W | 200 `Member` | 409 `last-owner` | L1 `FOR NO KEY UPDATE` on the wedding, count owners (CONC §12); audit `MEMBER_ROLE_CHANGED` | IAM-6 |
-| `removeMember` | `DELETE …/members/{userId}` | O · W, or **any role for `userId` = self** (leave) | 204 | 409 `last-owner` | As above; audit `MEMBER_REMOVED`. Leaving uses `W`, so a read-only wedding is left by deleting the account or the wedding | IAM-6 |
+| `updateMemberRole` | `PATCH …/members/{userId}` | O · **M** | 200 `Member` | 409 `last-owner` (demoting the last `OWNER`, every status) | L1 `FOR NO KEY UPDATE` on the wedding, count owners (CONC §12); audit `MEMBER_ROLE_CHANGED`. Allowed on read-only weddings (D-47) | IAM-6, D-47 |
+| `removeMember` | `DELETE …/members/{userId}` | O · **M**, or **any role for `userId` = self** (leave) | 204 | 409 `last-owner` (removing or leaving as the last `OWNER` of a `PLANNING`/`COMPLETED` wedding) | As above; audit `MEMBER_REMOVED`. Allowed on read-only weddings; there the last `OWNER` may leave (D-47, B0) | IAM-6, D-47 |
 | `listMemberInvites` | `GET …/member-invites` | O · R | 200 `MemberInvite[]` (pending and expired, not closed) | — | Invitee emails are visible to owners only | IAM-6 |
-| `createMemberInvite` | `POST …/member-invites` | O · W | 201 `MemberInvite`, `Location` | 409 `invite-pending` (concurrent create to the same address, 23505); 429 (W1) | New invite revokes any open one for the same address in the same tx (LLD §5.4); token hash + ciphertext; enqueues `MEMBER_INVITE` (rendered at send time, HLD §6.3); audit `INVITE_CREATED`. Inviting an existing member's address → 400 `code = ALREADY_MEMBER` | IAM-6 |
-| `revokeMemberInvite` | `DELETE …/member-invites/{inviteId}` | O · W | 204 (also when already closed) | — | Conditional update nulls the token; cancels the queued email; audit `INVITE_REVOKED` | IAM-6 |
-| `acceptMemberInvite` | `POST /api/v1/member-invites/acceptance` | User (no wedding context) | 200 `AcceptMemberInviteResponse` | **404 `invalid-invite`** for unknown, expired, revoked, used, **email mismatch or unverified email** (identical body, D-26); 429 (U2) | Definer lookup `resolve_member_invite_token` (TEN §4.2), then the single-use conditional update + `wedding_member` insert + audit `INVITE_ACCEPTED` in one tx; existing member keeps the higher role (LLD §5.4); mismatch → security log `INVITE_EMAIL_MISMATCH` | IAM-6, D-26 |
+| `createMemberInvite` | `POST …/member-invites` | O · W | 201 `MemberInvite`, `Location` | 409 `wedding-archived` (no invites into a read-only wedding); 409 `invite-pending` (concurrent create to the same address, 23505); 429 (W1) | New invite revokes any open one for the same address in the same tx (LLD §5.4); token hash + ciphertext; enqueues `MEMBER_INVITE` (rendered at send time, HLD §6.3); audit `INVITE_CREATED`. Inviting an existing member's address → 400 `code = ALREADY_MEMBER` | IAM-6 |
+| `revokeMemberInvite` | `DELETE …/member-invites/{inviteId}` | O · W | 204 (also when already closed) | — | Conditional update nulls the token; cancels the queued email; audit `INVITE_REVOKED`. On a read-only wedding nothing is left to revoke: archiving and cancelling already revoked every pending invite (B3) | IAM-6 |
+| `acceptMemberInvite` | `POST /api/v1/member-invites/acceptance` | User (no wedding context) | 200 `AcceptMemberInviteResponse` | **404 `invalid-invite`** for unknown, expired, revoked, used, **email mismatch or unverified email** (identical body, D-26), **or a wedding that is `ARCHIVED` or `CANCELLED`** (D-37; a backstop for the race with the transition, CONC §15.1); 429 (U2) | Definer lookup `resolve_member_invite_token` (TEN §4.2), then the wedding status check (`WeddingQueries`, after binding the wedding), then the single-use conditional update + `wedding_member` insert + audit `INVITE_ACCEPTED` in one tx; existing member keeps the higher role (LLD §5.4); mismatch → security log `INVITE_EMAIL_MISMATCH` | IAM-6, D-26 |
 
-**Invite link format (decision, mirrors D-22):** `https://app.<domain>/invite#<token>` (43 base64url chars in the fragment). The SPA moves the token from the fragment to `sessionStorage` (cleared after use), signs the user in if needed (the fragment doesn't survive the OIDC round trip), then posts it **in the JSON body** of `acceptMemberInvite`. The body is never logged (HLD §9.1 log-scanning test extends to this endpoint). Not the `Authorization` header: that header is the BFF chain's future Bearer selector (HLD §7.5).
+**Invite link format (design choice, not an owner decision; it mirrors D-22):** `https://app.<domain>/invite#<token>` (43 base64url chars in the fragment). The token travels in the JSON **body** of `acceptMemberInvite`, never in a path, query or header, and the body is never logged (the HLD §9.1 log-scanning test extends to this endpoint, AT-14). Not the `Authorization` header: that header is the BFF chain's future Bearer selector (HLD §7.5). SPA handling:
+1. On load of `/invite`, read the fragment and remove it at once with `history.replaceState` (`no-referrer` covers the instant before).
+2. Store `{ token, expiresAt: now + 1 h }` in `sessionStorage` (tab-scoped, same-origin), because the fragment doesn't survive the OIDC round trip; ignore and delete an entry past `expiresAt`.
+3. Sign in if needed, then post the token once.
+4. **Delete the entry on every terminal outcome** (200, 404, 429, any other error) and on logout.
+5. A brand-new partner who verifies their email in a new tab (Keycloak's verification link) has no `sessionStorage` there: the SPA shows "open your invite link again" (the invite is still unused, so the link still works).
+
+Exposure versus the RSVP token: the only extra place is `sessionStorage` for ≤ 1 h, reachable only by script on our origin (XSS, TM-I6), which could act as the user anyway; and the token is useless without the invited, verified email (D-26).
 
 ```ts
 type Member = { userId: UUID; displayName: string | null; email: string | null; role: WeddingRole;
@@ -231,7 +243,7 @@ type AcceptMemberInviteResponse = { weddingId: UUID; role: WeddingRole };
 | `createWedding` | `POST /api/v1/weddings` | User | 201 `Wedding`, `Location` | — | New id bound as the RLS context before insert (DBD §1); creates the `OWNER` membership in the user's personal workspace | WED-1, WED-7 |
 | `getWedding` | `GET …` | V · R | 200 `Wedding` | — | | WED-1 |
 | `updateWedding` | `PATCH …` | E · W | 200 `Wedding` | 409 `stale-version` | `@Version` (CONC §10). `eventDate`/`timeZone` changes re-evaluate the RSVP window and lifecycle on the next job run | WED-2 |
-| `cancelWedding` | `POST …/cancellation` | O · W | 200 `Wedding` | 409 `wedding-not-planning`; 409 `stale-version` | Conditional `UPDATE … WHERE status = 'PLANNING' AND version = :v`; irreversible (D-23); publishes `WeddingStatusChanged` (queued invitation emails cancelled); audit `WEDDING_CANCELLED`. Afterwards the wedding is read-only (D-37) | WED-3, D-23, D-37 |
+| `cancelWedding` | `POST …/cancellation` | O · W | 200 `Wedding` | 409 `wedding-not-planning`; 409 `stale-version` | Conditional `UPDATE … WHERE status = 'PLANNING' AND version = :v`; irreversible (D-23); in the same tx revokes every pending co-owner invite and cancels its queued `MEMBER_INVITE` email (`OutboundEmails.cancel`, same module); publishes `WeddingStatusChanged` (queued invitation emails cancelled); audit `WEDDING_CANCELLED`. Afterwards the wedding is read-only (D-37). The lifecycle job's `COMPLETED → ARCHIVED` transition revokes pending invites the same way | WED-3, D-23, D-37 |
 | `deleteWedding` | `POST …/deletion` | O · **D** | 204 | 400 `code = CONFIRMATION_MISMATCH` | `confirmName` equals `displayName` (trimmed, case-sensitive). L1 `FOR UPDATE`, `WeddingDeleted` listeners, end phase, `cancelAll` (LLD §6.7, D-28, D-35); audit `WEDDING_DELETED` survives (D-20). Works on every status | WED-6, D-28 |
 | `listMealOptions` | `GET …/meal-options?includeRetired=false` | V · R | 200 `MealOption[]` (by `sortOrder`, `name`) | — | | WED-5 |
 | `createMealOption` | `POST …/meal-options` | E · W | 201 `MealOption` | 409 `name-taken` | Unique among active options (DBD §4.2); ≤ 20 active options per wedding | WED-5 |
@@ -274,7 +286,7 @@ Validation (DBD §4.2): `displayName` 1–200; partner names ≤ 200 (`partner1N
 | `deleteGuest` | `DELETE …/guests/{guestId}` | E · W | 204 | — | L3 → L4 `FOR UPDATE` → `GuestDeleted` (answer L5, seat L7) (CONC §7); audit `GUEST_DELETED` | GST-2, GST-9 |
 | `eraseGuest` | `POST …/guests/{guestId}/erasure` | E · **D** | 200 `Guest` (anonymized) | — | `GuestErased`: placeholders, keys recomputed, dietary notes nulled, history scrubbed; the household too if it was the only member (DBD §6); audit `GUEST_ERASED` (ids only, replayable after a restore, D-31). Idempotent. Works on `ARCHIVED`/`CANCELLED` (D-37) | PRV-3 |
 | `bulkTagGuests` | `POST …/guests/bulk-tag` | E · W | 200 `{ updatedGuests: number }` | 404 unknown tag or guest | Link rows only, no versions; all-or-nothing | GST-4, GST-8 |
-| `bulkDeleteGuests` | `POST …/guests/bulk-delete` | E · W | 200 `{ deleted: number }` | 409 `stale-version` (any item) | Households locked L3 ascending, then guests L4 ascending; all-or-nothing; one audit `GUEST_DELETED` per guest | GST-8, GST-9 |
+| `bulkDeleteGuests` | `POST …/guests/bulk-delete` | E · W | 200 `{ deleted: number }` | 404 (any id unknown or in another wedding; nothing deleted) | No versions (§A5). Households locked L3 ascending, then guests L4 ascending; all-or-nothing; one audit `GUEST_DELETED` per guest | GST-8, GST-9 |
 | `moveGuests` | `POST …/guests/move` | E · W | 200 `{ moved: Guest[] }` | 409 `stale-version` (guest version or current household differs from the request); 400 target = a source household | `GuestHouseholdChanged` first: L2 on every involved invitation ascending, `rsvp_version + 1`; L4 asc; end phase deletes the moved guests' answers (D-27, D-35, LLD §6.6). Moved `PLUS_ONE` → `MANUAL` (D-38). Seats kept, not flagged. Open RSVP forms of the affected households get `stale-rsvp`. Audit `GUESTS_MOVED` | GST-8, D-27, D-38 |
 | `listTags` | `GET …/tags` | V · R | 200 `Tag[]` (by name) | — | ≤ 200 tags per wedding | GST-4 |
 | `createTag` | `POST …/tags` | E · W | 201 `Tag` | 409 `name-taken` | | GST-4 |
@@ -306,7 +318,7 @@ type GuestListItem = Omit<Guest, 'notes'> & { householdName: string;
 type Tag = { id: UUID; name: string; guestCount: number; version: number };
 type BulkTagRequest = { guestIds: UUID[] /* 1..1000 */; addTagIds?: UUID[]; removeTagIds?: UUID[] };
 type VersionedRef = { id: UUID; version: number };
-type BulkDeleteGuestsRequest = { guests: VersionedRef[] /* 1..1000 */ };
+type BulkDeleteGuestsRequest = { guestIds: UUID[] /* 1..1000, distinct */ };
 type MoveGuestsRequest = { targetHouseholdId: UUID;
                            guests: (VersionedRef & { fromHouseholdId: UUID })[] /* 1..100 */ };
 ```
@@ -321,7 +333,7 @@ Validation (DBD §4.3): household `displayName` 1–200, `notes` ≤ 2,000, `plu
 | `listImportRows` | `GET …/imports/{importId}/rows?filter=ALL\|ERRORS\|DUPLICATES&page&size` | E · R | 200 `Page<ImportRow>` | 409 `import-not-committable` (preview already nulled) | Rows in `rowNo` order | GST-5, US-03 |
 | `commitImport` | `POST …/imports/{importId}/commit` + **`Idempotency-Key`** | E · W | 200 `ImportResult` | 400 missing key; 422 `idempotency-key-reused`; 409 `import-not-committable` (cancelled or expired); 409 `stale-version` | L0 key → L0 batch `FOR UPDATE` → households, `HouseholdCreated` → invitations, guests, tag links; `statement_timeout` 60 s; all-or-nothing (CONC §9). `COMMITTED` batch → replays `result`. Audit `IMPORT_COMMITTED` | GST-5, D-33 |
 | `cancelImport` | `DELETE …/imports/{importId}` | E · W | 204 | 409 `import-not-committable` (already committed) | Status `CANCELLED`, preview nulled | GST-5 |
-| `exportGuests` | `GET …/exports/guests.csv` | E · R | 200 `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="guests-<yyyy-mm-dd>.csv"` | 429 (W4) | `dashboard` module, read-write tx: audit `GUESTS_EXPORTED` **before** streaming (HLD §4.2); cells starting with `=`, `+`, `-`, `@`, TAB, CR prefixed with `'` (LLD §3.8). Allowed on every status (D-37) | GST-7, PRV-5 |
+| `exportGuests` | `GET …/exports/guests.csv` | E · R (EDITOR+, D-42) | 200 `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="guests-<yyyy-mm-dd>.csv"` | 429 (W4) | `dashboard` module, read-write tx: audit `GUESTS_EXPORTED` **before** streaming (HLD §4.2); cells starting with `=`, `+`, `-`, `@`, TAB, CR prefixed with `'` (LLD §3.8). Allowed on every status (D-37) | GST-7, PRV-5 |
 
 **CSV format (import template = export columns, so a round trip works):** header row required, names case-insensitive: `household` (required; rows with the same value form one **new** household), `first_name` (required), `last_name`, `age_group` (`ADULT|CHILD|INFANT`, default `ADULT`), `needs_seat` (`true|false`, infants only), `email`, `phone` (E.164), `tags` (`;`-separated, created if missing), `household_email`, `household_phone`, `plus_one_allowance` (0–10), `notes`. Comma delimiter, RFC 4180 quoting (parser choice Q-L6). Values are stored verbatim after A4 normalization; formula characters are neutralized on **export**, the only place a spreadsheet will read them (GST-7). Imports never merge into existing households; matches are duplicate **warnings** (GST-6). Export adds read-only columns `rsvp_status`, `meal`, `dietary_notes`, `table`, `origin`.
 
@@ -407,14 +419,14 @@ type Dashboard = {
   attendingByAgeGroup: { adult: number; child: number; infant: number };                          // DSH-1
   meals: { mealOptionId: UUID; name: string; retired: boolean; count: number }[];                 // DSH-2, attending only
   attendingWithoutMeal: number;
-  households: { invited: number; responded: number }; responseRate: number /* responded/invited, 0..1 */; // DSH-3
+  households: { invited: number; responded: number }; responseRate: number /* responded/invited, 0..1, D-44 */; // DSH-3
   rsvpDeadline: LocalDate | null; daysUntilDeadline: number | null;   // wedding tz; negative after the deadline
   invitations: Record<InvitationDisplayState, number>;                                            // J3
   seating: { attendingSeated: number; attendingUnseated: number; needsAttention: number;
              seatsTaken: number; totalCapacity: number };                                         // DSH-4
 };
 ```
-"Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1). Response rate is per household because the household is the unit that answers (Q-A4). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4).
+"Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1). Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4).
 
 ### B9. Seating (SEAT-1…9, D-15, D-19, D-29)
 
@@ -422,8 +434,8 @@ type Dashboard = {
 |---|---|---|---|---|---|---|
 | `getSeatingPlan` | `GET …/seating` | V · R | 200 `SeatingPlan` | — | One call for the canvas (≤ 100 tables, ≤ 1,000 guests); polled every 10–15 s (A-11, SEAT-9) | SEAT-1, SEAT-9 |
 | `listSeatingAttention` | `GET …/seating/attention` | V · R | 200 `AttentionItem[]` | — | Flags of D-15 (seated ∧ declined), oldest first | SEAT-7, DSH-4 |
-| `createTable` | `POST …/seating/tables` | E · W | 201 `SeatingTable` | 409 `name-taken` | Plan created lazily (one per wedding) | SEAT-2 |
-| `updateTable` | `PATCH …/seating/tables/{tableId}` | E · W | 200 `SeatingTable` | 409 `capacity-below-assigned` (SEAT-8); 409 `stale-version` | Capacity change: L6 `FOR NO KEY UPDATE`, count, versioned update (CONC §4). Name/shape/position: `@Version` only | SEAT-2, SEAT-8 |
+| `createTable` | `POST …/seating/tables` | E · W | 201 `SeatingTable` | 409 `name-taken` (D-46) | Plan created lazily (one per wedding) | SEAT-2, D-46 |
+| `updateTable` | `PATCH …/seating/tables/{tableId}` | E · W | 200 `SeatingTable` | 409 `capacity-below-assigned` (SEAT-8); 409 `name-taken` (D-46); 409 `stale-version` | Capacity change: L6 `FOR NO KEY UPDATE`, count, versioned update (CONC §4). Name/shape/position: `@Version` only | SEAT-2, SEAT-8 |
 | `deleteTable` | `DELETE …/seating/tables/{tableId}` | E · W | 204 | — | Cascades assignments: guests become unseated (DBD §4.5) | SEAT-2 |
 | `assignSeat` | `POST …/seating/assignments` | E · W | 201 `Assignment` | 409 `guest-not-attending` (SEAT-7); 409 `capacity-exceeded` (SEAT-5); 409 `guest-already-seated` (SEAT-4); 409 `stale-version` (household changed twice during the protocol) | L2 `FOR SHARE` → L4 `FOR SHARE` → L6 → count → L7 insert (CONC §2, LLD §6.5). No version | SEAT-3…6, US-06 |
 | `moveSeat` | `PUT …/seating/assignments/{guestId}` | E · W | 200 `Assignment` | 409 `seat-changed` (`fromTableId` no longer true); 409 `capacity-exceeded`; 409 `guest-not-attending` | As assign, L6 on the destination only, conditional update `WHERE table_id = :from` (CONC §4) | SEAT-3, SEAT-5, US-06 |
@@ -445,7 +457,7 @@ type UpdateTableRequest = Partial<CreateTableRequest> & { version: number };   /
 type AssignSeatRequest = { guestId: UUID; tableId: UUID };
 type MoveSeatRequest = { tableId: UUID; fromTableId: UUID };
 ```
-Validation (DBD §4.5): `name` 1–50 (unique per plan, case-insensitive → `name-taken`; needs a unique index on `(wedding_id, plan_id, lower(name))`, see Q-A6), `capacity` 1–30, `posX`/`posY` −100,000…100,000; `tableId ≠ fromTableId`. SEAT-10 (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+Validation (DBD §4.5): `name` 1–50 (unique per plan, case-insensitive → `name-taken`, through the unique index `(wedding_id, plan_id, lower(name))` in V10, D-46), `capacity` 1–30, `posX`/`posY` −100,000…100,000; `tableId ≠ fromTableId`. SEAT-10 (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
 
 ---
 
@@ -473,24 +485,60 @@ If the chosen generator lacks 3.1 support, `springdoc.api-docs.version=openapi_3
 
 ---
 
-## Open questions raised by the API design
+### C4. Follow-up edits for the bookkeeping PR
+This PR edits only `docs/api/` and `docs/security/`. After merge, these accepted documents need the following edits so they match D-41…D-47 and the deviations above (none is a redesign).
 
-Each has a recommendation; none blocks the rest of this design.
+| Document | Section | Edit | Source |
+|---|---|---|---|
+| OPEN_QUESTIONS | Resolved | Add D-41…D-47 with the owner's verbatim answers ([Decisions](#decisions-raised-by-the-api-design-d-41d-47)); "Where they live": D-41…D-47 → API.md / THREAT_MODEL | D-41…D-47 |
+| PROJECT_STATUS, ROADMAP | Phase 4 | Phase 4 deliverables merged (PR #10); API gate still open | — |
+| ADR-005 | Header / Status | Note "Amended by API.md §A16 (Phase 4)", items 1–10 | §A16 |
+| ADR-006 | Caddy service | No edge rate limiting; standard Caddy image; `request_body max_size` only | D-41 |
+| ADR-004 | §4 CSRF | Cookie `__Host-XSRF-TOKEN`, header `X-XSRF-TOKEN`, via `csrf.spa()` (S10) | D-45 |
+| HLD | §3 diagram ("edge rate limit") and container table ("coarse per-IP limits") | Remove the Caddy rate limit | D-41 |
+| HLD | §9.2 rate-limiting row | One layer (the app); the limits are set (API.md §A8); property `server.forward-headers-strategy` → `server.request.header.forwarded.strategy=web-server` (Boot 4) + `server.tomcat.remoteip.internal-proxies` pinned to the Compose subnet | D-41, §A8 |
+| HLD | §5.3 | `DELETE /users/me` → `POST /api/v1/users/me/deletion`; case "Other weddings": the last-owner block applies only to `PLANNING`/`COMPLETED` weddings; on a read-only one the membership is removed and the wedding may end without an `OWNER` | §A16 item 5, D-47 |
+| HLD | §4.1 `wedding` row | `WeddingAccess`: `MEMBERSHIP` intent allowed on read-only weddings | D-47 |
+| LLD | §2.1 `shared` | `AccessIntent { READ, WRITE, DELETE, MEMBERSHIP }` | D-47 |
+| LLD | §3.2 domain table and rules | `WeddingMember` invariant: ≥ 1 `OWNER` **while the wedding is `PLANNING`/`COMPLETED`**; `WeddingAccess` rules: `MEMBERSHIP` passes on every status; `MemberInvite`: not acceptable on `ARCHIVED`/`CANCELLED`, revoked by cancellation and archiving | D-47, review |
+| LLD | §3.2 `AccessIntent.DELETE` table | Paths: wedding deletion `POST /api/v1/weddings/{id}/deletion`; account deletion `POST /api/v1/users/me/deletion` | §A16 item 5 |
+| LLD | §5.1 wedding state machine notes | `MEMBERSHIP` allowed like `DELETE`; cancellation and the `→ ARCHIVED` transition revoke pending member invites and cancel their `MEMBER_INVITE` emails in the same transaction | D-47, review |
+| LLD | §5.4 co-owner invite | New `PENDING → REVOKED` trigger "wedding cancelled or archived"; acceptance on a read-only wedding → `invalid-invite` | review |
+| LLD | §6.7 diagram | `DELETE /weddings/w, body confirmName` → `POST /weddings/w/deletion, body confirmName` | §A16 item 5 |
+| LLD | §6.8 text and diagram | `DELETE /users/me` → `POST /users/me/deletion`; case C on a read-only wedding: remove the membership even when last `OWNER` (no 409); case A′ when no other `OWNER` exists (possible after D-47): delete as in case B instead of transferring; preview field `leavesWithoutOwner` | D-47, §B1 |
+| LLD | §9.1 | CSRF cookie name; S10 assertions | D-45, §A10 |
+| LLD | §10 | Add `MethodArgumentTypeMismatchException` (path variables) and `NoResourceFoundException` → 404 `not-found`; `wedding-not-planning`, `invitation-revoked`, `conflict` types | PROBLEM_TYPES §4 |
+| LLD | §11.2 R15 | Add: `AccessIntent.MEMBERSHIP` referenced only by `MembershipService` and the `WeddingAccess` implementation | D-47 |
+| LLD | §12 S10 | Pass criteria: `spa()` accepts a `__Host-XSRF-TOKEN` repository; the cookie is set on `GET /api/v1/users/me` after login and after logout; mutations then succeed | D-45, §A10 |
+| CONCURRENCY | §12 | Invariant "≥ 1 `OWNER`" holds for `PLANNING`/`COMPLETED`; on `ARCHIVED`/`CANCELLED` the last `OWNER` may leave (same L1 protocol); test: last owner leaves a cancelled wedding → 204 | D-47 |
+| DATABASE_DESIGN | §4.2 `wedding_member` | Same invariant wording | D-47 |
+| DATABASE_DESIGN | §4.5 `seating_table` | Unique index `(wedding_id, plan_id, lower(name))` | D-46 |
+| MIGRATIONS | V10 | Add that index | D-46 |
+| TENANCY_AND_SECURITY | §4.2 | Acceptance checks the wedding status after binding (`ARCHIVED`/`CANCELLED` → generic `invalid-invite`); §7 T14 adds "last `OWNER` of a cancelled wedding in another workspace → deletion succeeds, membership removed" | D-47, review |
 
-### Q-A1 — Edge rate limiting in Caddy needs a non-standard build
-HLD §3/§9.2 and ADR-006 put a "coarse per-IP limit" in Caddy. Standard Caddy has no rate-limit directive: `rate_limit` comes from the third-party `mholt/caddy-ratelimit` module, which needs a custom `xcaddy build`, and a stock binary fails with "unrecognized directive: rate_limit" [src: https://github.com/mholt/caddy-ratelimit; https://caddy.community/t/unrecognized-directive-rate-limit/30359, 2026-12-16]. **Recommended:** drop the Caddy rate-limit layer for the MVP. The app buckets (A8) are authoritative and keyed better (token, user); Caddy keeps the standard `request_body max_size`. Revisit in Phase 10 (a custom Caddy image is a dependency and supply-chain decision). The HLD/ADR-006 wording should then be amended.
+## Decisions raised by the API design (D-41…D-47)
 
-### Q-A2 — Who may export the guest list (GST-7)?
-**Recommended:** `EDITOR`+ (as designed). A `VIEWER` (e.g. a parent helping with seating) can read the list on screen, but a one-click bulk PII file is the higher-risk path, and access/portability requests are the couple's job as controller (A-10). Alternative: every member.
+The owner answered every question on 2026-12-16, each with the recommended option; Q-A7 came from the PR #10 review. The bookkeeping PR adds them to OPEN_QUESTIONS as D-41…D-47. The design text above already applies them.
 
-### Q-A3 — Password policy length (Keycloak realm)
-NIST SP 800-63B-4 §3.1.1.2: passwords used as a single factor must be at least 15 characters (8 when part of MFA), with no composition rules and a blocklist check. The MVP has no MFA. **Recommended:** minimum 15, maximum ≥ 64, `notUsername`, `notEmail`, a common-password blocklist, no composition rules ([THREAT_MODEL §6](../security/THREAT_MODEL.md#6-keycloak-realm-hardening)). Google sign-in (D-16) is the low-friction path. Alternative: 12 with a blocklist (friendlier, below NIST).
+### Q-A1 — Edge rate limiting in Caddy needs a non-standard build — **Decided (D-41)**
+**Decision:** "App limits only (Recommended)". No Caddy rate limiting in the MVP; standard Caddy; the app's buckets (§A8) are authoritative; revisit in Phase 10.
+*Context:* HLD §3/§9.2 and ADR-006 put a coarse per-IP limit in Caddy, but standard Caddy has no rate-limit directive: `rate_limit` comes from the third-party `mholt/caddy-ratelimit` module, which needs a custom `xcaddy build`, and a stock binary fails with "unrecognized directive: rate_limit" [src: https://github.com/mholt/caddy-ratelimit; https://caddy.community/t/unrecognized-directive-rate-limit/30359, 2026-12-16]. Caddy keeps the standard `request_body max_size`.
 
-### Q-A4 — Response rate definition (DSH-3)
-**Recommended:** households with at least one answer ÷ households (the household is the unit that answers, D-07). Alternative: answered guests ÷ guests, which plus-ones (always answered) inflate.
+### Q-A2 — Who may export the guest list (GST-7)? — **Decided (D-42)**
+**Decision:** "EDITOR and OWNER (Recommended)". `exportGuests` is `EDITOR`+; a `VIEWER` gets 403.
 
-### Q-A5 — `__Host-` prefix for the CSRF cookie
-**Recommended:** yes (`__Host-XSRF-TOKEN`), verified in spike S10. Cost: the SPA reads a non-default cookie name; the fallback is ADR-004 §4's explicit repository. Only `auth.<domain>` (Keycloak) is a sibling today, so the risk closed is small, but it's free.
+### Q-A3 — Password policy length (Keycloak realm) — **Decided (D-43)**
+**Decision:** "15 characters (Recommended)". Minimum 15, maximum ≥ 64, a breached/common-password blocklist, no composition rules (NIST SP 800-63B-4 §3.1.1.2 for single-factor passwords; [THREAT_MODEL §6](../security/THREAT_MODEL.md#6-keycloak-realm-hardening)). Google sign-in (D-16) is unaffected.
 
-### Q-A6 — Unique table names per plan
-DBD §4.5 has no uniqueness on `seating_table.name`. **Recommended:** add `UNIQUE (wedding_id, plan_id, lower(name))` when slice 7.8 writes its migration (two "Table 5"s confuse the canvas and the SEAT-10 export). Alternative: allow duplicates and drop `name-taken` from `createTable`/`updateTable`. This is a DB delta, so it goes to the owner with the slice.
+### Q-A4 — Response rate definition (DSH-3) — **Decided (D-44)**
+**Decision:** "Households answered (Recommended)". Response rate = households that submitted ÷ households invited (§B8).
+
+### Q-A5 — `__Host-` prefix for the CSRF cookie — **Decided (D-45)**
+**Decision:** "__Host-XSRF-TOKEN (Recommended)". The CSRF cookie is `__Host-XSRF-TOKEN`, header `X-XSRF-TOKEN`; spike S10 confirms that `spa()` can be configured with it and that the cookie is issued (§A10).
+
+### Q-A6 — Unique table names per plan — **Decided (D-46)**
+**Decision:** "Unique, case-insensitive (Recommended)". Unique index `(wedding_id, plan_id, lower(name))` on `seating.seating_table` in the seating migration V10; a duplicate returns 409 `name-taken`.
+
+### Q-A7 — Account deletion vs read-only weddings (D-37 × D-39) — **Decided (D-47)**
+**Decision:** "Allow membership changes (Recommended)". On `ARCHIVED`/`CANCELLED` weddings membership changes stay allowed: an `OWNER` may change roles (promote someone), any member may leave, and the last `OWNER` may leave; the wedding stays with its workspace and retention anonymizes it. Implemented as `AccessIntent.MEMBERSHIP` (§B0, §B2), so account deletion is never stuck.
+*Context (PR #10 review):* D-39 blocks account deletion while the user is the last `OWNER` of a wedding in another workspace, "so the user can promote someone first"; but promoting and leaving were `WRITE` intents, which D-37 rejects on read-only weddings, so the only exit was deleting someone else's wedding. Account erasure is the account holder's GDPR right (THREAT_MODEL §8.3).
