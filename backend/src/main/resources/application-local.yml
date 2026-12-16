@@ -1,0 +1,6 @@
+# Local development against the Compose stack (compose.yaml, MIGRATIONS §5.1).
+# Export the variables from .env first, e.g. `set -a; source ../.env; set +a`.
+spring:
+  datasource:
+    hikari:
+      leak-detection-threshold: 30000   # 30 s; MIGRATIONS §5.5: LOCAL/TEST only
