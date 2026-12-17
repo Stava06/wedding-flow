@@ -42,6 +42,7 @@ Sources were checked on 2026-12-16 on Maven Central metadata and POMs, npm regis
 | ArchUnit | 1.5.1 | | Maven Central |
 | Playwright | 1.66.0 | E2E (PRD §8.2) | https://registry.npmjs.org/@playwright/test |
 | Vitest | 5.1.2 | Frontend unit tests | https://registry.npmjs.org/vitest |
+| Spring Boot Mail | `spring-boot-starter-mail` (BOM) | SMTP `EmailTransport` of `notification` (NTF-1): Mailpit locally, a provider over SMTP for the demo. **Added in Phase 6 (D-69, 2026-12-17)** | spring-boot-dependencies-4.2.0.pom |
 | Mailpit | v1.35.1 | Local SMTP sink (NTF-1) | https://api.github.com/repos/axllent/mailpit/releases |
 | Reverse proxy | **Caddy 2.11.9** (2026-11-05) | Redacts `Authorization`/`Cookie` in access logs by default (HLD §9.2) | https://api.github.com/repos/caddyserver/caddy/releases/latest ; https://caddyserver.com/docs/caddyfile/directives/log |
 
