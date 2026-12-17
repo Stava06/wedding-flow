@@ -49,8 +49,8 @@ jobs:
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
 
-      # Orval (D-51) from contracts/openapi.yaml; a no-op until the backend commits the spec, after
-      # which a contract change that breaks the SPA fails typecheck below (API.md §C3).
+      # Orval (D-51) from the committed contracts/openapi.yaml (fails if it's missing); a contract
+      # change that breaks the SPA then fails typecheck below (API.md §C3).
       - name: Generate API client
         run: pnpm api:generate
 
