@@ -136,6 +136,33 @@ public final class FakeOidcProvider {
         }
     }
 
+    /**
+     * A valid logout token for {@code subject} with one claim changed: {@code value == null}
+     * removes the claim. For the validation negative tests.
+     */
+    public String signLogoutTokenWith(String subject, String claim, Object value) {
+        JWTClaimsSet valid = JWTClaimsSetHolder.parse(signLogoutToken(subject, null));
+        Map<String, Object> claims = new HashMap<>(valid.getClaims());
+        if (value == null) {
+            claims.remove(claim);
+        } else {
+            claims.put(claim, value);
+        }
+        JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder();
+        claims.forEach((name, v) -> builder.claim(name, v instanceof Date date ? date : v));
+        return sign(builder.build(), new JOSEObjectType("logout+jwt"), key);
+    }
+
+    private static final class JWTClaimsSetHolder {
+        static JWTClaimsSet parse(String jwt) {
+            try {
+                return SignedJWT.parse(jwt).getJWTClaimsSet();
+            } catch (java.text.ParseException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
     private String signLogoutToken(String subject, String sid, String issuer, RSAKey signingKey) {
         Instant now = Instant.now();
         JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()

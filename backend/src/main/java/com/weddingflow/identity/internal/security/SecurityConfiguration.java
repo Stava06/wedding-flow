@@ -23,6 +23,7 @@ import org.springframework.security.web.context.RequestAttributeSecurityContextR
 import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.header.HeaderWriterFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.writers.CrossOriginResourcePolicyHeaderWriter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
@@ -85,7 +86,13 @@ class SecurityConfiguration {
             throws Exception {
         OidcClientInitiatedLogoutSuccessHandler rpLogout =
                 new OidcClientInitiatedLogoutSuccessHandler(clientRegistrations);
-        rpLogout.setPostLogoutRedirectUri("{baseUrl}/");   // fixed, never from the request (AT-16)
+        // {baseUrl} is resolved from the request's scheme and host (and, once trusted, forwarded
+        // headers); no client-supplied redirect parameter is used (AT-16). Keycloak's exact
+        // post.logout.redirect.uris list is the real guard against a forged host.
+        // TODO(deploy slice): behind Caddy set server.request.header.forwarded.strategy=web-server
+        // and server.tomcat.remoteip.internal-proxies (HLD §9.2, API.md §A8), or {baseUrl} comes
+        // out as http:// and Keycloak rejects both this URI and the login redirect_uri.
+        rpLogout.setPostLogoutRedirectUri("{baseUrl}/");
 
         http.securityMatcher("/**")
                 .authorizeHttpRequests(a -> {
@@ -128,6 +135,8 @@ class SecurityConfiguration {
                         .accessDeniedHandler(new ProblemAccessDeniedHandler(problems)))
                 .addFilterAfter(new AbsoluteSessionLifetimeFilter(clock, properties.absoluteSessionLifetime()),
                         SecurityContextHolderFilter.class)
+                // Before Spring's back-channel logout filter (registered just before CsrfFilter).
+                .addFilterAfter(new BackChannelLogoutErrorFilter(), HeaderWriterFilter.class)
                 .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class)
                 .addFilterAfter(new ProvisioningFilter(provisioning, tenantContext, problems),
                         AuthorizationFilter.class);

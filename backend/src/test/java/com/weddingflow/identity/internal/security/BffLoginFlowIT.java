@@ -11,9 +11,13 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -262,6 +266,47 @@ class BffLoginFlowIT extends AbstractPostgresIT {
         assertThat(response.statusCode()).isEqualTo(400);
         assertThat(sessionCount(subject)).isEqualTo(1);
         assertThat(browser.get("/api/v1/users/me").statusCode()).isEqualTo(200);
+    }
+
+    /**
+     * Logout-token validation (OIDC Back-Channel Logout 1.0 §2.6, LLD §9.2): each broken token
+     * is refused with 400 and ends nothing.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("brokenLogoutTokens")
+    void backChannelLogoutRejectsAnInvalidToken(String name, String claim, Object value) {
+        String subject = "bc-invalid-" + UUID.randomUUID();
+        TestBrowser browser = new TestBrowser(port);
+        completeLogin(browser, startLogin(browser), subject, "sid-" + UUID.randomUUID());
+
+        HttpResponse<String> response = new TestBrowser(port).postForm("/logout/connect/back-channel/keycloak",
+                Map.of("logout_token", IDP.signLogoutTokenWith(subject, claim, value)), Map.of());
+
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(sessionCount(subject)).isEqualTo(1);
+        assertThat(browser.get("/api/v1/users/me").statusCode()).isEqualTo(200);
+    }
+
+    /** Control for the cases above: the rebuilt token with only a fresh jti is accepted. */
+    @Test
+    void backChannelLogoutAcceptsTheRebuiltTokenWhenNothingIsBroken() {
+        String subject = "bc-control-" + UUID.randomUUID();
+        TestBrowser browser = new TestBrowser(port);
+        completeLogin(browser, startLogin(browser), subject, "sid-" + UUID.randomUUID());
+
+        HttpResponse<String> response = new TestBrowser(port).postForm("/logout/connect/back-channel/keycloak",
+                Map.of("logout_token", IDP.signLogoutTokenWith(subject, "jti", UUID.randomUUID().toString())), Map.of());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(sessionCount(subject)).isZero();
+    }
+
+    static Stream<Arguments> brokenLogoutTokens() {
+        return Stream.of(
+                Arguments.of("wrong iss", "iss", "https://other-issuer.example/realms/weddingflow"),
+                Arguments.of("wrong aud", "aud", List.of("another-client")),
+                Arguments.of("missing events", "events", null),
+                Arguments.of("nonce present", "nonce", "n-" + UUID.randomUUID()));
     }
 
     /**
