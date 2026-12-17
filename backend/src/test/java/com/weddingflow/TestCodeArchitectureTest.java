@@ -11,7 +11,6 @@ import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 
-import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.security.test.web.support.WebTestUtils;
 
@@ -32,7 +31,9 @@ class TestCodeArchitectureTest {
     @ArchTest
     static final ArchRule no_test_replaces_the_csrf_token_repository = noClasses()
             .should().callMethod(SecurityMockMvcRequestPostProcessors.class, "csrf")
-            .orShould().dependOnClassesThat().belongToAnyOf(SecurityMockMvcRequestBuilders.class)
+            // By name: a class literal here would make this rule its own violation.
+            .orShould().dependOnClassesThat().haveFullyQualifiedName(
+                    "org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders")
             .orShould().callMethodWhere(target(name("setCsrfTokenRepository"))
                     .and(target(owner(equivalentTo(WebTestUtils.class)))))
             .because("csrf() swaps the shared context's CSRF token repository for every later test");
