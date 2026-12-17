@@ -282,7 +282,12 @@ class WeddingEndpointIT extends AbstractPostgresIT {
         // A role check still comes first: a viewer gets 403, not 409.
         assertThat(api.patchJson(viewer, path, Map.of("displayName", "x", "version", 1)).status()).isEqualTo(403);
 
-        // MEMBERSHIP (D-47): role changes and leaving still work, including the last owner leaving.
+        // MEMBERSHIP (D-47): role changes and leaving still work, including the last owner leaving;
+        // demoting the last owner is still refused (CONC §12).
+        Response demoteLast = api.patchJson(owner, path + "/members/" + owner.id(),
+                Map.of("role", "EDITOR", "version", memberVersion(owner)));
+        assertThat(demoteLast.status()).isEqualTo(409);
+        assertThat(demoteLast.problem()).isEqualTo("last-owner");
         long editorVersion = memberVersion(editor);
         assertThat(api.patchJson(owner, path + "/members/" + editor.id(),
                 Map.of("role", "VIEWER", "version", editorVersion)).status()).isEqualTo(200);
@@ -294,6 +299,27 @@ class WeddingEndpointIT extends AbstractPostgresIT {
         assertThat(api.get(editor, path).status()).isEqualTo(200);
         assertThat(api.patchJson(editor, path + "/members/" + editor.id(),
                 Map.of("role", "OWNER", "version", memberVersion(editor))).status()).isEqualTo(403);
+    }
+
+    /**
+     * CONC §12 test list: demoting the last OWNER is refused on every status, including the
+     * read-only ones where leaving is allowed (D-47); promoting someone still works there.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"COMPLETED", "ARCHIVED", "CANCELLED"})
+    void theLastOwnerCannotBeDemotedOnAnEndedWeddingButPromotionWorks(String status) throws Exception {
+        forceStatus(wedding, status);
+        Response demote = api.patchJson(owner, path + "/members/" + owner.id(),
+                Map.of("role", "VIEWER", "version", memberVersion(owner)));
+        assertThat(demote.status()).isEqualTo(409);
+        assertThat(demote.problem()).isEqualTo("last-owner");
+        assertThat(demote.text("weddingId")).isEqualTo(wedding.toString());
+
+        Response promote = api.patchJson(owner, path + "/members/" + editor.id(),
+                Map.of("role", "OWNER", "version", memberVersion(editor)));
+        assertThat(promote.status()).isEqualTo(200);
+        assertThat(count("SELECT count(*) FROM wedding.wedding_member WHERE wedding_id = ? AND role = 'OWNER'",
+                wedding)).isEqualTo(2);
     }
 
     @ParameterizedTest
