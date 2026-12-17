@@ -85,6 +85,8 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 | W4 export per user | `exportGuests` | 20 / h | Bulk PII; also audited |
 | W5 reveal per user | `revealInvitationLink` | 300 / h | "Copy link" for every household of a 180-household wedding in one sitting |
 
+**Status (slice 7.2, owner answer 2026-12-17, "Defer, track it (Recommended)"):** no limiter exists yet, so W1 and U2 are not in slice 7.2; like L1/L2 they must be in place and tested **before any public deployment** (Phase 10). Until then `invalid-invite` stays generic for every cause (D-26), so it is no oracle, and invite tokens are 256-bit.
+
 Keycloak's own brute-force detection protects the password form ([THREAT_MODEL §6](../security/THREAT_MODEL.md#6-keycloak-realm-hardening)).
 
 **Trusted proxies.** The client IP comes from `X-Forwarded-For` only when the TCP peer is Caddy. Caddy "will ignore [`X-Forwarded-*`] values from incoming requests, to prevent spoofing" unless `trusted_proxies` is set [src: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy, 2026-12-16]; with no CDN in front we leave it unset, so the value Caddy forwards is the real peer. The app uses the servlet container's handling (`server.request.header.forwarded.strategy=web-server`, recommended over the framework filter [src: Spring Boot how-to "Running Behind a Front-end Proxy Server", https://docs.spring.io/spring-boot/how-to/webserver.html, 2026-12-16]) with `server.tomcat.remoteip.internal-proxies` pinned to the Compose network's fixed subnet instead of the default private-range pattern. The docs warn against trusting all proxies in production [same src]. HLD §9.2 uses the same properties (updated by the bookkeeping PR, §C4). Test AT-11 sends a spoofed `X-Forwarded-For` directly to the app port and asserts it is ignored.
@@ -475,7 +477,7 @@ type UpdateTableRequest = Partial<CreateTableRequest> & { version: number };   /
 type AssignSeatRequest = { guestId: UUID; tableId: UUID };
 type MoveSeatRequest = { tableId: UUID; fromTableId: UUID };
 ```
-Validation (DBD §4.5): `name` 1–50 (unique per plan, case-insensitive → `name-taken`, through the unique index `(wedding_id, plan_id, lower(name))` in V10, D-46), `capacity` 1–30, `posX`/`posY` −100,000…100,000; `tableId ≠ fromTableId`. SEAT-10 (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+Validation (DBD §4.5): `name` 1–50 (unique per plan, case-insensitive → `name-taken`, through the unique index `(wedding_id, plan_id, lower(name))` in the seating migration (planned V11), D-46), `capacity` 1–30, `posX`/`posY` −100,000…100,000; `tableId ≠ fromTableId`. SEAT-10 (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
 
 ### B10. UX gap additions (G-1…G-8)
 The UX design ([UX.md §13](../ux/UX.md#13-api-gaps-found-by-the-ux-design)) found eight places where the screens need more than this API returned. They are closed here, before the slices that use them, by the types and rows marked "G-n" in §B4–§B9. Every change is additive under §A15 (new fields, new operations, new filter values), with one exception: the `q` parameter is removed from three `GET` lists before any of them exists in `contracts/openapi.yaml` (G-4), so no deployed client is affected. None needs a migration.
@@ -563,7 +565,7 @@ This PR edits only `docs/api/` and `docs/security/`. After merge, these accepted
 | CONCURRENCY | §12 | Invariant "≥ 1 `OWNER`" holds for `PLANNING`/`COMPLETED`; on `ARCHIVED`/`CANCELLED` the last `OWNER` may leave (same L1 protocol); test: last owner leaves a cancelled wedding → 204 | D-47 |
 | DATABASE_DESIGN | §4.2 `wedding_member` | Same invariant wording | D-47 |
 | DATABASE_DESIGN | §4.5 `seating_table` | Unique index `(wedding_id, plan_id, lower(name))` | D-46 |
-| MIGRATIONS | V10 | Add that index | D-46 |
+| MIGRATIONS | V10 (now planned V11) | Add that index | D-46 |
 | TENANCY_AND_SECURITY | §4.2 | Acceptance checks the wedding status after binding (`ARCHIVED`/`CANCELLED` → generic `invalid-invite`); §7 T14 adds "last `OWNER` of a cancelled wedding in another workspace → deletion succeeds, membership removed" | D-47, review |
 | LLD, TENANCY_AND_SECURITY | §3.2, §6.8; §7 T14 | Case A′ without an `OWNER`: the "binding without `require`" exception covers the deletion too; the preview lists it under `deletions`; T14 scenario (removed from an own-workspace wedding, cancelled, last `OWNER` left → account deletion deletes it, deferred FKs pass) | D-47, re-review |
 | CONCURRENCY, HLD, OPEN_QUESTIONS | CONC §0.2, §15.1; HLD §5.2; D-29 row | `wedding.member_invite` placed as level L1a between L1 and L2; the create-versus-cancel race noted | re-review |
@@ -591,7 +593,7 @@ The owner answered every question on 2026-12-16, each with the recommended optio
 **Decision:** "__Host-XSRF-TOKEN (Recommended)". The CSRF cookie is `__Host-XSRF-TOKEN`, header `X-XSRF-TOKEN`; spike S10 confirms that `spa()` can be configured with it and that the cookie is issued (§A10).
 
 ### Q-A6 — Unique table names per plan — **Decided (D-46)**
-**Decision:** "Unique, case-insensitive (Recommended)". Unique index `(wedding_id, plan_id, lower(name))` on `seating.seating_table` in the seating migration V10; a duplicate returns 409 `name-taken`.
+**Decision:** "Unique, case-insensitive (Recommended)". Unique index `(wedding_id, plan_id, lower(name))` on `seating.seating_table` in the seating migration (planned V11); a duplicate returns 409 `name-taken`.
 
 ### Q-A7 — Account deletion vs read-only weddings (D-37 × D-39) — **Decided (D-47)**
 **Decision:** "Allow membership changes (Recommended)". On `ARCHIVED`/`CANCELLED` weddings membership changes stay allowed: an `OWNER` may change roles (promote someone), any member may leave, and the last `OWNER` may leave; the wedding stays with its workspace and retention anonymizes it. Implemented as `AccessIntent.MEMBERSHIP` (§B0, §B2), so account deletion is never stuck.

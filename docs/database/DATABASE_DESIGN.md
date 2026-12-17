@@ -255,7 +255,7 @@ Indexes: `UNIQUE (wedding_id, id)` (FK target and every scoped lookup); `(weddin
 #### `guest.guest` (GST-2, GST-6, D-19, RSVP-4)
 | Column | Type | Null | Default | Key / check |
 |---|---|---|---|---|
-| `id` | uuid | no | | PK; U(`wedding_id`,`id`); **U(`wedding_id`,`household_id`,`id`)** (`uq_guest_wedding_household_id`, D-32 FK target; created in V6, before `rsvp_response` in V8) |
+| `id` | uuid | no | | PK; U(`wedding_id`,`id`); **U(`wedding_id`,`household_id`,`id`)** (`uq_guest_wedding_household_id`, D-32 FK target; created in the guest migration (planned V7), before `rsvp_response` (planned V9)) |
 | `wedding_id` | uuid | no | | |
 | `household_id` | uuid | no | | FK→`household(wedding_id, id)` (composite, `NO ACTION`) |
 | `first_name` | text | no | | `1..100` |

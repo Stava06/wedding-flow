@@ -149,13 +149,18 @@ Re-importing the whole file means dropping the realm in the admin console and re
 | `WF_PROBLEM_TYPE_BASE_URI` | Base of Problem `type` URIs (PROBLEM_TYPES §1; the domain waits on Q-01) | no (`https://weddingflow.invalid/problems/`) |
 | `WF_MAIL_FROM` | Sender address of the email worker (`notification`) | no (`WeddingFlow <no-reply@weddingflow.invalid>`) |
 | `WF_MAIL_DAILY_QUOTA` | Emails the worker sends per UTC day; the rest stays queued (ADR-006: Resend's free tier allows 100) | no (`100`) |
+| `WF_TOKEN_KEYS` | AES-256 keys for invite tokens at rest (D-14, HLD §9.1): `kid:base64key[,kid:base64key…]`, 32-byte keys, the **first** encrypts new tokens and every listed key still decrypts (rotation: put the new key first, keep the old ones). Never in the repository or the database | yes |
+| `WF_APP_BASE_URL` | Public origin of the SPA, for emailed links such as `<base>/invite#<token>` (API.md §B2; the token stays in the fragment) | no (`http://localhost:5173`) |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | SMTP server of the email worker (Boot's `spring.mail.*`); set by the `local` profile to Mailpit, by the environment for the demo's provider (Q-08) | for sending (no host = no transport) |
 
 Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns all of
 them off. The daily audit purge (D-30) runs at `weddingflow.audit.purge-cron` (default
 `0 17 3 * * *`, UTC); the 24-month cutoff itself is fixed in `audit.purge_expired_audit_entries()`.
 The email dispatcher runs every `weddingflow.notification.poll-interval` (5 s), and the email purge
-daily at 03:27 UTC (90 days, fixed in `notification.purge_finished_emails()`). Tests run with
+daily at 03:27 UTC (90 days, fixed in `notification.purge_finished_emails()`). The `wedding` jobs
+(`weddingflow.wedding.jobs.*`, UTC): the lifecycle transitions hourly at minute 7, the retention
+trigger daily at 02:37, the closed-invite purge daily at 03:47; lifecycle and retention also run
+once at start-up (`run-on-startup`, LLD §6.9). A cron of `"-"` disables one job. Tests run with
 scheduling off and call the services directly; `ScheduledJobsIT` checks the registrations.
 
 Values for local development are in the repository's `.env.example`. Never commit `.env`.
