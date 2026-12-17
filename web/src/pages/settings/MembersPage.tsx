@@ -12,7 +12,7 @@ import {
   useRevokeMemberInvite,
   useUpdateMemberRole,
 } from '../../api/generated/endpoints/wedding/wedding';
-import type { Member, MemberInvite, Wedding } from '../../api/generated/model';
+import type { Member, MemberInvite } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { useMe } from '../../api/me';
 import { fieldErrorMessage, mapFieldErrors } from '../../api/problemMessages';
@@ -21,7 +21,7 @@ import { useEnumLabel } from '../../components/badges';
 import { primaryButton, rowButton } from '../../components/buttons';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { RadioChoice, TextInput } from '../../components/fields';
-import { addMonths, formatInstantDate, formatLocalDate, instantDateIn } from '../../i18n/format';
+import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
 import { Page } from '../../shell/Page';
@@ -45,19 +45,6 @@ export function emailCode(value: string): string | undefined {
     return 'INVALID_EMAIL';
   }
   return /\s/.test(email) ? 'INVALID_EMAIL' : undefined;
-}
-
-/**
- * The date an ownerless read-only wedding is anonymized (UX.md §5.2, D-23): `ARCHIVED` →
- * eventDate + 12 months; `CANCELLED` → min(cancelledAt, eventDate) + 12 months.
- */
-export function anonymizationDate(wedding: Wedding): string | undefined {
-  if (wedding.status === 'ARCHIVED') return addMonths(wedding.eventDate, 12);
-  if (wedding.status === 'CANCELLED') {
-    const cancelled = wedding.cancelledAt === null ? wedding.eventDate : instantDateIn(wedding.cancelledAt, wedding.timeZone);
-    return addMonths(cancelled < wedding.eventDate ? cancelled : wedding.eventDate, 12);
-  }
-  return undefined;
 }
 
 function useMemberName() {
@@ -280,7 +267,7 @@ function PendingInvites({ onRevoke }: { onRevoke: (invite: MemberInvite) => void
  * allowed on read-only weddings (MEMBERSHIP intent, D-47); invites don't.
  */
 export function MembersPage() {
-  const { t, rich, locale } = useI18n();
+  const { t, rich } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
   const me = useMe();
   const myId = me.data?.user.id;
@@ -308,8 +295,6 @@ export function MembersPage() {
   const list = members.data ?? [];
   const owners = list.filter((member) => member.role === 'OWNER');
   const iAmLastOwner = wedding.myRole === 'OWNER' && owners.length === 1 && owners[0]?.userId === myId;
-  const ownerless = permissions.readOnly && members.data !== undefined && owners.length === 0;
-  const anonymizeOn = anonymizationDate(wedding);
 
   const lastOwnerText = (error: unknown, member: Member) => {
     const weddingName = error instanceof ApiProblemError ? error.problem.extensions.weddingName : undefined;
@@ -433,9 +418,6 @@ export function MembersPage() {
       <SettingsBreadcrumb current="members.title" />
       <SettingsNav />
       {readOnlyLine !== undefined && <p className="rounded-md bg-readonly-bg p-3 text-readonly-fg">{readOnlyLine}</p>}
-      {ownerless && anonymizeOn !== undefined && (
-        <p className="rounded-md bg-readonly-bg p-3 text-readonly-fg">{t('members.ownerless', { date: formatLocalDate(locale, anonymizeOn) })}</p>
-      )}
 
       <section aria-labelledby="members-heading" className="flex flex-col gap-3">
         <h2 id="members-heading" className="text-xl font-semibold">

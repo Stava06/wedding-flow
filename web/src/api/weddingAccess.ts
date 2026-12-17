@@ -1,6 +1,7 @@
 // What the signed-in member may do on a wedding (UX.md §5.1, THREAT_MODEL §5). The UI hides what
 // the role can't do; the backend still enforces every rule (API.md §B0).
 import type { Wedding } from './generated/model';
+import { addMonths, instantDateIn } from '../i18n/format';
 
 type Role = Wedding['myRole'];
 type Status = Wedding['status'];
@@ -46,4 +47,17 @@ export function permissionsOf(wedding: Pick<Wedding, 'myRole' | 'status'>): Wedd
     canDelete: owner,
     canSeeDanger: owner,
   };
+}
+
+/**
+ * The date an ownerless read-only wedding is anonymized (UX.md §5.2, D-23): `ARCHIVED` →
+ * eventDate + 12 months; `CANCELLED` → min(cancelledAt, eventDate) + 12 months.
+ */
+export function anonymizationDate(wedding: Wedding): string | undefined {
+  if (wedding.status === 'ARCHIVED') return addMonths(wedding.eventDate, 12);
+  if (wedding.status === 'CANCELLED') {
+    const cancelled = wedding.cancelledAt === null ? wedding.eventDate : instantDateIn(wedding.cancelledAt, wedding.timeZone);
+    return addMonths(cancelled < wedding.eventDate ? cancelled : wedding.eventDate, 12);
+  }
+  return undefined;
 }

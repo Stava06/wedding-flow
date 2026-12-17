@@ -112,6 +112,21 @@ export function installMockApi(): void {
       },
     ],
     [WEDDING_PATH, () => json(weddingDetail())],
+    // The read-only banner lists members (ownerless line); by default the caller is the owner.
+    [
+      `GET /api/v1/weddings/${WEDDING_ID}/members`,
+      () =>
+        json([
+          {
+            userId: '0190a1b2-0000-7000-8000-0000000000aa',
+            displayName: 'Dana Levi',
+            email: 'dana@example.test',
+            role: 'OWNER',
+            joinedAt: '2026-12-01T10:00:00Z',
+            version: 1,
+          },
+        ]),
+    ],
   ]);
   api.cookies = new Map();
   api.unexpected = [];

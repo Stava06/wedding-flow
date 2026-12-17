@@ -485,10 +485,13 @@ describe('members and co-owner invites (UX.md §6.12)', () => {
     expect(callsTo(`GET ${BASE}/member-invites`)).toBe(0); // owners only
   });
 
-  it('tells members of an ownerless read-only wedding when it will be anonymized', async () => {
+  it.each([
+    ['the members page', () => membersPath],
+    ['any other page of the wedding', () => `/weddings/${WEDDING_ID}/settings`],
+  ])('tells members of an ownerless read-only wedding when it will be anonymized, in the banner on %s', async (_name, path) => {
     withWedding({ status: 'ARCHIVED', archivedAt: '2027-07-21T00:00:00Z', myRole: 'VIEWER' });
     withMembers([member({ role: 'VIEWER' })]);
-    renderApp(membersPath);
+    renderApp(path());
     expect(
       await screen.findByText(
         "This wedding has no owner. It stays read-only until it's deleted by the workspace owner or anonymized on June 20, 2028.",

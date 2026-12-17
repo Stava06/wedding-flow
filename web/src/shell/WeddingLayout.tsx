@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dialog, Modal, ModalOverlay } from 'react-aria-components';
 import { NavLink, Outlet, useParams } from 'react-router';
-import { useGetWedding } from '../api/generated/endpoints/wedding/wedding';
+import { useGetWedding, useListMembers } from '../api/generated/endpoints/wedding/wedding';
 import type { Wedding } from '../api/generated/model';
 import { ApiProblemError } from '../api/http/problem';
-import { hasRole, isReadOnly, permissionsOf } from '../api/weddingAccess';
+import { anonymizationDate, hasRole, isReadOnly, permissionsOf } from '../api/weddingAccess';
 import { useEnumLabel, WeddingStatusBadge } from '../components/badges';
 import { formatInstantDate, formatLocalDate } from '../i18n/format';
 import { useI18n } from '../i18n/I18nProvider';
@@ -117,9 +117,18 @@ export function useWeddingQuery(weddingId: string) {
 }
 
 /** The read-only banner (UX.md §5.2): `readonly.banner` tokens, a lock icon, announced on first show. */
+/**
+ * The read-only banner (UX.md §5.2), on every page of an `ARCHIVED`/`CANCELLED` wedding. When the
+ * last OWNER has left (D-47) it adds the ownerless line with the anonymization date; the member list
+ * is loaded only for read-only weddings (and shared with the members page's cache).
+ */
 function ReadOnlyBanner({ wedding }: { wedding: Wedding }) {
   const { t, locale } = useI18n();
-  if (!isReadOnly(wedding.status)) return null;
+  const readOnly = isReadOnly(wedding.status);
+  const members = useListMembers(wedding.id, { query: { enabled: readOnly } });
+  if (!readOnly) return null;
+  const ownerless = members.data !== undefined && !members.data.some((member) => member.role === 'OWNER');
+  const anonymizeOn = anonymizationDate(wedding);
   const at = wedding.status === 'CANCELLED' ? wedding.cancelledAt : wedding.archivedAt;
   const date = at === null ? undefined : formatInstantDate(locale, at, wedding.timeZone, 'long');
   const headline =
@@ -141,10 +150,13 @@ function ReadOnlyBanner({ wedding }: { wedding: Wedding }) {
       <span className="pt-1">
         <LockIcon />
       </span>
-      <p>
-        {headline}
-        {roleLine !== undefined && <> {roleLine}</>}
-      </p>
+      <div className="flex flex-col gap-1">
+        <p>
+          {headline}
+          {roleLine !== undefined && <> {roleLine}</>}
+        </p>
+        {ownerless && anonymizeOn !== undefined && <p>{t('members.ownerless', { date: formatLocalDate(locale, anonymizeOn) })}</p>}
+      </div>
     </div>
   );
 }
