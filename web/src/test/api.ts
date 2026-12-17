@@ -1,0 +1,109 @@
+// A mocked BFF for component tests: `fetch` is replaced by a router over `api.routes`, and
+// `document.cookie` by a jar the handlers can write to (jsdom rejects `__Host-` cookies on http).
+// Installed for every test by setup.ts; tests change `api.routes` before rendering.
+import { vi, type Mock } from 'vitest';
+import type { Me } from '../api/generated/model';
+import { CSRF_COOKIE } from '../api/http/fetcher';
+
+export const ME_PATH = 'GET /api/v1/users/me';
+export const CSRF_TOKEN = 'b1f0c3a2-test-csrf-token';
+
+export const WEDDING_ID = '0190a1b2-0000-7000-8000-000000000001';
+
+/** Synthetic data only. */
+export function me(overrides: Partial<Me> = {}): Me {
+  return {
+    user: {
+      id: '0190a1b2-0000-7000-8000-0000000000aa',
+      displayName: 'Dana Levi',
+      email: 'dana@example.test',
+      emailVerified: true,
+      locale: 'en',
+    },
+    workspaces: [{ id: '0190a1b2-0000-7000-8000-0000000000bb', name: 'Dana Levi', kind: 'PERSONAL', role: 'OWNER' }],
+    weddings: [],
+    ...overrides,
+  };
+}
+
+export function wedding(id: string, displayName: string): Me['weddings'][number] {
+  return { id, displayName, eventDate: '2027-06-20', status: 'PLANNING', role: 'OWNER', inMyWorkspace: true };
+}
+
+export function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+export function problem(status: number, code: string, extra: Record<string, unknown> = {}): Response {
+  const slug = code.toLowerCase().replaceAll('_', '-');
+  return new Response(
+    JSON.stringify({ type: `https://weddingflow.test/problems/${slug}`, title: code, status, code, ...extra }),
+    { status, headers: { 'Content-Type': 'application/problem+json' } },
+  );
+}
+
+function urlOf(input: string | URL | Request): string {
+  if (input instanceof Request) return input.url;
+  return input instanceof URL ? input.href : input;
+}
+
+type Handler = (request: { method: string; url: string; init: RequestInit }) => Response | Promise<Response>;
+
+interface MockApi {
+  /** `"<METHOD> <path>"` → handler. */
+  routes: Map<string, Handler>;
+  cookies: Map<string, string>;
+  fetch: Mock<typeof fetch>;
+  /** Requests no route answered; setup.ts fails the test if any. */
+  unexpected: string[];
+  /** Sets the CSRF cookie, as every BFF response does after getMe (API.md §A10, spike S10). */
+  setCsrfCookie: () => void;
+}
+
+export const api: MockApi = {
+  routes: new Map(),
+  cookies: new Map(),
+  fetch: vi.fn<typeof fetch>(),
+  unexpected: [],
+  setCsrfCookie() {
+    api.cookies.set(CSRF_COOKIE, CSRF_TOKEN);
+  },
+};
+
+/** Called by setup.ts before every test: signed in, with no weddings. */
+export function installMockApi(): void {
+  api.routes = new Map<string, Handler>([
+    [
+      ME_PATH,
+      () => {
+        api.setCsrfCookie();
+        return json(me());
+      },
+    ],
+  ]);
+  api.cookies = new Map();
+  api.unexpected = [];
+  api.fetch = vi.fn<typeof fetch>(async (input, init = {}) => {
+    const url = new URL(urlOf(input), window.location.href);
+    const method = (init.method ?? 'GET').toUpperCase();
+    const key = `${method} ${url.pathname}`;
+    const handler = api.routes.get(key);
+    if (handler === undefined) {
+      api.unexpected.push(key);
+      return problem(501, 'NOT_MOCKED');
+    }
+    return handler({ method, url: url.pathname, init });
+  });
+  vi.stubGlobal('fetch', api.fetch);
+  vi.spyOn(document, 'cookie', 'get').mockImplementation(() =>
+    [...api.cookies].map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join('; '),
+  );
+}
+
+/** Calls to a route so far. */
+export function callsTo(key: string): number {
+  return api.fetch.mock.calls.filter(([input, init]) => {
+    const url = new URL(urlOf(input), window.location.href);
+    return `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}` === key;
+  }).length;
+}

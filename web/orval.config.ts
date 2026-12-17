@@ -1,8 +1,8 @@
 import { defineConfig } from 'orval';
 
 // D-51: Orval generates the fetch client and TanStack Query hooks from the committed contract
-// (API.md §C3). The output is not committed (web/.gitignore); `pnpm api:generate` regenerates it
-// and is a no-op until contracts/openapi.yaml exists (slice 7.1).
+// (API.md §C3). The output is not committed (web/.gitignore); run `pnpm api:generate` after install
+// and after every contract change.
 export default defineConfig({
   weddingflow: {
     input: {

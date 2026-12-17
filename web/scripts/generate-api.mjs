@@ -1,6 +1,6 @@
-// Generates the API client with Orval (D-51), or does nothing while the contract doesn't exist yet.
-// contracts/openapi.yaml is added by the backend's slice 7.1; until then the frontend builds without
-// a generated client.
+// Generates the API client with Orval (D-51) from the committed contract (API.md §C3).
+// The SPA imports the generated hooks (src/api/generated/, git-ignored), so a missing spec is an
+// error with a clear message rather than a silent skip followed by confusing type errors.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -10,8 +10,8 @@ const webDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const spec = resolve(webDir, '../contracts/openapi.yaml');
 
 if (!existsSync(spec)) {
-  console.log(`api:generate skipped: ${spec} does not exist yet (added by backend slice 7.1).`);
-  process.exit(0);
+  console.error(`api:generate failed: ${spec} is missing. The contract is committed by the backend (API.md §C3).`);
+  process.exit(1);
 }
 
 const result = spawnSync('pnpm', ['exec', 'orval', '--config', 'orval.config.ts'], {

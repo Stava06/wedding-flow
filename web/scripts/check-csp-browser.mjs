@@ -9,7 +9,8 @@
 // Why a real browser: React Aria skips these injections under NODE_ENV=test, so jsdom can't see
 // them. No dependency: Chrome DevTools Protocol over Node's built-in WebSocket (and Node's native
 // TypeScript support to read csp.ts). Chrome: $CHROME_PATH, else the platform's default install.
-// Run after `pnpm build`.
+// There is no backend here: `GET /api/v1/users/me` is answered by DevTools (Fetch domain) with a
+// synthetic user, so the signed-in shell renders. Run after `pnpm build`.
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,6 +24,13 @@ const PREVIEW = 'http://localhost:4173';
 const DEBUG_PORT = 9333;
 const ROUTE = '/weddings/0190a1b2-0000-7000-8000-000000000001/guests';
 const ALLOWED_STYLE_HASHES = new Set(Object.values(REACT_ARIA_STYLE_HASHES));
+const DISPLAY_NAME = 'Dana Levi';
+// Synthetic `Me` (contracts/openapi.yaml), answered in place of the BFF.
+const ME = {
+  user: { id: '0190a1b2-0000-7000-8000-0000000000aa', displayName: DISPLAY_NAME, email: 'dana@example.test', emailVerified: true, locale: 'en' },
+  workspaces: [{ id: '0190a1b2-0000-7000-8000-0000000000bb', name: DISPLAY_NAME, kind: 'PERSONAL', role: 'OWNER' }],
+  weddings: [],
+};
 
 const PASSES = [
   {
@@ -112,6 +120,16 @@ async function main() {
       pending.delete(message.id);
     } else if (message.method === 'Log.entryAdded' && /Content Security Policy/i.test(message.params.entry.text)) {
       failures.push(`console: ${message.params.entry.text}`);
+    } else if (message.method === 'Fetch.requestPaused') {
+      send('Fetch.fulfillRequest', {
+        requestId: message.params.requestId,
+        responseCode: 200,
+        responseHeaders: [
+          { name: 'Content-Type', value: 'application/json' },
+          { name: 'Cache-Control', value: 'no-store' },
+        ],
+        body: Buffer.from(JSON.stringify(ME)).toString('base64'),
+      });
     } else if (message.method === 'Runtime.exceptionThrown') {
       failures.push(`exception: ${message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text}`);
     }
@@ -136,6 +154,7 @@ async function main() {
   await send('Log.enable');
   await send('Runtime.enable');
   await send('Page.enable');
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/users/me', requestStage: 'Request' }] });
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source:
       "window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push(e.violatedDirective+' '+(e.blockedURI||'')+' '+(e.sample||'')));",
@@ -152,6 +171,9 @@ async function main() {
     const heading = await evaluate("document.querySelector('h1')?.textContent ?? ''");
     if (heading !== 'Guests') throw new Error(`${pass.name}: the app did not render (h1 = "${heading}")`);
     console.log('    ok: rendered under the production CSP');
+    const shownName = await evaluate("document.querySelector('header bdi')?.textContent ?? ''");
+    if (shownName !== DISPLAY_NAME) failures.push(`signed-in name not shown in the top bar (got "${shownName}")`);
+    else console.log('    ok: getMe answered, name shown in the top bar');
     await step('open the account menu', `document.querySelector('button[aria-label="Account menu"]').click()`);
     await step(
       'choose the dark theme',
