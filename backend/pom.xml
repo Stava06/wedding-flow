@@ -69,6 +69,13 @@
             <artifactId>spring-boot-starter-session-jdbc</artifactId>
         </dependency>
 
+        <!-- SMTP EmailTransport of notification (NTF-1; D-69, ADR-002): Mailpit locally, a
+             provider over SMTP for the demo. Version from the Boot BOM. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+
         <!-- Code-first OpenAPI (D-12, API.md §C1): the spec only, no Swagger UI. -->
         <dependency>
             <groupId>org.springdoc</groupId>

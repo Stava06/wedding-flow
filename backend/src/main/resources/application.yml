@@ -62,6 +62,17 @@ spring:
       table-name: platform.spring_session
       initialize-schema: never
 
+  # SMTP for the email worker (D-69). The transport (and Boot's JavaMailSender) exist only when
+  # spring.mail.host is set: the local profile points at Mailpit; the demo sets the provider's
+  # SMTP host and credentials from the environment. Timeouts keep a hung server from holding a
+  # claimed batch past its lease.
+  mail:
+    default-encoding: UTF-8
+    properties:
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 10000
+      "[mail.smtp.writetimeout]": 10000
+
 # Session cookie (ADR-004 §3, LLD §9.1): __Host- prefix, so Secure, Path=/ and no Domain.
 server:
   servlet:

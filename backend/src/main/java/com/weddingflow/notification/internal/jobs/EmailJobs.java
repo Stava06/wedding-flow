@@ -28,8 +28,8 @@ class EmailJobs {
         dispatcher.dispatchDue();
     }
 
-    /** Daily, 03:17 UTC (off the hour, away from the nightly backup). */
-    @Scheduled(cron = "0 17 3 * * *", zone = "UTC")
+    /** Daily, 03:27 UTC (off the hour, ten minutes after the audit purge). */
+    @Scheduled(cron = "0 27 3 * * *", zone = "UTC")
     void purge() {
         dispatcher.purgeFinished();
     }
