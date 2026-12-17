@@ -184,11 +184,11 @@ class ArchitectureTest {
             .allowEmptyShould(true);
 
     /**
-     * LLD §11.2 R10's explicit allow-list: a PII-free reason code and an opaque provider id.
-     * ({@code AccountDeleted.subject} joins it with the account-deletion slice.)
+     * LLD §11.2 R10's explicit allow-list of strings in events: the opaque provider id.
+     * ({@code EmailFailed.reasonCode} is an enum since #33; {@code AccountDeleted.subject} joins
+     * the list with the account-deletion slice.)
      */
     static final Set<String> EVENT_STRING_ALLOW_LIST = Set.of(
-            "com.weddingflow.notification.EmailFailed.reasonCode",
             "com.weddingflow.notification.EmailDispatched.providerMessageId");
 
     /** R12 (LLD §7.2): retries only around transactional public application-service methods. */
