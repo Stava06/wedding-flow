@@ -171,9 +171,13 @@ stops while the tab is hidden.
   and status, a read-only banner for `ARCHIVED`/`CANCELLED` (with the ownerless line and its
   anonymization date when no OWNER is left, UX.md §5.2), a toast when my role changed, and the
   not-found page for a wedding I can't access. Pages read it with `useCurrentWedding()`.
-- **Code splitting:** create, settings, members, cancel/delete and invite are `React.lazy` routes
-  (`shell/LazyPage.tsx`, a Suspense skeleton). Vite emits them as same-origin chunks, so the CSP
-  doesn't change.
+- **Code splitting:** create, settings, members and cancel/delete are `React.lazy` routes
+  (`lazyRoute()` in `app/routes.tsx`: a Suspense skeleton from `shell/LazyPage.tsx`). Vite emits
+  them as same-origin chunks, so the CSP doesn't change. `/invite` stays in the main chunk (its
+  token must leave the URL before any round trip). If a chunk can't load (typically stale hashes
+  after a deploy), the route's `errorElement` (`shell/RouteError.tsx`) shows "This page couldn't
+  load" with Reload inside the shell; the root route has a last-resort one. The error's own text
+  is never shown.
 - **Roles:** `permissionsOf(wedding)` decides what is shown: `VIEWER`s see settings as text; only
   `OWNER`s see invites, role controls and Cancel or delete. A read-only wedding hides every write,
   but role changes and leaving stay (D-47). The backend enforces all of it; the UI only hides.
@@ -189,8 +193,9 @@ stops while the tab is hidden.
   PATCHes); a tie is broken with one PATCH of the moved option.
 - **Toasts** (`shell/Toasts.tsx`): success 6 s, info 8 s, errors stay until dismissed; paused while
   hovered or focused; duplicates within 5 s are merged; at most 3; each one is also announced.
-- **Co-owner invite (API.md §B2, UX.md §12):** `/invite` takes the token out of the fragment with
-  `history.replaceState` before anything else, keeps it in this tab's `sessionStorage` (`wf.invite`,
+- **Co-owner invite (API.md §B2, UX.md §12):** `main.tsx` takes the token out of the fragment with
+  `history.replaceState` before React or any request runs (`InvitePage` repeats it, idempotently,
+  for in-app navigations), keeps it in this tab's `sessionStorage` (`wf.invite`,
   at most 1 h) through sign-in, and sends it only in the body of `acceptMemberInvite`. It is never
   logged or put in a URL. Outcomes (UX.md §6.16): 404 (and any other non-retryable 4xx) shows the
   same "this invite can't be used" screen for every cause (D-26), with the signed-in email and
@@ -254,6 +259,8 @@ leaves the URL and only travels in the accept body), meal options, and the role-
 ownerless banners) in the light and the dark theme. `rtl.spec.ts` uses the `en-XB` pseudo-locale,
 which only development builds offer, so it runs against the Vite dev server (a second Playwright
 project): `dir="rtl"`, no horizontal overflow, the side navigation on the start side, axe clean.
+`resilience.spec.ts` holds back getMe and every lazy chunk to prove the invite token leaves the URL
+first, and aborts a lazy chunk to check the friendly error page (axe, light and dark; Reload).
 
 ## Accessibility
 
