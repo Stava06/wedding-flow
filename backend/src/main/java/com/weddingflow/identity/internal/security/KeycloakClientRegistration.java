@@ -44,6 +44,8 @@ class KeycloakClientRegistration {
                 .clientSecret(properties.clientSecret())
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                // {baseUrl} comes from the request's scheme and host; Keycloak's exact redirectUris
+                // list is the guard. See the forwarded-headers TODO in SecurityConfiguration.
                 .redirectUri("{baseUrl}/login/oauth2/code/{registrationId}")
                 .scope("openid", "profile", "email")
                 .clientSettings(ClientRegistration.ClientSettings.builder().requireProofKey(true).build())
