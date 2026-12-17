@@ -57,6 +57,7 @@ class WeddingController {
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)   // documents 201; the ResponseEntity adds Location
     @Operation(operationId = "createWedding", summary = "Create a wedding in the caller's personal workspace",
             description = "The caller becomes its OWNER (WED-1, WED-7).")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,

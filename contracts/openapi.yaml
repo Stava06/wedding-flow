@@ -128,12 +128,19 @@ paths:
               $ref: "#/components/schemas/CreateWeddingRequest"
         required: true
       responses:
-        "200":
+        "201":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Wedding"
-          description: OK
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
         "400":
           content:
             application/problem+json:
@@ -547,12 +554,19 @@ paths:
               $ref: "#/components/schemas/CreateMealOptionRequest"
         required: true
       responses:
-        "200":
+        "201":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/MealOption"
-          description: OK
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
         "400":
           content:
             application/problem+json:
@@ -849,12 +863,19 @@ paths:
               $ref: "#/components/schemas/CreateMemberInviteRequest"
         required: true
       responses:
-        "200":
+        "201":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/MemberInvite"
-          description: OK
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
         "400":
           content:
             application/problem+json:

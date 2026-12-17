@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Configuration;
 
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.media.ArraySchema;
 import io.swagger.v3.oas.models.media.Content;
@@ -80,6 +81,25 @@ class OpenApiConfiguration {
                     .content(new Content().addMediaType(PROBLEM_MEDIA_TYPE, new MediaType()
                             .schema(new Schema<>().$ref("#/components/schemas/" + PROBLEM_SCHEMA))))));
             operation.setResponses(responses);
+            return operation;
+        };
+    }
+
+    /**
+     * API.md §B: every create answers 201 with a {@code Location} header. springdoc derives the 201
+     * from {@code @ResponseStatus(CREATED)} but knows nothing of the header, so every documented
+     * 201 gets it here; a create can't forget it.
+     */
+    @Bean
+    OperationCustomizer createdLocationCustomizer() {
+        return (operation, handlerMethod) -> {
+            ApiResponse created = operation.getResponses() == null ? null : operation.getResponses().get("201");
+            if (created != null) {
+                created.addHeaderObject("Location", new Header()
+                        .description("URL of the created resource")
+                        .required(true)
+                        .schema(new StringSchema().format("uri-reference")));
+            }
             return operation;
         };
     }
