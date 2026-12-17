@@ -146,12 +146,15 @@ public class EmailQueueRepository {
 
     // ---- worker: per message, under the message's wedding -------------------------------------
 
-    /** The claimed message, if this worker still holds the claim. */
+    /**
+     * The claimed message, if this worker still holds the claim: same attempt and the lease not
+     * yet expired (an expired lease may already be re-claimed by another instance).
+     */
     public Optional<QueuedEmail> findClaimed(UUID id, int attempt) {
         return jdbc.sql("""
                 SELECT id, wedding_id, kind, content_ref, content_version, request_ref, recipient_email, locale
                   FROM notification.email_message
-                 WHERE id = :id AND status = 'SENDING' AND attempts = :attempt
+                 WHERE id = :id AND status = 'SENDING' AND attempts = :attempt AND claimed_until > now()
                 """)
                 .param("id", id)
                 .param("attempt", attempt)
@@ -170,6 +173,45 @@ public class EmailQueueRepository {
                             attempt);
                 })
                 .optional();
+    }
+
+    /**
+     * Right before the send: confirms this worker still holds an unexpired claim and extends the
+     * lease by {@code lease} from now, so that, with the configured SMTP timeouts, a send normally
+     * finishes inside it (a pass over a batch can outlive the claim-time lease; a server that
+     * trickles replies can still outlast it, the at-least-once residual described above). {@code false}: the claim is gone, don't send. The lease is
+     * clamped like {@code claim_due_emails}' (1–15 minutes).
+     */
+    public boolean renewClaim(UUID id, int attempt, Duration lease) {
+        return jdbc.sql("""
+                UPDATE notification.email_message
+                   SET claimed_until = now() + LEAST(GREATEST(make_interval(secs => :leaseSeconds),
+                                                              interval '1 minute'), interval '15 minutes'),
+                       updated_at = now()
+                 WHERE id = :id AND status = 'SENDING' AND attempts = :attempt AND claimed_until > now()
+                """)
+                .param("leaseSeconds", (double) lease.toSeconds())
+                .param("id", id)
+                .param("attempt", attempt)
+                .update() == 1;
+    }
+
+    /**
+     * Puts a claimed message back as it was before the claim: {@code PENDING}, the attempt not
+     * used up, the lease released. Used when the transport's credentials were rejected, which is
+     * not the message's fault. Guarded like every worker write; returns whether it applied. A
+     * stale worker that still holds the previous attempt number can't write afterwards either:
+     * every guard also requires {@code SENDING}, and the next claim moves {@code attempts} on.
+     */
+    public boolean releaseClaim(UUID id, int attempt) {
+        return jdbc.sql("""
+                UPDATE notification.email_message
+                   SET status = 'PENDING', attempts = attempts - 1, claimed_until = NULL, updated_at = now()
+                 WHERE id = :id AND status = 'SENDING' AND attempts = :attempt
+                """)
+                .param("id", id)
+                .param("attempt", attempt)
+                .update() == 1;
     }
 
     public Optional<MessageRef> markSent(UUID id, int attempt, String providerMessageId) {

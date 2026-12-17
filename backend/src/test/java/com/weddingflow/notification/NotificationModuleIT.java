@@ -135,7 +135,7 @@ class NotificationModuleIT {
         inWedding(wedding, () -> outboundEmails.enqueue(new EmailRequest.Keyed(
                 wedding, EmailKind.RSVP_CONFIRMATION, household, "guest@example.test", Locale.of("he"),
                 "rsvp:" + household, OptionalLong.empty(), Optional.empty())));
-        transport.thenAnswer(new SendResult.Failed(false, "SMTP_CONNECT"));
+        transport.thenAnswer(SendResult.Failed.transientFailure("SMTP_CONNECT"));
 
         dispatcher.dispatchDue();
 
@@ -143,7 +143,7 @@ class NotificationModuleIT {
                 .contains(EmailFailed.class)
                 .matching(EmailFailed::contentRef, household::equals)
                 .matching(EmailFailed::permanent, Boolean.FALSE::equals)
-                .matching(EmailFailed::reasonCode, "SMTP_CONNECT"::equals);
+                .matching(EmailFailed::reasonCode, Optional.empty()::equals);
     }
 
     @Test
