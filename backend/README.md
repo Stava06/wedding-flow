@@ -108,4 +108,8 @@ on `http://localhost`. The OpenAPI document is at `http://localhost:8080/v3/api-
 | `WF_OIDC_ISSUER_URI` | Realm issuer; endpoints are Keycloak's fixed paths below it, no discovery at startup | no (`http://localhost:8180/realms/weddingflow`) |
 | `WF_PROBLEM_TYPE_BASE_URI` | Base of Problem `type` URIs (PROBLEM_TYPES §1; the domain waits on Q-01) | no (`https://weddingflow.invalid/problems/`) |
 
+Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns all of
+them off. The daily audit purge (D-30) runs at `weddingflow.audit.purge-cron` (default
+`0 17 3 * * *`, UTC); the 24-month cutoff itself is fixed in `audit.purge_expired_audit_entries()`.
+
 Values for local development are in the repository's `.env.example`. Never commit `.env`.

@@ -35,9 +35,9 @@ backend/src/main/resources/db/
   migration/                 # Flyway location (scanned recursively)
     platform/   V1__platform_baseline.sql
     identity/   V2__identity_users_and_workspaces.sql
-    wedding/    V3__wedding_core.sql
-    audit/      V4__audit_log.sql
-    notification/ V5__notification_email_queue.sql
+    audit/      V3__audit_log.sql
+    notification/ V4__notification_email_queue.sql
+    wedding/    V5__wedding_core.sql
     guest/      V6__guest_households_guests_tags_import.sql
     invitation/ V7__invitation_core.sql
     ...
@@ -105,22 +105,24 @@ GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
 
 ## 3. Planned migration sequence (proposal; numbers are assigned by the orchestrator)
 
+**Renumbered (Phase 6, slice 7.2):** audit is V3, notification V4 and wedding V5 (the design had wedding V3, audit V4, notification V5), because merge order must equal version order under `outOfOrder=false`, and the three PRs merge in dependency order: `audit` and `notification` depend on no business module, and `wedding` depends on both (HLD §5.1).
+
 | V | Slice (ROADMAP) | Content | RLS |
 |---|---|---|---|
 | V1 | Phase 6 foundation | Schema grants, `platform.ctx_*` functions, `spring_session*`, `event_publication`, `idempotency_key` + `purge_expired_idempotency_keys` | — |
 | V2 | 7.1 identity & workspace | `identity.app_user`, `workspace`, `workspace_member` | (added in V9) |
-| V3 | 7.2 wedding | `wedding.wedding`, `meal_option`, `wedding_member`, `member_invite`; `resolve_member_invite_token`, `lifecycle_due`, `retention_due`, `purge_closed_member_invites`, `weddings_in_my_personal_workspace`, `co_owner_personal_workspace_id` (D-40 Δ3; both read `identity.workspace` from V2, TENANCY §4.3) | (V9) |
-| V4 | 7.2 wedding | `audit.audit_entry` (first audited actions: membership changes, PRV-5) + `purge_expired_audit_entries` (D-30) | (V9) |
-| V5 | **7.2** wedding (see note) | `notification.email_message`, `email_attempt`; `claim_due_emails`, `reap_dead_emails` (returns `kind, content_ref, request_ref` too, D-40 Δ1), `sent_count_today`, `purge_finished_emails` | (V9) |
+| V3 | 7.2 wedding (audit) | `audit.audit_entry` (first audited actions: membership changes, PRV-5) + `purge_expired_audit_entries` (D-30) | (V9) |
+| V4 | **7.2** wedding (see note) | `notification.email_message`, `email_attempt`; `claim_due_emails`, `reap_dead_emails` (returns `kind, content_ref, request_ref` too, D-40 Δ1), `sent_count_today`, `purge_finished_emails` | (V9) |
+| V5 | 7.2 wedding | `wedding.wedding`, `meal_option`, `wedding_member`, `member_invite`; `resolve_member_invite_token`, `lifecycle_due`, `retention_due`, `purge_closed_member_invites`, `weddings_in_my_personal_workspace`, `co_owner_personal_workspace_id` (D-40 Δ3; both read `identity.workspace` from V2, TENANCY §4.3) | (V9) |
 | V6 | 7.3 guests & households + CSV | `guest.household`, `guest` (incl. `uq_guest_wedding_household_id`, D-32), `tag`, `guest_tag`, `import_batch`; `purge_expired_import_batches` | (V9) |
 | V7 | 7.3 (see note, Q-23) | `invitation.invitation` (token and delivery columns) + `resolve_invitation_token` | (V9) |
-| — | 7.4 invitations | No new tables: sending, reveal and regenerate use V5 and V7 | |
+| — | 7.4 invitations | No new tables: sending, reveal and regenerate use V4 and V7 | |
 | V8 | 7.5 public RSVP | `invitation.rsvp_response` (incl. the D-32 household FK), `rsvp_submission` | (V9) |
 | V9 | **7.6 RLS switched on** | `ENABLE` + `FORCE ROW LEVEL SECURITY` and policies on every table from V2–V8 (TENANCY §3) | ✓ |
 | V10 | 7.8 manual seating | `seating.seating_plan`, `seating_table`, `seat_assignment` **with RLS and policies in the same migration**; unique index `seating_table (wedding_id, plan_id, lower(name))` (D-46, DATABASE_DESIGN §4.5) | ✓ |
 | — | 7.7 dashboard, 7.9 email notifications | No new tables expected. Index additions, if measurements require them, get their own numbers | |
 
-**Note on V5 (e-mail queue in slice 7.2):** IAM-6 (a must-have in slice 7.2) sends the co-owner invite **by e-mail**, and HLD §6.3 routes that e-mail through `notification.email_message` with render-at-send-time. So the queue, the worker and the Mailpit transport (NTF-1) ship in 7.2, not 7.4. The alternative, copy-link-only invites until 7.4, was rejected: it would ship IAM-6 incomplete, need a temporary "reveal invite link" endpoint that 7.4 would then remove, and leave 7.2's demo without its e-mail step. `notification` depends on no other module (HLD §5.1), so moving it earlier creates no dependency problem. Slice 7.4 then reuses the queue for invitations.
+**Note on V4 (e-mail queue in slice 7.2):** IAM-6 (a must-have in slice 7.2) sends the co-owner invite **by e-mail**, and HLD §6.3 routes that e-mail through `notification.email_message` with render-at-send-time. So the queue, the worker and the Mailpit transport (NTF-1) ship in 7.2, not 7.4. The alternative, copy-link-only invites until 7.4, was rejected: it would ship IAM-6 incomplete, need a temporary "reveal invite link" endpoint that 7.4 would then remove, and leave 7.2's demo without its e-mail step. `notification` depends on no other module (HLD §5.1), so moving it earlier creates no dependency problem. Slice 7.4 then reuses the queue for invitations.
 
 **Note on V7:** INV-1 says the invitation is created *together with* its household (in-transaction `HouseholdCreated`, HLD §6.2). If slice 7.3 ships households without the invitation table, slice 7.4 has to create invitations for every existing household, and that needs the AES key, so it can't be a SQL migration (rule 9). Recommendation: create `invitation.invitation` and its listener in 7.3 (V7), and leave sending, reveal and regenerate to 7.4. The alternative (table in 7.4 plus an application backfill job) works too, but it adds a one-off job for local data only.
 
