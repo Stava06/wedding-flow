@@ -95,6 +95,12 @@ returns the profile. Session cookies are `__Host-` cookies with `Secure`, which 
 on `http://localhost`. The OpenAPI document is at `http://localhost:8080/v3/api-docs.yaml` in the
 `local` profile only.
 
+Email: the `local` profile sends through Mailpit's SMTP port (`spring.mail.host: localhost`,
+`spring.mail.port: 1025`; D-69). The email worker polls every 5 s and is also woken after each
+commit that queues an email; messages appear at `http://localhost:8025`. Without
+`spring.mail.host` (any other profile that doesn't set it) there is no transport: the app logs a
+warning at startup and queued emails stay `PENDING`.
+
 ### Updating the realm on an existing Keycloak volume
 Keycloak imports `infra/keycloak/import/weddingflow-realm.json` **only on its first start**: an
 existing realm is never overwritten, so a kept volume keeps the old client settings. When the realm
@@ -141,9 +147,15 @@ Re-importing the whole file means dropping the realm in the admin console and re
 | `WF_OIDC_CLIENT_SECRET` | Secret of the Keycloak client `weddingflow-bff` (also substituted into the local realm import) | yes |
 | `WF_OIDC_ISSUER_URI` | Realm issuer; endpoints are Keycloak's fixed paths below it, no discovery at startup | no (`http://localhost:8180/realms/weddingflow`) |
 | `WF_PROBLEM_TYPE_BASE_URI` | Base of Problem `type` URIs (PROBLEM_TYPES §1; the domain waits on Q-01) | no (`https://weddingflow.invalid/problems/`) |
+| `WF_MAIL_FROM` | Sender address of the email worker (`notification`) | no (`WeddingFlow <no-reply@weddingflow.invalid>`) |
+| `WF_MAIL_DAILY_QUOTA` | Emails the worker sends per UTC day; the rest stays queued (ADR-006: Resend's free tier allows 100) | no (`100`) |
+| `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | SMTP server of the email worker (Boot's `spring.mail.*`); set by the `local` profile to Mailpit, by the environment for the demo's provider (Q-08) | for sending (no host = no transport) |
 
 Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns all of
 them off. The daily audit purge (D-30) runs at `weddingflow.audit.purge-cron` (default
 `0 17 3 * * *`, UTC); the 24-month cutoff itself is fixed in `audit.purge_expired_audit_entries()`.
+The email dispatcher runs every `weddingflow.notification.poll-interval` (5 s), and the email purge
+daily at 03:27 UTC (90 days, fixed in `notification.purge_finished_emails()`). Tests run with
+scheduling off and call the services directly; `ScheduledJobsIT` checks the registrations.
 
 Values for local development are in the repository's `.env.example`. Never commit `.env`.
