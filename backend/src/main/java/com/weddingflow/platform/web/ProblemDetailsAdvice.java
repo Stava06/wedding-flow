@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolation;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,11 +16,14 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -29,9 +33,13 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import tools.jackson.core.JacksonException;
+
 import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.SqlStates;
 import com.weddingflow.shared.DomainProblem;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.ProblemType;
 
 /**
@@ -136,17 +144,51 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
         return respond(problems.of(ProblemType.NOT_FOUND, "Not found.", path(request)), headers);
     }
 
+    /** {@code @Valid} bodies: constraints mapped onto the closed codes of PROBLEM_TYPES §5. */
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         List<Map<String, Object>> errors = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> Map.<String, Object>of(
-                        "pointer", "/" + error.getField().replace('.', '/'),
-                        "code", String.valueOf(error.getCode()).toUpperCase(java.util.Locale.ROOT),
-                        "detail", "Invalid value."))
+                .map(ProblemDetailsAdvice::fieldError)
                 .toList();
         return respond(problems.of(ProblemType.VALIDATION_FAILED, "The request is invalid.", path(request),
                 Map.of("errors", errors)), headers);
+    }
+
+    /**
+     * An unreadable body: unknown property, wrong type, unknown enum value or broken JSON, mapped
+     * by {@link FieldErrorMapping} (PROBLEM_TYPES §5); Jackson's own message never reaches the client.
+     */
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException ex,
+            HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        List<Map<String, Object>> errors = jacksonCause(ex).map(FieldErrorMapping::items)
+                .orElseGet(() -> List.of(FieldErrors.item("", FieldErrorCode.MALFORMED_BODY,
+                        "The body is not valid JSON.")));
+        return respond(problems.of(ProblemType.VALIDATION_FAILED, "The request is invalid.", path(request),
+                Map.of("errors", errors)), headers);
+    }
+
+    private static Map<String, Object> fieldError(FieldError error) {
+        String pointer = "/" + error.getField().replace('.', '/');
+        if (error.contains(ConstraintViolation.class)) {
+            ConstraintViolation<?> violation = error.unwrap(ConstraintViolation.class);
+            return FieldErrors.item(pointer, FieldErrorMapping.ofConstraint(
+                    violation.getConstraintDescriptor().getAnnotation().annotationType().getSimpleName(),
+                    violation.getInvalidValue(), violation.getConstraintDescriptor().getAttributes()),
+                    "Invalid value.");
+        }
+        // A binding failure (type mismatch) rather than a constraint.
+        return FieldErrors.item(pointer, FieldErrorCode.INVALID_FORMAT, "Invalid value.");
+    }
+
+    private static Optional<JacksonException> jacksonCause(Throwable throwable) {
+        for (Throwable t = throwable; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof JacksonException jackson) {
+                return Optional.of(jackson);
+            }
+        }
+        return Optional.empty();
     }
 
     /** Spring's standard exceptions: map by status onto the catalog (PROBLEM_TYPES §2.1, §4). */
@@ -156,6 +198,16 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
         String path = path(request);
         if (ex instanceof MethodArgumentTypeMismatchException mismatch && isPathVariable(mismatch.getParameter())) {
             return respond(problems.of(ProblemType.NOT_FOUND, "Not found.", path), headers);
+        }
+        if (ex instanceof MethodArgumentTypeMismatchException mismatch) {
+            return respond(problems.of(ProblemType.VALIDATION_FAILED, "The request is invalid.", path,
+                    Map.of("errors", List.of(FieldErrors.item("#/query/" + mismatch.getName(),
+                            FieldErrorCode.INVALID_FORMAT, "Invalid value.")))), headers);
+        }
+        if (ex instanceof MissingServletRequestParameterException missing) {
+            return respond(problems.of(ProblemType.VALIDATION_FAILED, "The request is invalid.", path,
+                    Map.of("errors", List.of(FieldErrors.item("#/query/" + missing.getParameterName(),
+                            FieldErrorCode.REQUIRED, "Required.")))), headers);
         }
         if (ex instanceof MissingRequestHeaderException missing) {
             return respond(problems.of(ProblemType.VALIDATION_FAILED, "A required header is missing.", path,
