@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 4, with [API.md](API.md); combined Phase 3+4 gate approved 2026-12-16) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-17 (UX gaps G-2: §5, §6) |
 | Inputs | [ADR-005 §3](../adr/ADR-005-api-design.md) (amended by [API.md §A16](API.md#a16-adr-005-amendments-phase-4)); [LLD §10](../architecture/LLD.md#10-error-handling-exception--problem-type) (exception mapping); [CONCURRENCY §0.3](../database/CONCURRENCY.md#03-error-mapping-and-retry); D-22, D-26, D-33, D-36, D-37, D-46, D-47 |
 
-Every error response of `/api/**` is `application/problem+json` (RFC 9457). This catalog is closed: a response with a `type` not listed here is a bug, and a test checks that every `x-problem-types` slug in the OpenAPI spec is in this table ([API.md §C1](API.md#c1-from-this-document-to-the-code-first-contract-d-12)).
+Every error response of `/api/**` is `application/problem+json` (RFC 9457). This catalog is closed: a response with a `type` not listed here is a bug, and a test checks that every `x-problem-types` slug in the OpenAPI spec is in this table ([API.md §C1](API.md#c1-from-this-document-to-the-code-first-contract-d-12)). The field-level codes (§5) and the invitation delivery failure codes (§6) are closed lists too.
 
 ## 1. Members
 
@@ -19,8 +19,8 @@ RFC 9457 rules this design relies on [src: RFC 9457, https://www.rfc-editor.org/
 | `status` | The HTTP status |
 | `detail` | Safe, occurrence-specific English sentence for logs and developers. Never PII, ids of other weddings, SQL, constraint names, class names or stack traces |
 | `instance` | The request path (Spring's default). For the public chain it is always `/api/v1/public/rsvp`; the token is never part of a path (D-22) |
-| `code` (ext.) | UPPER_SNAKE machine code. Equal to the slug (`STALE_VERSION`) unless a row lists sub-codes (`forbidden`: `ROLE`, `CSRF`) |
-| `errors` (ext.) | `validation-failed` only: `[{ pointer, code, detail }]`, `pointer` = RFC 6901 JSON Pointer into the body, or `#/query/<name>`, `#/header/<name>`, `#/path/<name>` |
+| `code` (ext.) | UPPER_SNAKE machine code. Equal to the slug (`STALE_VERSION`) unless a row lists sub-codes (`forbidden`: `ROLE`, `CSRF`; `stale-version`: `PREVIEW_CHANGED`; `conflict`: `ALLOWANCE_BELOW_PLUS_ONES`, `ANONYMIZED`). **For `validation-failed` it is always `VALIDATION_FAILED`**; the specific reasons are in `errors[].code` (§5). Where API.md writes "400 `code = X`" (`VERSION_REQUIRED`, `CONFIRMATION_MISMATCH`, `CSV_*`, …), `X` is an `errors[].code` |
+| `errors` (ext.) | `validation-failed` only, never empty: `[{ pointer, code, detail }]`, `pointer` = RFC 6901 JSON Pointer into the body (`""` = the whole body), or `#/query/<name>`, `#/header/<name>`, `#/path/<name>`; `code` from §5 |
 | `traceId` (ext.) | The request's trace id (also in `X-Trace-Id`, [API.md §A9](API.md#a9-correlation-ids)), so support can find the log line |
 | type-specific (ext.) | Listed per row; ids only from the caller's own wedding |
 
@@ -32,7 +32,7 @@ Headers on every Problem: `Content-Type: application/problem+json`, `Cache-Contr
 
 | Slug | Status | Title | When | Extensions | Client handling |
 |---|---|---|---|---|---|
-| `validation-failed` | 400 | Request is invalid | Bean Validation or domain validation failure; unreadable JSON; unknown property; bad query/sort parameter; missing `version` in a PATCH (`VERSION_REQUIRED`); **missing `Idempotency-Key` on send/import commit (`IDEMPOTENCY_KEY_REQUIRED`, D-33)**; confirmation mismatch (`CONFIRMATION_MISMATCH`); invite to a current member (`ALREADY_MEMBER`); CSV encoding/header/row-count errors (`CSV_*`); 23514 CHECK violation (logged as a bug) | `errors[]` | Show field errors; programming errors (missing key/version) are logged by the SPA |
+| `validation-failed` | 400 | Request is invalid | Bean Validation or domain validation failure; unreadable JSON; unknown property; bad query/sort parameter; missing `version` in a PATCH (`VERSION_REQUIRED`); **missing `Idempotency-Key` on send/import commit (`IDEMPOTENCY_KEY_REQUIRED`, D-33)**; confirmation mismatch (`CONFIRMATION_MISMATCH`); invite to a current member (`ALREADY_MEMBER`); CSV encoding/header/row-count errors (`CSV_*`); 23514 CHECK violation (logged as a bug) | `errors[]` (codes: §5) | Show field errors; programming errors (missing key/version) are logged by the SPA |
 | `unauthenticated` | 401 | Sign-in required | No session, expired idle (24 h) or absolute (7 d) session, back-channel logout (D-24). Header `WWW-Authenticate: Session realm="weddingflow"` | — | Top-level navigation to `/oauth2/authorization/keycloak` |
 | `forbidden` | 403 | Not allowed | Member with too low a role (`ROLE`); CSRF token missing or wrong (`CSRF`) | `requiredRole` (for `ROLE`) | `ROLE`: hide the action. `CSRF`: refetch `/users/me` once, then retry once |
 | `not-found` | 404 | Not found | Unknown resource; **wedding the caller isn't a member of (IAM-5)**; id from another wedding (US-02); malformed path UUID (`MethodArgumentTypeMismatchException` on a path variable) and unknown route (`NoResourceFoundException`), so probing gets one answer; 23503 at commit (referenced row deleted meanwhile); 42501 RLS violation (security log event) | — | Refresh the list |
@@ -95,3 +95,60 @@ X-Content-Type-Options: nosniff
 
 ## 4. Mapping sources (summary of LLD §10)
 `DomainProblem(ProblemType, safeDetail, extensions)` → its row. Spring MVC exceptions (`MethodArgumentNotValidException`, `HandlerMethodValidationException`, `HttpMessageNotReadableException`, `MissingRequestHeaderException`, `MethodArgumentTypeMismatchException` (query parameters), `MaxUploadSizeExceededException`, `HttpMediaTypeNotSupportedException`, `HttpRequestMethodNotSupportedException`) → §2.1, except `MethodArgumentTypeMismatchException` on a **path variable** and `NoResourceFoundException`, which map to `not-found` (404) instead of Spring's default 400/404 body. SQLSTATEs via `SqlStates.sqlState` on the cause chain: `23505` by constraint name (per-module `ConstraintProblemMap`, unknown → `conflict` + bug log), `23503` → `not-found` (public path: `stale-rsvp`), `23514` → `validation-failed` + bug log, `42501` → `not-found` + security event, `40P01`/`40001` (after retries), `55P03`, `57014` → `temporarily-unavailable`. Security entry points: `unauthenticated` (BFF), `invalid-invitation` (public), `forbidden`/`CSRF`. Anything else → `internal-error`.
+
+## 5. Field error codes (G-2)
+
+`errors[].code` in a `validation-failed` Problem and `ImportRow.errors[].code` in the CSV import preview ([API.md §B5](API.md#b5-csv-import-and-export-gst-567-us-03)) use one closed vocabulary, so the SPA can translate every one of them (ACCESSIBILITY_AND_I18N §4.1; UX gap G-2). The SPA keys its text by `code` and the field from `pointer` (or the import `column`); it takes limits such as a maximum length from its own form definition, which mirrors the DTO constraints, so the items carry no parameters. A code missing from the SPA catalog falls back to "This value isn't valid." Adding a code is additive (API.md §A15); removing or renaming one is breaking.
+
+**Mapping rule.** Jakarta Bean Validation constraints are mapped to these codes in `ProblemDetailsAdvice` (and in the import's row validator), never exposed by annotation name. As of slice 7.1 the advice still emits the upper-cased constraint name (`NOTBLANK`, `SIZE`); the first slice with request bodies (7.2) switches to this mapping. A unit test enumerates the backend's `FieldErrorCode` enum against this table, and an MVC test per constraint type asserts the mapped code.
+
+| Code | Meaning | Typical sources (pointer or column) | Slice |
+|---|---|---|---|
+| `REQUIRED` | A required value is missing, `null` or blank after trimming | `@NotNull`/`@NotBlank`/`@NotEmpty`; a missing required query parameter or header (other than `Idempotency-Key`); CSV `household`, `first_name` | 7.1 (headers), 7.2 |
+| `TOO_SHORT` | A string is shorter than its minimum | `@Size(min)` on strings; `q` under 2 characters (`/q`, API.md §A3) | 7.2 |
+| `TOO_LONG` | A string is longer than its maximum | `@Size(max)` on strings: names, `notes`, `invitationMessage`, `dietaryNotes` (> 500) | 7.2 |
+| `TOO_FEW_ITEMS` | An array has fewer items than its minimum | `guestIds` (1..1,000), `invitationIds` (1..500), `guests` in `moveGuests` (1..100) | 7.3 |
+| `TOO_MANY_ITEMS` | An array has more items than its maximum | The same arrays; `guests` in `createHousehold` (≤ 20) | 7.3 |
+| `OUT_OF_RANGE` | A number is outside its range | `@Min`/`@Max`: `plusOneAllowance` 0–10, `capacity` 1–30, `expectedGuestCount`, `sortOrder`, `posX`/`posY`, `page`, `size` 1–100; CSV `plus_one_allowance` | 7.2 |
+| `INVALID_FORMAT` | A value doesn't parse as its type or pattern | `@Pattern`; a malformed UUID, date (`YYYY-MM-DD`), time (`HH:mm`), number or boolean in a body or query parameter; a malformed `Idempotency-Key`; CSV `needs_seat` not `true`/`false` | 7.2 |
+| `INVALID_EMAIL` | Not an email address by API.md §A4 (≤ 320 chars, one `@`, dotted domain) | `email`, `contactEmail`; CSV `email`, `household_email` | 7.2 (invites), 7.3 |
+| `INVALID_PHONE` | Not E.164 (`^\+[1-9][0-9]{1,14}$`) | `phone`, `contactPhone`; CSV `phone`, `household_phone` | 7.3 |
+| `INVALID_TIME_ZONE` | Not a region id known to `ZoneId` (fixed offsets rejected) | `timeZone` | 7.2 |
+| `INVALID_CURRENCY` | Not an ISO 4217 code known to `java.util.Currency` | `currency` | 7.2 |
+| `INVALID_CHARACTERS` | Contains C0/C1 control characters other than `\n` where allowed (API.md §A4) | any string field; any CSV cell | 7.2 |
+| `UNKNOWN_VALUE` | Not one of the allowed values | an enum (`ageGroup`, `role`, `shape`, filter values); a `sort` field outside the endpoint's whitelist (`#/query/sort`); CSV `age_group` | 7.2 |
+| `UNKNOWN_PROPERTY` | The body has a property the DTO doesn't declare (API.md §A2) | pointer to that property | 7.2 |
+| `MALFORMED_BODY` | The body isn't readable JSON | pointer `""` | 7.2 |
+| `DUPLICATE_VALUE` | A list that must be distinct repeats a value, or two lists that must not overlap do | `guestIds`, `invitationIds` (distinct); `addTagIds ∩ removeTagIds` (pointer to the second list) | 7.3 |
+| `DATE_IN_PAST` | The date is before today in the wedding's time zone | `eventDate` on create | 7.2 |
+| `DEADLINE_AFTER_EVENT` | `rsvpDeadline` is after `eventDate` | `rsvpDeadline` | 7.2 |
+| `NEEDS_SEAT_REQUIRED` | `needsSeat` is `false` for an `ADULT` or `CHILD` (D-19) | `needsSeat`; CSV `needs_seat` | 7.3 |
+| `MOVE_TARGET_IS_SOURCE` | A move's target is (one of) its source(s) | `/targetHouseholdId` in `moveGuests` (target = a source household); `/tableId` in `moveSeat` (`tableId = fromTableId`) | 7.3, 7.8 |
+| `LIMIT_REACHED` | A per-wedding cap would be exceeded | ≤ 20 active meal options, ≤ 200 tags (pointer `""`; CSV `tags` when the import would pass the tag cap) | 7.2, 7.3 |
+| `TOO_MANY_PLUS_ONES` | More plus-ones than the household's allowance | `/plusOnes` in `submitPublicRsvp` | 7.5 |
+| `MEAL_NOT_ACTIVE` | The meal option is retired, or isn't one of this wedding's | `mealOptionId` in `submitPublicRsvp` | 7.5 |
+| `ONLY_WHEN_ATTENDING` | `mealOptionId` or `dietaryNotes` sent with `attending: false` | those fields in `submitPublicRsvp` | 7.5 |
+| `VERSION_REQUIRED` | A merge patch without `version` (API.md §A5); programming error | `/version` | 7.2 |
+| `IDEMPOTENCY_KEY_REQUIRED` | `Idempotency-Key` missing on `sendInvitations` or `commitImport` (D-33); programming error | `#/header/Idempotency-Key` | 7.3 |
+| `CONFIRMATION_MISMATCH` | The typed confirmation doesn't match (`confirmName`, `confirmation`) | `/confirmName`, `/confirmation` | 7.2 (wedding), account deletion's slice |
+| `ALREADY_MEMBER` | The invited address belongs to a current member | `/email` in `createMemberInvite` | 7.2 |
+| `CSV_ENCODING` | The file isn't valid UTF-8 | `/file` (the multipart part) | 7.3 |
+| `CSV_HEADER` | A required column is missing, a column is unknown, or a name repeats | `/file` | 7.3 |
+| `CSV_TOO_MANY_ROWS` | More than 2,000 data rows | `/file` | 7.3 |
+| `CHECK_VIOLATION` | A database CHECK (23514) that validation should have caught; logged as a bug | pointer `""` | any |
+
+`ImportRow.errors[]` uses the codes whose sources list a CSV column; its `column` is the template column name (API.md §B5).
+
+## 6. Invitation delivery failure codes (G-2)
+
+`Invitation.lastFailureCode` (API.md §B6) is set when an invitation email fails **permanently** (`EmailFailed` with `permanent = true`, LLD §3.6, §5.2), and is `null` otherwise. The value is the event's `reasonCode`; the `notification` transport adapters classify provider and SMTP responses into these codes and never pass a provider message through (no PII, `≤ 64` chars, DBD §4.4). Transient failures (timeouts, throttling, a provider outage) are retried with backoff (NTF-2) and never reach this field except as `MAX_ATTEMPTS`.
+
+| Code | Meaning | Typical provider or SMTP signal | Suggested remedy in the UI (UX.md §6.9) |
+|---|---|---|---|
+| `INVALID_RECIPIENT` | The address doesn't exist or can't receive mail | SMTP 5.1.x (unknown user, bad domain); provider "invalid recipient" | Fix the household's email, then resend |
+| `REJECTED` | The provider refused to send to this address | Provider suppression list (earlier hard bounce or spam complaint); SMTP 5.7.x policy rejection | Use another email address, or copy the link |
+| `PROVIDER_ERROR` | Any other permanent provider or configuration error | A non-retryable 4xx from the provider API other than the above (for example authentication or sender-domain configuration) | Try again later; copy the link meanwhile |
+| `MAX_ATTEMPTS` | Six attempts failed transiently, or the worker crashed on it six times (`reap_dead_emails`, TENANCY §4.3) | Timeouts, 429/5xx from the provider | Resend later; copy the link meanwhile |
+| `BOUNCED` | Reserved, not emitted in the MVP: a bounce reported after the provider accepted the message. The MVP has no provider webhooks, so an accepted message stays `SENT` | Provider bounce webhook (post-MVP) | Fix the email, then resend |
+
+A re-send moves the invitation to `SENDING` and clears `lastFailureCode` in the same update (LLD §5.2), so the field is non-`null` exactly while `deliveryStatus = 'FAILED'`. Slice 7.4 (invitation sending) emits these; the SMTP transport for Mailpit classifies too, so the codes can be exercised locally.
