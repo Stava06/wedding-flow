@@ -4,11 +4,17 @@
 // fail the test (fixtures.ts), so the SPA can't silently call something the fake doesn't model.
 import type { Page, Request, Route } from '@playwright/test';
 import type {
+  AcceptMemberInviteRequest,
+  CancelWeddingRequest,
+  CreateMealOptionRequest,
+  CreateMemberInviteRequest,
   CreateWeddingRequest,
+  DeleteWeddingRequest,
   MealOption,
   Me,
   Member,
   MemberInvite,
+  UpdateMealOptionRequest,
   UpdateMemberRoleRequest,
   UpdateWeddingRequest,
   Wedding,
@@ -29,6 +35,75 @@ export interface RecordedRequest {
 }
 
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
+
+// Request body shapes from the generated contract types. The mapped type makes each table exact:
+// a property added to or removed from the contract, or one whose optionality changes, fails the
+// e2e typecheck until the table follows it.
+type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
+type Shape<T> = { [K in keyof T]-?: K extends RequiredKeys<T> ? 'required' : 'optional' };
+
+const CREATE_WEDDING: Shape<CreateWeddingRequest> = {
+  currency: 'required',
+  displayName: 'required',
+  eventDate: 'required',
+  expectedGuestCount: 'optional',
+  invitationMessage: 'optional',
+  locale: 'optional',
+  partner1Name: 'required',
+  partner2Name: 'optional',
+  rsvpDeadline: 'optional',
+  startTime: 'optional',
+  timeZone: 'required',
+  venueAddress: 'optional',
+  venueName: 'optional',
+};
+const UPDATE_WEDDING: Shape<UpdateWeddingRequest> = {
+  currency: 'optional',
+  displayName: 'optional',
+  eventDate: 'optional',
+  expectedGuestCount: 'optional',
+  invitationMessage: 'optional',
+  locale: 'optional',
+  partner1Name: 'optional',
+  partner2Name: 'optional',
+  rsvpDeadline: 'optional',
+  startTime: 'optional',
+  timeZone: 'optional',
+  venueAddress: 'optional',
+  venueName: 'optional',
+  version: 'required',
+};
+const CANCEL_WEDDING: Shape<CancelWeddingRequest> = { version: 'required' };
+const DELETE_WEDDING: Shape<DeleteWeddingRequest> = { confirmName: 'required' };
+const CREATE_MEAL: Shape<CreateMealOptionRequest> = { name: 'required', sortOrder: 'optional' };
+const UPDATE_MEAL: Shape<UpdateMealOptionRequest> = { name: 'optional', sortOrder: 'optional', version: 'required' };
+const CREATE_INVITE: Shape<CreateMemberInviteRequest> = { email: 'required', role: 'required' };
+const UPDATE_ROLE: Shape<UpdateMemberRoleRequest> = { role: 'optional', version: 'required' };
+const ACCEPT_INVITE: Shape<AcceptMemberInviteRequest> = { token: 'required' };
+
+/**
+ * Checks a body like the backend's strict deserialization (PROBLEM_TYPES §5): unknown properties
+ * → UNKNOWN_PROPERTY, a missing `version` → VERSION_REQUIRED, other missing required ones → REQUIRED.
+ */
+function invalidBody(body: unknown, shape: Record<string, 'required' | 'optional'>): Reply | undefined {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return problem(400, 'MALFORMED_BODY');
+  }
+  const errors: { pointer: string; code: string; detail: string }[] = [];
+  for (const key of Object.keys(body)) {
+    if (!(key in shape)) errors.push({ pointer: `/${key}`, code: 'UNKNOWN_PROPERTY', detail: 'x' });
+  }
+  for (const [key, kind] of Object.entries(shape)) {
+    const value = (body as Record<string, unknown>)[key];
+    if (kind === 'required' && (value === undefined || value === null)) {
+      errors.push({ pointer: `/${key}`, code: key === 'version' ? 'VERSION_REQUIRED' : 'REQUIRED', detail: 'x' });
+    }
+  }
+  return errors.length === 0 ? undefined : problem(400, 'VALIDATION_FAILED', { errors });
+}
+
+const SHAPE_CODES = new Set(['UNKNOWN_PROPERTY', 'VERSION_REQUIRED', 'REQUIRED']);
+const RANK: Record<string, number> = { VIEWER: 1, EDITOR: 2, OWNER: 3 };
 
 let sequence = 100;
 const newId = () => `0190a1b2-0000-7000-8000-${String(sequence++).padStart(12, '0')}`;
@@ -80,6 +155,8 @@ export class FakeBff {
   readonly inviteTokens = new Map<string, { weddingId: string; role: 'OWNER' | 'EDITOR' }>();
   readonly requests: RecordedRequest[] = [];
   readonly unexpected: string[] = [];
+  /** Requests whose body the real backend would reject as malformed (UNKNOWN_PROPERTY, VERSION_REQUIRED, …). */
+  readonly contractViolations: string[] = [];
 
   /** Adds a wedding the signed-in user is a member of, with Alex as a second member. */
   addWedding(overrides: Partial<Wedding> = {}): Wedding {
@@ -117,14 +194,15 @@ export class FakeBff {
   }
 
   async install(page: Page): Promise<void> {
-    await page.route(/\/api\//, (route) => this.fulfill(route));
+    // Only the BFF's own paths: the dev server (rtl.spec.ts) also serves modules under /src/api/.
+    await page.route((url) => url.pathname.startsWith('/api/'), (route) => this.fulfill(route));
     // The BFF login start (a top-level navigation): Keycloak "signs in" at once and the BFF
     // redirects to the fixed post-login target /app (API.md §A14).
-    await page.route(/\/oauth2\/authorization\//, async (route) => {
+    await page.route((url) => url.pathname.startsWith('/oauth2/authorization/'), async (route) => {
       this.signedIn = true;
       await route.fulfill({ status: 302, headers: { Location: '/app' } });
     });
-    await page.route(/\/logout$/, async (route) => {
+    await page.route((url) => url.pathname === '/logout', async (route) => {
       this.requests.push({ method: 'POST', path: '/logout', body: route.request().postData(), csrf: undefined });
       this.signedIn = false;
       await route.fulfill({ status: 302, headers: { Location: '/signed-out' } });
@@ -153,14 +231,30 @@ export class FakeBff {
   }
 
   private handle(method: string, url: URL, body: unknown, request: Request): Reply {
+    const reply = this.route(method, url, body, request);
+    // A body the real backend would reject as malformed means an SPA bug: record it so the test
+    // fails (fixtures.ts), instead of only showing an error toast.
+    const answer = reply.body as { code?: string; errors?: { code: string }[] } | undefined;
+    const shapeErrors = (answer?.errors ?? []).filter((e) => SHAPE_CODES.has(e.code));
+    if (reply.status === 400 && (answer?.code === 'MALFORMED_BODY' || shapeErrors.length > 0)) {
+      this.contractViolations.push(`${method} ${url.pathname}: ${JSON.stringify(answer)}`);
+    }
+    return reply;
+  }
+
+  private route(method: string, url: URL, body: unknown, request: Request): Reply {
     const path = url.pathname;
     if (!this.signedIn) return problem(401, 'UNAUTHENTICATED');
     const unsafe = method !== 'GET' && method !== 'HEAD';
     if (unsafe && request.headers()['x-xsrf-token'] !== CSRF_TOKEN) return problem(403, 'CSRF');
 
     if (method === 'GET' && path === '/api/v1/users/me') return { status: 200, body: this.me() };
-    if (method === 'POST' && path === '/api/v1/weddings') return this.createWedding(body as CreateWeddingRequest);
-    if (method === 'POST' && path === '/api/v1/member-invites/acceptance') return this.accept(body as { token: string });
+    if (method === 'POST' && path === '/api/v1/weddings') {
+      return invalidBody(body, CREATE_WEDDING) ?? this.createWedding(body as CreateWeddingRequest);
+    }
+    if (method === 'POST' && path === '/api/v1/member-invites/acceptance') {
+      return invalidBody(body, ACCEPT_INVITE) ?? this.accept(body as AcceptMemberInviteRequest);
+    }
 
     const match = /^\/api\/v1\/weddings\/([^/]+)(?:\/(.*))?$/.exec(path);
     if (match === null) return this.unknown(method, path);
@@ -168,12 +262,16 @@ export class FakeBff {
     const wedding = this.weddings.get(weddingId);
     if (wedding === undefined) return problem(404, 'NOT_FOUND');
     const readOnly = wedding.status === 'ARCHIVED' || wedding.status === 'CANCELLED';
+    const requireRole = (role: 'EDITOR' | 'OWNER'): Reply | undefined =>
+      (RANK[wedding.myRole] ?? 0) >= (RANK[role] ?? 4) ? undefined : problem(403, 'ROLE', { requiredRole: role });
+    const requireWritable = (): Reply | undefined =>
+      readOnly ? problem(409, 'WEDDING_ARCHIVED', { weddingStatus: wedding.status }) : undefined;
 
     if (rest === '') {
       if (method === 'GET') return { status: 200, body: wedding };
       if (method === 'PATCH') {
-        if (wedding.myRole === 'VIEWER') return problem(403, 'ROLE', { requiredRole: 'EDITOR' });
-        if (readOnly) return problem(409, 'WEDDING_ARCHIVED', { weddingStatus: wedding.status });
+        const refused = invalidBody(body, UPDATE_WEDDING) ?? requireRole('EDITOR') ?? requireWritable();
+        if (refused !== undefined) return refused;
         const { version, ...changes } = body as UpdateWeddingRequest;
         if (version !== wedding.version) return problem(409, 'STALE_VERSION', { currentVersion: wedding.version });
         const updated = { ...wedding, ...(changes as Partial<Wedding>), version: wedding.version + 1 };
@@ -182,34 +280,46 @@ export class FakeBff {
       }
     }
     if (method === 'POST' && rest === 'cancellation') {
+      const refused = invalidBody(body, CANCEL_WEDDING) ?? requireRole('OWNER');
+      if (refused !== undefined) return refused;
       if (wedding.status !== 'PLANNING') return problem(409, 'WEDDING_NOT_PLANNING', { weddingStatus: wedding.status });
+      if ((body as CancelWeddingRequest).version !== wedding.version) {
+        return problem(409, 'STALE_VERSION', { currentVersion: wedding.version });
+      }
       const cancelled = { ...wedding, status: 'CANCELLED' as const, cancelledAt: '2026-12-17T10:00:00Z', version: wedding.version + 1 };
       this.weddings.set(weddingId, cancelled);
       this.invites.set(weddingId, []);
       return { status: 200, body: cancelled };
     }
     if (method === 'POST' && rest === 'deletion') {
-      if ((body as { confirmName: string }).confirmName !== wedding.displayName) {
+      const refused = invalidBody(body, DELETE_WEDDING) ?? requireRole('OWNER');
+      if (refused !== undefined) return refused;
+      if ((body as DeleteWeddingRequest).confirmName !== wedding.displayName) {
         return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/confirmName', code: 'CONFIRMATION_MISMATCH', detail: 'x' }] });
       }
       this.weddings.delete(weddingId);
       return { status: 204 };
     }
-    if (rest === 'members') {
-      if (method === 'GET') return { status: 200, body: this.members.get(weddingId) ?? [] };
-    }
+    if (rest === 'members' && method === 'GET') return { status: 200, body: this.members.get(weddingId) ?? [] };
     const memberMatch = /^members\/([^/]+)$/.exec(rest);
     if (memberMatch !== null) return this.member(method, wedding, memberMatch[1] ?? '', body);
     if (rest === 'member-invites') {
-      if (wedding.myRole !== 'OWNER') return problem(403, 'ROLE', { requiredRole: 'OWNER' });
+      const refused = requireRole('OWNER');
+      if (refused !== undefined) return refused;
       if (method === 'GET') return { status: 200, body: this.invites.get(weddingId) ?? [] };
-      if (method === 'POST') return this.createInvite(wedding, body as { email: string; role: 'OWNER' | 'EDITOR' });
+      if (method === 'POST') {
+        return invalidBody(body, CREATE_INVITE) ?? this.createInvite(wedding, body as CreateMemberInviteRequest);
+      }
     }
     const inviteMatch = /^member-invites\/([^/]+)$/.exec(rest);
     if (inviteMatch !== null && method === 'DELETE') {
+      const refused = requireRole('OWNER');
+      if (refused !== undefined) return refused;
+      const invites = this.invites.get(weddingId) ?? [];
+      if (!invites.some((invite) => invite.id === inviteMatch[1])) return problem(404, 'NOT_FOUND');
       this.invites.set(
         weddingId,
-        (this.invites.get(weddingId) ?? []).filter((invite) => invite.id !== inviteMatch[1]),
+        invites.filter((invite) => invite.id !== inviteMatch[1]),
       );
       return { status: 204 };
     }
@@ -219,14 +329,46 @@ export class FakeBff {
         return { status: 200, body: url.searchParams.get('includeRetired') === 'true' ? meals : meals.filter((m) => !m.retired) };
       }
       if (method === 'POST') {
-        const { name, sortOrder } = body as { name: string; sortOrder?: number };
-        if (meals.some((m) => !m.retired && m.name.toLowerCase() === name.toLowerCase())) return problem(409, 'NAME_TAKEN', { field: 'name' });
+        const refused = invalidBody(body, CREATE_MEAL) ?? requireRole('EDITOR') ?? requireWritable();
+        if (refused !== undefined) return refused;
+        const { name, sortOrder } = body as CreateMealOptionRequest;
+        if (this.nameTaken(meals, name)) return problem(409, 'NAME_TAKEN', { field: 'name' });
         const created: MealOption = { id: newId(), name, sortOrder: sortOrder ?? 0, retired: false, version: 1 };
         this.meals.set(weddingId, [...meals, created]);
-        return { status: 201, body: created };
+        return { status: 201, body: created, headers: { Location: `/api/v1/weddings/${weddingId}/meal-options/${created.id}` } };
       }
     }
+    const mealMatch = /^meal-options\/([^/]+)$/.exec(rest);
+    if (mealMatch !== null && (method === 'PATCH' || method === 'DELETE')) {
+      const meals = this.meals.get(weddingId) ?? [];
+      const option = meals.find((m) => m.id === mealMatch[1]);
+      const refused = (method === 'PATCH' ? invalidBody(body, UPDATE_MEAL) : undefined) ?? requireRole('EDITOR') ?? requireWritable();
+      if (refused !== undefined) return refused;
+      if (option === undefined) return problem(404, 'NOT_FOUND');
+      if (method === 'DELETE') {
+        // retireMealOption: kept for the guests who chose it, no longer offered.
+        this.meals.set(weddingId, meals.map((m) => (m.id === option.id ? { ...m, retired: true, version: m.version + 1 } : m)));
+        return { status: 204 };
+      }
+      const { name, sortOrder, version } = body as UpdateMealOptionRequest;
+      if (version !== option.version) return problem(409, 'STALE_VERSION', { currentVersion: option.version });
+      if (name !== undefined && this.nameTaken(meals.filter((m) => m.id !== option.id), name)) {
+        return problem(409, 'NAME_TAKEN', { field: 'name' });
+      }
+      const updated: MealOption = {
+        ...option,
+        ...(name === undefined ? {} : { name }),
+        ...(sortOrder === undefined ? {} : { sortOrder }),
+        version: option.version + 1,
+      };
+      this.meals.set(weddingId, meals.map((m) => (m.id === option.id ? updated : m)));
+      return { status: 200, body: updated };
+    }
     return this.unknown(method, path);
+  }
+
+  private nameTaken(meals: MealOption[], name: string): boolean {
+    return meals.some((m) => !m.retired && m.name.toLowerCase() === name.trim().toLowerCase());
   }
 
   private unknown(method: string, path: string): Reply {
@@ -263,6 +405,8 @@ export class FakeBff {
     if (target === undefined) return problem(404, 'NOT_FOUND');
     const owners = members.filter((m) => m.role === 'OWNER');
     if (method === 'PATCH') {
+      const malformed = invalidBody(body, UPDATE_ROLE);
+      if (malformed !== undefined) return malformed;
       if (wedding.myRole !== 'OWNER') return problem(403, 'ROLE', { requiredRole: 'OWNER' });
       const { role, version } = body as UpdateMemberRoleRequest;
       if (version !== target.version) return problem(409, 'STALE_VERSION', { currentVersion: target.version });
@@ -282,7 +426,7 @@ export class FakeBff {
     return this.unknown(method, `/members/${userId}`);
   }
 
-  private createInvite(wedding: Wedding, request: { email: string; role: 'OWNER' | 'EDITOR' }): Reply {
+  private createInvite(wedding: Wedding, request: CreateMemberInviteRequest): Reply {
     if (wedding.status === 'ARCHIVED' || wedding.status === 'CANCELLED') return problem(409, 'WEDDING_ARCHIVED', { weddingStatus: wedding.status });
     const email = request.email.toLowerCase();
     if ((this.members.get(wedding.id) ?? []).some((m) => m.email === email)) {
@@ -298,10 +442,10 @@ export class FakeBff {
       invitedByUserId: ME_ID,
     };
     this.invites.set(wedding.id, [...(this.invites.get(wedding.id) ?? []).filter((i) => i.email !== email), invite]);
-    return { status: 201, body: invite };
+    return { status: 201, body: invite, headers: { Location: `/api/v1/weddings/${wedding.id}/member-invites/${invite.id}` } };
   }
 
-  private accept({ token }: { token: string }): Reply {
+  private accept({ token }: AcceptMemberInviteRequest): Reply {
     const grant = this.inviteTokens.get(token);
     if (grant === undefined) return problem(404, 'INVALID_INVITE');
     this.inviteTokens.delete(token); // single use

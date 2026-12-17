@@ -183,3 +183,71 @@ test.describe('role-based UI', () => {
     ]);
   });
 });
+
+test('manages meal options: add, rename, reorder by swapping, retire', async ({ page, bff }) => {
+  bff.addWedding();
+  bff.meals.set(WEDDING_ID, [
+    { id: '0190a1b2-0000-7000-8000-0000000000f1', name: 'Fish', sortOrder: 10, retired: false, version: 1 },
+    { id: '0190a1b2-0000-7000-8000-0000000000f2', name: 'Vegan', sortOrder: 20, retired: false, version: 1 },
+  ]);
+  await page.goto(`/weddings/${WEDDING_ID}/settings`);
+  await page.getByRole('tab', { name: 'Meal options' }).click();
+
+  await page.getByRole('textbox', { name: /^New meal option/ }).fill('Pasta');
+  await page.getByRole('button', { name: 'Add meal option' }).click();
+  await expect(page.getByText(isolated('Pasta added.')).first()).toBeVisible();
+
+  await page.getByRole('button', { name: isolated('Move Pasta up') }).click();
+  await expect(page.getByText(isolated('Pasta moved up.')).first()).toBeVisible();
+  const order = () => [...(bff.meals.get(WEDDING_ID) ?? [])].filter((m) => !m.retired).sort((a, b) => a.sortOrder - b.sortOrder).map((m) => m.name);
+  expect(order()).toEqual(['Fish', 'Pasta', 'Vegan']);
+  // Only the two swapped options were patched.
+  const patches = bff.requests.filter((r) => r.method === 'PATCH' && r.path.includes('/meal-options/'));
+  expect(patches).toHaveLength(2);
+
+  await page.getByRole('button', { name: isolated('Rename Fish') }).click();
+  await page.getByRole('textbox', { name: isolated('Rename Fish') }).fill('Sea bass');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(isolated('Renamed to Sea bass.')).first()).toBeVisible();
+
+  await page.getByRole('button', { name: isolated('Retire Vegan') }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Retire' }).click();
+  await expect(page.getByText(isolated('Vegan retired.')).first()).toBeVisible();
+  expect(bff.meals.get(WEDDING_ID)?.find((m) => m.name === 'Vegan')?.retired).toBe(true);
+  expect(order()).toEqual(['Sea bass', 'Pasta']);
+});
+
+test.describe('the fake BFF itself', () => {
+  test('rejects a body the backend would reject, and records it as a contract violation', async ({ page, bff }) => {
+    bff.addWedding();
+    await page.goto('/weddings');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    const status = await page.evaluate(async (id) => {
+      const csrf = /__Host-XSRF-TOKEN=([^;]+)/.exec(document.cookie)?.[1] ?? 'e2e-csrf-token';
+      const response = await fetch(`/api/v1/weddings/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/merge-patch+json', 'X-XSRF-TOKEN': csrf },
+        body: JSON.stringify({ venueName: 'X', colour: 'blue' }),
+      });
+      return response.status;
+    }, WEDDING_ID);
+    expect(status).toBe(400);
+    expect(bff.contractViolations).toHaveLength(1);
+    expect(bff.contractViolations[0]).toMatch(/UNKNOWN_PROPERTY.*VERSION_REQUIRED|VERSION_REQUIRED.*UNKNOWN_PROPERTY/);
+    bff.contractViolations.length = 0; // expected here; the fixture fails on any other
+  });
+
+  test('refuses to let an EDITOR revoke an invite', async ({ page, bff }) => {
+    bff.addWedding({ myRole: 'EDITOR' });
+    await page.goto('/weddings');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    const status = await page.evaluate(async (id) => {
+      const response = await fetch(`/api/v1/weddings/${id}/member-invites/0190a1b2-0000-7000-8000-0000000000i1`, {
+        method: 'DELETE',
+        headers: { 'X-XSRF-TOKEN': 'e2e-csrf-token' },
+      });
+      return response.status;
+    }, WEDDING_ID);
+    expect(status).toBe(403);
+  });
+});

@@ -18,6 +18,7 @@ export const test = base.extend<{ bff: FakeBff }>({
     await bff.install(page);
     await provide(bff);
     expect(bff.unexpected, 'requests the fake BFF does not model').toEqual([]);
+    expect(bff.contractViolations, 'request bodies the backend would reject (contract shape)').toEqual([]);
     expect(problems, 'page errors').toEqual([]);
   },
 });

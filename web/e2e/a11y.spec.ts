@@ -13,8 +13,8 @@ interface Screen {
   name: string;
   path: string;
   setup?: (bff: FakeBff) => void;
-  /** Waits until the screen has its data, so axe checks the real content, not a skeleton. */
-  ready: (page: Page) => Promise<void>;
+  /** Brings the screen to the state under test and waits for it, so axe checks real content. */
+  ready: (page: Page, bff: FakeBff) => Promise<void>;
 }
 
 const SCREENS: Screen[] = [
@@ -94,6 +94,51 @@ const SCREENS: Screen[] = [
     ready: (page) => expect(page.getByRole('button', { name: 'Delete wedding' })).toBeVisible(),
   },
   {
+    name: 'create wedding, step 2',
+    path: '/weddings/new',
+    ready: async (page) => {
+      await page.getByRole('textbox', { name: /^Partner 1 name/ }).fill('Dana');
+      await page.getByLabel(/^Wedding date/).fill('2027-06-20');
+      await page.getByRole('button', { name: 'Next' }).click();
+      await expect(page.getByRole('heading', { level: 2, name: 'Details for guests' })).toBeVisible();
+    },
+  },
+  {
+    name: 'settings: 409 conflict',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => bff.addWedding(),
+    ready: async (page, bff) => {
+      const venue = page.getByRole('textbox', { name: /^Venue name/ });
+      await expect(venue).toHaveValue('Quinta do Mar');
+      await venue.fill('Casa Azul');
+      bff.editAsPartner(WEDDING_ID, { venueName: 'Quinta Velha' }); // a co-owner saves meanwhile
+      await page.getByRole('button', { name: 'Save changes' }).click();
+      await expect(page.getByRole('button', { name: 'Keep mine' })).toBeVisible();
+    },
+  },
+  {
+    name: 'members: open confirmation dialog',
+    path: `/weddings/${WEDDING_ID}/settings/members`,
+    setup: (bff) => bff.addWedding(),
+    ready: async (page) => {
+      await page.getByRole('button', { name: /Remove .*Alex Cohen/ }).click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  },
+  {
+    name: 'archived wedding banner',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => bff.addWedding({ status: 'ARCHIVED', archivedAt: '2027-07-21T00:00:00Z', myRole: 'EDITOR' }),
+    ready: (page) => expect(page.getByText(/This wedding was archived on .* and is read-only\./).first()).toBeVisible(),
+  },
+  {
+    name: 'ownerless read-only wedding',
+    path: `/weddings/${WEDDING_ID}/settings/members`,
+    // Both remaining members are editors: the last owner has left (D-47).
+    setup: (bff) => bff.addWedding({ status: 'CANCELLED', cancelledAt: '2026-12-10T10:00:00Z', myRole: 'EDITOR' }),
+    ready: (page) => expect(page.getByText(/This wedding has no owner\./).first()).toBeVisible(),
+  },
+  {
     name: 'invite (signed out)',
     path: '/invite#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     setup: (bff) => {
@@ -117,7 +162,7 @@ for (const theme of ['light', 'dark'] as const) {
           localStorage.setItem('wf.theme', value);
         }, theme);
         await page.goto(screen.path);
-        await screen.ready(page);
+        await screen.ready(page, bff);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 
         const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
