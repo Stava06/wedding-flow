@@ -1,7 +1,10 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { createIntl, type IntlConfig } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 import en from './en.json';
+import { I18nProvider, intlErrorsInTests, useI18n, type I18nContextValue } from './I18nProvider';
+import type { MessageKey } from './locale';
 import { RICH_TAGS } from './richTags';
 
 function intlFor(locale: string, messages: Record<string, string> = en) {
@@ -66,11 +69,76 @@ describe('ICU messages through react-intl (D-60)', () => {
     expect(container.textContent).toBe('רות לוי seated at <img src=x onerror=alert(1)>. 7 of 10 seats taken.');
   });
 
-  it('parses and formats every message of the English catalog', () => {
-    const { intl, errors } = intlFor('en');
-    const values = { page: 'P', count: 2, guest: 'G', table: 'T', taken: 1, capacity: 2, ...RICH_TAGS };
-    const formatted = Object.keys(en).map((key) => intl.formatMessage({ id: key }, values));
-    expect(formatted).toHaveLength(Object.keys(en).length);
-    expect(errors).toEqual([]);
+});
+
+/**
+ * A sample for every argument name the catalog uses. A message with an argument that's missing here
+ * fails with FORMAT_ERROR: add a sample of the right type (number for plural/number, string otherwise).
+ */
+const SAMPLE_VALUES = {
+  page: 'Guests',
+  count: 2,
+  guest: 'רות לוי',
+  table: 'Table 4',
+  taken: 7,
+  capacity: 10,
+  name: 'Dana Levi',
+  traceId: '4bf92f3577b34da6',
+};
+
+/** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */
+const ICU_SOURCE = /[{}<>]/;
+
+function withI18n(): I18nContextValue {
+  let captured: I18nContextValue | undefined;
+  function Probe() {
+    captured = useI18n();
+    return null;
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <I18nProvider>
+        <Probe />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  if (captured === undefined) throw new Error('I18nProvider did not render');
+  return captured;
+}
+
+const KEYS = Object.keys(en) as MessageKey[];
+
+describe('the English catalog through useI18n()', () => {
+  it.each(KEYS)('t("%s") formats to plain text without ICU source', (key) => {
+    const { t } = withI18n();
+    const text = t(key, SAMPLE_VALUES);
+    expect(typeof text).toBe('string');
+    expect(text).not.toMatch(ICU_SOURCE);
+    expect(intlErrorsInTests).toEqual([]);
+  });
+
+  it.each(KEYS)('rich("%s") formats to React nodes without ICU source', (key) => {
+    const { rich } = withI18n();
+    const { container } = render(<p>{rich(key, SAMPLE_VALUES)}</p>);
+    expect(container.textContent).not.toMatch(ICU_SOURCE);
+    expect(intlErrorsInTests).toEqual([]);
+  });
+
+  it('t() isolates <bdi> values with Unicode isolates instead of showing the tag', () => {
+    const { t } = withI18n();
+    expect(t('shell.account.signedInAs', { name: 'רות לוי' })).toBe('Signed in as \u2068רות לוי\u2069');
+  });
+
+  it('rich() wraps the value in a <bdi> element', () => {
+    const { rich } = withI18n();
+    const { container } = render(<p>{rich('shell.account.signedInAs', { name: 'רות לוי' })}</p>);
+    expect(container.querySelector('bdi')?.textContent).toBe('רות לוי');
+    expect(container.textContent).toBe('Signed in as רות לוי');
+  });
+
+  it('records a missing argument, which fails the test that caused it (setup.ts)', () => {
+    const { t } = withI18n();
+    t('guests.count');
+    expect(intlErrorsInTests.splice(0)).toEqual([expect.stringContaining('FORMAT_ERROR')]);
   });
 });

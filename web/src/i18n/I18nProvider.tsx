@@ -11,7 +11,8 @@ import {
   storeLocaleOverride,
   type MessageKey,
 } from './locale';
-import { RICH_TAGS, type MessageValues, type RichValues } from './richTags';
+import { useMe } from '../api/me';
+import { PLAIN_TAGS, RICH_TAGS, type MessageValues, type RichValues } from './richTags';
 
 export interface I18nContextValue {
   locale: string;
@@ -19,7 +20,10 @@ export interface I18nContextValue {
   /** The browser-local override (D-55), or undefined when following the account/browser. */
   override: string | undefined;
   setOverride: (locale: string | undefined) => void;
-  /** A plain-text message (document title, aria-label, …). */
+  /**
+   * A plain-text message (document title, aria-label, …). Tags are always supplied (`<bdi>` → Unicode
+   * isolates), so a tagged message never renders as raw ICU source.
+   */
   t: (key: MessageKey, values?: MessageValues) => string;
   /**
    * A message with rich-text tags mapped to React elements: `<bdi>` around every interpolated user
@@ -30,9 +34,17 @@ export interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
-/** Missing messages or arguments are bugs: loud in development and tests, silent in production. */
+/**
+ * Formatting errors (react-intl renders the raw message source for them) seen in tests. The test
+ * setup fails any test that leaves one here, so a missing argument or a malformed message can't
+ * reach production unnoticed.
+ */
+export const intlErrorsInTests: string[] = [];
+
+/** Missing messages or arguments are bugs: they fail tests, are logged in development, silent in production. */
 const onIntlError: IntlConfig['onError'] = (error) => {
-  if (import.meta.env.DEV) console.error(error);
+  if (import.meta.env.MODE === 'test') intlErrorsInTests.push(`${error.code}: ${error.message}`);
+  else if (import.meta.env.DEV) console.error(error);
 };
 
 function I18nBridge({
@@ -51,7 +63,7 @@ function I18nBridge({
       direction: directionOf(intl.locale),
       override,
       setOverride,
-      t: (key, values) => intl.formatMessage({ id: key }, values),
+      t: (key, values) => intl.formatMessage({ id: key }, { ...PLAIN_TAGS, ...values }),
       rich: (key, values) => intl.formatMessage({ id: key }, { ...RICH_TAGS, ...values }),
     }),
     [intl, override, setOverride],
@@ -59,10 +71,12 @@ function I18nBridge({
   return <I18nContext value={value}>{children}</I18nContext>;
 }
 
-/** react-intl (D-60) with the English catalog; the locale follows D-55. */
+/** react-intl (D-60) with the English catalog; the locale follows D-55. Needs a QueryClientProvider above it. */
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [override, setOverrideState] = useState(readLocaleOverride);
-  const locale = override ?? resolveLocale();
+  // The account's locale (D-55) from getMe, once the portal has loaded it; this only reads the cache.
+  const accountLocale = useMe({ enabled: false }).data?.user.locale;
+  const locale = override ?? resolveLocale(accountLocale);
 
   const setOverride = useCallback((next: string | undefined) => {
     storeLocaleOverride(next);
