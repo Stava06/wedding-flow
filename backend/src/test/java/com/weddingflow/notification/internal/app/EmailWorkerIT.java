@@ -262,8 +262,9 @@ class EmailWorkerIT extends AbstractPostgresIT {
 
         dispatcher().dispatchDue();
 
+        // The message records MAX_ATTEMPTS, like the reaper; the attempt keeps the transient code.
         assertThat(column("status || ' ' || attempts || ' ' || last_error_code", invitation))
-                .isEqualTo("FAILED 6 SMTP_TIMEOUT");
+                .isEqualTo("FAILED 6 MAX_ATTEMPTS");
         assertThat(attempts(transport.sent().getFirst().messageId())).containsExactly("6 TRANSIENT_FAILURE SMTP_TIMEOUT");
         assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
             assertThat(e.permanent()).isTrue();

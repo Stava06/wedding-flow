@@ -345,7 +345,9 @@ public class EmailDispatcher {
     /**
      * The detailed code goes to {@code last_error_code} and the attempt row; the event carries
      * only the closed G-2 code (PROBLEM_TYPES §6): the transport's permanent code, or
-     * {@code MAX_ATTEMPTS} when a transient failure used up the last attempt.
+     * {@code MAX_ATTEMPTS} when a transient failure used up the last attempt. In that case the
+     * message's {@code last_error_code} is {@code MAX_ATTEMPTS} too, like the reaper's, and the
+     * attempt row keeps the transient code that ended it.
      */
     private void recordFailure(ClaimedEmail claimed, SendResult.Failed failed) {
         Optional<EmailFailureCode> closedCode = failed.permanentCode()
@@ -353,7 +355,8 @@ public class EmailDispatcher {
                         ? Optional.empty() : Optional.of(EmailFailureCode.MAX_ATTEMPTS));
         boolean permanent = closedCode.isPresent();
         Optional<MessageRef> updated = permanent
-                ? repository.markFinished(claimed.id(), claimed.attempt(), TerminalStatus.FAILED, failed.code())
+                ? repository.markFinished(claimed.id(), claimed.attempt(), TerminalStatus.FAILED,
+                        failed.permanent() ? failed.code() : EmailFailureCode.MAX_ATTEMPTS.name())
                 : repository.markRetry(claimed.id(), claimed.attempt(), failed.code(),
                         RetryPolicy.backoffAfter(claimed.attempt()));
         updated.ifPresentOrElse(ref -> {
