@@ -273,7 +273,7 @@ public class WeddingSql {
                 .update();
     }
 
-    /** Expiry is {@code now() + 7 days} of the same transaction as {@code created_at} (the V5 CHECK). */
+    /** Expiry is {@code now() + 7 days} of the same transaction as {@code created_at} (the V6 CHECK). */
     public InviteRow insertInvite(UUID id, UUID weddingId, String email, WeddingRole role, byte[] tokenHash,
                                   byte[] tokenCiphertext, String tokenKid, UUID invitedBy) {
         return jdbc.sql("""

@@ -16,7 +16,7 @@ import com.weddingflow.shared.TextInput;
 /**
  * The editable details of a wedding (WED-1, API.md §B3), normalized per API.md §A4 (trimmed,
  * NFC). {@link #validate} applies the domain rules that Bean Validation can't express; the
- * limits repeat the V5 CHECKs, so a {@code 23514} can only mean a bug (LLD §10).
+ * limits repeat the V6 CHECKs, so a {@code 23514} can only mean a bug (LLD §10).
  */
 public record WeddingDetails(String displayName, String partner1Name, String partner2Name, LocalDate eventDate,
                              LocalTime startTime, String timeZone, String venueName, String venueAddress,

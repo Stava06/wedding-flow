@@ -1,9 +1,9 @@
--- V5: wedding — weddings, meal options, wedding membership and co-owner invites (slice 7.2).
+-- V6: wedding — weddings, meal options, wedding membership and co-owner invites (slice 7.2).
 -- Design: docs/database/DATABASE_DESIGN.md §1 (conventions), §4.2 (tables);
---         docs/database/TENANCY_AND_SECURITY.md §3.3 (RLS arrives in V9, slice 7.6), §4.2/§4.3
+--         docs/database/TENANCY_AND_SECURITY.md §3.3 (RLS arrives in slice 7.6, planned V10), §4.2/§4.3
 --         (definer functions), §5.3 (grants); docs/database/CONCURRENCY.md §0.2 (L1, L1a), §12;
---         D-23, D-26, D-40 Δ3, D-47. MIGRATIONS §3 planned this as V3; renumbered to V5 by the
---         orchestrator (V3 audit, V4 notification merge first).
+--         D-23, D-26, D-40 Δ3, D-47. MIGRATIONS §3 planned this as V3; renumbered to V6 by the
+--         orchestrator (V3 audit, V4 notification and V5 notification quota merge first).
 -- Runs as wf_owner. No ALTER DEFAULT PRIVILEGES: every table and function is granted explicitly
 -- below (TENANCY §5.2), and the closed-world catalog test fails on any drift.
 
@@ -67,7 +67,7 @@ CREATE INDEX ix_wedding_status_event_date ON wedding.wedding (status, event_date
 -- ---------------------------------------------------------------------------------------------
 -- wedding.meal_option (WED-5). "Deleting" retires it (retired_at), so RSVP answers and DSH-2
 -- totals keep pointing at it; hard deletion only with the wedding (cascade, runs as the owner).
--- (wedding_id, id) is the target of invitation.rsvp_response's composite FK (V8).
+-- (wedding_id, id) is the target of invitation.rsvp_response's composite FK (planned V9).
 -- ---------------------------------------------------------------------------------------------
 CREATE TABLE wedding.meal_option (
   id         uuid        NOT NULL DEFAULT uuidv7(),
@@ -92,7 +92,7 @@ CREATE UNIQUE INDEX uq_meal_option_active_name
 
 -- ---------------------------------------------------------------------------------------------
 -- wedding.wedding_member (IAM-5, IAM-6, A-05). The PK serves WeddingAccess.require (one probe
--- per request); (user_id) serves GET /users/me and, from V9, the user-keyed RLS policy. The user
+-- per request); (user_id) serves GET /users/me and, from the RLS migration (planned V10), the user-keyed RLS policy. The user
 -- FK crosses modules (D-20). Invariant (CONC §12, D-47): >= 1 OWNER while PLANNING/COMPLETED,
 -- enforced by the L1 lock protocol, not by a constraint.
 -- ---------------------------------------------------------------------------------------------
