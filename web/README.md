@@ -24,7 +24,7 @@ Node 26 and pnpm 9 (`packageManager` in `package.json`).
 | `pnpm preview` | Serves `dist/` on http://localhost:4173 **with the production CSP** and `Referrer-Policy: no-referrer` |
 | `pnpm check:csp` | Static check of `dist/`: no inline scripts/styles/handlers, no `eval` |
 | `pnpm check:csp:browser` | Loads the build in headless Chrome under the production CSP, as desktop Chrome and as emulated iOS WebKit; answers `getMe` with a synthetic user (DevTools Fetch domain, no backend); exercises the signed-in shell; fails on any violation or a `<style>` the CSP doesn't allow by hash |
-| `pnpm test:e2e` | Playwright (Chromium) against `vite preview` of `dist/` with the production CSP and an in-memory fake BFF; the main flows plus axe (with contrast) on every slice 7.2 route in light and dark. **Run `pnpm build` first**; once, `pnpm exec playwright install chromium` |
+| `pnpm test:e2e` | Playwright (Chromium) against `vite preview` of `dist/` with the production CSP and an in-memory fake BFF; the main flows plus axe (with contrast) on every slice 7.2 route and state in light and dark; plus an RTL run on the dev server. **Run `pnpm build` first**; once, `pnpm exec playwright install chromium` |
 | `pnpm api:generate` | Orval: `../contracts/openapi.yaml` → `src/api/generated/` (not committed). **Run it after `pnpm install`** and after every contract change: the app imports the generated hooks. Fails if the spec is missing |
 
 CI (`.github/workflows/web.yml`) runs install (frozen lockfile), `api:generate`, lint, typecheck,
@@ -168,8 +168,12 @@ stops while the tab is hidden.
 
 ### Weddings, members and invites (slice 7.2)
 - **Wedding context:** `WeddingLayout` loads `getWedding` for `/weddings/:id/*`, shows the name, date
-  and status, a read-only banner for `ARCHIVED`/`CANCELLED`, a toast when my role changed, and the
+  and status, a read-only banner for `ARCHIVED`/`CANCELLED` (with the ownerless line and its
+  anonymization date when no OWNER is left, UX.md §5.2), a toast when my role changed, and the
   not-found page for a wedding I can't access. Pages read it with `useCurrentWedding()`.
+- **Code splitting:** create, settings, members, cancel/delete and invite are `React.lazy` routes
+  (`shell/LazyPage.tsx`, a Suspense skeleton). Vite emits them as same-origin chunks, so the CSP
+  doesn't change.
 - **Roles:** `permissionsOf(wedding)` decides what is shown: `VIEWER`s see settings as text; only
   `OWNER`s see invites, role controls and Cancel or delete. A read-only wedding hides every write,
   but role changes and leaving stay (D-47). The backend enforces all of it; the UI only hides.
@@ -179,15 +183,21 @@ stops while the tab is hidden.
   `wedding-not-planning` or `not-found`.
 - **Optimistic locking (UX.md §8.1):** the details form sends only changed fields with `version`.
   On 409 `stale-version` it reloads the wedding, takes their changes to fields I didn't touch, and
-  asks "Use theirs / Keep mine" only where both of us changed a field.
+  asks "Use theirs / Keep mine" only where both of us changed a field. The fields are read-only
+  while a save is in flight, so nothing typed then is lost when the saved values come back.
+- **Meal-option order:** up/down swaps the `sortOrder` of the option and its neighbour (two
+  PATCHes); a tie is broken with one PATCH of the moved option.
 - **Toasts** (`shell/Toasts.tsx`): success 6 s, info 8 s, errors stay until dismissed; paused while
   hovered or focused; duplicates within 5 s are merged; at most 3; each one is also announced.
 - **Co-owner invite (API.md §B2, UX.md §12):** `/invite` takes the token out of the fragment with
   `history.replaceState` before anything else, keeps it in this tab's `sessionStorage` (`wf.invite`,
   at most 1 h) through sign-in, and sends it only in the body of `acceptMemberInvite`. It is never
-  logged or put in a URL. Every outcome deletes it. Any failure other than 429 shows the same
-  "this invite can't be used" screen (D-26), with the signed-in email and "Sign out and use another
-  account".
+  logged or put in a URL. Outcomes (UX.md §6.16): 404 (and any other non-retryable 4xx) shows the
+  same "this invite can't be used" screen for every cause (D-26), with the signed-in email and
+  "Sign out and use another account"; 429 says to wait; both delete the token. A network error or
+  5xx shows "Try again" and keeps it. A 401 on the accept (the session ended after `getMe`) shows
+  the sign-in prompt, keeps the token and sends nothing more until the user signs in. A malformed
+  fragment is rejected at once, signed in or not, without a request.
 
 ### Orval
 `orval.config.ts` reads `../contracts/openapi.yaml` (added by backend slice 7.1) and writes
@@ -232,13 +242,18 @@ retries kept but their delay removed.
 They run the **built** SPA under `vite preview`, so the production CSP applies, with a fixed clock,
 `en-US` and `Europe/Lisbon`. `e2e/fakeBff.ts` is an in-memory BFF behind `page.route`: it keeps
 weddings, members, invites and meal options, checks the CSRF header and versions, and answers like
-the slice 7.2 backend (Problem Details codes included). Signing in is simulated by answering the
-login start with a redirect to `/app`. A request the fake doesn't model, an uncaught exception or a
-CSP violation fails the test. `weddings.spec.ts` covers creating a wedding, a 409 merge, inviting
+the slice 7.2 backend (Problem Details codes, 201 + `Location` on creates, role checks). Request
+bodies are checked against tables typed from the generated contract models (exact: a contract
+change fails the e2e typecheck until the table follows), so an unknown property or a missing
+`version` fails the test. Signing in is simulated by answering the login start with a redirect to
+`/app`. A request the fake doesn't model, an uncaught exception or a CSP violation fails the test. `weddings.spec.ts` covers creating a wedding, a 409 merge, inviting
 and revoking a co-owner, accepting an invite from `/invite#<token>` through sign-in (the token
-leaves the URL and only travels in the accept body), and the role-based UI. `a11y.spec.ts` runs
-`@axe-core/playwright` (WCAG 2.2 A/AA tags, contrast included) on every slice 7.2 route in the
-light and the dark theme.
+leaves the URL and only travels in the accept body), meal options, and the role-based UI.
+`a11y.spec.ts` runs `@axe-core/playwright` (WCAG 2.2 A/AA tags, contrast included) on every slice
+7.2 route and on its notable states (create step 2, a 409 conflict, an open dialog, archived and
+ownerless banners) in the light and the dark theme. `rtl.spec.ts` uses the `en-XB` pseudo-locale,
+which only development builds offer, so it runs against the Vite dev server (a second Playwright
+project): `dir="rtl"`, no horizontal overflow, the side navigation on the start side, axe clean.
 
 ## Accessibility
 
