@@ -1,0 +1,194 @@
+openapi: 3.1.0
+info:
+  description: "WeddingFlow REST API. Design: docs/api/API.md; Problem types: docs/api/PROBLEM_TYPES.md."
+  title: WeddingFlow API
+  version: v1
+servers:
+- url: /
+security:
+- bffSession: []
+paths:
+  /api/v1/users/me:
+    get:
+      description: Provisions the profile and personal workspace on first use (IAM-3)
+        and bootstraps the __Host-XSRF-TOKEN cookie (API.md §A10).
+      operationId: getMe
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The signed-in user's profile, workspaces and weddings"
+      tags:
+      - wedding
+      x-problem-types:
+      - unauthenticated
+      - temporarily-unavailable
+      - internal-error
+components:
+  schemas:
+    Me:
+      type: object
+      properties:
+        user:
+          $ref: "#/components/schemas/MeUser"
+        weddings:
+          type: array
+          description: "Sorted by eventDate, then id"
+          items:
+            $ref: "#/components/schemas/MeWedding"
+        workspaces:
+          type: array
+          items:
+            $ref: "#/components/schemas/MeWorkspace"
+      required:
+      - user
+      - weddings
+      - workspaces
+    MeUser:
+      type: object
+      properties:
+        displayName:
+          type:
+          - string
+          - "null"
+        email:
+          type:
+          - string
+          - "null"
+        emailVerified:
+          type: boolean
+        id:
+          type: string
+          format: uuid
+        locale:
+          type: string
+          enum:
+          - en
+          - he
+      required:
+      - displayName
+      - email
+      - emailVerified
+      - id
+      - locale
+    MeWedding:
+      type: object
+      properties:
+        displayName:
+          type: string
+        eventDate:
+          type: string
+          format: date
+        id:
+          type: string
+          format: uuid
+        inMyWorkspace:
+          type: boolean
+        role:
+          type: string
+          enum:
+          - VIEWER
+          - EDITOR
+          - OWNER
+        status:
+          type: string
+          enum:
+          - PLANNING
+          - COMPLETED
+          - ARCHIVED
+          - CANCELLED
+      required:
+      - displayName
+      - eventDate
+      - id
+      - inMyWorkspace
+      - role
+      - status
+    MeWorkspace:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - PERSONAL
+        name:
+          type: string
+        role:
+          type: string
+          enum:
+          - OWNER
+          - MEMBER
+      required:
+      - id
+      - kind
+      - name
+      - role
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details; catalog in docs/api/PROBLEM_TYPES.md
+      properties:
+        code:
+          type: string
+          description: UPPER_SNAKE machine code
+        detail:
+          type: string
+        errors:
+          type: array
+          description: validation-failed only
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+              detail:
+                type: string
+              pointer:
+                type: string
+        instance:
+          type: string
+        status:
+          type: integer
+          format: int32
+        title:
+          type: string
+        traceId:
+          type: string
+        type:
+          type: string
+          format: uri
+          description: https://<app-domain>/problems/<slug>
+      required:
+      - code
+      - status
+      - title
+      - type
+  securitySchemes:
+    bffSession:
+      description: BFF session cookie set after the OIDC login (ADR-004).
+      in: cookie
+      name: __Host-SESSION
+      type: apiKey

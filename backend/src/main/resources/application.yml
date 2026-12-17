@@ -53,7 +53,46 @@ spring:
           enabled: false
       republish-outstanding-events-on-restart: false
 
+  # Spring Session JDBC (HLD §7.2, ADR-004 §3). Tables are created by Flyway V1 in the platform
+  # schema (spike S12: the schema-qualified name works); idle timeout 24 h (D-24). The 7-day
+  # absolute lifetime is AbsoluteSessionLifetimeFilter's job (LLD §9.1).
+  session:
+    timeout: 24h
+    jdbc:
+      table-name: platform.spring_session
+      initialize-schema: never
+
+# Session cookie (ADR-004 §3, LLD §9.1): __Host- prefix, so Secure, Path=/ and no Domain.
+server:
+  servlet:
+    session:
+      cookie:
+        name: __Host-SESSION
+        http-only: true
+        secure: true
+        same-site: lax
+        path: /
+
+# Code-first OpenAPI (D-12, API.md §C1). The document is served only where a profile enables it
+# (local, test: contract generation); off by default, so the demo never exposes it. Keys are
+# sorted so the committed contracts/openapi.yaml is stable.
+springdoc:
+  api-docs:
+    enabled: false
+  paths-to-match: /api/v1/**
+  writer-with-order-by-keys: true
+  writer-with-default-pretty-printer: true
+
 weddingflow:
+  # OIDC client of the BFF (ADR-004 §1). The secret comes from the environment only.
+  auth:
+    issuer-uri: ${WF_OIDC_ISSUER_URI:http://localhost:8180/realms/weddingflow}
+    client-id: weddingflow-bff
+    client-secret: ${WF_OIDC_CLIENT_SECRET}
+    absolute-session-lifetime: 7d        # D-24
+  # Base of every Problem type URI (PROBLEM_TYPES §1); the real domain waits on Q-01.
+  problems:
+    type-base-uri: ${WF_PROBLEM_TYPE_BASE_URI:https://weddingflow.invalid/problems/}
   db:
     # Base JDBC URL without parameters; each pool appends its own (§5.4).
     url: jdbc:postgresql://${WF_DB_HOST:localhost}:${WF_DB_PORT:5432}/weddingflow

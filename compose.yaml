@@ -28,7 +28,9 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.3
-    command: ["start-dev", "--http-port=8180"]
+    # The synthetic realm (no users) is imported on first start only: an existing realm is
+    # never overwritten. To re-import after editing it, drop the realm in the admin console.
+    command: ["start-dev", "--http-port=8180", "--import-realm"]
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
@@ -37,6 +39,13 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?set it in .env}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set it in .env}
       KC_HEALTH_ENABLED: "true"
+      # Substituted into the realm import's ${WF_OIDC_CLIENT_SECRET} placeholder.
+      WF_OIDC_CLIENT_SECRET: ${WF_OIDC_CLIENT_SECRET:?set it in .env}
+    volumes:
+      - ./infra/keycloak/import:/opt/keycloak/data/import:ro
+      - ./infra/keycloak/password-blacklists:/opt/keycloak/data/password-blacklists:ro
+    # Back-channel logout reaches the app running on the host.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:8180:8180"]
     restart: on-failure
     healthcheck:

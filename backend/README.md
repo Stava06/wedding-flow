@@ -18,13 +18,19 @@ Run from `backend/`:
 | Command | What runs |
 |---|---|
 | `./mvnw -B test` | Unit and architecture tests (`*Test`): Spring Modulith `verify()`, module/dependency declarations, ArchUnit baseline. No Docker needed |
-| `./mvnw -B verify` | Everything above plus the Testcontainers tests (`*IT`, Failsafe): clean Flyway migrate, context start with `ddl-auto: validate`, runtime role `wf_app`, V1 catalog checks |
-| `./mvnw -B verify -Dit.test=V1CatalogIT` | One integration test class |
+| `./mvnw -B verify` | Everything above plus the Testcontainers tests (`*IT`, Failsafe): clean Flyway migrate, context start with `ddl-auto: validate`, runtime role `wf_app`, catalog and grant checks, provisioning, the BFF login/logout flow, the OpenAPI drift check |
+| `./mvnw -B verify -Dit.test=CatalogIT` | One integration test class |
+| `./mvnw -B verify -Dit.test=OpenApiContractIT -Dopenapi.update=true` | Regenerates `contracts/openapi.yaml` from the code (review the diff, then commit) |
 
 The integration tests start **one** `postgres:18.7-alpine` container per JVM, run the same bootstrap
 script as Compose (`db/bootstrap/01-roles-and-databases.sh`) with random
 per-run passwords, let Flyway migrate as `wf_owner`, and connect the application as `wf_app`.
 Testcontainers removes the container when the JVM exits.
+
+The ITs share one application context on a random port. Its OIDC client points at
+`FakeOidcProvider` (test code: an in-JVM HTTP server with Keycloak's endpoint paths that signs ID
+and logout tokens and checks the client secret and the PKCE verifier), so the real
+authorization-code flow runs without Keycloak. `MeEndpointIT` uses `oidcLogin()` instead.
 
 ### Colima (macOS)
 Testcontainers needs the Colima socket and, for its cleanup container (Ryuk), the socket path
@@ -48,7 +54,7 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 | Job | What it checks |
 |---|---|
-| Backend build and tests | Temurin 25, `./mvnw -B verify` on `ubuntu-latest` with the runner's Docker for Testcontainers. `TESTCONTAINERS_REUSE_ENABLE=false` (no reuse in CI, MIGRATIONS §5.2). Surefire and Failsafe reports are uploaded as the `backend-test-reports` artifact when the job fails |
+| Backend build and tests | Temurin 25, `./mvnw -B verify` on `ubuntu-latest` with the runner's Docker for Testcontainers. `TESTCONTAINERS_REUSE_ENABLE=false` (no reuse in CI, MIGRATIONS §5.2). Then the OpenAPI drift check: `contracts/openapi.yaml` must equal the springdoc output that `OpenApiContractIT` wrote to `target/openapi/openapi.yaml` (D-12; the IT fails on drift, the step prints the diff). Surefire, Failsafe and OpenAPI outputs are uploaded as the `backend-test-reports` artifact when the job fails |
 | Migration conventions and immutability | `.github/scripts/check-migrations.sh`. Always: every file is `db/migration/<module>/V<n>__<module>_<what>.sql`, `<module>` is one of `spring.flyway.schemas`, versions are unique, no `R__`/`U__` scripts. On PRs also: a migration that exists at the merge base with `main` may not be modified, renamed or deleted; only added files pass (MIGRATIONS §1 rule 2) |
 | Compose file is valid | `docker compose config -q` with `.env.example` copied to `.env` |
 
@@ -59,7 +65,7 @@ git fetch origin
 .github/scripts/check-migrations.sh origin/main
 ```
 
-The OpenAPI drift check and the frontend job are added with the code they check.
+The frontend job is added with the code it checks.
 
 ## Run locally
 Start the Compose stack from the repository root (see the root `README.md`), then:
@@ -72,7 +78,15 @@ set -a; source ../.env; set +a      # WF_OWNER_PASSWORD, WF_APP_PASSWORD, …
 
 On startup Flyway migrates as `wf_owner` (its own connection), then the application serves as
 `wf_app` (Hikari pool). Optional: `WF_DB_HOST`/`WF_DB_PORT` (defaults `localhost`/`5432`).
-There is no HTTP API yet.
+
+Sign in: open `http://localhost:8080/oauth2/authorization/keycloak`. Compose imports the synthetic
+realm `weddingflow` (`infra/keycloak/import/`, no users) on Keycloak's first start; register a
+user on the login page (verification mail lands in Mailpit, `http://localhost:8025`) or create
+one in the admin console (`http://localhost:8180`). After login the app redirects to `/app` (the
+SPA route, served by the Vite dev server or Caddy, not by this app); `GET /api/v1/users/me`
+returns the profile. Session cookies are `__Host-` cookies with `Secure`, which browsers accept
+on `http://localhost`. The OpenAPI document is at `http://localhost:8080/v3/api-docs.yaml` in the
+`local` profile only.
 
 ## Layout
 - `com.weddingflow.<module>`: one package per module (`identity`, `wedding`, `guest`,
@@ -90,5 +104,8 @@ There is no HTTP API yet.
 | `WF_APP_PASSWORD` | Runtime pool (`wf_app`) | yes |
 | `WF_OWNER_PASSWORD` | Flyway (`wf_owner`) | yes, while Flyway runs at startup |
 | `WF_DB_HOST`, `WF_DB_PORT` | Database host and port | no (`localhost`, `5432`) |
+| `WF_OIDC_CLIENT_SECRET` | Secret of the Keycloak client `weddingflow-bff` (also substituted into the local realm import) | yes |
+| `WF_OIDC_ISSUER_URI` | Realm issuer; endpoints are Keycloak's fixed paths below it, no discovery at startup | no (`http://localhost:8180/realms/weddingflow`) |
+| `WF_PROBLEM_TYPE_BASE_URI` | Base of Problem `type` URIs (PROBLEM_TYPES §1; the domain waits on Q-01) | no (`https://weddingflow.invalid/problems/`) |
 
 Values for local development are in the repository's `.env.example`. Never commit `.env`.
