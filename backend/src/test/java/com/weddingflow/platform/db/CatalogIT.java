@@ -21,8 +21,8 @@ import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.PostgresTestContainer;
 
 /**
- * Catalog checks for every migration (V1 platform baseline, V2 identity, V4 notification, …), derived from
- * TENANCY_AND_SECURITY §5 and §7 (T4, T5 FK part, T6, T7/T7b for the definer functions, T11, T13)
+ * Catalog checks for every migration (V1 platform baseline, V2 identity, V3 audit, V4 notification, …), derived from
+ * TENANCY_AND_SECURITY §5 and §7 (T4, T5 FK part, T6, T7/T7b for the definer functions, T11, T12, T13)
  * and the context-function contract of §3.1. Renamed from {@code V1CatalogIT} with V2: the
  * matrix below grows with each migration. Extends the Spring base class so that Flyway has migrated the database first; the checks
  * themselves use plain JDBC as the superuser (catalog reads only) and as the runtime roles.
@@ -58,6 +58,8 @@ class CatalogIT extends AbstractPostgresIT {
             Map.entry("identity.app_user", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             Map.entry("identity.workspace", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             Map.entry("identity.workspace_member", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            // V3: append-only for the app (PRV-5, T12)
+            Map.entry("audit.audit_entry", Map.of("wf_app", Set.of("INSERT"), "wf_readonly", Set.of("SELECT"))),
             // V4: email_attempt is append-only for the app (D only by cascade, as the owner)
             Map.entry("notification.email_message", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             Map.entry("notification.email_attempt", Map.of(
@@ -70,11 +72,13 @@ class CatalogIT extends AbstractPostgresIT {
      */
     private static final Map<String, Map<String, Set<String>>> SEQUENCE_MATRIX = Map.of();
 
-    /** TENANCY §5.3 "Functions": EXECUTE grantees per function (V1, V4). */
+    /** TENANCY §5.3 "Functions": EXECUTE grantees per function. */
     private static final Map<String, Set<String>> FUNCTION_EXECUTE = Map.of(
             "platform.ctx_wedding_id()", Set.of("wf_app", "wf_readonly"),
             "platform.ctx_user_id()", Set.of("wf_app", "wf_readonly"),
             "platform.purge_expired_idempotency_keys()", Set.of("wf_app"),
+            // V3
+            "audit.purge_expired_audit_entries()", Set.of("wf_app"),
             // V4 (TENANCY §4.3)
             "notification.claim_due_emails(integer,interval)", Set.of("wf_app"),
             "notification.reap_dead_emails()", Set.of("wf_app"),
@@ -303,6 +307,7 @@ class CatalogIT extends AbstractPostgresIT {
                     """, MODULE_SCHEMAS);
             assertThat(definers).contains(
                     "platform.purge_expired_idempotency_keys()",
+                    "audit.purge_expired_audit_entries()",
                     "notification.claim_due_emails(integer,interval)",
                     "notification.reap_dead_emails()",
                     "notification.sent_count_today()",
@@ -440,6 +445,44 @@ class CatalogIT extends AbstractPostgresIT {
         try (Connection app = PostgresTestContainer.connectAsApp()) {
             assertThatThrownBy(() -> app.createStatement().execute("SET ROLE wf_owner"))
                     .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // T12: the audit log is append-only for the app (PRV-5)
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * T12 by behaviour, on top of the matrix above: as {@code wf_app}, INSERT works, while
+     * SELECT, UPDATE, DELETE and TRUNCATE on {@code audit.audit_entry} fail with 42501, also on a
+     * row that exists. {@code RETURNING} needs SELECT, so it fails too.
+     */
+    @Test
+    void auditEntryIsAppendOnlyForTheApp() throws SQLException {
+        UUID id = UUID.randomUUID();
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            try (PreparedStatement insert = app.prepareStatement("""
+                    INSERT INTO audit.audit_entry (id, actor_kind, action) VALUES (?, 'SYSTEM', 'ACCOUNT_DELETED')
+                    """)) {
+                insert.setObject(1, id);
+                assertThat(insert.executeUpdate()).isEqualTo(1);
+            }
+
+            for (String sql : List.of(
+                    "SELECT 1 FROM audit.audit_entry WHERE id = '" + id + "'",
+                    "SELECT count(*) FROM audit.audit_entry",
+                    "UPDATE audit.audit_entry SET action = 'WEDDING_DELETED' WHERE id = '" + id + "' RETURNING 1",
+                    "DELETE FROM audit.audit_entry WHERE id = '" + id + "' RETURNING 1",
+                    "INSERT INTO audit.audit_entry (actor_kind, action) VALUES ('SYSTEM', 'ACCOUNT_DELETED') RETURNING id",
+                    "TRUNCATE audit.audit_entry")) {
+                assertThatThrownBy(() -> app.createStatement().execute(sql))
+                        .as(sql)
+                        .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
+            }
+        }
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            assertThat(strings(su, "SELECT action FROM audit.audit_entry WHERE id = ?", id))
+                    .containsExactly("ACCOUNT_DELETED");
         }
     }
 

@@ -32,6 +32,13 @@ The ITs share one application context on a random port. Its OIDC client points a
 and logout tokens and checks the client secret and the PKCE verifier), so the real
 authorization-code flow runs without Keycloak. `MeEndpointIT` uses `oidcLogin()` instead.
 
+Because the context is shared, a test must never change its beans' state in a way that later tests
+can see. In particular, don't use spring-security-test's `csrf()` (or
+`SecurityMockMvcRequestBuilders.formLogin()`/`logout()`, which call it): it replaces the
+`CsrfFilter`'s token repository for every later test, which then gets no `__Host-XSRF-TOKEN`
+cookie. Send the real double submit instead (the server's cookie echoed in
+`X-XSRF-TOKEN` or `_csrf`, as `MeEndpointIT` does). `TestCodeArchitectureTest` enforces this.
+
 ### Colima (macOS)
 Testcontainers needs the Colima socket and, for its cleanup container (Ryuk), the socket path
 *inside* the VM:
@@ -109,5 +116,9 @@ on `http://localhost`. The OpenAPI document is at `http://localhost:8080/v3/api-
 | `WF_PROBLEM_TYPE_BASE_URI` | Base of Problem `type` URIs (PROBLEM_TYPES §1; the domain waits on Q-01) | no (`https://weddingflow.invalid/problems/`) |
 | `WF_MAIL_FROM` | Sender address of the email worker (`notification`) | no (`WeddingFlow <no-reply@weddingflow.invalid>`) |
 | `WF_MAIL_DAILY_QUOTA` | Emails the worker sends per UTC day; the rest stays queued (ADR-006: Resend's free tier allows 100) | no (`100`) |
+
+Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns all of
+them off. The daily audit purge (D-30) runs at `weddingflow.audit.purge-cron` (default
+`0 17 3 * * *`, UTC); the 24-month cutoff itself is fixed in `audit.purge_expired_audit_entries()`.
 
 Values for local development are in the repository's `.env.example`. Never commit `.env`.

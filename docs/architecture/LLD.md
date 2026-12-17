@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 3; the owner approved the combined Phase 3+4 gate on 2026-12-16) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-17 (UX gaps G-1, G-2, G-5, G-7, G-8: §3.3–§3.6, §5.2; API.md §B10) |
 | Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope). Class-level design, module APIs, events, state machines, critical flows, transactions, RLS hook, security configuration, error mapping, package rules |
 | Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7), and **D-35…D-40** (owner's answers to this LLD's questions, 2026-12-16, §13; recorded in OPEN_QUESTIONS); **D-41…D-47** (owner's answers to the [API design](../api/API.md)'s questions, 2026-12-16; applied here by the Phase 4 bookkeeping PR, API.md §C4) |
 
@@ -253,7 +253,10 @@ public interface GuestQueries {
     Map<GuestId, AgeGroup> ageGroups(WeddingId w, Set<GuestId> ids);       // DSH-1
     long guestCount(WeddingId w);
     Stream<GuestExportRow> exportRows(WeddingId w);   // GST-7; must be consumed inside the caller's tx
+    Map<GuestId, PersonName> names(WeddingId w, Set<GuestId> ids);              // G-8: seating's attention list
+    Map<HouseholdId, Integer> memberCounts(WeddingId w, Set<HouseholdId> hs);   // G-5: invitation list page
 }
+public record PersonName(String firstName, Optional<String> lastName) { }
 public record HouseholdMember(GuestId id, String firstName, Optional<String> lastName,
                               AgeGroup ageGroup, GuestOrigin origin) { }
 
@@ -276,16 +279,29 @@ public record PlusOneDraft(String firstName, Optional<String> lastName, AgeGroup
 
 /** SPI (dependency inversion 1, HLD §5.1). Implemented by invitation and seating. */
 public interface GuestFacetProvider {
-    Facet facet();                                                    // RSVP_STATUS or SEATING
-    FacetMatch match(WeddingId w, String value);                      // e.g. "DECLINED", "UNSEATED"
-    Map<GuestId, String> badges(WeddingId w, Set<GuestId> pageIds);  // facet value per listed guest
+    Facet facet();                                                    // RSVP_STATUS, MEAL or SEATING
+    FacetMatch match(WeddingId w, String value);                      // e.g. "DECLINED", "UNSEATED", a meal option id
+    Map<GuestId, FacetBadge> badges(WeddingId w, Set<GuestId> pageIds);  // facet value per listed guest
 }
+/** value: the facet value; ref: the referenced object, if any (G-1, G-8):
+ *  RSVP_STATUS → ref = the answer's meal option (id only); SEATING → ref = the table (id and name). */
+public record FacetBadge(String value, Optional<UUID> refId, Optional<String> refName) { }
+
+/** SPI (dependency inversion 1, extended for G-1). Implemented by invitation. Called by getHousehold. */
+public interface GuestAnswerProvider {
+    /** includeDietaryNotes = false for a VIEWER caller (D-57): the notes are then not selected at all. */
+    Map<GuestId, GuestAnswer> answers(WeddingId w, Set<GuestId> guests, boolean includeDietaryNotes);
+}
+public record GuestAnswer(boolean attending, Optional<UUID> mealOptionId, Optional<String> dietaryNotes,
+                          Instant answeredAt) { }
 public sealed interface FacetMatch {
     record Include(Set<GuestId> ids) implements FacetMatch { }        // ATTENDING, DECLINED, SEATED, NEEDS_ATTENTION
     record Exclude(Set<GuestId> ids) implements FacetMatch { }        // NO_ANSWER = exclude answered; UNSEATED = exclude seated
 }
 ```
 `Exclude` is what makes "no answer" and "unseated" filterable without the provider knowing every guest id: the guest list query adds `id <> ALL(:ids)` instead of `id = ANY(:ids)`.
+
+**UX gap additions (API.md §B10).** `invitation` registers a second provider bean for the `MEAL` facet (G-1: `match` = `Include` of the attending guests whose answer has that meal option; slice 7.5). Only its `match` is used: its `badges()` returns an empty map and the guest list doesn't call it, because `mealOptionId` already comes with the `RSVP_STATUS` badge, so the answers are read once per page. `GuestListItem.mealOptionId`, `tableId` and `tableName` come from `FacetBadge.ref*` of the `RSVP_STATUS` and `SEATING` providers; with no provider registered (before slices 7.5 and 7.8) they are `null`. `getHousehold` reads `WeddingContext.role()` and calls `GuestAnswerProvider.answers(…, role ≥ EDITOR)` (D-57); the controller maps a missing note to `dietaryNotes: null` and sets `dietaryNotesRedacted = (role == VIEWER)`. The import preview resolves `matchedGuestName` from the guest table at read time (`listImportRows`), not from the stored preview. The name search (`q`) arrives in the body of the `…/search` operations (G-4); both the `GET` and the `POST` controller methods build the same `GuestListQuery`.
 
 **In-transaction events** (records in `com.weddingflow.guest`; §4.2 has the listeners):
 ```java
@@ -331,19 +347,21 @@ public interface RsvpQueries {
     RsvpTotals totals(WeddingId w);                                          // DSH-1/2/3 aggregates
     Set<GuestId> attendingGuestIds(WeddingId w);
     Map<GuestId, RsvpExportAnswer> answersForExport(WeddingId w);           // GST-7
+    Map<HouseholdId, Integer> attendingCounts(WeddingId w, Set<HouseholdId> hs);   // G-5 (index (wedding_id, household_id))
 }
 
 // durable event
 public record RsvpSubmitted(WeddingId weddingId, InvitationId invitationId, HouseholdId householdId,
                             UUID submissionId, Set<GuestId> guestIds, Instant occurredAt) { }
 ```
-It implements `GuestFacetProvider` (`RSVP_STATUS`) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`).
+It implements `GuestFacetProvider` (`RSVP_STATUS`, and `MEAL` for G-1), `GuestAnswerProvider` (G-1, D-57) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`). **RSVP history for a `VIEWER` (D-57, D-67).** The diff builder (`HouseholdRsvp`) writes one `changes` entry per changed field, plus-ones included (a plus-one added or removed is a set of per-field entries), so dietary text only ever appears in entries with `field = 'dietaryNotes'`. For a `VIEWER` caller `listRsvpSubmissions` selects `jsonb_path_query_array(changes, '$[*] ? (@.field != "dietaryNotes")') AS changes` instead of `changes`, so the note text is never read from the database (a scrubbed `NULL` stays `NULL`, the function being strict); `EDITOR`+ select the column. Every accepted `PUT` inserts exactly one `rsvp_submission`, also when nothing changed (CONC §5 step 7), so a `VIEWER`'s empty `changes: []` looks the same for a notes-only edit and for a save without changes. The invitation list fills `memberCount` from `GuestQueries.memberCounts` and `attendingCount` from `attendingCounts`, one query each per page (G-5).
 
 **Public RSVP surface** (`/api/v1/public/rsvp`, `Authorization: Invitation <token>`, §9.3):
 ```java
 record RsvpPageView(PublicWeddingDetails wedding, boolean closed, LocalDate deadline,
                     String householdName, int plusOneAllowance, long rsvpVersion,
-                    List<MemberAnswerView> members, List<MealOptionView> mealOptions) { }
+                    List<MemberAnswerView> members, List<MealOptionView> mealOptions,
+                    Optional<Boolean> confirmationEmailSent) { }   // G-7: empty on GET; on PUT, enqueue result ∈ {ENQUEUED, COALESCED}
 record RsvpSubmissionRequest(long rsvpVersion,
                              List<AnswerInput> answers,          // one per existing member
                              List<PlusOneInput> plusOnes) { }    // full desired set of PLUS_ONE members
@@ -379,7 +397,7 @@ public interface SeatingQueries {
 public record SeatingProgress(int attendingSeated, int attendingUnseated, int needsAttention,
                               int seatsTaken, int totalCapacity) { }
 ```
-Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTION`). Publishes no events.
+Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTION`; the badge's ref is the guest's table, G-8). `listSeatingAttention` adds `guestName` from `GuestQueries.names` and `tableName` from its own table rows (G-8, slice 7.8). Publishes no events.
 
 ### 3.6 `notification`
 
@@ -430,6 +448,8 @@ public record EmailFailed(WeddingId weddingId, EmailMessageId messageId, EmailKi
 ```
 Internal: `EmailTransport` (`SmtpTransport` for Mailpit, a provider HTTP adapter later, Q-08), `EmailDispatcher` (§7.5), `DailyQuota` (`sent_count_today()`).
 
+**`EmailFailed.reasonCode` (G-2).** Each transport classifies a provider or SMTP response as transient or permanent. Permanent failures carry one of the closed codes of [PROBLEM_TYPES §6](../api/PROBLEM_TYPES.md#6-invitation-delivery-failure-codes-g-2) (`INVALID_RECIPIENT`, `REJECTED`, `PROVIDER_ERROR`; the reaper's `MAX_ATTEMPTS`), never a provider message. Transient codes (for example `TIMEOUT`, `PROVIDER_THROTTLED`, `PROVIDER_UNAVAILABLE`) stay in `email_message.last_error_code` and `email_attempt.error_code` and never reach the API; `invitation` ignores `permanent = false` events (§5.3).
+
 `cancelAll` runs under `app.wedding_id`, so the RLS policy scopes the `DELETE`. It deletes rather than cancels, because the rows hold recipient addresses (PII) of a wedding that no longer exists. A row the worker has already claimed is deleted too; the worker's "record outcome" step then finds no row and stops without publishing (§7.5).
 
 ### 3.7 `audit`
@@ -455,7 +475,9 @@ public record AuditDetails(Map<String, UUID> ids, Map<String, Integer> counts) {
     public static AuditDetails none() { … }
 }
 ```
-Retention (D-30): the daily `audit.purge_expired_audit_entries()` definer function, as already specified in TEN §4.3 and MIGRATIONS V4 (fixed `interval '24 months'`; `wf_app` has no `DELETE`), §4.5.
+Retention (D-30): the daily `audit.purge_expired_audit_entries()` definer function, as already specified in TEN §4.3 and MIGRATIONS V3 (fixed `interval '24 months'`; `wf_app` has no `DELETE`), §4.5.
+
+Storage (V3, slice 7.2): `Actor.User` fills `actor_user_id`; a `GuestLink`'s invitation id and a `System` job name have no column, so they go into `details` as `{"actor":{"invitationId":…}}` or `{"actor":{"job":…}}`, next to `"ids"` and `"counts"` (each member only when non-empty; `NULL` when all are empty). The records validate their free-form parts: detail keys are camelCase identifiers, `TargetRef.type` is an upper-case identifier, `System.job` is kebab-case, counts are ≥ 0. `correlation_id` is the request's trace id (`platform::web` `TraceIds`, so `audit` declares that named interface). `occurred_at` is the column default (`now()`, the transaction start), the same clock the purge compares against. The implementation is `MANDATORY` (§7.1).
 
 ### 3.8 `dashboard`
 
@@ -540,7 +562,7 @@ All are `@Scheduled` methods with **no advisory lock** (CONC §11, applied to HL
 | Import purge | `guest` | hourly | `purge_expired_import_batches()` |
 | Idempotency purge | `platform` | hourly | `purge_expired_idempotency_keys()` |
 | Invite purge | `wedding` | daily | `purge_closed_member_invites()` |
-| **Audit purge (D-30)** | `audit` | daily | `audit.purge_expired_audit_entries()` (TEN §4.3, MIGRATIONS V4): fixed `interval '24 months'`, returns the count |
+| **Audit purge (D-30)** | `audit` | daily | `audit.purge_expired_audit_entries()` (TEN §4.3, MIGRATIONS V3): fixed `interval '24 months'`, returns the count |
 | Registry housekeeping | `platform` | 5 min / daily | §4.4 |
 
 ---
@@ -587,6 +609,7 @@ stateDiagram-v2
 | `last_responded_at`, `rsvp_version` | RSVP `PUT`; `rsvp_version` also by `GuestHouseholdChanged` | `rsvp_version` +1 per change, under L2 |
 | `revoked_at` + token columns | revoke (set, token nulled) / regenerate (cleared, new token, `token_generation + 1`) | one `UPDATE` each (CONC §16) |
 | `anonymized_at` | `WeddingRetentionDue` | token nulled for good |
+| `last_failure_code` | `EmailFailed(permanent)` sets it (`SENDING → FAILED`); the re-send that moves the invitation to `SENDING` clears it in the same `UPDATE` | non-`null` exactly while `FAILED` (G-2, PROBLEM_TYPES §6) |
 
 RSVP window (public side), evaluated per request, never stored:
 ```mermaid
@@ -1157,7 +1180,7 @@ Why the default isn't used: the internal POST would have to carry `__Host-SESSIO
 - `LogoutHandler`: `SessionDeletingBackChannelLogoutHandler` calls `sessionRepository.deleteById(id)` for each session the registry returns. No internal HTTP call, no cookie handling, nothing lost on restart, and no new table.
 - Keycloak client `weddingflow-bff`: back-channel logout URL `https://app.<domain>/logout/connect/back-channel/keycloak`, "session required" on (so logout tokens carry `sid`). Realm settings are Phase 4.
 - **Spike S7 (go/no-go for D-24):** (1) Keycloak admin "sign out" of a user deletes that user's `spring_session` rows and the next XHR gets 401; (2) ending one Keycloak session with two app sessions in two browsers ends only the matching one (`sid`); (3) the handler is invoked once per logout token, not once per session (the Javadoc wording "per-session logout" is ambiguous); (4) works after an app restart; (5) the back-channel endpoint needs no CSRF token. If (1)–(4) can't be met, ADR-004's fallback applies: shorter absolute lifetime, back to the owner.
-- **Logout-token validation (Spring Security 7.2, verified in slice 7.1):** signature against the realm JWKS; `typ` `JWT` or `logout+jwt`; `exp`/`nbf`; `iss` equal to the registration's issuer; `aud` containing the client id; `iat` and `jti` present; the `events` claim holding the back-channel event; `sub` or `sid` present; no `nonce`. Any failure → 400, no session touched (`BffLoginFlowIT` covers a foreign signature, a wrong `iss`, a wrong `aud`, a missing `events` claim and a present `nonce`). Spring Security 7.2.0 answers a token **without `events`** with 500, not 400: `LogoutTokenClaimAccessor.getEvents()` asserts instead of returning `null`, and the wrapped exception is rethrown. `BackChannelLogoutErrorFilter` maps exactly that case (an `IllegalArgumentException` cause, on the back-channel path only) to 400 `invalid_request`; no session was ended either way. Remove it when Spring fixes the accessor. **`jti` replay is not tracked** (Spring keeps no replay cache): replaying a captured token before its `exp` can only end sessions that the same token was already allowed to end, so this is accepted.
+- **Logout-token validation (Spring Security 7.2, verified in slice 7.1):** signature against the realm JWKS; `typ` `JWT` or `logout+jwt`; `exp`/`nbf`; `iss` equal to the registration's issuer; `aud` containing the client id; `iat` and `jti` present; the `events` claim holding the back-channel event; `sub` or `sid` present; no `nonce`. Any failure → 400, no session touched (`BffLoginFlowIT` covers a foreign signature, a wrong `iss`, a missing `iss`, a wrong `aud`, a missing `events` claim, `events` as a string and a present `nonce`). Spring Security 7.2.0 answers a token with **malformed claims** (e.g. missing `events` or `iss`, or `events` not an object) with 500, not 400: claim accessors such as `LogoutTokenClaimAccessor.getEvents()` assert instead of returning `null`, and the wrapped exception is rethrown. `BackChannelLogoutErrorFilter` maps exactly that shape (an `IllegalArgumentException` cause, on the back-channel path only) to 400 `invalid_request`; no session was ended either way. Remove it when Spring fixes the accessor. **`jti` replay is not tracked** (Spring keeps no replay cache): replaying a captured token before its `exp` can only end sessions that the same token was already allowed to end, so this is accepted.
 
 ### 9.3 Public chain: `Authorization: Invitation` (D-22)
 
@@ -1187,7 +1210,7 @@ All responses are `application/problem+json` (ADR-005 §3) with `type = https://
 | `MethodArgumentTypeMismatchException` (malformed path variable, e.g. a non-UUID id), `NoResourceFoundException` (no handler) | | `not-found` | 404 | Added in Phase 4 (PROBLEM_TYPES §4) |
 | `InvitationTokenFilter` | unknown, malformed, revoked, expired token | `invalid-invitation` | 404 | identical body for every cause (RSVP-7) |
 | Invite acceptance | any failure incl. email mismatch (D-26) | `invalid-invite` *new* | 404 | identical body |
-| `MethodArgumentNotValidException`, `HandlerMethodValidationException`, `HttpMessageNotReadableException`, missing header | | `validation-failed` | 400 | `errors[]` with JSON pointers; missing `Idempotency-Key` → `code = IDEMPOTENCY_KEY_REQUIRED` (D-33) |
+| `MethodArgumentNotValidException`, `HandlerMethodValidationException`, `HttpMessageNotReadableException`, missing header | | `validation-failed` | 400 | `errors[]` with JSON pointers; missing `Idempotency-Key` → `errors[].code = IDEMPOTENCY_KEY_REQUIRED` (the top-level `code` stays `VALIDATION_FAILED`, PROBLEM_TYPES §1) (D-33) |
 | `MaxUploadSizeExceededException` | CSV > 1 MB | `payload-too-large` *new* | 413 | GST-5 |
 | `ObjectOptimisticLockingFailureException` / `OptimisticLockException` | flush-time version race | `stale-version` | 409 | `currentVersion` when known |
 | SQLSTATE `23505` | by constraint name: `seat_assignment_plan_id_guest_id_key` → `guest-already-seated`; the `(wedding_id, lower(name))` indexes and `seating_table`'s D-46 index `(wedding_id, plan_id, lower(name))` → `name-taken` *new*; `member_invite` pending index → `invite-pending` *new*; anything else | as listed; else `conflict` | 409 | A `ConstraintProblemMap` in each module registers its own constraint names; unknown names are logged as bugs |
@@ -1337,8 +1360,8 @@ JDK 25 has no UUIDv7 factory. **Recommended:** a small in-house generator (RFC 9
 
 | Δ | Change | Migration |
 |---|---|---|
-| Δ1 | `notification.reap_dead_emails()` also returns `kind, content_ref, request_ref` (ids), so `EmailFailed` can be published in the reaping transaction (§7.5) | V5 |
-| Δ3 | `wedding.weddings_in_my_personal_workspace()` and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)` replace `identity.personal_workspace_id` (§6.8). Context-checked: `p_user_id` must be an `OWNER`, and the caller must be a member **or** own the wedding's workspace. Both are definer functions in `wedding` that read `identity.workspace` (a cross-module read, stated in TEN §4.3 when folded in); T14 extended to the six scenarios of §6.8 | V3 |
+| Δ1 | `notification.reap_dead_emails()` also returns `kind, content_ref, request_ref` (ids), so `EmailFailed` can be published in the reaping transaction (§7.5) | V4 |
+| Δ3 | `wedding.weddings_in_my_personal_workspace()` and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)` replace `identity.personal_workspace_id` (§6.8). Context-checked: `p_user_id` must be an `OWNER`, and the caller must be a member **or** own the wedding's workspace. Both are definer functions in `wedding` that read `identity.workspace` (a cross-module read, stated in TEN §4.3 when folded in); T14 extended to the six scenarios of §6.8 | V5 |
 | Δ4 | `AccessIntent.DELETE` and `invalid-invite`, `name-taken`, `invite-pending`, `payload-too-large`, `unauthenticated`, `internal-error` Problem types | Phase 4 catalog |
 
 (There is no Δ2: the audit purge function `audit.purge_expired_audit_entries()` already exists in TEN §4.3.) **Recommended:** accept; the orchestrator folds Δ1 and Δ3 into TEN §4.3 (an accepted gate document, so not edited in this PR) before the slices that write V3–V5.
