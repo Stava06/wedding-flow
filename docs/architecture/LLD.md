@@ -455,7 +455,9 @@ public record AuditDetails(Map<String, UUID> ids, Map<String, Integer> counts) {
     public static AuditDetails none() { … }
 }
 ```
-Retention (D-30): the daily `audit.purge_expired_audit_entries()` definer function, as already specified in TEN §4.3 and MIGRATIONS V4 (fixed `interval '24 months'`; `wf_app` has no `DELETE`), §4.5.
+Retention (D-30): the daily `audit.purge_expired_audit_entries()` definer function, as already specified in TEN §4.3 and MIGRATIONS V3 (fixed `interval '24 months'`; `wf_app` has no `DELETE`), §4.5.
+
+Storage (V3, slice 7.2): `Actor.User` fills `actor_user_id`; a `GuestLink`'s invitation id and a `System` job name have no column, so they go into `details` as `{"actor":{"invitationId":…}}` or `{"actor":{"job":…}}`, next to `"ids"` and `"counts"` (each member only when non-empty; `NULL` when all are empty). The records validate their free-form parts: detail keys are camelCase identifiers, `TargetRef.type` is an upper-case identifier, `System.job` is kebab-case, counts are ≥ 0. `correlation_id` is the request's trace id (`platform::web` `TraceIds`, so `audit` declares that named interface). `occurred_at` is the column default (`now()`, the transaction start), the same clock the purge compares against. The implementation is `MANDATORY` (§7.1).
 
 ### 3.8 `dashboard`
 
@@ -540,7 +542,7 @@ All are `@Scheduled` methods with **no advisory lock** (CONC §11, applied to HL
 | Import purge | `guest` | hourly | `purge_expired_import_batches()` |
 | Idempotency purge | `platform` | hourly | `purge_expired_idempotency_keys()` |
 | Invite purge | `wedding` | daily | `purge_closed_member_invites()` |
-| **Audit purge (D-30)** | `audit` | daily | `audit.purge_expired_audit_entries()` (TEN §4.3, MIGRATIONS V4): fixed `interval '24 months'`, returns the count |
+| **Audit purge (D-30)** | `audit` | daily | `audit.purge_expired_audit_entries()` (TEN §4.3, MIGRATIONS V3): fixed `interval '24 months'`, returns the count |
 | Registry housekeeping | `platform` | 5 min / daily | §4.4 |
 
 ---
@@ -1337,8 +1339,8 @@ JDK 25 has no UUIDv7 factory. **Recommended:** a small in-house generator (RFC 9
 
 | Δ | Change | Migration |
 |---|---|---|
-| Δ1 | `notification.reap_dead_emails()` also returns `kind, content_ref, request_ref` (ids), so `EmailFailed` can be published in the reaping transaction (§7.5) | V5 |
-| Δ3 | `wedding.weddings_in_my_personal_workspace()` and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)` replace `identity.personal_workspace_id` (§6.8). Context-checked: `p_user_id` must be an `OWNER`, and the caller must be a member **or** own the wedding's workspace. Both are definer functions in `wedding` that read `identity.workspace` (a cross-module read, stated in TEN §4.3 when folded in); T14 extended to the six scenarios of §6.8 | V3 |
+| Δ1 | `notification.reap_dead_emails()` also returns `kind, content_ref, request_ref` (ids), so `EmailFailed` can be published in the reaping transaction (§7.5) | V4 |
+| Δ3 | `wedding.weddings_in_my_personal_workspace()` and `wedding.co_owner_personal_workspace_id(p_wedding_id, p_user_id)` replace `identity.personal_workspace_id` (§6.8). Context-checked: `p_user_id` must be an `OWNER`, and the caller must be a member **or** own the wedding's workspace. Both are definer functions in `wedding` that read `identity.workspace` (a cross-module read, stated in TEN §4.3 when folded in); T14 extended to the six scenarios of §6.8 | V5 |
 | Δ4 | `AccessIntent.DELETE` and `invalid-invite`, `name-taken`, `invite-pending`, `payload-too-large`, `unauthenticated`, `internal-error` Problem types | Phase 4 catalog |
 
 (There is no Δ2: the audit purge function `audit.purge_expired_audit_entries()` already exists in TEN §4.3.) **Recommended:** accept; the orchestrator folds Δ1 and Δ3 into TEN §4.3 (an accepted gate document, so not edited in this PR) before the slices that write V3–V5.
