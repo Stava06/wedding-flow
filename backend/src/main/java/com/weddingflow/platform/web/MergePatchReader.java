@@ -13,11 +13,12 @@ import jakarta.validation.Validator;
 import org.springframework.stereotype.Component;
 
 import tools.jackson.core.JacksonException;
-import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.weddingflow.shared.DomainProblem;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.ProblemType;
 
 /**
@@ -42,49 +43,29 @@ public class MergePatchReader {
 
     public <T> MergePatch<T> read(JsonNode patch, Class<T> type) {
         if (patch == null || !patch.isObject()) {
-            throw invalid("/", "TYPE");
-        }
-        T body;
-        try {
-            body = json.treeToValue(patch, type);
-        } catch (DatabindException e) {
-            throw invalid(pointer(e), "INVALID");
-        } catch (JacksonException e) {
-            throw invalid("/", "INVALID");
+            throw FieldErrors.single("", FieldErrorCode.MALFORMED_BODY, "The body must be a JSON object.");
         }
         Set<String> present = new LinkedHashSet<>();
         patch.propertyNames().forEach(present::add);
         if (!present.contains("version") || patch.get("version").isNull()) {
-            throw new DomainProblem(ProblemType.VALIDATION_FAILED, "The patch must contain the version.",
-                    Map.of("code", "VERSION_REQUIRED", "errors", List.of(Map.of(
-                            "pointer", "/version", "code", "VERSION_REQUIRED", "detail", "Required."))));
+            throw FieldErrors.named("/version", FieldErrorCode.VERSION_REQUIRED,
+                    "The patch must contain the version.");
+        }
+        T body;
+        try {
+            body = json.treeToValue(patch, type);
+        } catch (JacksonException e) {
+            throw new DomainProblem(ProblemType.VALIDATION_FAILED, "The request is invalid.",
+                    Map.of("errors", FieldErrorMapping.items(e)));
         }
         Set<ConstraintViolation<T>> violations = validator.validate(body);
         if (!violations.isEmpty()) {
             List<Map<String, Object>> errors = new ArrayList<>();
             violations.stream()
                     .sorted(Comparator.comparing(v -> v.getPropertyPath().toString()))
-                    .forEach(v -> errors.add(Map.of(
-                            "pointer", "/" + v.getPropertyPath().toString().replace('.', '/'),
-                            "code", v.getConstraintDescriptor().getAnnotation().annotationType().getSimpleName()
-                                    .toUpperCase(java.util.Locale.ROOT),
-                            "detail", "Invalid value.")));
+                    .forEach(v -> errors.add(FieldErrorMapping.item(v)));
             throw new DomainProblem(ProblemType.VALIDATION_FAILED, "The request is invalid.", Map.of("errors", errors));
         }
         return new MergePatch<>(body, present);
-    }
-
-    private static String pointer(DatabindException e) {
-        StringBuilder pointer = new StringBuilder();
-        e.getPath().forEach(reference -> {
-            pointer.append('/');
-            pointer.append(reference.getPropertyName() != null ? reference.getPropertyName() : reference.getIndex());
-        });
-        return pointer.isEmpty() ? "/" : pointer.toString();
-    }
-
-    private static DomainProblem invalid(String pointer, String code) {
-        return new DomainProblem(ProblemType.VALIDATION_FAILED, "The request is invalid.",
-                Map.of("errors", List.of(Map.of("pointer", pointer, "code", code, "detail", "Invalid value."))));
     }
 }
