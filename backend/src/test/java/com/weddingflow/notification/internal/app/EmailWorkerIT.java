@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -36,6 +37,7 @@ import com.weddingflow.notification.EmailRequest;
 import com.weddingflow.notification.EnqueueResult;
 import com.weddingflow.notification.OutboundEmails;
 import com.weddingflow.notification.RenderOutcome;
+import com.weddingflow.notification.RenderRequest;
 import com.weddingflow.notification.internal.persistence.EmailQueueRepository;
 import com.weddingflow.notification.internal.transport.EmailTransport;
 import com.weddingflow.notification.internal.transport.OutgoingEmail;
@@ -298,6 +300,40 @@ class EmailWorkerIT extends AbstractPostgresIT {
 
         assertThat(transport.sent()).isEmpty();
         assertThat(column("status || ' ' || last_error_code", invitation)).isEqualTo("FAILED RENDER_INVALID");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.permanent()).isTrue();
+            assertThat(e.reasonCode()).contains(EmailFailureCode.PROVIDER_ERROR);
+        });
+    }
+
+    @Test
+    void aKindWithoutAContentProviderFailsAtOnce() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invite = UUID.randomUUID();
+        enqueue(new EmailRequest.Keyed(wedding, EmailKind.MEMBER_INVITE, invite, "co-owner@example.test",
+                Locale.ENGLISH, "invite:" + invite, OptionalLong.empty(), Optional.empty()));
+        EmailContentProvider invitationsOnly = new EmailContentProvider() {
+            @Override
+            public Set<EmailKind> kinds() {
+                return Set.of(EmailKind.INVITATION);
+            }
+
+            @Override
+            public RenderOutcome render(RenderRequest request) {
+                throw new AssertionError("not this kind");
+            }
+        };
+        EmailDispatcher worker = new EmailDispatcher(repository, List.of(invitationsOnly),
+                Optional.<EmailTransport>of(transport), tenantContext, transactionManager, events::add, clock,
+                properties(20, 100));
+
+        assertThat(worker.dispatchDue()).isEqualTo(1);
+
+        assertThat(transport.sent()).isEmpty();
+        assertThat(column("status || ' ' || attempts || ' ' || last_error_code || ' ' || (finished_at IS NOT NULL)",
+                invite)).isEqualTo("FAILED 1 NO_CONTENT_PROVIDER true");
+        UUID messageId = UUID.fromString(column("id::text", invite));
+        assertThat(attempts(messageId)).containsExactly("1 PERMANENT_FAILURE NO_CONTENT_PROVIDER");
         assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
             assertThat(e.permanent()).isTrue();
             assertThat(e.reasonCode()).contains(EmailFailureCode.PROVIDER_ERROR);

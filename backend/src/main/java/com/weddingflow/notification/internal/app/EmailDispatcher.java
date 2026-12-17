@@ -193,8 +193,12 @@ public class EmailDispatcher {
         QueuedEmail email = found.get();
         EmailContentProvider provider = providers.get(email.kind());
         if (provider == null) {
-            log.warn("email {} has no content provider for {}", email.id(), email.kind());
-            return new Prepared.Failure(SendResult.Failed.transientFailure("NO_CONTENT_PROVIDER"));
+            // A deployment bug (the kind's module isn't wired), not a provider outage: retrying for
+            // ~15 h can't help, so the message fails at once and the operator is told loudly.
+            log.error("email {} has no EmailContentProvider for kind {}: failing it as PROVIDER_ERROR",
+                    email.id(), email.kind());
+            return new Prepared.Failure(
+                    SendResult.Failed.permanentFailure("NO_CONTENT_PROVIDER", EmailFailureCode.PROVIDER_ERROR));
         }
         RenderOutcome outcome = provider.render(new RenderRequest(WeddingId.of(email.weddingId()), email.kind(),
                 email.contentRef(), email.contentVersion(), email.locale()));
