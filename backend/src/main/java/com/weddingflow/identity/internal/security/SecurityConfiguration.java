@@ -92,7 +92,8 @@ class SecurityConfiguration {
         // TODO(deploy slice): behind Caddy set server.request.header.forwarded.strategy=web-server
         // and server.tomcat.remoteip.internal-proxies (HLD §9.2, API.md §A8), or {baseUrl} comes
         // out as http:// and Keycloak rejects both this URI and the login redirect_uri.
-        rpLogout.setPostLogoutRedirectUri("{baseUrl}/");
+        // D-68: sign-out lands on the SPA's fixed signed-out confirmation (UX.md §2.2 `/signed-out`).
+        rpLogout.setPostLogoutRedirectUri("{baseUrl}/signed-out");
 
         http.securityMatcher("/**")
                 .authorizeHttpRequests(a -> {
