@@ -19,6 +19,8 @@ import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.domain.JavaParameterizedType;
+import com.tngtech.archunit.core.domain.JavaType;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
@@ -162,8 +164,9 @@ class ArchitectureTest {
 
     /**
      * R10 (LLD §4.3, §11.2): event records (records with an {@code occurredAt}) carry only ids, enums,
-     * numbers, booleans, time types and optionals of them: no names, emails or free text. The only
-     * strings are LLD §11.2's allow-list ({@link #EVENT_STRING_ALLOW_LIST}).
+     * numbers, booleans, time types and optionals of them: no names, emails or free text. Generic
+     * types are checked with their type arguments, so {@code Optional<String>} fails like
+     * {@code String} does. The only strings are LLD §11.2's allow-list ({@link #EVENT_STRING_ALLOW_LIST}).
      */
     @ArchTest
     static final ArchRule event_records_carry_no_free_text = classes()
@@ -175,10 +178,10 @@ class ArchitectureTest {
                         return;
                     }
                     type.getFields().stream().filter(f -> !f.getModifiers().contains(JavaModifier.STATIC))
-                            .filter(f -> !allowedInEvents(f.getRawType()))
+                            .filter(f -> !allowedInEvents(f.getType()))
                             .filter(f -> !EVENT_STRING_ALLOW_LIST.contains(type.getName() + "." + f.getName()))
                             .forEach(f -> events.add(SimpleConditionEvent.violated(type,
-                                    type.getName() + "." + f.getName() + " has type " + f.getRawType().getName())));
+                                    type.getName() + "." + f.getName() + " has type " + f.getType().getName())));
                 }
             })
             .allowEmptyShould(true);
@@ -227,7 +230,7 @@ class ArchitectureTest {
     static final ArchRule membership_intent_only_in_membership_service = noClasses()
             .that().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.MembershipService")
             .and().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingAccessService")
-            .and(notAccessPolicy()).and().doNotBelongToAnyOf(AccessIntent.class)
+            .and().doNotBelongToAnyOf(AccessIntent.class)   // the enum's own $values()
             .should().accessField(AccessIntent.class, "MEMBERSHIP");
 
     /** R15: {@code DELETE} only for the privacy and lifecycle duties of D-37 (list grows per slice). */
@@ -235,12 +238,16 @@ class ArchitectureTest {
     static final ArchRule delete_intent_only_in_listed_services = noClasses()
             .that().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingDeletionService")
             .and().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingAccessService")
-            .and(notAccessPolicy()).and().doNotBelongToAnyOf(AccessIntent.class)   // the enum's own $values()
+            .and().doNotBelongToAnyOf(AccessIntent.class)   // the enum's own $values()
             .should().accessField(AccessIntent.class, "DELETE");
 
-    private static DescribedPredicate<JavaClass> notAccessPolicy() {
-        return DescribedPredicate.describe("are not AccessPolicy (incl. its switch map)",
-                type -> !type.getName().startsWith("com.weddingflow.wedding.internal.domain.AccessPolicy"));
+    /** A generic type is allowed when its erasure and every type argument are (recursively). */
+    private static boolean allowedInEvents(JavaType type) {
+        if (type instanceof JavaParameterizedType parameterized) {
+            return allowedInEvents(parameterized.toErasure())
+                    && parameterized.getActualTypeArguments().stream().allMatch(ArchitectureTest::allowedInEvents);
+        }
+        return allowedInEvents(type.toErasure());
     }
 
     private static boolean allowedInEvents(JavaClass type) {
