@@ -85,6 +85,19 @@ public class WeddingSql {
                 .optional();
     }
 
+    /**
+     * The caller's role, read by a fresh statement. Membership changes call it after L1 so the
+     * actor's own role is re-checked against what committed before the lock was granted
+     * (CONCURRENCY §12): a check made before L1 may be stale.
+     */
+    public Optional<WeddingRole> memberRole(UUID weddingId, UUID userId) {
+        return jdbc.sql("SELECT role FROM wedding.wedding_member WHERE wedding_id = :wedding AND user_id = :user")
+                .param("wedding", weddingId)
+                .param("user", userId)
+                .query((rs, row) -> WeddingRole.valueOf(rs.getString(1)))
+                .optional();
+    }
+
     public long countOwners(UUID weddingId) {
         return jdbc.sql("SELECT count(*) FROM wedding.wedding_member WHERE wedding_id = :wedding AND role = 'OWNER'")
                 .param("wedding", weddingId)

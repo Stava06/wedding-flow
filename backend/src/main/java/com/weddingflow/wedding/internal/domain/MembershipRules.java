@@ -13,8 +13,9 @@ import com.weddingflow.shared.WeddingStatus;
  * The last-owner rules of CONCURRENCY §12 as amended by D-47, evaluated under the L1 lock:
  * <ul>
  *   <li>demoting the last {@code OWNER} is refused on every status;</li>
- *   <li>removing (or leaving as) the last {@code OWNER} is refused while the wedding is
- *       {@code PLANNING} or {@code COMPLETED}; on a read-only wedding the last owner may leave.</li>
+ *   <li>removing (or leaving as) the last {@code OWNER} is refused, except that on a read-only
+ *       ({@code ARCHIVED}/{@code CANCELLED}) wedding the last owner may remove <em>themselves</em>
+ *       (D-47). Removing someone else who is the last owner is never exempt.</li>
  * </ul>
  */
 public final class MembershipRules {
@@ -30,9 +31,13 @@ public final class MembershipRules {
         return Optional.empty();
     }
 
+    /**
+     * @param selfLeave whether the actor is removing their own membership; only then does the
+     *                  read-only exemption apply
+     */
     public static Optional<DomainProblem> checkRemoval(WeddingRole current, long owners, WeddingStatus status,
-                                                       UUID weddingId, String weddingName) {
-        if (current == WeddingRole.OWNER && owners <= 1 && !status.isReadOnly()) {
+                                                       boolean selfLeave, UUID weddingId, String weddingName) {
+        if (current == WeddingRole.OWNER && owners <= 1 && !(selfLeave && status.isReadOnly())) {
             return Optional.of(lastOwner(weddingId, weddingName));
         }
         return Optional.empty();

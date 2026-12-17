@@ -33,7 +33,13 @@ import com.weddingflow.wedding.internal.persistence.WeddingSql;
  * Wedding members (IAM-5, IAM-6; API.md §B2). Role changes and removals use
  * {@link AccessIntent#MEMBERSHIP} (D-47), so they work on read-only weddings too; this is the only
  * service that may pass it (ArchUnit R15). Both follow CONCURRENCY §12: L1
- * {@code FOR NO KEY UPDATE} on the wedding, count owners, change, audit.
+ * {@code FOR NO KEY UPDATE} on the wedding, re-check the actor's own role, count owners, change,
+ * audit.
+ *
+ * <p>The guard's check runs before L1, so on its own it can be stale: two OWNERs removing each other
+ * would both pass it and leave the wedding with no members. Every change therefore re-reads the
+ * actor's membership in a new statement once L1 is held (READ COMMITTED sees whatever committed
+ * while it waited) and re-applies the requirement: no longer a member → 404, role too low → 403.
  */
 @Service
 public class MembershipService {
@@ -72,6 +78,7 @@ public class MembershipService {
     public MemberView updateRole(WeddingId wedding, UserId target, WeddingRole role, long version) {
         WeddingContext ctx = access.require(wedding, WeddingRole.OWNER, AccessIntent.MEMBERSHIP);
         WeddingSql.LockedWedding locked = sql.lockForUpdate(wedding.value()).orElseThrow(AccessPolicy::notFound); // L1
+        recheckUnderLock(wedding, ctx.userId(), WeddingRole.OWNER, locked);
         WeddingMember member = members.findInWedding(wedding.value(), target.value())
                 .orElseThrow(AccessPolicy::notFound);
         Versions.require(version, member.version());
@@ -101,22 +108,34 @@ public class MembershipService {
     @Transactional
     public void remove(WeddingId wedding, UserId target) {
         UserId self = access.require(wedding, WeddingRole.VIEWER, AccessIntent.MEMBERSHIP).userId();
-        WeddingContext ctx = self.equals(target) ? null
-                : access.require(wedding, WeddingRole.OWNER, AccessIntent.MEMBERSHIP);
+        boolean selfLeave = self.equals(target);
+        WeddingRole required = selfLeave ? WeddingRole.VIEWER : WeddingRole.OWNER;
+        if (!selfLeave) {
+            access.require(wedding, required, AccessIntent.MEMBERSHIP);
+        }
         WeddingSql.LockedWedding locked = sql.lockForUpdate(wedding.value()).orElseThrow(AccessPolicy::notFound); // L1
+        recheckUnderLock(wedding, self, required, locked);
         WeddingMember member = members.findInWedding(wedding.value(), target.value())
                 .orElseThrow(AccessPolicy::notFound);
-        MembershipRules.checkRemoval(member.role(), sql.countOwners(wedding.value()), locked.status(),
+        MembershipRules.checkRemoval(member.role(), sql.countOwners(wedding.value()), locked.status(), selfLeave,
                 wedding.value(), locked.displayName()).ifPresent(problem -> {
                     throw problem;
                 });
         members.delete(member);
         members.flush();
-        UserId actor = ctx == null ? self : ctx.userId();
-        audit.record(wedding, actor, AuditAction.MEMBER_REMOVED, WeddingAudit.WEDDING_MEMBER, target.value(),
+        audit.record(wedding, self, AuditAction.MEMBER_REMOVED, WeddingAudit.WEDDING_MEMBER, target.value(),
                 Map.of("userId", target.value()), Map.of());
         events.publishEvent(new MembershipChanged(wedding, target, Optional.empty(), MembershipChanged.Change.REMOVED,
                 clock.instant()));
+    }
+
+    /** The actor's requirement again, against the membership committed before L1 was granted. */
+    private void recheckUnderLock(WeddingId wedding, UserId actor, WeddingRole minRole,
+                                  WeddingSql.LockedWedding locked) {
+        AccessPolicy.check(sql.memberRole(wedding.value(), actor.value()), locked.status(), minRole,
+                AccessIntent.MEMBERSHIP).ifPresent(problem -> {
+                    throw problem;
+                });
     }
 
     private static MemberView view(WeddingMember member, UserSummary profile) {

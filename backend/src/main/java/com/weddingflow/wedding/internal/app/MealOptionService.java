@@ -59,7 +59,12 @@ public class MealOptionService {
         String clean = validName(name);
         int order = sortOrder.orElse(0);
         validSortOrder(order);
-        sql.lockForUpdate(wedding.value()).orElseThrow(AccessPolicy::notFound);          // L1
+        WeddingSql.LockedWedding locked = sql.lockForUpdate(wedding.value())
+                .orElseThrow(AccessPolicy::notFound);                                      // L1
+        // The guard ran before L1: a cancel or archive that committed while we waited makes it stale.
+        if (locked.status().isReadOnly()) {
+            throw AccessPolicy.readOnly(locked.status());
+        }
         if (options.countActive(wedding.value()) >= MealOption.MAX_ACTIVE_PER_WEDDING) {
             throw FieldErrors.single("", FieldErrorCode.LIMIT_REACHED,
                     "A wedding can have at most " + MealOption.MAX_ACTIVE_PER_WEDDING + " active meal options.");

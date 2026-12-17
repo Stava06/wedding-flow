@@ -73,16 +73,31 @@ class WeddingConcurrencyIT extends AbstractPostgresIT {
         pool.shutdownNow();
     }
 
-    /** CONC §12 test: two owners demote each other at once → one succeeds, one gets last-owner. */
+    /**
+     * CONC §12 test: two owners demote each other at once. The first wins; the second is
+     * re-checked under L1, is no longer an OWNER, and gets 403 ROLE. Exactly one OWNER is left.
+     */
     @Test
     void twoOwnersDemotingEachOtherLeaveExactlyOneOwner() throws Exception {
-        List<Response> results = whileL1IsHeld(2,
+        List<Response> results = whileL1IsHeld(
                 () -> api.patchJson(alice, path + "/members/" + bob.id(), Map.of("role", "EDITOR", "version", 0)),
                 () -> api.patchJson(bob, path + "/members/" + alice.id(), Map.of("role", "EDITOR", "version", 0)));
 
-        assertThat(results).extracting(Response::status).containsExactlyInAnyOrder(200, 409);
-        assertThat(results.stream().filter(r -> r.status() == 409).findFirst().orElseThrow().problem())
-                .isEqualTo("last-owner");
+        assertThat(results).extracting(Response::status).containsExactly(200, 403);
+        assertThat(results.get(1).code()).isEqualTo("ROLE");
+        assertThat(count("SELECT count(*) FROM wedding.wedding_member WHERE wedding_id = ? AND role = 'OWNER'",
+                wedding)).isEqualTo(1);
+    }
+
+    /** CONC §12 test: two owners demote themselves at once → one succeeds, one gets last-owner. */
+    @Test
+    void twoOwnersDemotingThemselvesLeaveExactlyOneOwner() throws Exception {
+        List<Response> results = whileL1IsHeld(
+                () -> api.patchJson(alice, path + "/members/" + alice.id(), Map.of("role", "EDITOR", "version", 0)),
+                () -> api.patchJson(bob, path + "/members/" + bob.id(), Map.of("role", "EDITOR", "version", 0)));
+
+        assertThat(results).extracting(Response::status).containsExactly(200, 409);
+        assertThat(results.get(1).problem()).isEqualTo("last-owner");
         assertThat(count("SELECT count(*) FROM wedding.wedding_member WHERE wedding_id = ? AND role = 'OWNER'",
                 wedding)).isEqualTo(1);
     }
@@ -90,12 +105,89 @@ class WeddingConcurrencyIT extends AbstractPostgresIT {
     /** CONC §12: two owners leaving at once can't leave a planning wedding without an owner. */
     @Test
     void twoOwnersLeavingAtOnceLeaveOneOwner() throws Exception {
-        List<Response> results = whileL1IsHeld(2,
+        List<Response> results = whileL1IsHeld(
                 () -> api.delete(alice, path + "/members/" + alice.id()),
                 () -> api.delete(bob, path + "/members/" + bob.id()));
         assertThat(results).extracting(Response::status).containsExactlyInAnyOrder(204, 409);
         assertThat(count("SELECT count(*) FROM wedding.wedding_member WHERE wedding_id = ? AND role = 'OWNER'",
                 wedding)).isEqualTo(1);
+    }
+
+    /**
+     * CONC §12, D-47: on a read-only wedding only the last OWNER removing <em>themselves</em> is
+     * exempt. Two OWNERs removing each other at once: the first wins; the second is re-checked under
+     * L1, is no longer a member, and gets 404. One OWNER is left.
+     */
+    @Test
+    void twoOwnersRemovingEachOtherFromAnArchivedWeddingLeaveOneOwner() throws Exception {
+        WeddingApi.forceStatus(wedding, "ARCHIVED");
+        List<Response> results = whileL1IsHeld(
+                () -> api.delete(alice, path + "/members/" + bob.id()),
+                () -> api.delete(bob, path + "/members/" + alice.id()));
+
+        assertThat(results).extracting(Response::status).containsExactly(204, 404);
+        assertThat(results.get(1).problem()).isEqualTo("not-found");
+        assertThat(count("SELECT count(*) FROM wedding.wedding_member WHERE wedding_id = ? AND role = 'OWNER'",
+                wedding)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM wedding.wedding_member WHERE wedding_id = ? AND user_id = ?",
+                wedding, alice.id())).isEqualTo(1);
+    }
+
+    /**
+     * An OWNER demoted while their own request waits on L1 has lost the right by the time it runs:
+     * the re-check under L1 refuses it with 403 ROLE, so the third OWNER keeps the role.
+     */
+    @Test
+    void aJustDemotedOwnerCannotDemoteAnotherOwner() throws Exception {
+        User carol = api.signIn("carol");
+        addMember(wedding, carol, "OWNER");
+        List<Response> results = whileL1IsHeld(
+                () -> api.patchJson(alice, path + "/members/" + bob.id(), Map.of("role", "EDITOR", "version", 0)),
+                () -> api.patchJson(bob, path + "/members/" + carol.id(), Map.of("role", "EDITOR", "version", 0)));
+
+        assertThat(results).extracting(Response::status).containsExactly(200, 403);
+        assertThat(results.get(1).code()).isEqualTo("ROLE");
+        assertThat(results.get(1).text("requiredRole")).isEqualTo("OWNER");
+        assertThat(WeddingApi.rows("SELECT user_id::text AS u, role FROM wedding.wedding_member WHERE wedding_id = ?",
+                wedding)).containsExactlyInAnyOrder(
+                        Map.of("u", alice.id().toString(), "role", "OWNER"),
+                        Map.of("u", bob.id().toString(), "role", "EDITOR"),
+                        Map.of("u", carol.id().toString(), "role", "OWNER"));
+    }
+
+    /** The same stale check for removal: a just-demoted OWNER can't remove another member. */
+    @Test
+    void aJustDemotedOwnerCannotRemoveAnotherMember() throws Exception {
+        User carol = api.signIn("carol");
+        addMember(wedding, carol, "EDITOR");
+        List<Response> results = whileL1IsHeld(
+                () -> api.patchJson(alice, path + "/members/" + bob.id(), Map.of("role", "VIEWER", "version", 0)),
+                () -> api.delete(bob, path + "/members/" + carol.id()));
+
+        assertThat(results).extracting(Response::status).containsExactly(200, 403);
+        assertThat(count("SELECT count(*) FROM wedding.wedding_member WHERE wedding_id = ? AND user_id = ?",
+                wedding, carol.id())).isEqualTo(1);
+    }
+
+    /**
+     * A meal option created while a cancellation holds L1: the guard passed on PLANNING, but the
+     * status read under L1 is CANCELLED, so the create gets the read-only 409 and inserts nothing.
+     */
+    @Test
+    void aMealOptionCreateRacingACancellationIsRefused() throws Exception {
+        List<Response> results = whileL1IsHeld(holder -> {
+            try (PreparedStatement cancel = holder.prepareStatement("""
+                    UPDATE wedding.wedding SET status = 'CANCELLED', cancelled_at = now(), version = version + 1
+                     WHERE id = ?""")) {
+                cancel.setObject(1, wedding);
+                cancel.executeUpdate();
+            }
+        }, () -> api.postJson(alice, path + "/meal-options", Map.of("name", "Fish")));
+
+        assertThat(results.get(0).status()).isEqualTo(409);
+        assertThat(results.get(0).problem()).isEqualTo("wedding-archived");
+        assertThat(results.get(0).text("weddingStatus")).isEqualTo("CANCELLED");
+        assertThat(count("SELECT count(*) FROM wedding.meal_option WHERE wedding_id = ?", wedding)).isZero();
     }
 
     /** WED-5: the 20-option cap is checked under L1, so two concurrent creates can't both pass at 19. */
@@ -104,7 +196,7 @@ class WeddingConcurrencyIT extends AbstractPostgresIT {
         for (int i = 0; i < 19; i++) {
             api.postJson(alice, path + "/meal-options", Map.of("name", "Dish " + i));
         }
-        List<Response> results = whileL1IsHeld(2,
+        List<Response> results = whileL1IsHeld(
                 () -> api.postJson(alice, path + "/meal-options", Map.of("name", "Last A")),
                 () -> api.postJson(bob, path + "/meal-options", Map.of("name", "Last B")));
         assertThat(results).extracting(Response::status).containsExactlyInAnyOrder(201, 400);
@@ -199,12 +291,32 @@ class WeddingConcurrencyIT extends AbstractPostgresIT {
         return results;
     }
 
+    /** Work done on the L1 holder's connection, inside its transaction, before L1 is released. */
+    @FunctionalInterface
+    private interface HolderStep {
+        void run(Connection holder) throws Exception;
+    }
+
+    @SafeVarargs
+    private List<Response> whileL1IsHeld(Callable<Response>... calls) throws Exception {
+        return whileL1IsHeld(holder -> {
+        }, calls);
+    }
+
     /**
-     * Takes L1 ({@code FOR NO KEY UPDATE} on the wedding row) as the superuser, starts the calls,
-     * waits until {@code waiters} app sessions are blocked on a lock, then releases L1.
+     * Takes L1 ({@code FOR NO KEY UPDATE} on the wedding row) as the superuser and submits the calls
+     * one at a time, each only once the previous one is seen waiting on that row. Postgres queues
+     * row-lock waiters on the tuple lock in arrival order, so the calls get L1 in the order given:
+     * the overlap and the order are both guaranteed. Then it runs {@code beforeRelease} in the
+     * holder's transaction and commits, releasing L1.
+     *
+     * <p>Timing budget: wf_app's {@code lock_timeout} is 5 s and starts when the first call begins
+     * waiting, so every call must be queued, and L1 released, within 5 s of that. The arrival
+     * deadline is 4 s from the first submission, which leaves at least 1 s of margin; it fails
+     * with a dump of the app sessions and their locks rather than letting a call hit 55P03 (503).
      */
     @SafeVarargs
-    private List<Response> whileL1IsHeld(int waiters, Callable<Response>... calls) throws Exception {
+    private List<Response> whileL1IsHeld(HolderStep beforeRelease, Callable<Response>... calls) throws Exception {
         try (Connection holder = PostgresTestContainer.connectAsSuperuser()) {
             holder.setAutoCommit(false);
             try (PreparedStatement lock = holder.prepareStatement(
@@ -213,18 +325,12 @@ class WeddingConcurrencyIT extends AbstractPostgresIT {
                 lock.executeQuery().close();
             }
             List<Future<Response>> futures = new ArrayList<>();
+            Instant deadline = Instant.now().plus(Duration.ofSeconds(4));   // < wf_app's lock_timeout (5 s)
             for (Callable<Response> call : calls) {
                 futures.add(pool.submit(call));
+                awaitWaitingOnTheWeddingRow(futures.size(), deadline);
             }
-            Instant deadline = Instant.now().plus(Duration.ofSeconds(4));   // < wf_app's lock_timeout (5 s)
-            while (blockedAppSessions() < waiters) {
-                if (Instant.now().isAfter(deadline)) {
-                    throw new AssertionError("requests not waiting on L1: " + WeddingApi.rows("""
-                            SELECT state, wait_event_type, wait_event, left(query, 120) AS query
-                              FROM pg_catalog.pg_stat_activity WHERE application_name = 'wf-app'"""));
-                }
-                Thread.sleep(20);
-            }
+            beforeRelease.run(holder);
             holder.commit();
             List<Response> results = new ArrayList<>();
             for (Future<Response> future : futures) {
@@ -234,10 +340,38 @@ class WeddingConcurrencyIT extends AbstractPostgresIT {
         }
     }
 
-    private static long blockedAppSessions() throws Exception {
+    private static void awaitWaitingOnTheWeddingRow(int waiters, Instant deadline) throws Exception {
+        while (sessionsWaitingOnTheWeddingRow() < waiters) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("requests not waiting on L1: " + WeddingApi.rows("""
+                        SELECT a.pid::text AS pid, a.state, a.wait_event_type, a.wait_event,
+                               string_agg(l.locktype || ':' || coalesce(l.relation::regclass::text, '-')
+                                          || ':' || l.granted, ', ') AS locks,
+                               left(a.query, 120) AS query
+                          FROM pg_catalog.pg_stat_activity a
+                          LEFT JOIN pg_catalog.pg_locks l ON l.pid = a.pid
+                         WHERE a.application_name = 'wf-app'
+                         GROUP BY a.pid, a.state, a.wait_event_type, a.wait_event, a.query"""));
+            }
+            Thread.sleep(20);
+        }
+    }
+
+    /**
+     * App sessions blocked behind a row lock on {@code wedding.wedding}. The first waiter holds the
+     * tuple lock and waits on the holder's transaction id; later ones wait on the tuple lock itself.
+     * Either way each has a tuple lock (granted or not) on that relation, which keeps sessions
+     * waiting on unrelated locks out of the count.
+     */
+    private static long sessionsWaitingOnTheWeddingRow() throws Exception {
         return count("""
-                SELECT count(*) FROM pg_catalog.pg_stat_activity
-                 WHERE application_name = 'wf-app' AND wait_event_type = 'Lock'
+                SELECT count(DISTINCT a.pid)
+                  FROM pg_catalog.pg_stat_activity a
+                  JOIN pg_catalog.pg_locks l ON l.pid = a.pid
+                 WHERE a.application_name = 'wf-app'
+                   AND a.wait_event_type = 'Lock'
+                   AND l.locktype = 'tuple'
+                   AND l.relation = 'wedding.wedding'::regclass
                 """);
     }
 }

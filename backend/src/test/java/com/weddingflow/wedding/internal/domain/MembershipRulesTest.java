@@ -38,11 +38,21 @@ class MembershipRulesTest {
     @ParameterizedTest
     @EnumSource(WeddingStatus.class)
     void theLastOwnerMayLeaveOnlyAReadOnlyWedding(WeddingStatus status) {
-        assertThat(MembershipRules.checkRemoval(WeddingRole.OWNER, 1, status, WEDDING, "w").isPresent())
+        assertThat(MembershipRules.checkRemoval(WeddingRole.OWNER, 1, status, true, WEDDING, "w").isPresent())
                 .isEqualTo(!status.isReadOnly());
-        assertThat(MembershipRules.checkRemoval(WeddingRole.OWNER, 2, status, WEDDING, "w")).isEmpty();
-        assertThat(MembershipRules.checkRemoval(WeddingRole.EDITOR, 1, status, WEDDING, "w")).isEmpty();
-        assertThat(MembershipRules.checkRemoval(WeddingRole.VIEWER, 0, status, WEDDING, "w")).isEmpty();
+        assertThat(MembershipRules.checkRemoval(WeddingRole.OWNER, 2, status, true, WEDDING, "w")).isEmpty();
+        assertThat(MembershipRules.checkRemoval(WeddingRole.OWNER, 2, status, false, WEDDING, "w")).isEmpty();
+        assertThat(MembershipRules.checkRemoval(WeddingRole.EDITOR, 1, status, false, WEDDING, "w")).isEmpty();
+        assertThat(MembershipRules.checkRemoval(WeddingRole.VIEWER, 0, status, true, WEDDING, "w")).isEmpty();
+    }
+
+    /** D-47 exempts only self-leave: removing the last OWNER as someone else is refused on every status. */
+    @ParameterizedTest
+    @EnumSource(WeddingStatus.class)
+    void removingTheLastOwnerAsSomeoneElseIsRefusedOnEveryStatus(WeddingStatus status) {
+        assertThat(MembershipRules.checkRemoval(WeddingRole.OWNER, 1, status, false, WEDDING, "w"))
+                .hasValueSatisfying(p -> assertThat(p.type()).isEqualTo(ProblemType.LAST_OWNER));
+        assertThat(MembershipRules.checkRemoval(WeddingRole.OWNER, 0, status, false, WEDDING, "w")).isPresent();
     }
 
     @Test
