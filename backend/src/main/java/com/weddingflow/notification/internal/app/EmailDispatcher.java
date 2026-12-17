@@ -19,6 +19,7 @@ import com.weddingflow.notification.EmailAddresses;
 import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.EmailDispatched;
 import com.weddingflow.notification.EmailFailed;
+import com.weddingflow.notification.EmailFailureCode;
 import com.weddingflow.notification.EmailKind;
 import com.weddingflow.notification.RenderOutcome;
 import com.weddingflow.notification.RenderRequest;
@@ -49,6 +50,10 @@ import com.weddingflow.shared.WeddingId;
  *       wedding: the attempt row, the status ({@code SENT} / {@code PENDING} with backoff /
  *       {@code FAILED}) and {@link EmailDispatched} or {@link EmailFailed}, together.</li>
  * </ol>
+ * Failure codes: the detailed code (e.g. {@code SMTP_550_5.1.1}, {@code RENDER_ERROR}) is kept in
+ * {@code email_message.last_error_code} and {@code email_attempt.error_code}; a permanent
+ * {@link EmailFailed} carries only the closed {@link EmailFailureCode} (PROBLEM_TYPES §6, LLD
+ * §3.6), and exhausted retries are {@code MAX_ATTEMPTS}.
  * Every write after the claim is guarded by {@code status = 'SENDING' AND attempts = :attempt},
  * so a worker that lost its claim (lease expired and re-claimed, reaped, or deleted by
  * {@code cancelAll}) changes nothing and publishes nothing.
@@ -155,8 +160,8 @@ public class EmailDispatcher {
             for (ReapedEmail reaped : repository.reapDead()) {
                 log.warn("email {} failed: MAX_ATTEMPTS (reaped)", reaped.id());
                 events.publishEvent(new EmailFailed(WeddingId.of(reaped.weddingId()), EmailMessageId.of(reaped.id()),
-                        reaped.kind(), reaped.contentRef(), reaped.requestRef(), true, "MAX_ATTEMPTS",
-                        clock.instant()));
+                        reaped.kind(), reaped.contentRef(), reaped.requestRef(), true,
+                        Optional.of(EmailFailureCode.MAX_ATTEMPTS), clock.instant()));
             }
         });
     }
@@ -170,7 +175,7 @@ public class EmailDispatcher {
         } catch (RuntimeException e) {
             // The provider (or its transaction) failed; its writes rolled back. Retry later.
             log.warn("email {} render failed: {}", claimed.id(), e.getClass().getSimpleName());
-            record(claimed, new SendResult.Failed(false, "RENDER_ERROR"));
+            record(claimed, SendResult.Failed.transientFailure("RENDER_ERROR"));
             return;
         }
         switch (prepared) {
@@ -189,7 +194,7 @@ public class EmailDispatcher {
         EmailContentProvider provider = providers.get(email.kind());
         if (provider == null) {
             log.warn("email {} has no content provider for {}", email.id(), email.kind());
-            return new Prepared.Failure(new SendResult.Failed(false, "NO_CONTENT_PROVIDER"));
+            return new Prepared.Failure(SendResult.Failed.transientFailure("NO_CONTENT_PROVIDER"));
         }
         RenderOutcome outcome = provider.render(new RenderRequest(WeddingId.of(email.weddingId()), email.kind(),
                 email.contentRef(), email.contentVersion(), email.locale()));
@@ -204,7 +209,8 @@ public class EmailDispatcher {
             case RenderOutcome.Render render -> {
                 if (!isSingleLine(render.subject()) || !render.replyTo().map(EmailAddresses::isValid).orElse(true)) {
                     log.warn("email {} rendered invalid headers", email.id());
-                    yield new Prepared.Failure(new SendResult.Failed(true, "RENDER_INVALID"));
+                    yield new Prepared.Failure(
+                            SendResult.Failed.permanentFailure("RENDER_INVALID", EmailFailureCode.PROVIDER_ERROR));
                 }
                 yield new Prepared.Ready(new OutgoingEmail(email.id(), properties.from(), email.recipient(),
                         render.replyTo(), render.subject(), render.text(), render.html()));
@@ -219,7 +225,7 @@ public class EmailDispatcher {
         } catch (RuntimeException e) {
             // A transport must classify failures itself; an exception is treated as transient.
             log.warn("email {} transport error: {}", email.messageId(), e.getClass().getSimpleName());
-            return new SendResult.Failed(false, "TRANSPORT_ERROR");
+            return SendResult.Failed.transientFailure("TRANSPORT_ERROR");
         }
     }
 
@@ -242,8 +248,16 @@ public class EmailDispatcher {
         });
     }
 
+    /**
+     * The detailed code goes to {@code last_error_code} and the attempt row; the event carries
+     * only the closed G-2 code (PROBLEM_TYPES §6): the transport's permanent code, or
+     * {@code MAX_ATTEMPTS} when a transient failure used up the last attempt.
+     */
     private void recordFailure(ClaimedEmail claimed, SendResult.Failed failed) {
-        boolean permanent = failed.permanent() || !RetryPolicy.attemptsLeft(claimed.attempt());
+        Optional<EmailFailureCode> closedCode = failed.permanentCode()
+                .or(() -> RetryPolicy.attemptsLeft(claimed.attempt())
+                        ? Optional.empty() : Optional.of(EmailFailureCode.MAX_ATTEMPTS));
+        boolean permanent = closedCode.isPresent();
         Optional<MessageRef> updated = permanent
                 ? repository.markFinished(claimed.id(), claimed.attempt(), TerminalStatus.FAILED, failed.code())
                 : repository.markRetry(claimed.id(), claimed.attempt(), failed.code(),
@@ -253,9 +267,9 @@ public class EmailDispatcher {
                     failed.permanent() ? AttemptOutcome.PERMANENT_FAILURE : AttemptOutcome.TRANSIENT_FAILURE,
                     failed.code(), null);
             events.publishEvent(new EmailFailed(WeddingId.of(claimed.weddingId()), EmailMessageId.of(claimed.id()),
-                    ref.kind(), ref.contentRef(), ref.requestRef(), permanent, failed.code(), clock.instant()));
+                    ref.kind(), ref.contentRef(), ref.requestRef(), permanent, closedCode, clock.instant()));
             log.info("email {} attempt {} failed: {} ({})", claimed.id(), claimed.attempt(), failed.code(),
-                    permanent ? "permanent" : "will retry");
+                    closedCode.map(code -> "permanent, " + code).orElse("will retry"));
         }, () -> lost(claimed));
     }
 

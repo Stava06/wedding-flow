@@ -30,6 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.EmailDispatched;
 import com.weddingflow.notification.EmailFailed;
+import com.weddingflow.notification.EmailFailureCode;
 import com.weddingflow.notification.EmailKind;
 import com.weddingflow.notification.EmailRequest;
 import com.weddingflow.notification.EnqueueResult;
@@ -200,7 +201,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
         WeddingId wedding = newWedding();
         UUID invitation = UUID.randomUUID();
         enqueue(keyed(wedding, invitation, "inv:" + invitation));
-        transport.thenAnswer(new SendResult.Failed(false, "SMTP_CONNECT"));
+        transport.thenAnswer(SendResult.Failed.transientFailure("SMTP_CONNECT"));
 
         assertThat(dispatcher().dispatchDue()).isEqualTo(1);
 
@@ -212,7 +213,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
         assertThat(attempts(messageId)).containsExactly("1 TRANSIENT_FAILURE SMTP_CONNECT");
         assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
             assertThat(e.permanent()).isFalse();
-            assertThat(e.reasonCode()).isEqualTo("SMTP_CONNECT");
+            assertThat(e.reasonCode()).isEmpty();
             assertThat(e.contentRef()).isEqualTo(invitation);
         });
 
@@ -233,15 +234,19 @@ class EmailWorkerIT extends AbstractPostgresIT {
         WeddingId wedding = newWedding();
         UUID invitation = UUID.randomUUID();
         enqueue(keyed(wedding, invitation, "inv:" + invitation));
-        transport.thenAnswer(new SendResult.Failed(true, "SMTP_550"));
+        transport.thenAnswer(SendResult.Failed.permanentFailure("SMTP_550_5.1.1", EmailFailureCode.INVALID_RECIPIENT));
 
         dispatcher().dispatchDue();
 
+        // The detailed code stays in the module's tables; the event carries the closed G-2 code.
         assertThat(column("status || ' ' || last_error_code || ' ' || (finished_at IS NOT NULL)", invitation))
-                .isEqualTo("FAILED SMTP_550 true");
-        assertThat(attempts(transport.sent().getFirst().messageId())).containsExactly("1 PERMANENT_FAILURE SMTP_550");
-        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class,
-                e -> assertThat(e.permanent()).isTrue());
+                .isEqualTo("FAILED SMTP_550_5.1.1 true");
+        assertThat(attempts(transport.sent().getFirst().messageId()))
+                .containsExactly("1 PERMANENT_FAILURE SMTP_550_5.1.1");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.permanent()).isTrue();
+            assertThat(e.reasonCode()).contains(EmailFailureCode.INVALID_RECIPIENT);
+        });
     }
 
     @Test
@@ -250,15 +255,17 @@ class EmailWorkerIT extends AbstractPostgresIT {
         UUID invitation = UUID.randomUUID();
         enqueue(keyed(wedding, invitation, "inv:" + invitation));
         superuser("UPDATE notification.email_message SET attempts = 5 WHERE content_ref = '" + invitation + "'");
-        transport.thenAnswer(new SendResult.Failed(false, "SMTP_TIMEOUT"));
+        transport.thenAnswer(SendResult.Failed.transientFailure("SMTP_TIMEOUT"));
 
         dispatcher().dispatchDue();
 
         assertThat(column("status || ' ' || attempts || ' ' || last_error_code", invitation))
                 .isEqualTo("FAILED 6 SMTP_TIMEOUT");
         assertThat(attempts(transport.sent().getFirst().messageId())).containsExactly("6 TRANSIENT_FAILURE SMTP_TIMEOUT");
-        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class,
-                e -> assertThat(e.permanent()).isTrue());
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.permanent()).isTrue();
+            assertThat(e.reasonCode()).contains(EmailFailureCode.MAX_ATTEMPTS);
+        });
     }
 
     @Test
@@ -273,6 +280,10 @@ class EmailWorkerIT extends AbstractPostgresIT {
         assertThat(transport.sent()).isEmpty();
         assertThat(column("status || ' ' || attempts || ' ' || last_error_code", invitation))
                 .isEqualTo("PENDING 1 RENDER_ERROR");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.permanent()).isFalse();
+            assertThat(e.reasonCode()).isEmpty();
+        });
     }
 
     @Test
@@ -287,6 +298,10 @@ class EmailWorkerIT extends AbstractPostgresIT {
 
         assertThat(transport.sent()).isEmpty();
         assertThat(column("status || ' ' || last_error_code", invitation)).isEqualTo("FAILED RENDER_INVALID");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.permanent()).isTrue();
+            assertThat(e.reasonCode()).contains(EmailFailureCode.PROVIDER_ERROR);
+        });
     }
 
     @Test
@@ -301,6 +316,8 @@ class EmailWorkerIT extends AbstractPostgresIT {
         dispatcher().dispatchDue();
 
         assertThat(column("status || ' ' || last_error_code", invitation)).isEqualTo("PENDING TRANSPORT_ERROR");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class,
+                e -> assertThat(e.reasonCode()).isEmpty());
     }
 
     // ---- cancellation ----------------------------------------------------------------------------
@@ -453,7 +470,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
             assertThat(e.contentRef()).isEqualTo(invitation);
             assertThat(e.requestRef()).contains(request);
             assertThat(e.permanent()).isTrue();
-            assertThat(e.reasonCode()).isEqualTo("MAX_ATTEMPTS");
+            assertThat(e.reasonCode()).contains(EmailFailureCode.MAX_ATTEMPTS);
         });
         assertThat(transport.sent()).isEmpty();
     }

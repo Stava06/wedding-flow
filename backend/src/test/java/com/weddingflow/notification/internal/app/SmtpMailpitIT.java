@@ -159,8 +159,10 @@ class SmtpMailpitIT extends AbstractPostgresIT {
 
         assertThat(single("SELECT status || ' ' || attempts || ' ' || last_error_code FROM notification.email_message"))
                 .isEqualTo("PENDING 1 SMTP_CONNECT");
-        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class,
-                e -> assertThat(e.permanent()).isFalse());
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.permanent()).isFalse();
+            assertThat(e.reasonCode()).isEmpty();
+        });
         assertThat(get("/api/v1/messages").read("$.total", Integer.class)).isZero();
     }
 
