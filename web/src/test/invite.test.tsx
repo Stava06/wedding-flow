@@ -1,6 +1,6 @@
 // `/invite#<token>` (UX.md §6.16, §10.6; API.md §B2): the token leaves the URL at once, survives
-// sign-in only in this tab's sessionStorage, is sent once in the accept body, and every failure
-// shows the same "can't be used with this account" text (D-26).
+// sign-in only in this tab's sessionStorage, is sent once in the accept body. A 404 shows the same
+// "can't be used with this account" text for every cause (D-26); transient failures can be retried.
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -80,14 +80,56 @@ describe('co-owner invite acceptance', () => {
     expect(sessionStorage.getItem('wf.invite')).toBeNull();
   });
 
-  it.each([
-    ['a server error', () => problem(500, 'INTERNAL_ERROR')],
-    ['a validation error', () => problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/token', code: 'INVALID_FORMAT' }] })],
-  ])('treats %s like any other failure: the same invalid text, token cleared', async (_name, response) => {
-    api.routes.set(ACCEPT, response);
+  it('treats a non-retryable 400 like the invalid case, token cleared', async () => {
+    api.routes.set(ACCEPT, () => problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/token', code: 'INVALID_FORMAT' }] }));
     openInviteLink();
     expect(await screen.findByText(paragraph("This invite can't be used with this account. You're signed in as dana@example.test."))).toBeInTheDocument();
     expect(sessionStorage.getItem('wf.invite')).toBeNull();
+  });
+
+  it.each([
+    ['a server error', () => problem(500, 'INTERNAL_ERROR', { traceId: 'abc123trace' })],
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('on %s offers "Try again", keeps the token, and a retry accepts', async (_name, failure) => {
+    const user = userEvent.setup();
+    let calls = 0;
+    api.routes.set(ACCEPT, () => {
+      calls += 1;
+      return calls === 1 ? failure() : json({ weddingId: WEDDING_ID, role: 'OWNER' });
+    });
+    const { router } = openInviteLink();
+
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByText(/can't be used with this account/)).not.toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem('wf.invite') ?? '{}')).toMatchObject({ token: TOKEN });
+    expect(callsTo(ACCEPT)).toBe(1);
+
+    await user.click(retry);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/weddings/${WEDDING_ID}`);
+    });
+    expect(callsTo(ACCEPT)).toBe(2);
+    expect(sessionStorage.getItem('wf.invite')).toBeNull();
+  });
+
+  it('on 401 from the accept (session ended after getMe) asks to sign in once, without looping, and keeps the token', async () => {
+    let meCalls = 0;
+    api.routes.set(ME_PATH, () => {
+      meCalls += 1;
+      if (meCalls > 1) return problem(401, 'UNAUTHENTICATED');
+      api.setCsrfCookie();
+      return json(me());
+    });
+    api.routes.set(ACCEPT, () => problem(401, 'UNAUTHENTICATED'));
+    openInviteLink();
+
+    expect(await screen.findByText(/with the email address the invite was sent to/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    // Give a loop every chance to show itself.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(callsTo(ACCEPT)).toBe(1);
+    expect(meCalls).toBeLessThanOrEqual(2);
+    expect(JSON.parse(sessionStorage.getItem('wf.invite') ?? '{}')).toMatchObject({ token: TOKEN });
   });
 
   it('says to wait on 429 and clears the token', async () => {
@@ -97,11 +139,17 @@ describe('co-owner invite acceptance', () => {
     expect(sessionStorage.getItem('wf.invite')).toBeNull();
   });
 
-  it('does not send a malformed fragment', async () => {
+  it.each([
+    ['signed in', true],
+    ['signed out', false],
+  ])('%s: rejects a malformed fragment at once, without sending it or a sign-in detour', async (_name, signedIn) => {
+    if (!signedIn) api.routes.set(ME_PATH, () => problem(401, 'UNAUTHENTICATED'));
     openInviteLink('not-a-token');
-    expect(await screen.findByText(paragraph("This invite can't be used with this account. You're signed in as dana@example.test."))).toBeInTheDocument();
+    expect(await screen.findByText(/This invite link isn't complete\./)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
     expect(window.location.hash).toBe('');
     expect(callsTo(ACCEPT)).toBe(0);
+    expect(sessionStorage.getItem('wf.invite')).toBeNull();
   });
 
   it('asks to open the link again in a tab without a stored token (verification in a new tab)', async () => {

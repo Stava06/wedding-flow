@@ -290,5 +290,6 @@
   "invite.signOutOther": "Sign out and use another account",
   "invite.toWeddings": "Go to my weddings",
   "invite.openAgain": "Open your invite link again from the email to finish joining.",
+  "invite.malformed": "This invite link isn't complete. Open it again from the email, and copy the whole link if you paste it.",
   "invite.rateLimited": "Too many attempts. Try again in a few minutes."
 }

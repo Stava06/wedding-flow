@@ -2,8 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'react-aria-components';
 import { Link, useNavigate } from 'react-router';
-import { getGetWeddingQueryKey, getWedding, useAcceptMemberInvite } from '../api/generated/endpoints/wedding/wedding';
-import { ApiProblemError } from '../api/http/problem';
+import { getGetMeQueryKey, getGetWeddingQueryKey, getWedding, useAcceptMemberInvite } from '../api/generated/endpoints/wedding/wedding';
+import { ApiNetworkError, ApiProblemError } from '../api/http/problem';
 import { captureInviteFragment, clearInvite, storedInvite } from '../api/invite';
 import { ensureCsrfCookie, useMe } from '../api/me';
 import { signIn } from '../api/session';
@@ -18,14 +18,28 @@ import { useToast } from '../shell/Toasts';
 
 const INVITE_PATH = '/invite';
 
-type Outcome = 'invalid' | 'rateLimited';
+type Outcome =
+  /** 404 `invalid-invite` (every cause identical, D-26) or another non-retryable 4xx. Token cleared. */
+  | { kind: 'invalid' }
+  /** 429 (bucket U2). Token cleared. */
+  | { kind: 'rateLimited' }
+  /** Network error or 5xx (after the D-36 retry): retryable, the token is kept. */
+  | { kind: 'failed'; error: unknown }
+  /** 401 on the accept: the session ended after getMe. Sign in again; the token is kept. */
+  | { kind: 'signedOut' };
+
+/** Network errors and 5xx may succeed on a retry; everything else won't. */
+function isTransient(error: unknown): boolean {
+  return error instanceof ApiNetworkError || (error instanceof ApiProblemError && error.status >= 500);
+}
 
 /**
  * `/invite#<token>`, co-owner invite acceptance (UX.md §6.16, flow §10.6, API.md §B2). The token is
  * taken out of the fragment and the address bar before anything else (api/invite.ts), kept for
- * this tab across sign-in, and sent once, in the body of acceptMemberInvite. Every failure looks
- * the same (D-26): "this invite can't be used with this account". Nothing about the wedding is
- * shown before acceptance, because there is no unauthenticated lookup.
+ * this tab across sign-in, and sent once per attempt, in the body of acceptMemberInvite. A 404 looks
+ * the same for every cause (D-26): "this invite can't be used with this account". A malformed
+ * fragment is rejected at once, signed in or not. Nothing about the wedding is shown before
+ * acceptance, because there is no unauthenticated lookup.
  */
 export function InvitePage() {
   const { t, rich } = useI18n();
@@ -41,9 +55,12 @@ export function InvitePage() {
   const refresh = useRefresh();
   const toast = useToast();
   const navigate = useNavigate();
+  // One accept per attempt. Never re-armed by a failure: only "Try again" (a new attempt) or a new
+  // page load (sign-in is a top-level navigation) sends the token again.
   const started = useRef(false);
+  const [attempt, setAttempt] = useState(0);
   const signOutForm = useRef<HTMLFormElement>(null);
-  const [outcome, setOutcome] = useState<Outcome | undefined>(invite.kind === 'malformed' ? 'invalid' : undefined);
+  const [outcome, setOutcome] = useState<Outcome | undefined>();
   const [signOutFailed, setSignOutFailed] = useState(false);
 
   useEffect(() => {
@@ -62,13 +79,19 @@ export function InvitePage() {
         },
         onError: (error) => {
           if (error instanceof ApiProblemError && error.status === 401) {
-            // The session ended between getMe and the accept: sign in again; the token stays.
-            started.current = false;
-            void me.refetch();
+            // The session ended between getMe and the accept: show the sign-in prompt and keep the
+            // token for the return trip. The cached getMe is dropped, so nothing else on this page
+            // still believes it's signed in; it is not refetched in a loop.
+            setOutcome({ kind: 'signedOut' });
+            void queryClient.resetQueries({ queryKey: getGetMeQueryKey() });
+            return;
+          }
+          if (isTransient(error)) {
+            setOutcome({ kind: 'failed', error }); // the token stays for "Try again"
             return;
           }
           clearInvite(); // every terminal outcome (§B2 step 4)
-          setOutcome(error instanceof ApiProblemError && error.status === 429 ? 'rateLimited' : 'invalid');
+          setOutcome(error instanceof ApiProblemError && error.status === 429 ? { kind: 'rateLimited' } : { kind: 'invalid' });
         },
       },
     );
@@ -86,7 +109,13 @@ export function InvitePage() {
       toast('success', name === undefined ? t('invite.joinedUnnamed', { role: roleLabel }) : t('invite.joined', { role: roleLabel, name }));
       void navigate(weddingPath(weddingId), { replace: true });
     }
-  }, [signedIn, invite, accept, queryClient, refresh, toast, navigate, label, t, me]);
+  }, [signedIn, invite, attempt, accept, queryClient, refresh, toast, navigate, label, t]);
+
+  const retry = () => {
+    started.current = false;
+    setOutcome(undefined);
+    setAttempt((n) => n + 1);
+  };
 
   const signOut = () => {
     setSignOutFailed(false);
@@ -99,10 +128,23 @@ export function InvitePage() {
     );
   };
 
-  const unauthenticated = me.error instanceof ApiProblemError && me.error.status === 401;
+  const unauthenticated = (me.error instanceof ApiProblemError && me.error.status === 401) || outcome?.kind === 'signedOut';
 
   let body;
-  if (unauthenticated) {
+  if (invite.kind === 'malformed') {
+    // Nothing to sign in for: the link itself is broken (no request is sent).
+    body = (
+      <>
+        <p role="alert">{t('invite.malformed')}</p>
+        <p>{t('invite.invalidHelp')}</p>
+        <p>
+          <Link to="/weddings" className={secondaryLink}>
+            {t('invite.toWeddings')}
+          </Link>
+        </p>
+      </>
+    );
+  } else if (unauthenticated) {
     body =
       invite.kind === 'none' ? (
         <p>{t('invite.openAgain')}</p>
@@ -137,7 +179,9 @@ export function InvitePage() {
         {t('invite.checking')}
       </p>
     );
-  } else if (outcome === 'rateLimited') {
+  } else if (outcome?.kind === 'failed') {
+    body = <ErrorPanel error={outcome.error} onRetry={retry} />;
+  } else if (outcome?.kind === 'rateLimited') {
     body = (
       <>
         <p role="alert">{t('invite.rateLimited')}</p>
@@ -148,7 +192,7 @@ export function InvitePage() {
         </p>
       </>
     );
-  } else if (outcome === 'invalid') {
+  } else if (outcome?.kind === 'invalid') {
     const email = me.data.user.email ?? me.data.user.displayName ?? '';
     body = (
       <>
