@@ -63,7 +63,15 @@ class CatalogIT extends AbstractPostgresIT {
             // V4: email_attempt is append-only for the app (D only by cascade, as the owner)
             Map.entry("notification.email_message", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             Map.entry("notification.email_attempt", Map.of(
-                    "wf_app", Set.of("SELECT", "INSERT"), "wf_readonly", Set.of("SELECT"))));
+                    "wf_app", Set.of("SELECT", "INSERT"), "wf_readonly", Set.of("SELECT"))),
+            // V6 wedding: meal_option is retired, never deleted; member_invite is deleted by
+            // purge_closed_member_invites only (both cascade with the wedding, as the owner)
+            Map.entry("wedding.wedding", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("wedding.wedding_member", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("wedding.meal_option", Map.of(
+                    "wf_app", Set.of("SELECT", "INSERT", "UPDATE"), "wf_readonly", Set.of("SELECT"))),
+            Map.entry("wedding.member_invite", Map.of(
+                    "wf_app", Set.of("SELECT", "INSERT", "UPDATE"), "wf_readonly", Set.of("SELECT"))));
 
     /**
      * Sequences and their grants (USAGE, SELECT, UPDATE). The design uses application-generated
@@ -73,17 +81,24 @@ class CatalogIT extends AbstractPostgresIT {
     private static final Map<String, Map<String, Set<String>>> SEQUENCE_MATRIX = Map.of();
 
     /** TENANCY §5.3 "Functions": EXECUTE grantees per function. */
-    private static final Map<String, Set<String>> FUNCTION_EXECUTE = Map.of(
-            "platform.ctx_wedding_id()", Set.of("wf_app", "wf_readonly"),
-            "platform.ctx_user_id()", Set.of("wf_app", "wf_readonly"),
-            "platform.purge_expired_idempotency_keys()", Set.of("wf_app"),
+    private static final Map<String, Set<String>> FUNCTION_EXECUTE = Map.ofEntries(
+            Map.entry("platform.ctx_wedding_id()", Set.of("wf_app", "wf_readonly")),
+            Map.entry("platform.ctx_user_id()", Set.of("wf_app", "wf_readonly")),
+            Map.entry("platform.purge_expired_idempotency_keys()", Set.of("wf_app")),
             // V3
-            "audit.purge_expired_audit_entries()", Set.of("wf_app"),
+            Map.entry("audit.purge_expired_audit_entries()", Set.of("wf_app")),
             // V4 (TENANCY §4.3)
-            "notification.claim_due_emails(integer,interval)", Set.of("wf_app"),
-            "notification.reap_dead_emails()", Set.of("wf_app"),
-            "notification.sent_count_today()", Set.of("wf_app"),
-            "notification.purge_finished_emails()", Set.of("wf_app"));
+            Map.entry("notification.claim_due_emails(integer,interval)", Set.of("wf_app")),
+            Map.entry("notification.reap_dead_emails()", Set.of("wf_app")),
+            Map.entry("notification.sent_count_today()", Set.of("wf_app")),
+            Map.entry("notification.purge_finished_emails()", Set.of("wf_app")),
+            // V6 wedding (TENANCY §4.2, §4.3; D-40 Δ3)
+            Map.entry("wedding.resolve_member_invite_token(bytea)", Set.of("wf_app")),
+            Map.entry("wedding.lifecycle_due()", Set.of("wf_app")),
+            Map.entry("wedding.retention_due()", Set.of("wf_app")),
+            Map.entry("wedding.purge_closed_member_invites()", Set.of("wf_app")),
+            Map.entry("wedding.weddings_in_my_personal_workspace()", Set.of("wf_app")),
+            Map.entry("wedding.co_owner_personal_workspace_id(uuid,uuid)", Set.of("wf_app")));
 
     // ---------------------------------------------------------------------------------------
     // T4: role attributes (D-21) and ownership
@@ -311,7 +326,13 @@ class CatalogIT extends AbstractPostgresIT {
                     "notification.claim_due_emails(integer,interval)",
                     "notification.reap_dead_emails()",
                     "notification.sent_count_today()",
-                    "notification.purge_finished_emails()");
+                    "notification.purge_finished_emails()",
+                    "wedding.resolve_member_invite_token(bytea)",
+                    "wedding.lifecycle_due()",
+                    "wedding.retention_due()",
+                    "wedding.purge_closed_member_invites()",
+                    "wedding.weddings_in_my_personal_workspace()",
+                    "wedding.co_owner_personal_workspace_id(uuid,uuid)");
 
             assertThat(strings(c, """
                     SELECT p.oid::regprocedure::text
@@ -487,6 +508,193 @@ class CatalogIT extends AbstractPostgresIT {
     }
 
     // ---------------------------------------------------------------------------------------
+    // V6 wedding: definer function behaviour (TENANCY §4.2, §4.3, T7b, T14; D-40 Δ3)
+    // ---------------------------------------------------------------------------------------
+
+    /** §4.2: only a pending, unexpired invite with the exact 32-byte hash resolves. */
+    @Test
+    void resolveMemberInviteTokenFindsOnlyPendingUnexpiredInvites() throws SQLException {
+        UUID owner = insertUser();
+        UUID wedding = insertWedding(insertWorkspace(owner), "PLANNING", "current_date + 100", "UTC");
+        byte[] pending = randomHash();
+        byte[] expired = randomHash();
+        byte[] revoked = randomHash();
+        byte[] accepted = randomHash();
+        UUID pendingId = insertInvite(wedding, owner, pending, "now()", "now() + interval '7 days'", null, null);
+        insertInvite(wedding, owner, expired, "now() - interval '8 days'", "now() - interval '1 day'", null, null);
+        insertInvite(wedding, owner, revoked, "now()", "now() + interval '7 days'", null, "now()");
+        insertInvite(wedding, owner, accepted, "now()", "now() + interval '7 days'", "now()", null);
+
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            assertThat(strings(app, "SELECT wedding_id || ' ' || invite_id FROM wedding.resolve_member_invite_token(?)",
+                    (Object) pending)).containsExactly(wedding + " " + pendingId);
+            for (byte[] hash : List.of(expired, revoked, accepted, randomHash(), new byte[31],
+                    java.util.Arrays.copyOf(pending, 31))) {
+                assertThat(strings(app, "SELECT invite_id FROM wedding.resolve_member_invite_token(?)", (Object) hash))
+                        .isEmpty();
+            }
+            // wf_app reads member_invite directly in-module, but the lookup by token goes through the function.
+            assertThat(strings(app, "SELECT invite_id FROM wedding.resolve_member_invite_token(NULL)")).isEmpty();
+        }
+    }
+
+    /** §4.3 (WED-3/4, D-23): due at 00:00 the day after the event / event + 30 days, in the wedding's zone. */
+    @Test
+    void lifecycleDueFollowsTheWeddingsTimeZone() throws SQLException {
+        UUID owner = insertUser();
+        UUID workspace = insertWorkspace(owner);
+        List<String> expected = new ArrayList<>();
+        List<UUID> notDue = new ArrayList<>();
+        for (String zone : List.of("Pacific/Kiritimati", "Pacific/Pago_Pago", "Asia/Jerusalem")) {
+            String localToday = "(now() AT TIME ZONE '" + zone + "')::date";
+            // The event was yesterday in the wedding's zone: midnight after it has passed there.
+            expected.add(insertWedding(workspace, "PLANNING", localToday + " - 1", zone) + " PLANNING->COMPLETED");
+            // The event is today there: not before tomorrow's local midnight.
+            notDue.add(insertWedding(workspace, "PLANNING", localToday, zone));
+            expected.add(insertWedding(workspace, "COMPLETED", localToday + " - 30", zone) + " COMPLETED->ARCHIVED");
+            notDue.add(insertWedding(workspace, "COMPLETED", localToday + " - 29", zone));
+        }
+        notDue.add(insertWedding(workspace, "ARCHIVED", "current_date - 400", "UTC"));
+        notDue.add(insertWedding(workspace, "CANCELLED", "current_date - 400", "UTC"));
+
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            List<String> due = strings(app, "SELECT wedding_id || ' ' || from_status || '->' || to_status "
+                    + "FROM wedding.lifecycle_due() WHERE wedding_id IN (SELECT id FROM wedding.wedding "
+                    + "WHERE workspace_id = ?)", workspace);
+            assertThat(due).containsExactlyInAnyOrderElementsOf(expected);
+            assertThat(due).noneMatch(row -> notDue.stream().anyMatch(id -> row.startsWith(id.toString())));
+        }
+    }
+
+    /** §4.3 (PRV-2, D-11): 12 months after the event, or after the earlier of cancellation and event; once. */
+    @Test
+    void retentionDueSelectsEachEndedWeddingOnceAfterTwelveMonths() throws SQLException {
+        UUID owner = insertUser();
+        UUID workspace = insertWorkspace(owner);
+        Set<UUID> expected = Set.of(
+                insertWedding(workspace, "COMPLETED", "current_date - 400", "UTC"),
+                insertWedding(workspace, "ARCHIVED", "current_date - 400", "UTC"),
+                // Cancelled 13 months ago for a wedding still in the future: the cancellation date counts.
+                insertWedding(workspace, "CANCELLED", "current_date + 30", "UTC", "now() - interval '13 months'"),
+                // Cancelled recently, but the event itself was 13 months ago: the earlier date counts.
+                insertWedding(workspace, "CANCELLED", "current_date - 400", "UTC", "now()"));
+        insertWedding(workspace, "COMPLETED", "current_date - 200", "UTC");
+        insertWedding(workspace, "ARCHIVED", "current_date - 300", "UTC");
+        insertWedding(workspace, "CANCELLED", "current_date + 30", "UTC", "now() - interval '2 months'");
+        insertWedding(workspace, "PLANNING", "current_date - 400", "UTC");   // the lifecycle job's case
+        UUID published = insertWedding(workspace, "COMPLETED", "current_date - 400", "UTC");
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            su.createStatement().execute("UPDATE wedding.wedding SET retention_published_at = now() WHERE id = '"
+                    + published + "'");
+        }
+
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            assertThat(strings(app, "SELECT wedding_id FROM wedding.retention_due() WHERE wedding_id IN "
+                    + "(SELECT id FROM wedding.wedding WHERE workspace_id = ?)", workspace))
+                    .containsExactlyInAnyOrderElementsOf(expected.stream().map(UUID::toString).toList());
+        }
+    }
+
+    /** §4.3, DATABASE_DESIGN §6: invites closed (accepted, revoked or expired) over 30 days ago go. */
+    @Test
+    void purgeClosedMemberInvitesDeletesOnlyLongClosedInvites() throws SQLException {
+        UUID owner = insertUser();
+        UUID wedding = insertWedding(insertWorkspace(owner), "PLANNING", "current_date + 100", "UTC");
+        String old = "now() - interval '38 days'";
+        UUID acceptedLongAgo = insertInvite(wedding, owner, null, old, "now() - interval '31 days'",
+                "now() - interval '31 days'", null);
+        UUID revokedLongAgo = insertInvite(wedding, owner, null, old, "now() - interval '31 days'", null,
+                "now() - interval '31 days'");
+        UUID expiredLongAgo = insertInvite(wedding, owner, randomHash(), old, "now() - interval '31 days'", null, null);
+        UUID revokedRecently = insertInvite(wedding, owner, null, "now() - interval '5 days'", "now() + interval '2 days'",
+                null, "now() - interval '5 days'");
+        UUID expiredRecently = insertInvite(wedding, owner, randomHash(), "now() - interval '10 days'",
+                "now() - interval '3 days'", null, null);
+        UUID pending = insertInvite(wedding, owner, randomHash(), "now()", "now() + interval '7 days'", null, null);
+
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            assertThat(Integer.parseInt(scalar(app, "SELECT wedding.purge_closed_member_invites()::text")))
+                    .isGreaterThanOrEqualTo(3);
+            assertThat(strings(app, "SELECT id FROM wedding.member_invite WHERE wedding_id = ?", wedding))
+                    .containsExactlyInAnyOrder(revokedRecently.toString(), expiredRecently.toString(), pending.toString())
+                    .doesNotContain(acceptedLongAgo.toString(), revokedLongAgo.toString(), expiredLongAgo.toString());
+            assertThatThrownBy(() -> app.createStatement().execute(
+                    "DELETE FROM wedding.member_invite WHERE wedding_id = '" + wedding + "'"))
+                    .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
+        }
+    }
+
+    /** D-40 Δ3: keyed by app.user_id only; no context, no rows. */
+    @Test
+    void weddingsInMyPersonalWorkspaceReturnsOnlyTheCallersWeddings() throws SQLException {
+        UUID alice = insertUser();
+        UUID bob = insertUser();
+        UUID aliceWorkspace = insertWorkspace(alice);
+        UUID first = insertWedding(aliceWorkspace, "PLANNING", "current_date + 100", "UTC");
+        UUID second = insertWedding(aliceWorkspace, "CANCELLED", "current_date + 100", "UTC", "now()");
+        UUID bobs = insertWedding(insertWorkspace(bob), "PLANNING", "current_date + 100", "UTC");
+        insertMember(bobs, alice, "OWNER");   // membership elsewhere doesn't count: workspace only
+
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            app.setAutoCommit(false);
+            assertThat(strings(app, "SELECT * FROM wedding.weddings_in_my_personal_workspace()")).isEmpty();
+            setUser(app, alice);
+            assertThat(strings(app, "SELECT * FROM wedding.weddings_in_my_personal_workspace()"))
+                    .containsExactlyInAnyOrder(first.toString(), second.toString());
+            setUser(app, bob);
+            assertThat(strings(app, "SELECT * FROM wedding.weddings_in_my_personal_workspace()"))
+                    .containsExactly(bobs.toString());
+            app.rollback();
+        }
+    }
+
+    /**
+     * D-40 Δ3 / T14: the co-owner's personal workspace only when the target is an OWNER and the
+     * caller is a member or owns the wedding's workspace; NULL in every other case.
+     */
+    @Test
+    void coOwnerPersonalWorkspaceIdIsNullUnlessTheTargetIsAnOwnerAndTheCallerMayAsk() throws SQLException {
+        UUID alice = insertUser();      // owns the workspace the wedding lives in, and is an OWNER
+        UUID bob = insertUser();        // co-owner
+        UUID carol = insertUser();      // EDITOR
+        UUID dave = insertUser();       // not a member
+        UUID bobWorkspace = insertWorkspace(bob);
+        insertWorkspace(carol);
+        insertWorkspace(dave);
+        UUID aliceWorkspace = insertWorkspace(alice);
+        UUID wedding = insertWedding(aliceWorkspace, "PLANNING", "current_date + 100", "UTC");
+        insertMember(wedding, alice, "OWNER");
+        insertMember(wedding, bob, "OWNER");
+        insertMember(wedding, carol, "EDITOR");
+        // A wedding still in Alice's workspace that she is no longer a member of.
+        UUID left = insertWedding(aliceWorkspace, "PLANNING", "current_date + 100", "UTC");
+        insertMember(left, bob, "OWNER");
+
+        String sql = "SELECT wedding.co_owner_personal_workspace_id(?, ?)::text";
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            app.setAutoCommit(false);
+            assertThat(strings(app, sql, wedding, bob)).containsExactly((String) null);   // no caller context
+
+            setUser(app, alice);
+            assertThat(strings(app, sql, wedding, bob)).containsExactly(bobWorkspace.toString());
+            assertThat(strings(app, sql, left, bob)).as("workspace owner, not a member")
+                    .containsExactly(bobWorkspace.toString());
+            assertThat(strings(app, sql, wedding, carol)).as("target is an EDITOR").containsExactly((String) null);
+            assertThat(strings(app, sql, wedding, dave)).as("target is not a member").containsExactly((String) null);
+            assertThat(strings(app, sql, UUID.randomUUID(), bob)).as("unknown wedding").containsExactly((String) null);
+
+            setUser(app, carol);
+            assertThat(strings(app, sql, wedding, bob)).as("caller is a member").containsExactly(bobWorkspace.toString());
+            assertThat(strings(app, sql, left, bob)).as("caller has no tie to that wedding")
+                    .containsExactly((String) null);
+
+            setUser(app, dave);
+            assertThat(strings(app, sql, wedding, bob)).as("caller is a stranger").containsExactly((String) null);
+            app.rollback();
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
     // T13: the operator role
     // ---------------------------------------------------------------------------------------
 
@@ -520,6 +728,105 @@ class CatalogIT extends AbstractPostgresIT {
         insert.setString(4, createdOffset);
         insert.setString(5, expiresOffset);
         insert.addBatch();
+    }
+
+    // ---- V6 fixtures (as the superuser; every test uses fresh ids, the database is shared) ----
+
+    private static UUID insertUser() throws SQLException {
+        UUID id = UUID.randomUUID();
+        try (Connection su = PostgresTestContainer.connectAsSuperuser();
+             PreparedStatement ps = su.prepareStatement(
+                     "INSERT INTO identity.app_user (id, issuer, subject) VALUES (?, 'https://issuer.test', ?)")) {
+            ps.setObject(1, id);
+            ps.setString(2, "catalog-" + id);
+            ps.executeUpdate();
+        }
+        return id;
+    }
+
+    private static UUID insertWorkspace(UUID user) throws SQLException {
+        UUID id = UUID.randomUUID();
+        try (Connection su = PostgresTestContainer.connectAsSuperuser();
+             PreparedStatement ps = su.prepareStatement(
+                     "INSERT INTO identity.workspace (id, name, personal_for_user_id) VALUES (?, 'Personal', ?)")) {
+            ps.setObject(1, id);
+            ps.setObject(2, user);
+            ps.executeUpdate();
+        }
+        return id;
+    }
+
+    private static UUID insertWedding(UUID workspace, String status, String eventDateSql, String zone)
+            throws SQLException {
+        return insertWedding(workspace, status, eventDateSql, zone, status.equals("CANCELLED") ? "now()" : null);
+    }
+
+    /** Status timestamps satisfy the CHECKs; {@code cancelledAtSql} only for CANCELLED. */
+    private static UUID insertWedding(UUID workspace, String status, String eventDateSql, String zone,
+                                      String cancelledAtSql) throws SQLException {
+        UUID id = UUID.randomUUID();
+        String completed = status.equals("COMPLETED") || status.equals("ARCHIVED") ? "now()" : "NULL";
+        String archived = status.equals("ARCHIVED") ? "now()" : "NULL";
+        String cancelled = status.equals("CANCELLED") ? cancelledAtSql : "NULL";
+        try (Connection su = PostgresTestContainer.connectAsSuperuser();
+             PreparedStatement ps = su.prepareStatement("""
+                     INSERT INTO wedding.wedding (id, workspace_id, display_name, partner1_name, event_date,
+                                                  time_zone, currency, status, completed_at, archived_at, cancelled_at)
+                     VALUES (?, ?, 'Catalog wedding', 'Partner', %s, ?, 'ILS', ?, %s, %s, %s)
+                     """.formatted(eventDateSql, completed, archived, cancelled))) {
+            ps.setObject(1, id);
+            ps.setObject(2, workspace);
+            ps.setString(3, zone);
+            ps.setString(4, status);
+            ps.executeUpdate();
+        }
+        return id;
+    }
+
+    private static void insertMember(UUID wedding, UUID user, String role) throws SQLException {
+        try (Connection su = PostgresTestContainer.connectAsSuperuser();
+             PreparedStatement ps = su.prepareStatement(
+                     "INSERT INTO wedding.wedding_member (wedding_id, user_id, role) VALUES (?, ?, ?)")) {
+            ps.setObject(1, wedding);
+            ps.setObject(2, user);
+            ps.setString(3, role);
+            ps.executeUpdate();
+        }
+    }
+
+    /** An invite; {@code tokenHash == null} means the token columns were wiped (accepted or revoked). */
+    private static UUID insertInvite(UUID wedding, UUID invitedBy, byte[] tokenHash, String createdAtSql,
+                                     String expiresAtSql, String acceptedAtSql, String revokedAtSql) throws SQLException {
+        UUID id = UUID.randomUUID();
+        try (Connection su = PostgresTestContainer.connectAsSuperuser();
+             PreparedStatement ps = su.prepareStatement("""
+                     INSERT INTO wedding.member_invite (id, wedding_id, email, role, token_hash, token_ciphertext,
+                                                        token_kid, created_at, expires_at, accepted_at,
+                                                        accepted_by_user_id, revoked_at, invited_by_user_id)
+                     VALUES (?, ?, ?, 'EDITOR', ?, ?, ?, %s, %s, %s, ?, %s, ?)
+                     """.formatted(createdAtSql, expiresAtSql, acceptedAtSql == null ? "NULL" : acceptedAtSql,
+                     revokedAtSql == null ? "NULL" : revokedAtSql))) {
+            ps.setObject(1, id);
+            ps.setObject(2, wedding);
+            ps.setString(3, "invitee-" + id + "@example.test");
+            ps.setBytes(4, tokenHash);
+            ps.setBytes(5, tokenHash == null ? null : new byte[60]);
+            ps.setString(6, tokenHash == null ? null : "test-1");
+            ps.setObject(7, acceptedAtSql == null ? null : invitedBy);
+            ps.setObject(8, invitedBy);
+            ps.executeUpdate();
+        }
+        return id;
+    }
+
+    private static byte[] randomHash() {
+        byte[] hash = new byte[32];
+        new java.security.SecureRandom().nextBytes(hash);
+        return hash;
+    }
+
+    private static void setUser(Connection c, UUID user) throws SQLException {
+        scalar(c, "SELECT set_config('app.user_id', '" + user + "', true)");
     }
 
     private static String scalar(Connection c, String sql) throws SQLException {
