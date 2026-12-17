@@ -1,6 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { productionCsp } from './csp.ts';
 
 // The BFF (Spring Boot, backend/) listens on 8080. The dev server proxies every path the BFF owns
 // (API.md §A1), so the SPA and the API share one origin, as they do behind Caddy in the demo.
@@ -11,22 +12,9 @@ const BFF = 'http://localhost:8080';
 const bffProxy = { target: BFF, changeOrigin: false, xfwd: true };
 
 // The production CSP and Referrer-Policy are set by Caddy (API.md §A12). `vite preview` serves the
-// production build with the same policy (form-action without the Keycloak origin), so a CSP
-// violation in the built app shows up in the browser console before it reaches the demo.
-const PRODUCTION_CSP = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data:",
-  "font-src 'self'",
-  "connect-src 'self'",
-  "manifest-src 'self'",
-  "worker-src 'self'",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "frame-ancestors 'none'",
-  "form-action 'self'",
-].join('; ');
+// production build with the same policy (csp.ts), so a CSP violation in the built app shows up in the
+// browser console, and in `pnpm check:csp:browser`, before it reaches the demo.
+const PRODUCTION_CSP = productionCsp();
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

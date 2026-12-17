@@ -129,11 +129,6 @@
     transform: scaleX(-1);
   }
 
-  /* React Aria's pressable rule, shipped statically instead of injected (src/styles/reactAriaCsp.ts). */
-  [data-react-aria-pressable] {
-    touch-action: pan-x pan-y pinch-zoom;
-  }
-
   /* DESIGN_TOKENS §7: sticky bars must not cover the focused element (2.4.11). */
   html {
     scroll-padding-block-start: var(--wf-size-topbar);

@@ -5,7 +5,6 @@ import { createQueryClient } from './api/queryClient';
 import { App } from './app/App';
 import { routes } from './app/routes';
 import { applyDocumentLocale, resolveLocale } from './i18n/locale';
-import { preemptReactAriaStyleInjection } from './styles/reactAriaCsp';
 import './styles/index.css';
 import { applyTheme, readThemePreference } from './theme/theme';
 
@@ -13,7 +12,6 @@ import { applyTheme, readThemePreference } from './theme/theme';
 // by this external module: no inline script, so CSP `script-src 'self'` holds.
 applyTheme(readThemePreference());
 applyDocumentLocale(resolveLocale());
-preemptReactAriaStyleInjection();
 
 const container = document.getElementById('root');
 if (container === null) throw new Error('#root is missing from index.html');

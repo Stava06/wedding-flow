@@ -1,10 +1,12 @@
 // Fails if the production build would need CSP 'unsafe-inline' or 'unsafe-eval' (API.md §A12:
-// script-src 'self'; style-src 'self'). Run after `pnpm build`.
+// script-src 'self'; style-src 'self' plus React Aria's hashes). Run after `pnpm build`.
 //
 // HTML: no inline <script> (only external src=), no <style> elements, no style="" attributes,
 // no on*="" handlers, no javascript: URLs, no external origins.
 // JS:   no eval / new Function (the Vite and React builds need neither).
-// Runtime <style> injection is covered by the shell test (src/test/shell.a11y.test.tsx).
+// A static scan can't see <style> elements created by JavaScript at runtime: those are covered by
+// src/test/csp.test.tsx (jsdom) and `pnpm check:csp:browser` (real Chrome, incl. React Aria's
+// hash-allowed styles, D-61).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

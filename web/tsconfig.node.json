@@ -7,9 +7,10 @@
     "types": ["node"],
     "strict": true,
     "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["vite.config.ts", "orval.config.ts"]
+  "include": ["vite.config.ts", "orval.config.ts", "csp.ts"]
 }

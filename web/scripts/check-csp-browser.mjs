@@ -1,21 +1,54 @@
-// Loads the production build (`vite preview`, which sends the production CSP; vite.config.ts) in
+// Loads the production build (`vite preview`, which sends the production CSP from csp.ts) in
 // headless Chrome, exercises the shell (account menu, theme switch, navigation drawer) and fails on
-// any CSP violation, injected <style> element or uncaught exception.
+// any CSP violation, uncaught exception, or <style> element whose hash isn't allowed by the CSP.
 //
-// Why a real browser: React Aria skips its runtime <style> injection when NODE_ENV is "test", so
-// jsdom can't see it (src/styles/reactAriaCsp.ts). No dependency: Chrome DevTools Protocol over
-// Node's built-in WebSocket. Chrome: $CHROME_PATH, else the platform's default install.
+// Two passes: desktop Chrome, and iOS WebKit emulation (iPhone UA and platform, touch), because
+// React Aria injects a second <style> only on iOS/iPadOS WebKit (D-61). The iOS pass fails if that
+// <style> doesn't appear, so the emulation can't silently stop exercising the path.
+//
+// Why a real browser: React Aria skips these injections under NODE_ENV=test, so jsdom can't see
+// them. No dependency: Chrome DevTools Protocol over Node's built-in WebSocket (and Node's native
+// TypeScript support to read csp.ts). Chrome: $CHROME_PATH, else the platform's default install.
 // Run after `pnpm build`.
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { REACT_ARIA_STYLE_HASHES } from '../csp.ts';
 
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PREVIEW = 'http://localhost:4173';
 const DEBUG_PORT = 9333;
 const ROUTE = '/weddings/0190a1b2-0000-7000-8000-000000000001/guests';
+const ALLOWED_STYLE_HASHES = new Set(Object.values(REACT_ARIA_STYLE_HASHES));
+
+const PASSES = [
+  {
+    name: 'desktop Chrome',
+    setup: [['Emulation.setDeviceMetricsOverride', { width: 400, height: 800, deviceScaleFactor: 1, mobile: false }]],
+    requiredStyles: [REACT_ARIA_STYLE_HASHES.pressable],
+  },
+  {
+    name: 'iOS WebKit (emulated iPhone)',
+    setup: [
+      [
+        'Emulation.setUserAgentOverride',
+        {
+          userAgent:
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
+          platform: 'iPhone',
+        },
+      ],
+      ['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }],
+      ['Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }],
+    ],
+    requiredStyles: [REACT_ARIA_STYLE_HASHES.pressable, REACT_ARIA_STYLE_HASHES.preventScrollIos],
+  },
+];
+
+const sha256 = (text) => `sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}`;
 
 const chromePath =
   process.env.CHROME_PATH ??
@@ -42,7 +75,7 @@ async function main() {
   children.push(spawn(join(webDir, 'node_modules/.bin/vite'), ['preview'], { cwd: webDir, stdio: 'ignore' }));
   const page = await waitFor(PREVIEW + ROUTE);
   const csp = page.headers.get('content-security-policy') ?? '';
-  if (!csp.includes("style-src 'self'") || !csp.includes("script-src 'self'")) {
+  if (!csp.includes("style-src 'self'") || !csp.includes("script-src 'self'") || csp.includes('unsafe-inline')) {
     throw new Error(`vite preview does not send the production CSP: "${csp}"`);
   }
 
@@ -71,7 +104,7 @@ async function main() {
 
   let nextId = 0;
   const pending = new Map();
-  const failures = [];
+  let failures = [];
   ws.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
     if (message.id !== undefined) {
@@ -97,45 +130,58 @@ async function main() {
   const step = async (name, expression, wait = 400) => {
     await evaluate(expression);
     await sleep(wait);
-    console.log(`  ok: ${name}`);
+    console.log(`    ok: ${name}`);
   };
 
   await send('Log.enable');
   await send('Runtime.enable');
   await send('Page.enable');
-  // Below bp.lg, so the navigation drawer exists.
-  await send('Emulation.setDeviceMetricsOverride', { width: 400, height: 800, deviceScaleFactor: 1, mobile: false });
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source:
       "window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push(e.violatedDirective+' '+(e.blockedURI||'')+' '+(e.sample||'')));",
   });
-  await send('Page.navigate', { url: PREVIEW + ROUTE });
-  await sleep(1500);
 
-  const heading = await evaluate("document.querySelector('h1')?.textContent ?? ''");
-  if (heading !== 'Guests') throw new Error(`the app did not render (h1 = "${heading}")`);
-  console.log('  ok: rendered under the production CSP');
-  await step('open the account menu', `document.querySelector('button[aria-label="Account menu"]').click()`);
-  await step(
-    'choose the dark theme',
-    `[...document.querySelectorAll('[role=menuitemradio]')].find((e) => e.textContent === 'Dark').click()`,
-  );
-  const theme = await evaluate('document.documentElement.dataset.theme');
-  if (theme !== 'dark') failures.push(`theme not applied (data-theme = ${theme})`);
-  await step('open the navigation drawer', `document.querySelector('button[aria-label="Open navigation"]').click()`);
-  const dialog = await evaluate("document.querySelector('[role=dialog]') !== null");
-  if (!dialog) failures.push('navigation drawer did not open');
+  const allFailures = [];
+  for (const pass of PASSES) {
+    console.log(`  ${pass.name}:`);
+    failures = [];
+    for (const [method, params] of pass.setup) await send(method, params);
+    await send('Page.navigate', { url: PREVIEW + ROUTE });
+    await sleep(1500);
 
-  const styles = await evaluate("[...document.querySelectorAll('style')].map((e) => e.id || e.outerHTML.slice(0, 80))");
-  for (const style of styles) failures.push(`<style> element in the document: ${style}`);
-  for (const violation of await evaluate('window.__cspViolations')) failures.push(`CSP violation: ${violation}`);
+    const heading = await evaluate("document.querySelector('h1')?.textContent ?? ''");
+    if (heading !== 'Guests') throw new Error(`${pass.name}: the app did not render (h1 = "${heading}")`);
+    console.log('    ok: rendered under the production CSP');
+    await step('open the account menu', `document.querySelector('button[aria-label="Account menu"]').click()`);
+    await step(
+      'choose the dark theme',
+      `[...document.querySelectorAll('[role=menuitemradio]')].find((e) => e.textContent === 'Dark').click()`,
+    );
+    const theme = await evaluate('document.documentElement.dataset.theme');
+    if (theme !== 'dark') failures.push(`theme not applied (data-theme = ${theme})`);
+    await step('open the navigation drawer', `document.querySelector('button[aria-label="Open navigation"]').click()`);
+    if (!(await evaluate("document.querySelector('[role=dialog]') !== null"))) failures.push('navigation drawer did not open');
+
+    const styles = await evaluate("[...document.querySelectorAll('style')].map((e) => e.textContent)");
+    const seen = new Set();
+    for (const text of styles) {
+      const hash = sha256(text);
+      seen.add(hash);
+      if (!ALLOWED_STYLE_HASHES.has(hash)) failures.push(`<style> not allowed by the CSP (${hash}): ${text.slice(0, 80)}`);
+    }
+    for (const hash of pass.requiredStyles) {
+      if (!seen.has(hash)) failures.push(`expected React Aria <style> ${hash} did not appear (emulation or React Aria changed)`);
+    }
+    for (const violation of await evaluate('window.__cspViolations')) failures.push(`CSP violation: ${violation}`);
+    allFailures.push(...failures.map((failure) => `${pass.name}: ${failure}`));
+  }
 
   ws.close();
-  if (failures.length > 0) {
-    console.error(`Browser CSP check failed:\n  ${failures.join('\n  ')}`);
+  if (allFailures.length > 0) {
+    console.error(`Browser CSP check failed:\n  ${allFailures.join('\n  ')}`);
     process.exitCode = 1;
   } else {
-    console.log('Browser CSP check passed: no violations, no <style> elements, no exceptions.');
+    console.log('Browser CSP check passed: no violations, no exceptions, only hash-allowed React Aria <style> elements.');
   }
 }
 

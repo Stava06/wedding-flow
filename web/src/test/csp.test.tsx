@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { renderApp } from './renderApp';
 
 // Own file: axe-core (shell.a11y.test.tsx) adds a <style> of its own to the document.
-// React Aria skips its pressable <style> under NODE_ENV=test, so that one is caught only by
-// `pnpm check:csp:browser` (src/styles/reactAriaCsp.ts).
+// React Aria's two constant <style> elements (allowed by hash, csp.ts, D-61) are skipped under
+// NODE_ENV=test or need iOS WebKit, so they are checked only by `pnpm check:csp:browser`. This test
+// catches any other runtime <style> (app code, other libraries).
 describe('CSP style-src self', () => {
   it('injects no <style> elements at runtime (CSP style-src self)', async () => {
     const injected: string[] = [];
