@@ -16,11 +16,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * Turns a malformed logout token into the 400 that OIDC Back-Channel Logout 1.0 §2.8 asks for.
  *
- * <p>Spring Security 7.2.0's {@code OidcBackChannelLogoutTokenValidator} reads the {@code events}
- * claim through {@code LogoutTokenClaimAccessor.getEvents()}, which asserts instead of returning
- * {@code null}; the {@code IllegalArgumentException} is wrapped in an
- * {@code AuthenticationServiceException} and rethrown, so a token without {@code events} got a
- * 500 instead of 400 (no session was ended either way). Only that shape (an
+ * <p>Spring Security 7.2.0's {@code OidcBackChannelLogoutTokenValidator} reads claims through
+ * accessors such as {@code LogoutTokenClaimAccessor.getEvents()}, which assert instead of
+ * returning {@code null}; the {@code IllegalArgumentException} is wrapped in an
+ * {@code AuthenticationServiceException} and rethrown, so a token with malformed claims (e.g.
+ * missing {@code events} or {@code iss}, or {@code events} not an object) got a 500 instead of
+ * 400 (no session was ended either way). Only that shape (an
  * {@code IllegalArgumentException} cause) is mapped; other service errors, such as an unreachable
  * JWKS endpoint, still surface as 500. Runs before Spring's back-channel filter and only on its
  * path.
