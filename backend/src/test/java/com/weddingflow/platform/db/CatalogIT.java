@@ -21,7 +21,7 @@ import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.PostgresTestContainer;
 
 /**
- * Catalog checks for every migration (V1 platform baseline, V2 identity, V3 audit, V4 notification, …), derived from
+ * Catalog checks for every migration (V1 platform baseline, V2 identity, V3 audit, V4 notification, V5 notification quota, …), derived from
  * TENANCY_AND_SECURITY §5 and §7 (T4, T5 FK part, T6, T7/T7b for the definer functions, T11, T12, T13)
  * and the context-function contract of §3.1. Renamed from {@code V1CatalogIT} with V2: the
  * matrix below grows with each migration. Extends the Spring base class so that Flyway has migrated the database first; the checks

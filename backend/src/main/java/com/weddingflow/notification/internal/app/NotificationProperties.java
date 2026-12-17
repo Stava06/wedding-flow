@@ -21,6 +21,8 @@ import jakarta.validation.constraints.NotNull;
  *                          stays queued for the next day
  * @param sendInterval      minimum gap between two sends of one worker (provider rate limit)
  * @param pollInterval      period of the scheduled dispatcher (HLD §10: 5 s)
+ * @param credentialsPause  how long the worker pauses after the transport's credentials were
+ *                          rejected; the next pass after it tries again
  */
 @Validated
 @ConfigurationProperties("weddingflow.notification")
@@ -29,5 +31,6 @@ public record NotificationProperties(@NotBlank String from,
                                      @NotNull Duration lease,
                                      @Min(1) int dailyQuota,
                                      @NotNull Duration sendInterval,
-                                     @NotNull Duration pollInterval) {
+                                     @NotNull Duration pollInterval,
+                                     @NotNull Duration credentialsPause) {
 }

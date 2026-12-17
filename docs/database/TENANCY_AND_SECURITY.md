@@ -230,7 +230,7 @@ Acceptance then runs with `app.wedding_id` = the returned wedding and `app.user_
 | `wedding.retention_due()` | `(wedding_id)` where `retention_published_at IS NULL` and `(anchor + interval '12 months')::timestamp AT TIME ZONE time_zone <= now()`, anchor = `event_date` for `COMPLETED`/`ARCHIVED`, `LEAST((cancelled_at AT TIME ZONE time_zone)::date, event_date)` for `CANCELLED` (D-11, D-23). `PLANNING` weddings are never returned | retention job (daily) |
 | `notification.claim_due_emails(p_limit int, p_lease interval)` | Atomically claims up to `LEAST(GREATEST(p_limit, 1), 100)` due rows with `attempts < 6` (`PENDING` and `not_before <= now()`, or `SENDING` with an expired lease), `FOR UPDATE SKIP LOCKED`; sets `status = 'SENDING'`, `attempts = attempts + 1`, `claimed_until = now() + LEAST(GREATEST(p_lease, '1 minute'), '15 minutes')`; returns `(id, wedding_id, attempts)` | email dispatcher (every 5 s) |
 | `notification.reap_dead_emails()` | Marks `SENDING` rows with an expired lease and `attempts >= 6` as `FAILED` (`last_error_code = 'MAX_ATTEMPTS'`, `finished_at = now()`); returns `(id, wedding_id, kind, content_ref, request_ref)` (ids and the enum only, **D-40 Δ1**) so the worker can publish `EmailFailed{permanent = true}` for each **in the reaping transaction** (LLD §7.5) | email dispatcher |
-| `notification.sent_count_today()` | `integer`: attempts since 00:00 UTC today (daily provider quota, ADR-006). Read-only, a count | email dispatcher |
+| `notification.sent_count_today()` | `integer`: `SENT` attempts since 00:00 UTC today (daily provider quota, ADR-006). Failures and cancellations don't count, since they never used the provider's quota (V5, the #30 review follow-up; V4 counted every attempt except `CANCELLED`). Read-only, a count | email dispatcher |
 | `notification.purge_finished_emails()` | Deletes `SENT/FAILED/CANCELLED` rows with `finished_at < now() - interval '90 days'` (HLD §10); returns the count | daily |
 | `guest.purge_expired_import_batches()` | Deletes `PREVIEWED` batches with `expires_at < now()` (`expires_at` is set at insert to `created_at + 24 h` and can't be later than that: `CHECK (expires_at <= created_at + interval '24 hours')`); returns the count | hourly |
 | `platform.purge_expired_idempotency_keys()` | Deletes rows with `expires_at < now()` (`CHECK (expires_at <= created_at + interval '24 hours')`) | hourly |
@@ -243,13 +243,23 @@ Acceptance then runs with `app.wedding_id` = the returned wedding and `app.user_
 
 A tampered or buggy caller can at most ask for "now", which only does what the schedule would do anyway. Test T7b checks this in the catalog (none of these functions has a `timestamptz`, `date` or `interval` argument except the clamped `p_lease`) and in behaviour (fixtures just inside each boundary are untouched).
 
-Draft of the claim function, the most delicate one:
+The claim function, the most delicate one, as shipped in V4. The row selection is a `MATERIALIZED` CTE, evaluated exactly once. The Phase 2 draft used `WHERE m.id IN (SELECT … LIMIT n FOR UPDATE SKIP LOCKED)`, which can claim **more** than `n` rows: the planner may rescan the subquery, and every rescan skips the rows it has just locked and returns new ones (seen in CI: limit 2, 3 rows claimed; see PostgreSQL bug #15715). The CTE form is the one PostgreSQL's developers recommend for this pattern.
 ```sql
 CREATE FUNCTION notification.claim_due_emails(p_limit integer, p_lease interval)
 RETURNS TABLE (id uuid, wedding_id uuid, attempts smallint)
 LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
+  WITH due AS MATERIALIZED (                             -- evaluated once: never more than the limit
+    SELECT e.id
+      FROM notification.email_message e
+     WHERE e.attempts < 6
+       AND (   (e.status = 'PENDING' AND e.not_before <= pg_catalog.now())
+            OR (e.status = 'SENDING' AND e.claimed_until < pg_catalog.now()))
+     ORDER BY e.not_before
+     LIMIT LEAST(GREATEST(p_limit, 1), 100)
+       FOR UPDATE SKIP LOCKED
+  )
   UPDATE notification.email_message m
      SET status        = 'SENDING',
          attempts      = m.attempts + 1,                 -- counted at claim: a message that crashes
@@ -257,18 +267,12 @@ AS $$
          claimed_until = pg_catalog.now()
                          + LEAST(GREATEST(p_lease, interval '1 minute'), interval '15 minutes'),
          updated_at    = pg_catalog.now()
-   WHERE m.id IN (SELECT e.id
-                    FROM notification.email_message e
-                   WHERE e.attempts < 6
-                     AND (   (e.status = 'PENDING' AND e.not_before <= pg_catalog.now())
-                          OR (e.status = 'SENDING' AND e.claimed_until < pg_catalog.now()))
-                   ORDER BY e.not_before
-                   LIMIT LEAST(GREATEST(p_limit, 1), 100)
-                     FOR UPDATE SKIP LOCKED)
+    FROM due
+   WHERE m.id = due.id
   RETURNING m.id, m.wedding_id, m.attempts
 $$;
 ```
-After claiming, the worker handles each message in its own transaction with `app.wedding_id = wedding_id`: render through the SPI (which re-validates the source and may cancel), call the provider outside any DB transaction, then record the attempt (`attempt_no` = the returned `attempts`) and the outcome under RLS. A transient failure sets `status = 'PENDING'` and a backoff `not_before` (HLD §10). On the 6th failed attempt the row becomes `FAILED`. A message whose processing keeps crashing the worker therefore stops after 6 claims: its last lease expires, `reap_dead_emails` marks it `FAILED`, and it is never claimed again (the `attempts < 6` filter).
+After claiming, the worker handles each message in its own transaction with `app.wedding_id = wedding_id`: render through the SPI (which re-validates the source and may cancel) only while its lease hasn't expired, re-check the claim with a guarded update that also extends the lease right before the send (a pass over a batch can outlive the claim-time lease; #30 review follow-up), call the provider outside any DB transaction, then record the attempt (`attempt_no` = the returned `attempts`) and the outcome under RLS. A transient failure sets `status = 'PENDING'` and a backoff `not_before` (HLD §10). On the 6th failed attempt the row becomes `FAILED`. A message whose processing keeps crashing the worker therefore stops after 6 claims: its last lease expires, `reap_dead_emails` marks it `FAILED`, and it is never claimed again (the `attempts < 6` filter).
 
 **Event-driven work** (`RsvpSubmitted`, `WeddingRetentionDue`, `EmailDispatched`, …) needs no function: every durable event carries `weddingId` (HLD §6), and the listener binds it before touching data.
 

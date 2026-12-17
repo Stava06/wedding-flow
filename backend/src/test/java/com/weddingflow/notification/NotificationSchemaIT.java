@@ -19,7 +19,7 @@ import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.PostgresTestContainer;
 
 /**
- * V4 (DATABASE_DESIGN §4.7, TENANCY §4.3): the queue tables' constraints and indexes, and the
+ * V4 and V5 (DATABASE_DESIGN §4.7, TENANCY §4.3): the queue tables' constraints and indexes, and the
  * behaviour of the four definer functions, including T7b (clamped arguments, fixtures just
  * inside each time boundary untouched, a row claimed 6 times ends {@code FAILED}). Writes run as
  * {@code wf_app}; fixtures that need a past time are written as the superuser (time is
@@ -280,18 +280,25 @@ class NotificationSchemaIT extends AbstractPostgresIT {
         }
     }
 
+    /** V5: only today's SENT attempts count; failures and cancellations never used the provider's quota. */
     @Test
-    void sentCountTodayCountsTodaysProviderAttemptsOnly() throws SQLException {
+    void sentCountTodayCountsTodaysRealSendsOnly() throws SQLException {
         UUID wedding = UUID.randomUUID();
         try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
             UUID message = fixture(su, wedding, "PENDING", 0, "now()", null);
-            String attempt = "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome, attempted_at) "
-                    + "VALUES ('" + wedding + "', '" + message + "', ";
-            execute(su, attempt + "1, 'SENT', now())");
-            execute(su, attempt + "2, 'TRANSIENT_FAILURE', now())");
-            execute(su, attempt + "3, 'CANCELLED', now())");
+            UUID other = fixture(su, wedding, "PENDING", 0, "now()", null);
+            String attempt = "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome, "
+                    + "error_code, attempted_at) VALUES ('" + wedding + "', '" + message + "', ";
+            execute(su, attempt + "1, 'TRANSIENT_FAILURE', 'RENDER_ERROR', now())");
+            execute(su, attempt + "2, 'TRANSIENT_FAILURE', 'SMTP_CONNECT', now())");
+            execute(su, attempt + "3, 'PERMANENT_FAILURE', 'NO_CONTENT_PROVIDER', now())");
+            execute(su, attempt + "4, 'CANCELLED', 'INVITE_NOT_PENDING', now())");
+            execute(su, attempt + "5, 'SENT', NULL, now())");
             // Yesterday (UTC) doesn't count.
-            execute(su, attempt + "4, 'SENT', date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '1 second')");
+            execute(su, attempt + "6, 'SENT', NULL, date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' "
+                    + "- interval '1 second')");
+            execute(su, "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome) VALUES ('"
+                    + wedding + "', '" + other + "', 1, 'SENT')");
         }
         try (Connection app = PostgresTestContainer.connectAsApp()) {
             assertThat(scalar(app, "SELECT notification.sent_count_today()::text")).isEqualTo("2");

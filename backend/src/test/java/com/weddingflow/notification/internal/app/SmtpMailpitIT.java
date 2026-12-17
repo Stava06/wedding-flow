@@ -159,8 +159,10 @@ class SmtpMailpitIT extends AbstractPostgresIT {
 
         assertThat(single("SELECT status || ' ' || attempts || ' ' || last_error_code FROM notification.email_message"))
                 .isEqualTo("PENDING 1 SMTP_CONNECT");
-        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class,
-                e -> assertThat(e.permanent()).isFalse());
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.permanent()).isFalse();
+            assertThat(e.reasonCode()).isEmpty();
+        });
         assertThat(get("/api/v1/messages").read("$.total", Integer.class)).isZero();
     }
 
@@ -182,7 +184,7 @@ class SmtpMailpitIT extends AbstractPostgresIT {
         sender.getJavaMailProperties().put("mail.smtp.connectiontimeout", "5000");
         sender.getJavaMailProperties().put("mail.smtp.timeout", "10000");
         NotificationProperties properties = new NotificationProperties(FROM, 20, Duration.ofMinutes(2), 100,
-                Duration.ZERO, Duration.ofSeconds(5));
+                Duration.ZERO, Duration.ofSeconds(5), Duration.ofMinutes(5));
         return new EmailDispatcher(repository, List.of(provider), Optional.of(new SmtpTransport(sender)), tenantContext,
                 transactionManager, events::add, clock, properties);
     }

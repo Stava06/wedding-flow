@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.EmailKind;
@@ -27,6 +28,7 @@ public final class StubContentProvider implements EmailContentProvider {
     private final Map<UUID, RuntimeException> failures = new ConcurrentHashMap<>();
     private final List<RenderRequest> requests = new CopyOnWriteArrayList<>();
     private final List<Optional<WeddingId>> boundWeddings = new CopyOnWriteArrayList<>();
+    private volatile Consumer<RenderRequest> beforeRender = request -> { };
 
     public StubContentProvider(TenantContext tenantContext) {
         this.tenantContext = tenantContext;
@@ -41,6 +43,7 @@ public final class StubContentProvider implements EmailContentProvider {
     public RenderOutcome render(RenderRequest request) {
         requests.add(request);
         boundWeddings.add(tenantContext.wedding());
+        beforeRender.accept(request);
         RuntimeException failure = failures.get(request.contentRef());
         if (failure != null) {
             throw failure;
@@ -58,6 +61,11 @@ public final class StubContentProvider implements EmailContentProvider {
         failures.put(contentRef, failure);
     }
 
+    /** Runs before rendering, e.g. to simulate a concurrent change while the worker renders. */
+    public void onRender(Consumer<RenderRequest> hook) {
+        this.beforeRender = hook;
+    }
+
     public List<RenderRequest> requests() {
         return List.copyOf(requests);
     }
@@ -71,5 +79,6 @@ public final class StubContentProvider implements EmailContentProvider {
         failures.clear();
         requests.clear();
         boundWeddings.clear();
+        beforeRender = request -> { };
     }
 }
