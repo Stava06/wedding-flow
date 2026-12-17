@@ -1,6 +1,7 @@
 package com.weddingflow.notification.internal.app;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -107,9 +108,8 @@ public class EmailDispatcher {
     private final NotificationProperties properties;
     private final ReentrantLock running = new ReentrantLock();
     private long lastSendNanos;
-    /** {@code System.nanoTime()} until which passes are skipped; meaningful while {@code paused}. */
-    private long pausedUntilNanos;
-    private boolean paused;
+    /** Until when passes are skipped after rejected credentials; {@code null} when not paused. */
+    private Instant pausedUntil;
 
     EmailDispatcher(EmailQueueRepository repository, List<EmailContentProvider> providers,
                     Optional<EmailTransport> transport, TenantContext tenantContext,
@@ -191,13 +191,14 @@ public class EmailDispatcher {
     // ---- credentials pause ----------------------------------------------------------------------
 
     private boolean isPaused() {
-        if (paused && System.nanoTime() - pausedUntilNanos < 0) {
+        if (pausedUntil == null) {
+            return false;
+        }
+        if (clock.instant().isBefore(pausedUntil)) {
             return true;
         }
-        if (paused) {
-            paused = false;
-            log.info("email worker resumes after the credentials pause");
-        }
+        pausedUntil = null;
+        log.info("email worker resumes after the credentials pause");
         return false;
     }
 
@@ -214,8 +215,7 @@ public class EmailDispatcher {
                 log.warn("email {} claim not released: {}", email.id(), e.getClass().getSimpleName());
             }
         }
-        paused = true;
-        pausedUntilNanos = System.nanoTime() + properties.credentialsPause().toNanos();
+        pausedUntil = clock.instant().plus(properties.credentialsPause());
         log.error("email transport credentials rejected ({}): worker paused for {}; {} claimed messages back to "
                         + "PENDING without using an attempt. Check the SMTP credentials and configuration",
                 rejected.code(), properties.credentialsPause(), released);

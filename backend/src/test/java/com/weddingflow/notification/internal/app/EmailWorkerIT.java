@@ -9,6 +9,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -521,15 +524,19 @@ class EmailWorkerIT extends AbstractPostgresIT {
     // ---- rejected credentials pause the worker (#33 review) --------------------------------------
 
     @Test
-    void rejectedCredentialsPauseTheWorkerWithoutUsingUpAttempts() throws Exception {
+    void rejectedCredentialsPauseTheWorkerWithoutUsingUpAttempts() throws SQLException {
         WeddingId wedding = newWedding();
         List<UUID> refs = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         for (UUID ref : refs) {
             enqueue(keyed(wedding, ref, "inv:" + ref));
         }
         transport.thenAnswer(new SendResult.CredentialsRejected("SMTP_AUTH_535_5.7.8"));
-        Duration pause = Duration.ofSeconds(1);
-        EmailDispatcher worker = dispatcher(properties(20, 100, pause));
+        // A clock the test moves, so the pause ends without sleeping: rows that sit due during a
+        // real sleep could be picked up by another context's worker sharing the test database.
+        Duration pause = Duration.ofMinutes(5);
+        MutableClock time = new MutableClock(clock.instant());
+        EmailDispatcher worker = new EmailDispatcher(repository, List.of(provider), Optional.<EmailTransport>of(transport),
+                tenantContext, transactionManager, events::add, time, properties(20, 100, pause));
 
         assertThat(worker.dispatchDue()).isEqualTo(3);
 
@@ -543,13 +550,15 @@ class EmailWorkerIT extends AbstractPostgresIT {
         assertThat(repository.sentCountToday()).isZero();
         assertThat(events).isEmpty();
 
-        // Paused: the next passes claim nothing.
+        // Paused: the next passes claim nothing, up to the end of the pause.
+        assertThat(worker.dispatchDue()).isZero();
+        time.advance(pause.minusSeconds(1));
         assertThat(worker.dispatchDue()).isZero();
         assertThat(transport.sent()).hasSize(1);
         assertThat(superuserStrings("SELECT status FROM notification.email_message")).containsOnly("PENDING");
 
         // After the pause, the next pass tries again (the credentials were fixed meanwhile).
-        Thread.sleep(pause.toMillis() + 100);
+        time.advance(Duration.ofSeconds(1));
         assertThat(worker.dispatchDue()).isEqualTo(3);
         assertThat(transport.sent()).hasSize(4);
         assertThat(superuserStrings("SELECT status || ' ' || attempts FROM notification.email_message"))
@@ -713,6 +722,34 @@ class EmailWorkerIT extends AbstractPostgresIT {
     }
 
     // ---- helpers ---------------------------------------------------------------------------------
+
+    /** A clock the test moves by hand. */
+    private static final class MutableClock extends Clock {
+        private volatile Instant now;
+
+        MutableClock(Instant start) {
+            this.now = start;
+        }
+
+        void advance(Duration by) {
+            now = now.plus(by);
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+    }
 
     private static WeddingId newWedding() {
         return WeddingId.of(UUID.randomUUID());
