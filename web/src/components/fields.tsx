@@ -1,0 +1,268 @@
+// Form fields (ACCESSIBILITY_AND_I18N §2.2): a visible label above the field, "(required)" in the
+// label text, help and error text linked by aria-describedby (React Aria), aria-invalid on error.
+// `validationBehavior="aria"`: the browser's own validation bubbles never block a submit; the
+// form validates first and shows the catalog's texts (UX.md §7 rule 1).
+import { useRef, type ReactNode } from 'react';
+import {
+  Button,
+  ComboBox,
+  FieldError,
+  Input,
+  Label,
+  ListBox,
+  ListBoxItem,
+  Popover,
+  RadioButton,
+  RadioField,
+  RadioGroup,
+  Text,
+  TextArea,
+  TextField,
+} from 'react-aria-components';
+import { useI18n } from '../i18n/I18nProvider';
+import { useAnnounce } from '../shell/LiveRegions';
+
+export const fieldId = (form: string, name: string) => `${form}-${name}`;
+
+const inputClass =
+  'min-h-control w-full rounded-md border border-line-strong bg-canvas px-3 text-fg data-invalid:border-danger-fg';
+const labelClass = 'font-medium';
+const helpClass = 'text-sm text-fg-muted';
+const errorClass = 'text-sm text-danger-fg';
+
+function FieldLabel({ label, required }: { label: string; required: boolean | undefined }) {
+  const { t } = useI18n();
+  return (
+    <Label className={labelClass}>
+      {label}
+      {required === true && <span className="text-fg-muted"> {t('form.required')}</span>}
+    </Label>
+  );
+}
+
+interface CommonProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  error?: string | undefined;
+  help?: ReactNode;
+  required?: boolean;
+  maxLength?: number;
+}
+
+export function TextInput({
+  id,
+  label,
+  value,
+  onChange,
+  error,
+  help,
+  required,
+  maxLength,
+  type = 'text',
+  dir = 'auto',
+  inputMode,
+  autoComplete = 'off',
+  onBlur,
+}: CommonProps & {
+  type?: 'text' | 'email' | 'date' | 'time' | 'number';
+  dir?: 'auto' | 'ltr';
+  inputMode?: 'text' | 'email' | 'numeric';
+  autoComplete?: string;
+  onBlur?: () => void;
+}) {
+  return (
+    <TextField
+      id={id}
+      value={value}
+      onChange={onChange}
+      isInvalid={error !== undefined}
+      isRequired={required ?? false}
+      validationBehavior="aria"
+      type={type}
+      {...(onBlur === undefined ? {} : { onBlur })}
+      {...(inputMode === undefined ? {} : { inputMode })}
+      autoComplete={autoComplete}
+      className="flex flex-col gap-1"
+    >
+      <FieldLabel label={label} required={required} />
+      <Input dir={dir} className={inputClass} {...(maxLength === undefined ? {} : { maxLength })} />
+      {help !== undefined && (
+        <Text slot="description" className={helpClass}>
+          {help}
+        </Text>
+      )}
+      <FieldError className={errorClass}>{error}</FieldError>
+    </TextField>
+  );
+}
+
+/** Long text with a "123 / 2,000" counter, spoken politely only at 80 %, 100 % and when over (§2.2). */
+export function TextAreaInput({ id, label, value, onChange, error, help, required, maxLength }: CommonProps) {
+  const { t } = useI18n();
+  const announce = useAnnounce();
+  const lastBand = useRef(0);
+  const band = (length: number) => {
+    if (maxLength === undefined) return 0;
+    if (length > maxLength) return 3;
+    if (length === maxLength) return 2;
+    return length >= maxLength * 0.8 ? 1 : 0;
+  };
+  return (
+    <TextField
+      id={id}
+      value={value}
+      onChange={(next) => {
+        onChange(next);
+        const nextBand = band(next.length);
+        if (nextBand > lastBand.current && maxLength !== undefined) {
+          announce(t('form.counter', { count: next.length, max: maxLength }));
+        }
+        lastBand.current = nextBand;
+      }}
+      isInvalid={error !== undefined}
+      isRequired={required ?? false}
+      validationBehavior="aria"
+      className="flex flex-col gap-1"
+    >
+      <FieldLabel label={label} required={required} />
+      <TextArea dir="auto" rows={5} className={`${inputClass} py-2`} />
+      <div className="flex flex-wrap justify-between gap-2">
+        {help !== undefined && (
+          <Text slot="description" className={helpClass}>
+            {help}
+          </Text>
+        )}
+        {maxLength !== undefined && (
+          <span aria-hidden="true" className={`ms-auto text-sm ${value.length > maxLength ? 'text-danger-fg' : 'text-fg-muted'}`}>
+            {t('form.counter', { count: value.length, max: maxLength })}
+          </span>
+        )}
+      </div>
+      <FieldError className={errorClass}>{error}</FieldError>
+    </TextField>
+  );
+}
+
+export interface Choice {
+  id: string;
+  label: string;
+  lang?: string;
+}
+
+export function RadioChoice({
+  id,
+  label,
+  value,
+  onChange,
+  choices,
+  error,
+  help,
+}: Omit<CommonProps, 'maxLength' | 'required'> & { choices: readonly Choice[] }) {
+  return (
+    <RadioGroup
+      id={id}
+      value={value}
+      onChange={onChange}
+      isInvalid={error !== undefined}
+      validationBehavior="aria"
+      className="flex flex-col gap-1"
+    >
+      <Label className={labelClass}>{label}</Label>
+      <div className="flex flex-wrap gap-4">
+        {choices.map((choice) => (
+          <RadioField key={choice.id} value={choice.id}>
+            <RadioButton
+              {...(choice.lang === undefined ? {} : { lang: choice.lang })}
+              className="group flex min-h-target-min cursor-default items-center gap-2"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-flex size-4 items-center justify-center rounded-full border border-line-strong bg-canvas group-data-selected:border-accent"
+              >
+                <span className="hidden size-2 rounded-full bg-accent group-data-selected:inline-block" />
+              </span>
+              {choice.label}
+            </RadioButton>
+          </RadioField>
+        ))}
+      </div>
+      {help !== undefined && (
+        <Text slot="description" className={helpClass}>
+          {help}
+        </Text>
+      )}
+      <FieldError className={errorClass}>{error}</FieldError>
+    </RadioGroup>
+  );
+}
+
+/** A searchable list (time zone, currency; ACCESSIBILITY_AND_I18N §4.4). */
+export function SearchableSelect({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+  error,
+  help,
+  required,
+}: Omit<CommonProps, 'maxLength'> & { options: readonly Choice[] }) {
+  const { t } = useI18n();
+  return (
+    <ComboBox
+      id={id}
+      value={value === '' ? null : value}
+      onChange={(key) => {
+        onChange(key === null ? '' : String(key));
+      }}
+      defaultItems={options}
+      isInvalid={error !== undefined}
+      isRequired={required ?? false}
+      validationBehavior="aria"
+      menuTrigger="focus"
+      className="flex flex-col gap-1"
+    >
+      <FieldLabel label={label} required={required} />
+      <div className="flex gap-1">
+        <Input dir="ltr" className={inputClass} />
+        <Button aria-label={t('form.showOptions')} className="inline-flex size-control shrink-0 items-center justify-center rounded-md border border-line-strong">
+          <span aria-hidden="true">▾</span>
+        </Button>
+      </div>
+      {help !== undefined && (
+        <Text slot="description" className={helpClass}>
+          {help}
+        </Text>
+      )}
+      <FieldError className={errorClass}>{error}</FieldError>
+      <Popover maxHeight={320} className="z-(--wf-z-popover) w-(--trigger-width) overflow-auto rounded-md border border-line-strong bg-canvas p-1 shadow-2">
+        <ListBox<Choice> className="outline-none">
+          {(item) => (
+            <ListBoxItem
+              id={item.id}
+              textValue={item.label}
+              className="cursor-default rounded-sm px-3 py-2 text-sm outline-none data-focused:bg-selected data-selected:font-semibold"
+            >
+              {item.label}
+            </ListBoxItem>
+          )}
+        </ListBox>
+      </Popover>
+    </ComboBox>
+  );
+}
+
+/** A read-only field rendered as text, not a disabled input (UX.md §5.2). */
+export function ReadOnlyValue({ label, value, dir = 'auto' }: { label: string; value: string | undefined; dir?: 'auto' | 'ltr' }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col gap-1">
+      <dt className="font-medium">{label}</dt>
+      <dd dir={dir} className="whitespace-pre-line text-fg-muted">
+        {value === undefined || value === '' ? t('form.notSet') : value}
+      </dd>
+    </div>
+  );
+}

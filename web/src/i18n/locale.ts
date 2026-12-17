@@ -73,3 +73,8 @@ export function applyDocumentLocale(locale: string): void {
   document.documentElement.lang = locale;
   document.documentElement.dir = directionOf(locale);
 }
+
+/** For keys built at run time (`fieldError.${code}`): true if the English catalog has it. */
+export function isMessageKey(key: string): key is MessageKey {
+  return Object.hasOwn(en, key);
+}
