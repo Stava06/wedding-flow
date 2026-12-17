@@ -36,7 +36,7 @@ Sources were checked on 2026-12-16 on Maven Central metadata and POMs, npm regis
 | Vite | **8.4.4** | Major 8: check migration notes against older tutorials | https://registry.npmjs.org/vite |
 | Tailwind CSS | **4.3.5** | | https://registry.npmjs.org/tailwindcss |
 | TanStack Query | **5.108.7** (v5) | | https://registry.npmjs.org/@tanstack/react-query |
-| Router | React Router **8.5.4** (proposed) or TanStack Router 1.171.0 | Final pick in Phase 6. Either works with a BFF; React Router has the larger community | https://registry.npmjs.org/react-router ; https://registry.npmjs.org/@tanstack/react-router |
+| Router | React Router **8.5.4** (proposed) or TanStack Router 1.171.0 | Final pick in Phase 6. Either works with a BFF; React Router has the larger community. **Phase 6 choice made: React Router 8** (D-64, 2026-12-17; 8.5.5 pinned in `web/`) | https://registry.npmjs.org/react-router ; https://registry.npmjs.org/@tanstack/react-router |
 | JUnit | 6.1.3 (BOM) | | same POM |
 | Testcontainers (Java) | 2.0.5 (BOM) | 2.x renamed its modules with a `testcontainers-` prefix: use `org.testcontainers:testcontainers-postgresql` and `testcontainers-junit-jupiter`. The 1.x names, such as `org.testcontainers:postgresql`, don't exist at 2.0.5 | same POM ; https://repo1.maven.org/maven2/org/testcontainers/testcontainers-postgresql/2.0.5/ (200) vs …/org/testcontainers/postgresql/2.0.5/ (404) |
 | ArchUnit | 1.5.1 | | Maven Central |

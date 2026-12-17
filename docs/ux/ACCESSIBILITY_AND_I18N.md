@@ -172,7 +172,7 @@ Playwright visual snapshots of the six wireframed screens in `he` (pseudo-conten
 - The catalogs are bundled (no runtime fetch from another origin, CSP `connect-src 'self'`); code-split per route so the RSVP page loads only its own keys.
 
 ### 4.2 ICU MessageFormat
-- All messages use ICU MessageFormat: plurals, select and rich-text tags. Library choice is a Phase 6 dependency-gate item (recommendation: FormatJS `react-intl`, which implements ICU natively; alternatives: i18next with an ICU plugin, Lingui).
+- All messages use ICU MessageFormat: plurals, select and rich-text tags. Library: **FormatJS `react-intl`** (D-60, decided 2026-12-17), which implements ICU natively; the alternatives were i18next with an ICU plugin and Lingui. The `<bdi>` and `<b>` tags of §3.4 are react-intl rich-text tags mapped to React elements (`web/src/i18n/richTags.tsx`).
 - **Plurals** always use ICU `plural` with `other` present; English uses `one`/`other`, Hebrew needs at least `one`, `two` and `other` (CLDR), so a message written as "1 guest / N guests" in code would be wrong in Hebrew. Never concatenate counts and words.
   ```
   guests.count = {count, plural, =0 {No guests} one {# guest} other {# guests}}

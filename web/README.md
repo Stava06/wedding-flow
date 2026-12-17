@@ -2,7 +2,7 @@
 
 The couple portal and the public RSVP page, served as one bundle (HLD §3). React 19 + TypeScript
 (strict) + Vite 8, React Aria Components + Tailwind 4 on the design tokens (D-59), TanStack Query 5,
-React Router 8, and an Orval-generated API client (D-51).
+React Router 8 (D-64), react-intl (D-60), and an Orval-generated API client (D-51).
 
 This is the **scaffold**: app shell, routing, theming, i18n and the API layer. Every screen is a
 placeholder until its slice.
@@ -21,7 +21,7 @@ Node 26 and pnpm 9 (`packageManager` in `package.json`).
 | `pnpm build` | Production build into `dist/` |
 | `pnpm preview` | Serves `dist/` on http://localhost:4173 **with the production CSP** and `Referrer-Policy: no-referrer` |
 | `pnpm check:csp` | Static check of `dist/`: no inline scripts/styles/handlers, no `eval` |
-| `pnpm check:csp:browser` | Loads the build in headless Chrome under the production CSP, exercises the shell, fails on any violation or injected `<style>` |
+| `pnpm check:csp:browser` | Loads the build in headless Chrome under the production CSP, as desktop Chrome and as emulated iOS WebKit; exercises the shell; fails on any violation or a `<style>` the CSP doesn't allow by hash |
 | `pnpm api:generate` | Orval: `../contracts/openapi.yaml` → `src/api/generated/` (not committed). No-op until the spec exists |
 
 CI (`.github/workflows/web.yml`) runs install (frozen lockfile), `api:generate`, lint, typecheck,
@@ -44,7 +44,7 @@ src/
   api/http/             fetch wrapper = Orval mutator; RFC 9457 types
   api/queryClient.ts    TanStack Query defaults (retries, polling only while visible)
   api/generated/        Orval output (git-ignored)
-  i18n/                 en.json catalog, ICU subset formatter, locale resolution, provider
+  i18n/                 en.json catalog, react-intl provider, rich-text tags, locale resolution
   theme/                System / Light / Dark preference
   styles/               tokens.css (DESIGN_TOKENS §9), index.css (Tailwind theme = tokens)
 ```
@@ -84,33 +84,39 @@ compile to anything.
 
 ## Content Security Policy
 
-Production: `script-src 'self'; style-src 'self'` with no `'unsafe-inline'` (API.md §A12, set by
-Caddy). Rules for this code base:
+Production: `script-src 'self'; style-src 'self'` plus two hashes, with no `'unsafe-inline'`
+(API.md §A12, set by Caddy; the policy is in `csp.ts`). Rules for this code base:
 - No inline `<script>` or `<style>`, no `style="…"` in `index.html`. React's `style` prop is fine (it
   goes through the CSSOM, which `style-src` doesn't govern).
 - No `dangerouslySetInnerHTML` (ESLint rule; THREAT_MODEL TM-I6).
-- React Aria's `usePress` would inject `<style id="react-aria-pressable-style">` at runtime. The rule
-  is shipped in `index.css` instead, and `src/styles/reactAriaCsp.ts` claims the id before render.
-  React Aria skips that injection under `NODE_ENV=test`, so only `check:csp:browser` can catch a
-  regression; re-run it after every React Aria upgrade.
+- React Aria injects two constant `<style>` elements: `usePress` (every pressable) and, on iOS/iPadOS
+  WebKit only, `usePreventScroll` (every open modal). They are allowed by SHA-256 hash in
+  `style-src` (D-61, `csp.ts`). React Aria skips both under `NODE_ENV=test`, so only
+  `check:csp:browser` sees them: its iOS pass fails if the iOS style doesn't appear (the emulation
+  stopped working) and both passes fail on any violation. After a React Aria upgrade that changes
+  either text, update the hash in `csp.ts` and API.md §A12 together.
 
 ## API layer
 
 `src/api/http/fetcher.ts` (`apiFetch`) is the only way the SPA talks HTTP, and the Orval mutator:
 - `credentials: 'same-origin'`; nothing cross-origin.
-- **CSRF (D-45):** on `POST/PUT/PATCH/DELETE`, the `__Host-XSRF-TOKEN` cookie is echoed in
-  `X-XSRF-TOKEN`, read at send time (Spring rotates it after login and logout).
+- **CSRF (D-45):** on `POST/PUT/PATCH/DELETE` to our own origin, the `__Host-XSRF-TOKEN` cookie is
+  echoed in `X-XSRF-TOKEN`, read at send time (Spring rotates it after login and logout). A malformed
+  cookie counts as absent. Sign-out posts the same raw value as `_csrf` (D-62).
 - **Problem Details:** every non-2xx rejects with `ApiProblemError` (`status`, `code`, `traceId`,
   `errors[]`, type-specific `extensions`). Non-Problem bodies (a proxy's 502) get `code = HTTP_<status>`.
   The UI switches on `code`, never on `title`/`detail`. Network failures reject with `ApiNetworkError`.
-- **D-36:** a 503 with `Retry-After` is retried **once** after the delay (capped at 10 s). Longer
-  policies (the `Idempotency-Key` endpoints: up to 3) belong to the mutation that needs them.
+- **D-36:** a 503 with `Retry-After` ≤ 10 s is retried **once** after the delay. A longer
+  `Retry-After` isn't waited out: the error is thrown with `retryAfterSeconds`. Longer policies (the
+  `Idempotency-Key` endpoints: up to 3) belong to the mutation that needs them.
+- `ErrorType` (exported for Orval) makes the generated hooks' error type `ApiProblemError | ApiNetworkError`.
 - **401:** `setUnauthenticatedHandler` registers the reaction; the shell's `useSessionExpiry`
   (UX.md §8.3) signs in again at once for reads (remembering the path in `wf.returnTo`) and shows a
   "session ended" dialog for writes.
 
-TanStack Query defaults (`api/queryClient.ts`): reads retry up to 3 times on network errors and 5xx
-only; mutations are not retried; polling stops while the tab is hidden.
+TanStack Query defaults (`api/queryClient.ts`): reads retry up to 3 times on network errors, 408
+and 5xx except 501/503 (so nothing stacks on the D-36 retry); mutations are not retried; polling
+stops while the tab is hidden.
 
 ### Orval
 `orval.config.ts` reads `../contracts/openapi.yaml` (added by backend slice 7.1) and writes
@@ -121,10 +127,11 @@ signatures; the mutator sets them. Generated code is excluded from ESLint but ty
 ## i18n
 
 `src/i18n/en.json` is the source catalog; keys are semantic (`shell.nav.guests`), messages are ICU
-MessageFormat. `src/i18n/icu.ts` is a small ICU subset (arguments, `number`, `plural` with `=n`
-and CLDR categories via `Intl.PluralRules`, `select`, quoting); unsupported syntax throws, and a test
-parses every catalog message. It stands in until the i18n library is chosen (ACCESSIBILITY_AND_I18N
-§4.2 recommends `react-intl`); the catalog syntax doesn't change when it is.
+MessageFormat, formatted by **react-intl** (D-60). `useI18n()` gives `t(key, values)` for plain
+text (titles, `aria-label`s) and `rich(key, values)` for messages with rich-text tags: user values
+are wrapped in the catalog as `<bdi>{guest}</bdi>` (ACCESSIBILITY_AND_I18N §3.4) and become React
+elements, never HTML. Missing messages or arguments are logged in development. A test formats every
+catalog message.
 
 Locale (D-55): the browser-local override (`localStorage` `wf.locale`, account menu) wins over the
 account's locale (`Me.user.locale`, once `getMe` exists), then the browser's languages, then
