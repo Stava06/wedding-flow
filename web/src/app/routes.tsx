@@ -1,7 +1,8 @@
 import type { RouteObject } from 'react-router';
 import { AppEntryPage } from '../pages/AppEntryPage';
 import { LandingPage } from '../pages/LandingPage';
-import { NotFoundPage, SignedOutPage } from '../pages/NotFoundPage';
+import { NotFoundPage } from '../pages/NotFoundPage';
+import { SignedOutPage } from '../pages/SignedOutPage';
 import { PlaceholderPage } from '../shell/Page';
 import { PortalLayout, PortalPageLayout } from '../shell/PortalLayout';
 import { PublicLayout } from '../shell/PublicLayout';

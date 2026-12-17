@@ -176,6 +176,36 @@ describe('sign-out (API.md §A10, D-62)', () => {
   });
 });
 
+describe('/signed-out (UX.md §2.2, D-68)', () => {
+  it('confirms sign-out and offers "Sign in again", without redirecting even when a session exists', async () => {
+    const { router } = renderApp('/signed-out'); // the default mock would answer getMe with 200
+
+    expect(await screen.findByRole('heading', { level: 1, name: "You're signed out" })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', LOGIN_PATH);
+    expect(document.title).toBe("You're signed out · WeddingFlow");
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(router.state.location.pathname).toBe('/signed-out');
+    expect(callsTo(ME_PATH)).toBe(0);
+    expect(assign()).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Account menu' })).not.toBeInTheDocument();
+  });
+
+  it('is where other tabs go when one tab signs out (wf.signedOut storage event)', async () => {
+    const { router } = renderApp('/weddings');
+    await within(screen.getByRole('banner')).findByText('Dana Levi');
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'wf.signedOut', newValue: String(Date.now()) }));
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/signed-out');
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: "You're signed out" })).toBeInTheDocument();
+  });
+});
+
 function DirtyForm({ text }: { text: string }) {
   useUnsavedChanges(() => text);
   return null;

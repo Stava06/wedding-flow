@@ -64,7 +64,8 @@
   "rsvp.title": "RSVP",
   "invite.title": "Co-owner invite",
   "signedOut.title": "You're signed out",
-  "signedOut.body": "You can close this tab.",
+  "signedOut.body": "You can close this tab, or sign in again to continue.",
+  "signedOut.signIn": "Sign in again",
   "notFound.title": "Page not found",
   "notFound.body": "We can't find that page or you don't have access.",
   "notFound.link": "Go to your weddings"

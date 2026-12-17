@@ -39,7 +39,7 @@ server's origin and the session and `__Host-XSRF-TOKEN` cookies land on it. Brow
 src/
   main.tsx              entry: applies theme + locale, then renders (no inline script needed)
   app/                  providers and the route table (UX.md §2.2)
-  pages/                landing (getMe probe), /app entry, not-found, signed-out
+  pages/                landing (getMe probe), /app entry, signed-out, not-found
   shell/                layouts (public, portal, wedding), account menu, skip link, live regions,
                         Page (title + focus on navigation), error panel, 401 handling and the
                         session-expired dialog, the unsaved-changes registry ("Copy my changes")
@@ -132,7 +132,10 @@ Production: `script-src 'self'; style-src 'self'` plus two hashes, with no `'uns
 - **The landing page** probes `getMe` once (no retry): signed in → `/app`; 401 → stays.
 - **Sign-out** is `SignOutForm`: a top-level POST to `/logout` with the raw cookie value in `_csrf`
   (D-62). If the cookie is missing, one `getMe` call sets it first. It clears `wf.invite` and writes
-  `wf.signedOut` so other tabs show `/signed-out`.
+  `wf.signedOut` so other tabs show `/signed-out`. The BFF then sends the browser through Keycloak's
+  end-session endpoint back to the fixed `post_logout_redirect_uri` **`/signed-out`** (D-68).
+- **`/signed-out`** confirms the sign-out and links "Sign in again" (top-level, BFF login start). It
+  makes no API call and never redirects on its own, even if a session still exists.
 - **Session expired with unsaved changes (D-53):** forms call `useUnsavedChanges(() => text)` while
   dirty. The dialog then offers "Copy my changes" (clipboard, plain text) next to "Sign in again";
   nothing is stored in the browser.

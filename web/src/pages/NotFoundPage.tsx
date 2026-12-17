@@ -16,12 +16,3 @@ export function NotFoundPage() {
     </Page>
   );
 }
-
-export function SignedOutPage() {
-  const { t } = useI18n();
-  return (
-    <Page titleKey="signedOut.title">
-      <p>{t('signedOut.body')}</p>
-    </Page>
-  );
-}

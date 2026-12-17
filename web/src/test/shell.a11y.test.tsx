@@ -57,7 +57,7 @@ describe('app shell accessibility (axe-core)', () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it.each(['/weddings', '/weddings/0190a1b2-0000-7000-8000-000000000001/guests', '/no-such-page'])(
+  it.each(['/weddings', '/signed-out', '/weddings/0190a1b2-0000-7000-8000-000000000001/guests', '/no-such-page'])(
     'has no axe violations at %s',
     async (path) => {
       renderApp(path);
