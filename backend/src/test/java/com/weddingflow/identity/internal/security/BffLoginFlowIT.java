@@ -182,7 +182,7 @@ class BffLoginFlowIT extends AbstractPostgresIT {
         String endSession = location(logout);
         assertThat(endSession).startsWith(IDP.endSessionEndpoint() + "?");
         assertThat(queryParameters(endSession))
-                .containsEntry("post_logout_redirect_uri", browser.baseUrl() + "/")
+                .containsEntry("post_logout_redirect_uri", browser.baseUrl() + "/signed-out")
                 .containsKey("id_token_hint");
         assertThat(sessionCount(subject)).isZero();
         assertThat(browser.cookie("__Host-SESSION")).isEmpty();

@@ -21,7 +21,7 @@ import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.PostgresTestContainer;
 
 /**
- * Catalog checks for every migration (V1 platform baseline, V2 identity, V3 audit, …), derived from
+ * Catalog checks for every migration (V1 platform baseline, V2 identity, V3 audit, V4 notification, …), derived from
  * TENANCY_AND_SECURITY §5 and §7 (T4, T5 FK part, T6, T7/T7b for the definer functions, T11, T12, T13)
  * and the context-function contract of §3.1. Renamed from {@code V1CatalogIT} with V2: the
  * matrix below grows with each migration. Extends the Spring base class so that Flyway has migrated the database first; the checks
@@ -45,21 +45,25 @@ class CatalogIT extends AbstractPostgresIT {
     private static final Set<String> SIUD = Set.of("SELECT", "INSERT", "UPDATE", "DELETE");
 
     /** TENANCY §5.3 rows, per migration. Missing role = no privilege at all. */
-    private static final Map<String, Map<String, Set<String>>> TABLE_MATRIX = Map.of(
+    private static final Map<String, Map<String, Set<String>>> TABLE_MATRIX = Map.ofEntries(
             // V1
-            "platform.spring_session", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE", "DELETE")),
-            "platform.spring_session_attributes", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE", "DELETE")),
-            "platform.event_publication", Map.of(
+            Map.entry("platform.spring_session", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE", "DELETE"))),
+            Map.entry("platform.spring_session_attributes", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE", "DELETE"))),
+            Map.entry("platform.event_publication", Map.of(
                     "wf_app", Set.of("SELECT", "INSERT", "UPDATE", "DELETE"),
-                    "wf_readonly", Set.of("SELECT")),
-            "platform.idempotency_key", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE")),
-            "platform.flyway_schema_history", Map.of("wf_readonly", Set.of("SELECT")),
+                    "wf_readonly", Set.of("SELECT"))),
+            Map.entry("platform.idempotency_key", Map.of("wf_app", Set.of("SELECT", "INSERT", "UPDATE"))),
+            Map.entry("platform.flyway_schema_history", Map.of("wf_readonly", Set.of("SELECT"))),
             // V2
-            "identity.app_user", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")),
-            "identity.workspace", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")),
-            "identity.workspace_member", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")),
+            Map.entry("identity.app_user", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("identity.workspace", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("identity.workspace_member", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             // V3: append-only for the app (PRV-5, T12)
-            "audit.audit_entry", Map.of("wf_app", Set.of("INSERT"), "wf_readonly", Set.of("SELECT")));
+            Map.entry("audit.audit_entry", Map.of("wf_app", Set.of("INSERT"), "wf_readonly", Set.of("SELECT"))),
+            // V4: email_attempt is append-only for the app (D only by cascade, as the owner)
+            Map.entry("notification.email_message", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("notification.email_attempt", Map.of(
+                    "wf_app", Set.of("SELECT", "INSERT"), "wf_readonly", Set.of("SELECT"))));
 
     /**
      * Sequences and their grants (USAGE, SELECT, UPDATE). The design uses application-generated
@@ -74,7 +78,12 @@ class CatalogIT extends AbstractPostgresIT {
             "platform.ctx_user_id()", Set.of("wf_app", "wf_readonly"),
             "platform.purge_expired_idempotency_keys()", Set.of("wf_app"),
             // V3
-            "audit.purge_expired_audit_entries()", Set.of("wf_app"));
+            "audit.purge_expired_audit_entries()", Set.of("wf_app"),
+            // V4 (TENANCY §4.3)
+            "notification.claim_due_emails(integer,interval)", Set.of("wf_app"),
+            "notification.reap_dead_emails()", Set.of("wf_app"),
+            "notification.sent_count_today()", Set.of("wf_app"),
+            "notification.purge_finished_emails()", Set.of("wf_app"));
 
     // ---------------------------------------------------------------------------------------
     // T4: role attributes (D-21) and ownership
@@ -296,8 +305,13 @@ class CatalogIT extends AbstractPostgresIT {
                       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                      WHERE n.nspname = ANY (?) AND p.prosecdef
                     """, MODULE_SCHEMAS);
-            assertThat(definers).contains("platform.purge_expired_idempotency_keys()",
-                    "audit.purge_expired_audit_entries()");
+            assertThat(definers).contains(
+                    "platform.purge_expired_idempotency_keys()",
+                    "audit.purge_expired_audit_entries()",
+                    "notification.claim_due_emails(integer,interval)",
+                    "notification.reap_dead_emails()",
+                    "notification.sent_count_today()",
+                    "notification.purge_finished_emails()");
 
             assertThat(strings(c, """
                     SELECT p.oid::regprocedure::text
@@ -311,7 +325,7 @@ class CatalogIT extends AbstractPostgresIT {
                     """, MODULE_SCHEMAS)).as("definer functions violating TENANCY §4").isEmpty();
 
             // T7b (catalog part): no time-typed argument, so a caller can't move the cutoff.
-            // The only allowed exception, notification.claim_due_emails' p_lease, arrives with V4.
+            // The only allowed exception is notification.claim_due_emails' clamped p_lease (V4).
             assertThat(strings(c, """
                     SELECT p.oid::regprocedure::text
                       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace

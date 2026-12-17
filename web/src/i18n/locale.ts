@@ -56,8 +56,8 @@ export function storeLocaleOverride(locale: string | undefined): void {
 }
 
 /**
- * The browser-local override wins, then the account's locale (`Me.user.locale`, once `getMe` is
- * generated), then the browser's languages, then English.
+ * The browser-local override wins, then the account's locale (`Me.user.locale` from getMe), then
+ * the browser's languages, then English.
  */
 export function resolveLocale(accountLocale?: string): string {
   return (

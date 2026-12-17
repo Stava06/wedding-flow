@@ -18,7 +18,8 @@ export default tseslint.config(
       globals: globals.browser,
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['vite.config.ts', 'orval.config.ts', 'csp.ts'],
+          // csp.ts is linted through tsconfig.json: src/test/cspDoc.test.ts imports it.
+          allowDefaultProject: ['vite.config.ts', 'orval.config.ts'],
         },
         tsconfigRootDir: import.meta.dirname,
       },

@@ -1,7 +1,10 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
+import { act, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiFetch } from '../api/http/fetcher';
+import { api, ME_PATH, problem } from './api';
 import { renderApp } from './renderApp';
 
 async function axeViolations(): Promise<string[]> {
@@ -19,7 +22,42 @@ describe('app shell accessibility (axe-core)', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   });
 
-  it.each(['/', '/weddings', '/weddings/0190a1b2-0000-7000-8000-000000000001/guests', '/no-such-page'])(
+  it('has no axe violations on the landing page, signed out', async () => {
+    api.routes.set(ME_PATH, () => problem(401, 'UNAUTHENTICATED'));
+    renderApp('/');
+    await screen.findByRole('heading', { level: 1 });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('has no axe violations in the signed-in shell (name in the top bar)', async () => {
+    renderApp('/weddings');
+    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('has no axe violations on /app while loading and with the error panel', async () => {
+    let fail: (response: Response) => void = () => undefined;
+    api.routes.set(ME_PATH, () => new Promise<Response>((resolve) => (fail = resolve)));
+    renderApp('/app');
+    await screen.findByText('Getting your account ready…');
+    expect(await axeViolations()).toEqual([]);
+
+    api.routes.set(ME_PATH, () => problem(500, 'INTERNAL_ERROR', { traceId: '4bf92f3577b34da6' }));
+    fail(problem(500, 'INTERNAL_ERROR', { traceId: '4bf92f3577b34da6' }));
+    await screen.findByRole('button', { name: 'Try again' });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('has no axe violations with the session-expired dialog open', async () => {
+    api.routes.set('POST /api/v1/weddings', () => problem(401, 'UNAUTHENTICATED'));
+    renderApp('/weddings/new');
+    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await act(() => apiFetch('/api/v1/weddings', { method: 'POST' }).catch(() => undefined));
+    await screen.findByRole('alertdialog');
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each(['/weddings', '/signed-out', '/weddings/0190a1b2-0000-7000-8000-000000000001/guests', '/no-such-page'])(
     'has no axe violations at %s',
     async (path) => {
       renderApp(path);
