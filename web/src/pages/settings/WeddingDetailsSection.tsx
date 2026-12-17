@@ -157,6 +157,9 @@ export function WeddingDetailsSection() {
   }
 
   const onChange = (field: WeddingField, value: string) => {
+    // The fields are read-only while a save is in flight (its success replaces the values); this
+    // guard keeps it that way for any input that slips past.
+    if (update.isPending) return;
     setValues((current) => ({ ...current, [field]: value }));
     setSavedAt(undefined);
     setNoChanges(false);
@@ -290,7 +293,15 @@ export function WeddingDetailsSection() {
           save();
         }}
       >
-        <WeddingFields form={FORM} fields={WEDDING_FIELDS} values={values} errors={errors} onChange={onChange} conflicts={conflictProps} />
+        <WeddingFields
+          form={FORM}
+          fields={WEDDING_FIELDS}
+          values={values}
+          errors={errors}
+          onChange={onChange}
+          conflicts={conflictProps}
+          readOnly={update.isPending}
+        />
         {scheduleChanged && <p className="rounded-md bg-info-subtle p-3 text-info-fg">{t('details.scheduleNote')}</p>}
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" isPending={update.isPending} className={primaryButton}>

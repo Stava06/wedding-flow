@@ -56,6 +56,7 @@ export function WeddingFields({
   errors,
   onChange,
   conflicts = {},
+  readOnly = false,
 }: {
   form: string;
   fields: readonly WeddingField[];
@@ -63,6 +64,8 @@ export function WeddingFields({
   errors: FieldErrors;
   onChange: (field: WeddingField, value: string) => void;
   conflicts?: Partial<Record<WeddingField, Conflict>>;
+  /** Every field read-only, e.g. while a save is in flight so nothing typed meanwhile is lost. */
+  readOnly?: boolean;
 }) {
   const { t, rich, locale } = useI18n();
   const errorText = useFieldError();
@@ -85,6 +88,7 @@ export function WeddingFields({
       },
       error: errorText(field, errors[field]),
       required: isRequired(field),
+      readOnly,
     };
     const maxLength = LIMITS[field]?.maxLength;
     switch (field) {
@@ -141,10 +145,10 @@ export function WeddingFields({
                 <p className="text-warning-fg">
                   {rich('conflict.theirValue', { value: conflict.theirs === '' ? t('form.notSet') : conflict.theirs })}
                 </p>
-                <Button onPress={conflict.onUseTheirs} className={rowButton}>
+                <Button onPress={conflict.onUseTheirs} isDisabled={readOnly} className={rowButton}>
                   {t('conflict.useTheirs')}
                 </Button>
-                <Button onPress={conflict.onKeepMine} className={rowButton}>
+                <Button onPress={conflict.onKeepMine} isDisabled={readOnly} className={rowButton}>
                   {t('conflict.keepMine')}
                 </Button>
               </div>

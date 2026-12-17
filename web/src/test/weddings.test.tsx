@@ -182,6 +182,30 @@ describe('wedding settings: details (UX.md §6.11, §8.1)', () => {
     expect(headersOf(`PATCH ${BASE}`).get('X-XSRF-TOKEN')).toBe('b1f0c3a2-test-csrf-token');
   });
 
+  it('keeps the fields read-only while the save is in flight, so nothing typed is lost', async () => {
+    const user = userEvent.setup();
+    let release: (response: Response) => void = () => undefined;
+    api.routes.set(`PATCH ${BASE}`, () => new Promise<Response>((resolve) => (release = resolve)));
+    renderApp(`/weddings/${WEDDING_ID}/settings`);
+    const venue = await screen.findByRole('textbox', { name: /^Venue name/ });
+    await user.clear(venue);
+    await user.type(venue, 'Casa Azul');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      expect(venue).toHaveAttribute('readonly');
+    });
+    expect(screen.getByRole('textbox', { name: /^Partner 1 name/ })).toHaveAttribute('readonly');
+    await user.type(venue, ' Nova'); // ignored, not silently overwritten later
+    expect(venue).toHaveValue('Casa Azul');
+
+    release(json(weddingDetail({ venueName: 'Casa Azul', version: 4 })));
+    await screen.findByText(/^Saved · /, { selector: 'p' });
+    expect(venue).not.toHaveAttribute('readonly');
+    await user.type(venue, ' Nova');
+    expect(venue).toHaveValue('Casa Azul Nova');
+  });
+
   it('on 409 stale-version merges with their changes and asks only about real conflicts', async () => {
     const user = userEvent.setup();
     let patches = 0;

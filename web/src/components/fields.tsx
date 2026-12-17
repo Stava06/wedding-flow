@@ -49,6 +49,8 @@ interface CommonProps {
   help?: ReactNode;
   required?: boolean;
   maxLength?: number;
+  /** Not editable but still focusable and read out (e.g. while a save is in flight). */
+  readOnly?: boolean;
 }
 
 export function TextInput({
@@ -65,6 +67,7 @@ export function TextInput({
   inputMode,
   autoComplete = 'off',
   onBlur,
+  readOnly = false,
 }: CommonProps & {
   type?: 'text' | 'email' | 'date' | 'time' | 'number';
   dir?: 'auto' | 'ltr';
@@ -81,6 +84,7 @@ export function TextInput({
       isRequired={required ?? false}
       validationBehavior="aria"
       type={type}
+      isReadOnly={readOnly}
       {...(onBlur === undefined ? {} : { onBlur })}
       {...(inputMode === undefined ? {} : { inputMode })}
       autoComplete={autoComplete}
@@ -99,7 +103,7 @@ export function TextInput({
 }
 
 /** Long text with a "123 / 2,000" counter, spoken politely only at 80 %, 100 % and when over (§2.2). */
-export function TextAreaInput({ id, label, value, onChange, error, help, required, maxLength }: CommonProps) {
+export function TextAreaInput({ id, label, value, onChange, error, help, required, maxLength, readOnly = false }: CommonProps) {
   const { t } = useI18n();
   const announce = useAnnounce();
   const lastBand = useRef(0);
@@ -123,6 +127,7 @@ export function TextAreaInput({ id, label, value, onChange, error, help, require
       }}
       isInvalid={error !== undefined}
       isRequired={required ?? false}
+      isReadOnly={readOnly}
       validationBehavior="aria"
       className="flex flex-col gap-1"
     >
@@ -159,12 +164,14 @@ export function RadioChoice({
   choices,
   error,
   help,
+  readOnly = false,
 }: Omit<CommonProps, 'maxLength' | 'required'> & { choices: readonly Choice[] }) {
   return (
     <RadioGroup
       id={id}
       value={value}
       onChange={onChange}
+      isReadOnly={readOnly}
       isInvalid={error !== undefined}
       validationBehavior="aria"
       className="flex flex-col gap-1"
@@ -208,6 +215,7 @@ export function SearchableSelect({
   error,
   help,
   required,
+  readOnly = false,
 }: Omit<CommonProps, 'maxLength'> & { options: readonly Choice[] }) {
   const { t } = useI18n();
   return (
@@ -218,6 +226,7 @@ export function SearchableSelect({
         onChange(key === null ? '' : String(key));
       }}
       defaultItems={options}
+      isReadOnly={readOnly}
       isInvalid={error !== undefined}
       isRequired={required ?? false}
       validationBehavior="aria"
