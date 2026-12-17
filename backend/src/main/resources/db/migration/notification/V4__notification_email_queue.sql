@@ -131,25 +131,33 @@ GRANT SELECT ON notification.email_message, notification.email_attempt TO wf_rea
 -- Claims up to 100 due rows: PENDING and due, or SENDING with an expired lease (a crashed
 -- worker), both only while attempts < 6. FOR UPDATE SKIP LOCKED: concurrent workers (a rolling
 -- deploy) never claim the same row (CONCURRENCY §14).
+-- The selection is a MATERIALIZED CTE, evaluated exactly once. The TENANCY §4.3 draft's
+-- "WHERE id IN (SELECT … LIMIT n FOR UPDATE SKIP LOCKED)" can claim more than n rows: the planner
+-- may rescan the subquery, and every rescan skips the rows it has just locked and returns new
+-- ones (observed in CI: limit 2, 3 rows claimed).
 CREATE FUNCTION notification.claim_due_emails(p_limit integer, p_lease interval)
   RETURNS TABLE (id uuid, wedding_id uuid, attempts smallint)
   LANGUAGE sql VOLATILE SECURITY DEFINER
   SET search_path = pg_catalog, pg_temp
   AS $$
+    WITH due AS MATERIALIZED (
+      SELECT e.id
+        FROM notification.email_message e
+       WHERE e.attempts < 6
+         AND (   (e.status = 'PENDING' AND e.not_before <= pg_catalog.now())
+              OR (e.status = 'SENDING' AND e.claimed_until < pg_catalog.now()))
+       ORDER BY e.not_before
+       LIMIT LEAST(GREATEST(p_limit, 1), 100)
+         FOR UPDATE SKIP LOCKED
+    )
     UPDATE notification.email_message m
        SET status        = 'SENDING',
            attempts      = m.attempts + 1,
            claimed_until = pg_catalog.now()
                            + LEAST(GREATEST(p_lease, interval '1 minute'), interval '15 minutes'),
            updated_at    = pg_catalog.now()
-     WHERE m.id IN (SELECT e.id
-                      FROM notification.email_message e
-                     WHERE e.attempts < 6
-                       AND (   (e.status = 'PENDING' AND e.not_before <= pg_catalog.now())
-                            OR (e.status = 'SENDING' AND e.claimed_until < pg_catalog.now()))
-                     ORDER BY e.not_before
-                     LIMIT LEAST(GREATEST(p_limit, 1), 100)
-                       FOR UPDATE SKIP LOCKED)
+      FROM due
+     WHERE m.id = due.id
     RETURNING m.id, m.wedding_id, m.attempts
   $$;
 ALTER FUNCTION notification.claim_due_emails(integer, interval) OWNER TO wf_owner;

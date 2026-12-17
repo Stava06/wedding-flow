@@ -170,6 +170,40 @@ class NotificationSchemaIT extends AbstractPostgresIT {
         }
     }
 
+    /**
+     * Regression (CI on PR #30): with {@code id IN (SELECT … LIMIT n FOR UPDATE SKIP LOCKED)} the
+     * subquery could be rescanned and claim more than {@code n} rows. Every claim must return at
+     * most {@code p_limit} rows, whatever plan the table size leads to.
+     */
+    @Test
+    void aClaimNeverExceedsItsLimit() throws SQLException {
+        UUID wedding = UUID.randomUUID();
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            execute(su, "INSERT INTO notification.email_message (id, wedding_id, kind, content_ref, recipient_email, locale, "
+                    + "idempotency_key) SELECT gen_random_uuid(), '" + wedding + "', 'INVITATION', gen_random_uuid(), "
+                    + "'a@b.test', 'en', 'limit:' || g FROM generate_series(1, 3) g");
+        }
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            assertThat(scalar(app, "SELECT count(*)::text FROM notification.claim_due_emails(2, interval '1 minute')"))
+                    .isEqualTo("2");
+            assertThat(scalar(app, "SELECT count(*)::text FROM notification.claim_due_emails(2, interval '1 minute')"))
+                    .isEqualTo("1");
+        }
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            execute(su, "DELETE FROM notification.email_message");
+            execute(su, "INSERT INTO notification.email_message (id, wedding_id, kind, content_ref, recipient_email, locale, "
+                    + "idempotency_key) SELECT gen_random_uuid(), '" + wedding + "', 'INVITATION', gen_random_uuid(), "
+                    + "'a@b.test', 'en', 'limit:' || g FROM generate_series(1, 500) g");
+            execute(su, "ANALYZE notification.email_message");
+        }
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            for (int limit : new int[] {1, 2, 7, 50, 100}) {
+                assertThat(scalar(app, "SELECT count(*)::text FROM notification.claim_due_emails(" + limit
+                        + ", interval '1 minute')")).as("limit %d", limit).isEqualTo(String.valueOf(limit));
+            }
+        }
+    }
+
     @Test
     void claimTakesOnlyDueRowsAndExpiredLeasesAndCountsTheAttempt() throws SQLException {
         UUID wedding = UUID.randomUUID();
