@@ -1,5 +1,6 @@
 package com.weddingflow.platform.web;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -14,6 +15,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -27,6 +29,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.SqlStates;
 import com.weddingflow.shared.DomainProblem;
 import com.weddingflow.shared.ProblemType;
@@ -42,9 +45,17 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ProblemDetailsAdvice.class);
 
     private final Problems problems;
+    private final Map<String, ConstraintProblemMap.ConstraintProblem> constraintProblems;
 
-    ProblemDetailsAdvice(Problems problems) {
+    ProblemDetailsAdvice(Problems problems, List<ConstraintProblemMap> constraintMaps) {
         this.problems = problems;
+        Map<String, ConstraintProblemMap.ConstraintProblem> all = new HashMap<>();
+        constraintMaps.forEach(map -> map.problems().forEach((name, problem) -> {
+            if (all.putIfAbsent(name, problem) != null) {
+                throw new IllegalStateException("Constraint " + name + " is mapped twice");
+            }
+        }));
+        this.constraintProblems = Map.copyOf(all);
     }
 
     @ExceptionHandler(DomainProblem.class)
@@ -59,10 +70,27 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
         throw exception;
     }
 
+    /**
+     * A flush-time optimistic-lock failure (a race after the explicit version check, CONC §10).
+     * The current version isn't known here, so {@code currentVersion} is absent.
+     */
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    ResponseEntity<Object> optimisticLock(ObjectOptimisticLockingFailureException exception,
+            HttpServletRequest request) {
+        return respond(problems.of(ProblemType.STALE_VERSION, "The resource was changed by someone else.",
+                request.getRequestURI()), HttpHeaders.EMPTY);
+    }
+
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> unexpected(Exception exception, HttpServletRequest request) {
         Optional<String> sqlState = SqlStates.sqlState(exception);
         String path = request.getRequestURI();
+        if (sqlState.isEmpty() && isConcurrentMove(exception)) {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.RETRY_AFTER, "1");
+            return respond(problems.of(ProblemType.TEMPORARILY_UNAVAILABLE,
+                    "The request could not be completed in time. Please try again.", path), headers);
+        }
         if (sqlState.isPresent()) {
             switch (sqlState.get()) {
                 case "55P03", "57014", "40P01", "40001" -> {
@@ -72,6 +100,12 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
                             "The request could not be completed in time. Please try again.", path), headers);
                 }
                 case "23505" -> {
+                    Optional<ConstraintProblemMap.ConstraintProblem> mapped = SqlStates.constraintName(exception)
+                            .map(constraintProblems::get);
+                    if (mapped.isPresent()) {
+                        return respond(problems.of(mapped.get().type(), mapped.get().detail(), path,
+                                mapped.get().extensions()), HttpHeaders.EMPTY);
+                    }
                     log.error("Unmapped unique violation (bug: register its constraint name)", exception);
                     return respond(problems.of(ProblemType.CONFLICT,
                             "The request conflicts with the current state.", path), HttpHeaders.EMPTY);
@@ -141,6 +175,15 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
             log.error("Unhandled MVC exception", ex);
         }
         return respond(problems.of(type, type.title() + ".", path), headers);
+    }
+
+    private static boolean isConcurrentMove(Throwable throwable) {
+        for (Throwable t = throwable; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof ConcurrentMoveDetected) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isPathVariable(MethodParameter parameter) {

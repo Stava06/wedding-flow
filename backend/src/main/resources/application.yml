@@ -38,6 +38,11 @@ spring:
     baseline-on-migrate: false
     locations: classpath:db/migration
 
+  # API.md §A2: unknown request properties → 400 (Boot's default ignores them).
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+
   jpa:
     open-in-view: false
     hibernate:
@@ -96,3 +101,18 @@ weddingflow:
   db:
     # Base JDBC URL without parameters; each pool appends its own (§5.4).
     url: jdbc:postgresql://${WF_DB_HOST:localhost}:${WF_DB_PORT:5432}/weddingflow
+  # Public origin of the SPA, used in emailed links such as <base>/invite#<token> (API.md §B2).
+  app:
+    base-url: ${WF_APP_BASE_URL:http://localhost:5173}
+  # AES-256 keys for invite and invitation tokens at rest (D-14, HLD §9.1, OPERATIONS §2):
+  # kid:base64key[,kid:base64key…]; the first entry is the active key, the others decrypt only
+  # (rotation). From the environment only; the app does not start without it.
+  tokens:
+    keys: ${WF_TOKEN_KEYS}
+  # wedding jobs (LLD §4.5), UTC Spring cron; "-" disables one.
+  wedding:
+    jobs:
+      run-on-startup: true               # LLD §6.9: lifecycle + retention once at start (D-31)
+      lifecycle-cron: "0 7 * * * *"      # hourly
+      retention-cron: "0 37 2 * * *"     # daily
+      invite-purge-cron: "0 47 3 * * *"  # daily
