@@ -50,6 +50,7 @@ class MemberInviteController {
 
     @PostMapping(path = INVITES, consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)   // documents 201; the ResponseEntity adds Location
     @Operation(operationId = "createMemberInvite", summary = "Invite a co-owner or editor by email",
             description = "Revokes any open invite to the same address and emails a single-use link valid for "
                     + "7 days. An address that already belongs to a member → 400 code ALREADY_MEMBER.")
