@@ -12,8 +12,7 @@ declare module 'react-aria-components' {
 }
 
 function SessionExpiry() {
-  const { expired } = useSessionExpiry();
-  return <SessionExpiredDialog isOpen={expired} />;
+  return <SessionExpiredDialog {...useSessionExpiry()} />;
 }
 
 /** Root of every route: React Aria links use the router; live regions and 401 handling are global. */

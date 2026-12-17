@@ -10,6 +10,7 @@ import {
   Separator,
   type Selection,
 } from 'react-aria-components';
+import { ensureCsrfCookie } from '../api/me';
 import { useI18n } from '../i18n/I18nProvider';
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from '../i18n/locale';
 import { THEME_PREFERENCES, useThemePreference, type ThemePreference } from '../theme/theme';
@@ -88,7 +89,11 @@ export function AccountMenu() {
             <MenuItem
               className={itemClass}
               onAction={() => {
-                signOutForm.current?.requestSubmit();
+                // The form posts the CSRF cookie's value (D-62); getMe sets the cookie if it's missing.
+                void ensureCsrfCookie().then(
+                  () => signOutForm.current?.requestSubmit(),
+                  () => undefined, // a 401 starts the session-expiry handling; other errors: nothing to post
+                );
               }}
             >
               {t('shell.account.signOut')}
