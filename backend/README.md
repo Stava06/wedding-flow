@@ -101,6 +101,33 @@ commit that queues an email; messages appear at `http://localhost:8025`. Without
 `spring.mail.host` (any other profile that doesn't set it) there is no transport: the app logs a
 warning at startup and queued emails stay `PENDING`.
 
+### Updating the realm on an existing Keycloak volume
+Keycloak imports `infra/keycloak/import/weddingflow-realm.json` **only on its first start**: an
+existing realm is never overwritten, so a kept volume keeps the old client settings. When the realm
+file changes (for example D-68: the post-logout target is now `/signed-out`), update the running
+realm in place instead of deleting the volume:
+
+- **Admin console** (`http://localhost:8180`, admin user from `.env`): realm `weddingflow` →
+  Clients → `weddingflow-bff` → Settings → *Valid post logout redirect URIs*: set
+  `http://localhost:8080/signed-out` and `http://localhost:5173/signed-out` (remove the old `/`
+  entries) → Save.
+- **`kcadm`** (scriptable; `--no-config` keeps no credentials file in the container):
+
+  ```sh
+  docker compose exec -T keycloak bash -c '
+    K=/opt/keycloak/bin/kcadm.sh
+    A="--no-config --server http://localhost:8180 --realm master --user $KC_BOOTSTRAP_ADMIN_USERNAME --password $KC_BOOTSTRAP_ADMIN_PASSWORD"
+    ID=$($K get clients $A --target-realm weddingflow -q clientId=weddingflow-bff --fields id --format csv --noquotes)
+    $K update "clients/$ID" $A --target-realm weddingflow \
+      -s "attributes.\"post.logout.redirect.uris\"=http://localhost:8080/signed-out##http://localhost:5173/signed-out"'
+  ```
+
+  `update` changes only the attributes it sets; the client's other settings stay. Without the
+  update, sign-out ends at Keycloak's "Invalid redirect uri" page.
+
+Re-importing the whole file means dropping the realm in the admin console and restarting Keycloak
+(users in the realm are lost); deleting the volume also drops the application database, so don't.
+
 ## Layout
 - `com.weddingflow.<module>`: one package per module (`identity`, `wedding`, `guest`,
   `invitation`, `seating`, `notification`, `audit`, `dashboard`), plus the shared modules `shared`

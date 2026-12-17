@@ -4,8 +4,8 @@ The couple portal and the public RSVP page, served as one bundle (HLD §3). Reac
 (strict) + Vite 8, React Aria Components + Tailwind 4 on the design tokens (D-59), TanStack Query 5,
 React Router 8 (D-64), react-intl (D-60), and an Orval-generated API client (D-51).
 
-This is the **scaffold**: app shell, routing, theming, i18n and the API layer. Every screen is a
-placeholder until its slice.
+Built so far: the app shell, routing, theming, i18n and the API layer (scaffold), and slice 7.1's
+sign-in, `/app` entry and sign-out. Other screens are placeholders until their slice.
 
 ## Commands
 
@@ -21,8 +21,8 @@ Node 26 and pnpm 9 (`packageManager` in `package.json`).
 | `pnpm build` | Production build into `dist/` |
 | `pnpm preview` | Serves `dist/` on http://localhost:4173 **with the production CSP** and `Referrer-Policy: no-referrer` |
 | `pnpm check:csp` | Static check of `dist/`: no inline scripts/styles/handlers, no `eval` |
-| `pnpm check:csp:browser` | Loads the build in headless Chrome under the production CSP, as desktop Chrome and as emulated iOS WebKit; exercises the shell; fails on any violation or a `<style>` the CSP doesn't allow by hash |
-| `pnpm api:generate` | Orval: `../contracts/openapi.yaml` → `src/api/generated/` (not committed). No-op until the spec exists |
+| `pnpm check:csp:browser` | Loads the build in headless Chrome under the production CSP, as desktop Chrome and as emulated iOS WebKit; answers `getMe` with a synthetic user (DevTools Fetch domain, no backend); exercises the signed-in shell; fails on any violation or a `<style>` the CSP doesn't allow by hash |
+| `pnpm api:generate` | Orval: `../contracts/openapi.yaml` → `src/api/generated/` (not committed). **Run it after `pnpm install`** and after every contract change: the app imports the generated hooks. Fails if the spec is missing |
 
 CI (`.github/workflows/web.yml`) runs install (frozen lockfile), `api:generate`, lint, typecheck,
 test, build and both CSP checks.
@@ -39,10 +39,14 @@ server's origin and the session and `__Host-XSRF-TOKEN` cookies land on it. Brow
 src/
   main.tsx              entry: applies theme + locale, then renders (no inline script needed)
   app/                  providers and the route table (UX.md §2.2)
+  pages/                landing (getMe probe), /app entry, signed-out, not-found
   shell/                layouts (public, portal, wedding), account menu, skip link, live regions,
-                        Page (title + focus on navigation), 401 handling
+                        Page (title + focus on navigation), error panel, 401 handling and the
+                        session-expired dialog, the unsaved-changes registry ("Copy my changes")
   api/http/             fetch wrapper = Orval mutator; RFC 9457 types
   api/queryClient.ts    TanStack Query defaults (retries, polling only while visible)
+  api/me.ts             useMe (getMe), display name, /app routing, CSRF cookie bootstrap
+  api/session.ts        login/logout paths, wf.returnTo, sign-in navigation
   api/generated/        Orval output (git-ignored)
   i18n/                 en.json catalog, react-intl provider, rich-text tags, locale resolution
   theme/                System / Light / Dark preference
@@ -94,7 +98,9 @@ Production: `script-src 'self'; style-src 'self'` plus two hashes, with no `'uns
   `style-src` (D-61, `csp.ts`). React Aria skips both under `NODE_ENV=test`, so only
   `check:csp:browser` sees them: its iOS pass fails if the iOS style doesn't appear (the emulation
   stopped working) and both passes fail on any violation. After a React Aria upgrade that changes
-  either text, update the hash in `csp.ts` and API.md §A12 together.
+  either text, update the hash in `csp.ts` and API.md §A12 together: `src/test/cspDoc.test.ts`
+  fails if the `style-src` (and the other core directives) of §A12 and `csp.ts` differ (it reads
+  `docs/api/API.md` with Node's `fs`: Vite's `?raw` import refuses files outside its workspace root).
 
 ## API layer
 
@@ -111,8 +117,38 @@ Production: `script-src 'self'; style-src 'self'` plus two hashes, with no `'uns
   `Idempotency-Key` endpoints: up to 3) belong to the mutation that needs them.
 - `ErrorType` (exported for Orval) makes the generated hooks' error type `ApiProblemError | ApiNetworkError`.
 - **401:** `setUnauthenticatedHandler` registers the reaction; the shell's `useSessionExpiry`
-  (UX.md §8.3) signs in again at once for reads (remembering the path in `wf.returnTo`) and shows a
-  "session ended" dialog for writes.
+  (UX.md §8.3) signs in again at once for reads (remembering the router path in `wf.returnTo`, never
+  `/app` or a query) and shows a "session ended" dialog for writes, or for any 401 while a form is
+  dirty. Public routes (`/`, `/rsvp`, `/invite`, `/signed-out`) ignore 401.
+
+### Sign-in, `/app` and sign-out (slice 7.1)
+- **Sign-in** is a top-level navigation to `/oauth2/authorization/keycloak` (the BFF's
+  `oauth2Login().loginPage`); after login the BFF always redirects to `/app` (API.md §A14).
+- **`/app`** shows a skeleton while `getMe` provisions the user, then goes to `wf.returnTo` if set,
+  else by wedding count: 0 → `/weddings/new`, 1 → its dashboard, more → `/weddings` (UX.md §2.2).
+  A non-401 failure shows the error panel (message by error class, "Try again", `traceId`; only the
+  message is `role="alert"`).
+- **`wf.returnTo` is validated on write and on read** (`isLocalPath`, THREAT_MODEL TM-E7): a path
+  starting with exactly one `/`, no control characters, resolving to our own origin; never `/app`
+  or `/app/`. A tampered value is dropped and `/app` routes by wedding count.
+- **Sign-in loop guard:** `signIn()` stores `wf.signInAt` (a timestamp). A 401 on `/app` within
+  30 s of it means the session didn't stick (cookie not stored, proxy misconfigured): `/app` shows
+  "We couldn't keep you signed in" with "Try again" (a new, deliberate sign-in) instead of
+  redirecting through Keycloak's SSO forever. A successful `getMe` on `/app` clears it.
+- **The portal shell** calls `getMe` (`useMe`, 60 s stale time) on every portal page: it checks the
+  session, bootstraps the `__Host-XSRF-TOKEN` cookie (API.md §A10) and shows "Signed in as
+  `<bdi>`name`</bdi>`" (display name, else email) next to the account menu.
+- **The landing page** probes `getMe` once (no retry): signed in → `/app`; 401 → stays.
+- **Sign-out** is `SignOutForm`: a top-level POST to `/logout` with the raw cookie value in `_csrf`
+  (D-62). If the cookie is missing, one `getMe` call sets it first; if that fails (other than 401),
+  a visible error replaces the silent no-op. It clears `wf.invite` and writes
+  `wf.signedOut` so other tabs show `/signed-out`. The BFF then sends the browser through Keycloak's
+  end-session endpoint back to the fixed `post_logout_redirect_uri` **`/signed-out`** (D-68).
+- **`/signed-out`** confirms the sign-out and links "Sign in again" (top-level, BFF login start). It
+  makes no API call and never redirects on its own, even if a session still exists.
+- **Session expired with unsaved changes (D-53):** forms call `useUnsavedChanges(() => text)` while
+  dirty. The dialog then offers "Copy my changes" (clipboard, plain text) next to "Sign in again";
+  nothing is stored in the browser.
 
 TanStack Query defaults (`api/queryClient.ts`): reads retry up to 3 times on network errors, 408
 and 5xx except 501/503 (so nothing stacks on the D-36 retry); mutations are not retried; polling
@@ -130,17 +166,37 @@ signatures; the mutator sets them. Generated code is excluded from ESLint but ty
 MessageFormat, formatted by **react-intl** (D-60). `useI18n()` gives `t(key, values)` for plain
 text (titles, `aria-label`s) and `rich(key, values)` for messages with rich-text tags: user values
 are wrapped in the catalog as `<bdi>{guest}</bdi>` (ACCESSIBILITY_AND_I18N §3.4) and become React
-elements, never HTML. Missing messages or arguments are logged in development. A test formats every
-catalog message.
+elements, never HTML. `t()` always passes plain-text versions of the tags (`<bdi>` → Unicode
+FSI…PDI isolates), so a tagged message never shows its raw ICU source.
+
+react-intl renders the message source when formatting fails (a missing argument, a tag without a
+value). Such errors are logged in development and **fail any test** that causes them (`setup.ts`).
+`i18n.test.tsx` formats every catalog message through both `t()` and `rich()` with sample values and
+asserts no ICU syntax reaches the output; a new argument name needs a sample there.
+
+`I18nProvider` takes the account locale as a prop (`App` reads it from the cached `getMe`), so it
+doesn't depend on TanStack Query: the separate RSVP entry (D-63) can use it without the portal's
+data layer.
 
 Locale (D-55): the browser-local override (`localStorage` `wf.locale`, account menu) wins over the
-account's locale (`Me.user.locale`, once `getMe` exists), then the browser's languages, then
+account's locale (`Me.user.locale` from `getMe`), then the browser's languages, then
 English. `<html lang dir>` follows the active locale, and React Aria gets it through its
 `I18nProvider`.
+
+## Tests
+
+Vitest + Testing Library on jsdom. `src/test/api.ts` is a mocked BFF installed before every test
+(`setup.ts`): `fetch` routes `"<METHOD> <path>"` to handlers (default: `getMe` answers a synthetic
+signed-in user with no weddings and sets the CSRF cookie in a fake cookie jar). A request with no
+route fails the test. `topLevelNavigation.assign` is a spy (jsdom can't navigate), so tests assert
+the sign-in redirect on it. `renderApp(path)` renders the real routes and providers, with read
+retries kept but their delay removed.
 
 ## Accessibility
 
 Skip link first, landmarks, one `<h1>` per page, `document.title` per page, focus moved to the `<h1>`
 with a polite announcement after client-side navigation, two app-level live regions from the first
-render (ACCESSIBILITY_AND_I18N §1, §2.6). `src/test/shell.a11y.test.tsx` runs axe-core on the shell
-(contrast is excluded in jsdom; it's covered by the token table and, later, Playwright).
+render (ACCESSIBILITY_AND_I18N §1, §2.6). `src/test/shell.a11y.test.tsx` runs axe-core on the shell,
+signed out and signed in, on `/app` while loading and with the error panel, and with the
+session-expired dialog open (contrast is excluded in jsdom; it's covered by the token table and,
+later, Playwright).

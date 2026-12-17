@@ -1,6 +1,8 @@
 import type { RouteObject } from 'react-router';
+import { AppEntryPage } from '../pages/AppEntryPage';
 import { LandingPage } from '../pages/LandingPage';
-import { NotFoundPage, SignedOutPage } from '../pages/NotFoundPage';
+import { NotFoundPage } from '../pages/NotFoundPage';
+import { SignedOutPage } from '../pages/SignedOutPage';
 import { PlaceholderPage } from '../shell/Page';
 import { PortalLayout, PortalPageLayout } from '../shell/PortalLayout';
 import { PublicLayout } from '../shell/PublicLayout';
@@ -28,7 +30,7 @@ export const routes: RouteObject[] = [
           {
             element: <PortalPageLayout />,
             children: [
-              { path: 'app', element: <PlaceholderPage titleKey="app.title" /> },
+              { path: 'app', element: <AppEntryPage /> },
               { path: 'weddings', element: <PlaceholderPage titleKey="weddings.title" /> },
               { path: 'weddings/new', element: <PlaceholderPage titleKey="weddingNew.title" /> },
               { path: 'account', element: <PlaceholderPage titleKey="account.title" /> },

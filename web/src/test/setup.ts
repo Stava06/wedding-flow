@@ -1,10 +1,23 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
-import { afterEach } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { topLevelNavigation } from '../api/session';
+import { intlErrorsInTests } from '../i18n/I18nProvider';
+import { api, installMockApi } from './api';
+
+beforeEach(() => {
+  installMockApi();
+  // jsdom doesn't implement navigation; tests assert on this spy instead.
+  vi.spyOn(topLevelNavigation, 'assign').mockImplementation(() => undefined);
+});
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
   sessionStorage.clear();
   document.documentElement.removeAttribute('data-theme');
+  // react-intl shows the raw ICU source for these; they must never happen (I18nProvider).
+  const intlErrors = intlErrorsInTests.splice(0);
+  expect(intlErrors, 'react-intl formatting errors').toEqual([]);
+  expect(api.unexpected, 'requests with no mocked route (src/test/api.ts)').toEqual([]);
 });
