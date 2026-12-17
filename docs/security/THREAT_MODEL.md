@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 4, combined Phase 3+4 gate approved 2026-12-16; with [API.md](../api/API.md) and [PROBLEM_TYPES](../api/PROBLEM_TYPES.md)) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-17 (UX gaps G-1, G-4, G-7: TM-I3, TM-I14, TM-I15, §5, §7, §8) |
 | Scope | The MVP of [PRD §7](../product/PRD.md#7-mvp-scope) on the hosted-demo topology ([ADR-006](../adr/ADR-006-hosted-demo-topology.md)). Phase 11 mobile Bearer path is out of scope (not registered, HLD §7.5) |
 | Method | STRIDE per trust boundary; every mitigation traces to a decision (D-xx), an ADR/design section, and a test. Test ids: `T1…T14` = [TENANCY §7](../database/TENANCY_AND_SECURITY.md#7-tests-that-prove-isolation); `CONC §n` = the tests of that [CONCURRENCY](../database/CONCURRENCY.md) section; `S1…S12` = [LLD §12](../architecture/LLD.md#12-phase-6-spike-items) spikes; `AT-nn` = API security tests defined in §7 below |
 
@@ -115,7 +115,7 @@ flowchart LR
 |---|---|---|---|
 | TM-I1 | Learning that a wedding or resource exists | 404 (not 403) for non-members and foreign ids; malformed UUID → 404 | IAM-5, API.md §A1; T1, AT-08 |
 | TM-I2 | Token leakage via logs, Referer, history, prefetchers | Token in the fragment, sent as `Authorization: Invitation` (Caddy redacts it); `replaceState`; `Referrer-Policy: no-referrer` on the whole origin; `toString` guards; log-scanning test, extended to invite acceptance and link reveal | D-22, RSVP-8, HLD §9.1–9.2, LLD R14; AT-14 |
-| TM-I3 | A forwarded/leaked RSVP link exposes the household | Minimal `RsvpPage` (names and answers of one household, no contacts or notes); revoke/regenerate; links die when the wedding leaves `PLANNING` | RSVP-2, INV-6, INV-7, D-07 (accepted by design), API.md §B7 |
+| TM-I3 | A forwarded/leaked RSVP link exposes the household | Minimal `RsvpPage` (names and answers of one household, no contacts or notes); revoke/regenerate; links die when the wedding leaves `PLANNING`. `confirmationEmailSent` (G-7) tells a link holder only whether the household has a contact email, never the address (accepted: the summary email itself goes to the household) | RSVP-2, INV-6, INV-7, D-07 (accepted by design), API.md §B7 |
 | TM-I4 | Oracle on token validity (status, body, timing) | Identical generic response for all causes; P2 charged for all; residual timing (malformed skips DB, expired costs one read) accepted | RSVP-7, PROBLEM_TYPES §3; AT-03 |
 | TM-I5 | Internals in error responses | Problem rules (no stack, SQL, constraint names); `internal-error` carries only `traceId` | ADR-005 §3, RFC 9457 §4–5; AT-07 |
 | TM-I6 | XSS steals data or drives the API (CSRF tokens are readable to scripts) | React escaping, lint ban on `dangerouslySetInnerHTML`; CSP `script-src 'self'`, no third-party scripts; user text (names, notes, `invitationMessage`) rendered as text in the SPA and HTML-escaped in emails | RSVP-8, API.md §A12; AT-05 |
@@ -126,6 +126,8 @@ flowchart LR
 | TM-I11 | Cross-origin reads | No CORS at all | ADR-004, API.md §A11; AT-06 |
 | TM-I12 | Bearer tokens in session rows | No-op authorized-client repository: no access/refresh token persisted | ADR-004 §2, LLD §9.1; S6 |
 | TM-I13 | Cross-tenant facts through constraint errors | Covert-channel review; errors mapped to generic types | TEN §2.3 |
+| TM-I14 | Guest names in request URIs end up in Caddy access logs, app or trace logs (name search) | Free-text search is a POST body (`searchGuests`, `searchHouseholds`, `searchInvitations`); query strings carry only ids, enums and numbers; the SPA keeps the search out of its own URL too (UX.md §12) | UX gap G-4, API.md §A3, §B10; AT-14 |
+| TM-I15 | A `VIEWER` reads guests' dietary notes (health or religion, §8.2) | Withheld on the server by role: notes not even selected for a `VIEWER`; `dietaryNotes: null` + `dietaryNotesRedacted: true` on every answer, so existence isn't revealed; `dietaryNotes` entries dropped from the RSVP history; export `EDITOR`+ | D-57, D-42, API.md §B10; AT-18 |
 
 ### Denial of service
 | ID | Threat | Mitigation | Trace |
@@ -158,7 +160,7 @@ flowchart LR
 
 ## 5. Authorization matrix
 
-Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the path; a signed-in **non-member**; a request with only a **guest token** (`Authorization: Invitation`, no session); **anonymous** (neither). Legend: ✓ allowed on every wedding status (`READ` or `DELETE` intent); **✓ʷ** allowed, but 409 `wedding-archived` on `ARCHIVED`/`CANCELLED` (`WRITE`, D-37); **✓ᵐ** allowed on every status through the `MEMBERSHIP` intent (D-47; `last-owner` rules in API.md §B2); **✓ˢ** only for the caller's own membership (leaving, `MEMBERSHIP` intent, every status), else 403; **404ᵍ** generic `invalid-invitation`; 401 `unauthenticated`; 403 `forbidden`; 404 `not-found`. Rows are keyed by `operationId` (API.md); test AT-08 generates one case per cell and fails if the spec has an operation that is missing here. The two Spring Security endpoints that receive requests outside the spec (logout, back-channel logout) are listed too; login start and callback are top-level redirects covered by L1/L2 and AT-16.
+Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the path; a signed-in **non-member**; a request with only a **guest token** (`Authorization: Invitation`, no session); **anonymous** (neither). Legend: ✓ allowed on every wedding status (`READ` or `DELETE` intent); **✓ʷ** allowed, but 409 `wedding-archived` on `ARCHIVED`/`CANCELLED` (`WRITE`, D-37); **✓ᵐ** allowed on every status through the `MEMBERSHIP` intent (D-47; `last-owner` rules in API.md §B2); **✓ˢ** only for the caller's own membership (leaving, `MEMBERSHIP` intent, every status), else 403; **✓ᵈ** as ✓, with guests' dietary notes withheld (D-57, see the notes below the table); **404ᵍ** generic `invalid-invitation`; 401 `unauthenticated`; 403 `forbidden`; 404 `not-found`. Rows are keyed by `operationId` (API.md); test AT-08 generates one case per cell and fails if the spec has an operation that is missing here. The two Spring Security endpoints that receive requests outside the spec (logout, back-channel logout) are listed too; login start and callback are top-level redirects covered by L1/L2 and AT-16.
 
 | operationId | OWNER | EDITOR | VIEWER | Non-member | Guest token | Anonymous |
 |---|---|---|---|---|---|---|
@@ -178,14 +180,14 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `cancelWedding` | ✓ʷ | 403 | 403 | 404 | 401 | 401 |
 | `deleteWedding` | ✓ | 403 | 403 | 404 | 401 | 401 |
 | **Guests and households** | | | | | | |
-| `listHouseholds`, `getHousehold`, `listGuests`, `getGuest`, `listTags` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
+| `listHouseholds`, `searchHouseholds`, `getHousehold`, `listGuests`, `searchGuests`, `getGuest`, `listTags` | ✓ | ✓ | ✓ᵈ | 404 | 401 | 401 |
 | `createHousehold`, `updateHousehold`, `deleteHousehold`, `createGuest`, `updateGuest`, `deleteGuest`, `bulkTagGuests`, `bulkDeleteGuests`, `moveGuests`, `createTag`, `updateTag`, `deleteTag` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | `eraseGuest` | ✓ | ✓ | 403 | 404 | 401 | 401 |
 | **Import and export** | | | | | | |
 | `createImport`, `commitImport`, `cancelImport` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | `getImport`, `listImportRows`, `exportGuests` | ✓ | ✓ | 403 | 404 | 401 | 401 |
 | **Invitations** | | | | | | |
-| `listInvitations`, `getInvitation`, `listRsvpSubmissions` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
+| `listInvitations`, `searchInvitations`, `getInvitation`, `listRsvpSubmissions` | ✓ | ✓ | ✓ᵈ | 404 | 401 | 401 |
 | `sendInvitations`, `revealInvitationLink`, `regenerateInvitationLink`, `revokeInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | **Public RSVP** (session ignored) | | | | | | |
 | `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household; 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
@@ -194,7 +196,7 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `getDashboard`, `getSeatingPlan`, `listSeatingAttention` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
 | `createTable`, `updateTable`, `deleteTable`, `assignSeat`, `moveSeat`, `unassignSeat` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 
-Notes: the "non-member" outcome is also what any member gets for a child id belonging to another wedding (US-02). The 401 for "guest token" holds because the BFF chain never reads `Authorization: Invitation` (TM-E3). `deleteAccount` can still end in 409 `last-owner` (D-39), and `acceptMemberInvite` in 404 `invalid-invite` (D-26), for any caller.
+Notes: **✓ᵈ** = allowed, with guests' dietary notes withheld (D-57): `getHousehold` returns `dietaryNotes: null`, `dietaryNotesRedacted: true` on every answer, and `listRsvpSubmissions` leaves out `dietaryNotes` changes (API.md §B10); the other operations in those rows carry no notes for any role. The `…/search` operations are POSTs with `READ` intent, so they work on every status and need the CSRF header (AT-01). The "non-member" outcome is also what any member gets for a child id belonging to another wedding (US-02). The 401 for "guest token" holds because the BFF chain never reads `Authorization: Invitation` (TM-E3). `deleteAccount` can still end in 409 `last-owner` (D-39), and `acceptMemberInvite` in 404 `invalid-invite` (D-26), for any caller.
 
 ## 6. Keycloak realm hardening
 
@@ -230,10 +232,11 @@ HLD §13 "Phase 4" item; applied in the committed realm export (synthetic users 
 | AT-11 | `X-Forwarded-For` sent directly to the app port, or by a client through Caddy, doesn't change the rate-limit key | TM-S6 |
 | AT-12 | Idempotency: missing key → 400; replay → same status/body; other body → 422; two concurrent identical requests → one set of email rows (CONC §8 a–c) | TM-T8, D-33 |
 | AT-13 | Bodies with `role`, `weddingId`, `status`, `origin` or any unknown property → 400, nothing changed | TM-T5 |
-| AT-14 | Log scan (HLD §9.1) extended: known invitation and invite tokens appear in no app log, Caddy log or HTTP-exchange record after RSVP, invite acceptance and link reveal | TM-I2 |
+| AT-14 | Log scan (HLD §9.1) extended: known invitation and invite tokens appear in no app log, Caddy log or HTTP-exchange record after RSVP, invite acceptance and link reveal; a known guest name used in `searchGuests` appears in none of them either (G-4) | TM-I2, TM-I14 |
 | AT-15 | Every `✓ʷ` operation on an `ARCHIVED` and a `CANCELLED` wedding → 409 `wedding-archived`; `deleteWedding`, `eraseGuest`, `exportGuests`, `updateMemberRole` and `removeMember` (incl. the last `OWNER` leaving) succeed; account deletion of the last `OWNER` of such a wedding in another workspace succeeds | TM-E2, D-37, D-47 |
 | AT-16 | Login and logout ignore any redirect parameters; post-login lands on `/app` | TM-E7 |
 | AT-17 | Realm checks against Keycloak in Testcontainers: Google first-login with an existing email doesn't link without re-authentication; 10 bad passwords → temporary lockout; weak password rejected | TM-S2, TM-S3 |
+| AT-18 | Dietary notes by role (D-57): a household with one note and one attending member without; as `VIEWER`, `getHousehold` returns `dietaryNotes: null` and `dietaryNotesRedacted: true` for both members (identical shape), and `listRsvpSubmissions` contains no `dietaryNotes` change; as `EDITOR` and `OWNER` the note and the change are present and `dietaryNotesRedacted` is `false`; no response of `listGuests`/`searchGuests` contains a note for any role | TM-I15 |
 
 ## 8. Data privacy (GDPR baseline, D-03)
 
@@ -245,7 +248,7 @@ The authoritative column-level inventory, with the erasure and retention action 
 - The public `RsvpPage` exposes only the household's names, answers and the wedding's public details; never contact details or notes (API.md §B7).
 - `Me`, `Member` and `DeletionPreview` expose co-members' display names and emails only to members of the same wedding.
 - `invitationMessage` and the couple's names/venue are couple data shown to their guests by design.
-- Dietary notes may reveal health or religion (GDPR Art. 9 categories). Mitigations: optional, 500 chars, UI warning (PRV-1), nulled on erasure and retention. Not encrypted at column level (accepted; disk encryption is a Phase 10 item).
+- Dietary notes may reveal health or religion (GDPR Art. 9 categories). Mitigations: optional, 500 chars, UI warning (PRV-1), nulled on erasure and retention; in the portal readable by `EDITOR`+ only (D-57: `getHousehold`, the RSVP history, the export; TM-I15). Not encrypted at column level (accepted; disk encryption is a Phase 10 item).
 
 ### 8.3 Data-subject rights mapping
 | Right | Guest (request goes to the couple, the controller) | Account holder (WeddingFlow is controller) |
@@ -274,7 +277,7 @@ The authoritative column-level inventory, with the erasure and retention action 
 | Backups | 14 daily + 8 weekly ≈ 8 weeks, disclosed in the privacy notice; retention re-run after every restore; erasures replayed from `GUEST_ERASED` audit rows when possible (D-31) |
 
 ### 8.5 Privacy by design in the API
-Data minimization in responses (public page, list items without notes); no IP or device stored for guests (DBD §4.4); PII never in URLs (ids only; tokens in the fragment; invite tokens in the body); no PII in events, audit, idempotency bodies or Problem `detail`; exports and link reveals audited.
+Data minimization in responses (public page, list items without notes); no IP or device stored for guests (DBD §4.4); PII never in URLs (ids only; tokens in the fragment; invite tokens in the body; name search in a POST body, G-4, TM-I14); no PII in events, audit, idempotency bodies or Problem `detail`; exports and link reveals audited.
 
 ## 9. Accepted residual risks
 | Risk | Why accepted | Revisit |

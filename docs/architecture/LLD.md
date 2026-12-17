@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 3; the owner approved the combined Phase 3+4 gate on 2026-12-16) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-17 (UX gaps G-1, G-2, G-5, G-7, G-8: §3.3–§3.6, §5.2; API.md §B10) |
 | Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope). Class-level design, module APIs, events, state machines, critical flows, transactions, RLS hook, security configuration, error mapping, package rules |
 | Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7), and **D-35…D-40** (owner's answers to this LLD's questions, 2026-12-16, §13; recorded in OPEN_QUESTIONS); **D-41…D-47** (owner's answers to the [API design](../api/API.md)'s questions, 2026-12-16; applied here by the Phase 4 bookkeeping PR, API.md §C4) |
 
@@ -253,7 +253,10 @@ public interface GuestQueries {
     Map<GuestId, AgeGroup> ageGroups(WeddingId w, Set<GuestId> ids);       // DSH-1
     long guestCount(WeddingId w);
     Stream<GuestExportRow> exportRows(WeddingId w);   // GST-7; must be consumed inside the caller's tx
+    Map<GuestId, PersonName> names(WeddingId w, Set<GuestId> ids);              // G-8: seating's attention list
+    Map<HouseholdId, Integer> memberCounts(WeddingId w, Set<HouseholdId> hs);   // G-5: invitation list page
 }
+public record PersonName(String firstName, Optional<String> lastName) { }
 public record HouseholdMember(GuestId id, String firstName, Optional<String> lastName,
                               AgeGroup ageGroup, GuestOrigin origin) { }
 
@@ -276,16 +279,29 @@ public record PlusOneDraft(String firstName, Optional<String> lastName, AgeGroup
 
 /** SPI (dependency inversion 1, HLD §5.1). Implemented by invitation and seating. */
 public interface GuestFacetProvider {
-    Facet facet();                                                    // RSVP_STATUS or SEATING
-    FacetMatch match(WeddingId w, String value);                      // e.g. "DECLINED", "UNSEATED"
-    Map<GuestId, String> badges(WeddingId w, Set<GuestId> pageIds);  // facet value per listed guest
+    Facet facet();                                                    // RSVP_STATUS, MEAL or SEATING
+    FacetMatch match(WeddingId w, String value);                      // e.g. "DECLINED", "UNSEATED", a meal option id
+    Map<GuestId, FacetBadge> badges(WeddingId w, Set<GuestId> pageIds);  // facet value per listed guest
 }
+/** value: the facet value; ref: the referenced object, if any (G-1, G-8):
+ *  RSVP_STATUS → ref = the answer's meal option (id only); SEATING → ref = the table (id and name). */
+public record FacetBadge(String value, Optional<UUID> refId, Optional<String> refName) { }
+
+/** SPI (dependency inversion 1, extended for G-1). Implemented by invitation. Called by getHousehold. */
+public interface GuestAnswerProvider {
+    /** includeDietaryNotes = false for a VIEWER caller (D-57): the notes are then not selected at all. */
+    Map<GuestId, GuestAnswer> answers(WeddingId w, Set<GuestId> guests, boolean includeDietaryNotes);
+}
+public record GuestAnswer(boolean attending, Optional<UUID> mealOptionId, Optional<String> dietaryNotes,
+                          Instant answeredAt) { }
 public sealed interface FacetMatch {
     record Include(Set<GuestId> ids) implements FacetMatch { }        // ATTENDING, DECLINED, SEATED, NEEDS_ATTENTION
     record Exclude(Set<GuestId> ids) implements FacetMatch { }        // NO_ANSWER = exclude answered; UNSEATED = exclude seated
 }
 ```
 `Exclude` is what makes "no answer" and "unseated" filterable without the provider knowing every guest id: the guest list query adds `id <> ALL(:ids)` instead of `id = ANY(:ids)`.
+
+**UX gap additions (API.md §B10).** `invitation` registers a second provider bean for the `MEAL` facet (G-1: `match` = `Include` of the attending guests whose answer has that meal option; slice 7.5). `GuestListItem.mealOptionId`, `tableId` and `tableName` come from `FacetBadge.ref*` of the `RSVP_STATUS` and `SEATING` providers; with no provider registered (before slices 7.5 and 7.8) they are `null`. `getHousehold` reads `WeddingContext.role()` and calls `GuestAnswerProvider.answers(…, role ≥ EDITOR)` (D-57); the controller maps a missing note to `dietaryNotes: null` and sets `dietaryNotesRedacted = (role == VIEWER)`. The import preview resolves `matchedGuestName` from the guest table at read time (`listImportRows`), not from the stored preview. The name search (`q`) arrives in the body of the `…/search` operations (G-4); both the `GET` and the `POST` controller methods build the same `GuestListQuery`.
 
 **In-transaction events** (records in `com.weddingflow.guest`; §4.2 has the listeners):
 ```java
@@ -331,19 +347,21 @@ public interface RsvpQueries {
     RsvpTotals totals(WeddingId w);                                          // DSH-1/2/3 aggregates
     Set<GuestId> attendingGuestIds(WeddingId w);
     Map<GuestId, RsvpExportAnswer> answersForExport(WeddingId w);           // GST-7
+    Map<HouseholdId, Integer> attendingCounts(WeddingId w, Set<HouseholdId> hs);   // G-5 (index (wedding_id, household_id))
 }
 
 // durable event
 public record RsvpSubmitted(WeddingId weddingId, InvitationId invitationId, HouseholdId householdId,
                             UUID submissionId, Set<GuestId> guestIds, Instant occurredAt) { }
 ```
-It implements `GuestFacetProvider` (`RSVP_STATUS`) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`).
+It implements `GuestFacetProvider` (`RSVP_STATUS`, and `MEAL` for G-1), `GuestAnswerProvider` (G-1, D-57) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`). For a `VIEWER` caller, `listRsvpSubmissions` drops the `changes` entries with `field = 'dietaryNotes'` (D-57). The invitation list fills `memberCount` from `GuestQueries.memberCounts` and `attendingCount` from `attendingCounts`, one query each per page (G-5).
 
 **Public RSVP surface** (`/api/v1/public/rsvp`, `Authorization: Invitation <token>`, §9.3):
 ```java
 record RsvpPageView(PublicWeddingDetails wedding, boolean closed, LocalDate deadline,
                     String householdName, int plusOneAllowance, long rsvpVersion,
-                    List<MemberAnswerView> members, List<MealOptionView> mealOptions) { }
+                    List<MemberAnswerView> members, List<MealOptionView> mealOptions,
+                    Optional<Boolean> confirmationEmailSent) { }   // G-7: empty on GET; on PUT, enqueue result ∈ {ENQUEUED, COALESCED}
 record RsvpSubmissionRequest(long rsvpVersion,
                              List<AnswerInput> answers,          // one per existing member
                              List<PlusOneInput> plusOnes) { }    // full desired set of PLUS_ONE members
@@ -379,7 +397,7 @@ public interface SeatingQueries {
 public record SeatingProgress(int attendingSeated, int attendingUnseated, int needsAttention,
                               int seatsTaken, int totalCapacity) { }
 ```
-Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTION`). Publishes no events.
+Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTION`; the badge's ref is the guest's table, G-8). `listSeatingAttention` adds `guestName` from `GuestQueries.names` and `tableName` from its own table rows (G-8, slice 7.8). Publishes no events.
 
 ### 3.6 `notification`
 
@@ -429,6 +447,8 @@ public record EmailFailed(WeddingId weddingId, EmailMessageId messageId, EmailKi
                           Optional<UUID> requestRef, boolean permanent, String reasonCode, Instant occurredAt) { }
 ```
 Internal: `EmailTransport` (`SmtpTransport` for Mailpit, a provider HTTP adapter later, Q-08), `EmailDispatcher` (§7.5), `DailyQuota` (`sent_count_today()`).
+
+**`EmailFailed.reasonCode` (G-2).** Each transport classifies a provider or SMTP response as transient or permanent. Permanent failures carry one of the closed codes of [PROBLEM_TYPES §6](../api/PROBLEM_TYPES.md#6-invitation-delivery-failure-codes-g-2) (`INVALID_RECIPIENT`, `REJECTED`, `PROVIDER_ERROR`; the reaper's `MAX_ATTEMPTS`), never a provider message. Transient codes (for example `TIMEOUT`, `PROVIDER_THROTTLED`, `PROVIDER_UNAVAILABLE`) stay in `email_message.last_error_code` and `email_attempt.error_code` and never reach the API; `invitation` ignores `permanent = false` events (§5.3).
 
 `cancelAll` runs under `app.wedding_id`, so the RLS policy scopes the `DELETE`. It deletes rather than cancels, because the rows hold recipient addresses (PII) of a wedding that no longer exists. A row the worker has already claimed is deleted too; the worker's "record outcome" step then finds no row and stops without publishing (§7.5).
 
@@ -587,6 +607,7 @@ stateDiagram-v2
 | `last_responded_at`, `rsvp_version` | RSVP `PUT`; `rsvp_version` also by `GuestHouseholdChanged` | `rsvp_version` +1 per change, under L2 |
 | `revoked_at` + token columns | revoke (set, token nulled) / regenerate (cleared, new token, `token_generation + 1`) | one `UPDATE` each (CONC §16) |
 | `anonymized_at` | `WeddingRetentionDue` | token nulled for good |
+| `last_failure_code` | `EmailFailed(permanent)` sets it (`SENDING → FAILED`); the re-send that moves the invitation to `SENDING` clears it in the same `UPDATE` | non-`null` exactly while `FAILED` (G-2, PROBLEM_TYPES §6) |
 
 RSVP window (public side), evaluated per request, never stored:
 ```mermaid

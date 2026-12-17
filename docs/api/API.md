@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 4; the owner approved the combined Phase 3 + 4 API gate on 2026-12-16) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-17 (UX gaps G-1…G-8, [§B10](#b10-ux-gap-additions-g-1g-8)) |
 | Scope | Every MVP endpoint ([PRD §7](../product/PRD.md#7-mvp-scope)) plus the should-haves the LLD already designs (WED-6, GST-8, PRV-4). Standards in Part A, endpoints in Part B |
 | Binding inputs | [PRD](../product/PRD.md); D-01…D-40 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); **D-41…D-47**, the owner's answers to this document's questions (2026-12-16, [Decisions](#decisions-raised-by-the-api-design-d-41d-47); recorded in OPEN_QUESTIONS by the Phase 4 bookkeeping PR); ADR-001…009 (esp. [ADR-004](../adr/ADR-004-authentication.md), [ADR-005](../adr/ADR-005-api-design.md)); [HLD](../architecture/HLD.md) §13 "Phase 4"; [LLD](../architecture/LLD.md) §3, §9, §10; `docs/database/*` |
 | Companions | [PROBLEM_TYPES](PROBLEM_TYPES.md) (error catalog) · [THREAT_MODEL](../security/THREAT_MODEL.md) (STRIDE, authorization matrix, privacy) |
@@ -34,7 +34,8 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 - **Offset pagination** (ADR-005 §1): `page` (0-based, default 0), `size` (1–100, default 50). Envelope: `Page<T> = { items, page, size, totalItems }`.
 - Why not cursors: at ≤ 1,000 guests per wedding (A-03) an `OFFSET` scan is a few thousand index entries; the guest list needs "jump to page N" and a total count; and the facet filters are id sets from `GuestFacetProvider` (LLD §3.3) applied before `LIMIT`, which a keyset cursor over `(last_name, first_name, id)` would complicate for no gain. Offset's known weakness (rows shifting between pages under concurrent inserts) is acceptable for an admin list that re-polls (A-11).
 - `sort=<field>,<asc|desc>` (one field; Spring Data syntax). Each list endpoint whitelists its fields; `id` is always appended as the tie-breaker so pages are deterministic. Unknown field → 400.
-- Filters are camelCase query parameters. Repeated parameters mean **any of** (`tagId=a&tagId=b`); different parameters combine with **AND**. `q` is a name search: 2–100 characters, matched as a substring of the normalized name key (DBD §4.3, GST-6 normalization), so "Leví" finds "Levi".
+- Filters are camelCase query parameters. Repeated parameters mean **any of** (`tagId=a&tagId=b`); different parameters combine with **AND**. Query parameters carry only ids, enum values, numbers and the sort key, never free text that can be PII.
+- **Name search is a POST body, not a query parameter (UX gap G-4, [§B10](#b10-ux-gap-additions-g-1g-8)).** `q` is a name search: 2–100 characters, matched as a substring of the normalized name key (DBD §4.3, GST-6 normalization; for households and invitations, of the household's display name), so "Leví" finds "Levi". It is sent as `{ "q": "…" }` to `POST …/<collection>/search` (`searchGuests`, `searchHouseholds`, `searchInvitations`), which take the **same query parameters** as the matching `GET` list (filters, `page`, `size`, `sort`) and return the same `Page<T>`. The `GET` lists have no `q`. Search operations are read-only (`READ` intent, no audit, no `Idempotency-Key`); being POSTs they need the CSRF header (§A10) like every unsafe method.
 
 ### A4. Validation
 - Jakarta Bean Validation on request records (`@Valid`), plus domain checks in the application service. Both produce 400 `validation-failed` with `errors[]: { pointer, code, detail }` (RFC 6901 JSON Pointer into the body, or `#/query/<name>` / `#/header/<name>` for parameters).
@@ -63,7 +64,7 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 
 ### A7. Retries, 503 and lock timeouts
 - Server-side: `40P01`/`40001` are retried inside the app (≤ 3 attempts, LLD §7.2). **`55P03` and `57014` are not** (D-36): they return **503 `temporarily-unavailable` with `Retry-After: 1`**.
-- SPA mutation handler: retry **once** on 503 after `Retry-After`; obey `Retry-After` on 429; never auto-retry 409 or 422; never retry a non-idempotent POST after a network error. **Exception, the two `Idempotency-Key` endpoints:** the SPA retries with the same key up to 3 times (network error, 503, honouring `Retry-After`), because a replay is harmless; a duplicate of a long `commitImport` (60 s `statement_timeout`) can otherwise wait out the 5 s `lock_timeout` twice and show an error although the first request succeeded. `PUT /public/rsvp` is safe to retry: a duplicate gets `stale-rsvp` and reloads the saved answers (CONC §5).
+- SPA mutation handler: retry **once** on 503 after `Retry-After`; obey `Retry-After` on 429; never auto-retry 409 or 422; never retry a non-idempotent POST after a network error. **Exception, the two `Idempotency-Key` endpoints:** the SPA retries with the same key up to 3 times (network error, 503, honouring `Retry-After`), because a replay is harmless; a duplicate of a long `commitImport` (60 s `statement_timeout`) can otherwise wait out the 5 s `lock_timeout` twice and show an error although the first request succeeded. `PUT /public/rsvp` is safe to retry: a duplicate gets `stale-rsvp` and reloads the saved answers (CONC §5). The three `…/search` POSTs (§A3) are read-only and may be retried like a GET.
 
 ### A8. Rate limits
 **The app's buckets are the only rate limiting in the MVP (D-41):** standard Caddy, no edge rate-limit module; revisit in Phase 10. In-app token buckets (LLD §9.1; ~50 lines, no Bucket4j dependency), in memory with a bounded key map (≤ 100k keys, idle keys evicted after 1 h); move to Postgres if the app is scaled out (HLD §9.2). Exceeded → 429 `rate-limited` + `Retry-After` (seconds). Keys: **IP** = the client address after the trusted-proxy step below, IPv6 aggregated to its /64; **user** = `app_user.id`; **token** = the invitation token hash (never the token).
@@ -99,7 +100,7 @@ Keycloak's own brute-force detection protects the password form ([THREAT_MODEL �
 - The reference notes the token cookie "will be cleared upon authentication success and logout success", that tokens are loaded lazily, and that "additional work is required to return a fresh cookie" [same src]. A `CsrfCookieFilter` after `CsrfFilter` loads the deferred token on every response. **Spike S10 passed (slice 7.1, LLD §12):** (1) the repository customised to `__Host-XSRF-TOKEN` is accepted; (2) after login the rotated cookie is set by the time `GET /api/v1/users/me` has answered, and after logout the next response sets a fresh one; (3) unsafe requests and the logout form then pass CSRF without a reload.
 - Logout is a **top-level form POST** (hidden form with the token in `_csrf`: the `__Host-XSRF-TOKEN` cookie value as is, compared plain, D-62), not XHR, because its 302 goes to Keycloak's end-session endpoint on another origin. CSP `form-action` must therefore allow `https://auth.<domain>` (A12).
 - Exempt: `/api/v1/public/**` (STATELESS chain, credential in `Authorization`, LLD §9.1) and the back-channel logout endpoint (server-to-server, spike S7 item 5).
-- GETs never change business state. Three GETs have bounded side effects, each acceptable without CSRF: `getMe` (idempotent provisioning, IAM-3), `getPublicRsvp` (`first_opened_at`, set once), `exportGuests` (an audit row; a cross-site navigation can only download the file to the victim's own browser).
+- GETs never change business state, and neither do the read-only `…/search` POSTs (§A3; they still need the CSRF header). Three GETs have bounded side effects, each acceptable without CSRF: `getMe` (idempotent provisioning, IAM-3), `getPublicRsvp` (`first_opened_at`, set once), `exportGuests` (an audit row; a cross-site navigation can only download the file to the victim's own browser).
 
 ### A11. CORS
 None. Same origin is mandatory (ADR-004 consequences, HLD §7.4): no `CorsConfigurationSource` bean, Spring Security `cors()` not enabled, no `Access-Control-*` headers ever sent. Keycloak client `weddingflow-bff` has empty "Web origins". Test AT-06 asserts that a cross-origin preflight gets no `Access-Control-Allow-Origin`.
@@ -275,12 +276,14 @@ Validation (DBD §4.2): `displayName` 1–200; partner names ≤ 200 (`partner1N
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
-| `listHouseholds` | `GET …/households?q&page&size&sort` | V · R | 200 `Page<Household>` | — | `sort`: `displayName` (default), `createdAt` | GST-1 |
+| `listHouseholds` | `GET …/households?page&size&sort` | V · R | 200 `Page<Household>` | — | `sort`: `displayName` (default), `createdAt` | GST-1 |
+| `searchHouseholds` | `POST …/households/search?page&size&sort`, body `SearchRequest` | V · R | 200 `Page<Household>` | — | As `listHouseholds`, plus the name search `q` in the body (§A3, G-4). Read-only | GST-1 |
 | `createHousehold` | `POST …/households` | E · W | 201 `HouseholdDetail`, `Location` | 404 unknown `tagIds` | Household + 0–20 members + `HouseholdCreated` → invitation (INV-1) in one tx | GST-1, GST-2, INV-1 |
-| `getHousehold` | `GET …/households/{householdId}` | V · R | 200 `HouseholdDetail` | — | | GST-1 |
+| `getHousehold` | `GET …/households/{householdId}` | V · R | 200 `HouseholdDetail` | — | Each member carries its current RSVP answer (G-1); **dietary notes only for `EDITOR`+ (D-57)**, see §B10 | GST-1 |
 | `updateHousehold` | `PATCH …/households/{householdId}` | E · W | 200 `Household` | 409 `stale-version` | L3 `FOR NO KEY UPDATE` (serializes with an in-flight RSVP, CONC §5 test e). Lowering `plusOneAllowance` below the current number of plus-ones → 409 `code = ALLOWANCE_BELOW_PLUS_ONES` (type `conflict`) | GST-1 |
 | `deleteHousehold` | `DELETE …/households/{householdId}` | E · W | 204 | — | `HouseholdDeleted` first, L2 → L3 → L4 asc → `GuestDeleted` per member → end phase deletes the invitation (D-35, LLD §4.2); audit `HOUSEHOLD_DELETED` | GST-1, GST-9 |
 | `listGuests` | `GET …/guests` (filters below) | V · R | 200 `Page<GuestListItem>` | — | Facet filters via `GuestFacetProvider` id sets (LLD §3.3); ≤ 500 ms (PRD §6) | GST-3 |
+| `searchGuests` | `POST …/guests/search` (same filters as query parameters), body `SearchRequest` | V · R | 200 `Page<GuestListItem>` | — | As `listGuests`, plus the name search `q` in the body (§A3, G-4). Read-only | GST-3 |
 | `createGuest` | `POST …/guests` | E · W | 201 `Guest`, `Location` | 404 household | origin `MANUAL` | GST-2 |
 | `getGuest` | `GET …/guests/{guestId}` | V · R | 200 `Guest` | — | | GST-2 |
 | `updateGuest` | `PATCH …/guests/{guestId}` | E · W | 200 `Guest` | 409 `capacity-exceeded` (an infant's `needsSeat` false→true at a full table, CONC §13) | L4 `FOR NO KEY UPDATE`, then `GuestSeatRequirementChanged` (L6 → L7). Changing `householdId` here is **not** allowed (400); use `moveGuests` | GST-2, D-19 |
@@ -294,14 +297,20 @@ Validation (DBD §4.2): `displayName` 1–200; partner names ≤ 200 (`partner1N
 | `updateTag` | `PATCH …/tags/{tagId}` | E · W | 200 `Tag` | 409 `name-taken` | rename | GST-4 |
 | `deleteTag` | `DELETE …/tags/{tagId}` | E · W | 204 | — | Cascades `guest_tag` (intra-module) | GST-4 |
 
-`listGuests` parameters: `q`; `householdId`; `tagId` (repeatable, any-of); `ageGroup` (repeatable); `rsvpStatus` ∈ `ATTENDING|DECLINED|NO_ANSWER` (repeatable); `seating` ∈ `SEATED|UNSEATED|NEEDS_ATTENTION` (repeatable); `origin` (repeatable); `sort` ∈ `lastName` (default; then `firstName`, `id`), `firstName`, `householdName`, `createdAt`; `page`, `size`. `NO_ANSWER` and `UNSEATED` use the provider's `Exclude` sets (LLD §3.3). "Seated + no answer" (a moved guest, LLD §6.6) is `seating=SEATED&rsvpStatus=NO_ANSWER`.
+`listGuests` / `searchGuests` parameters: `householdId`; `tagId` (repeatable, any-of); `ageGroup` (repeatable); `rsvpStatus` ∈ `ATTENDING|DECLINED|NO_ANSWER` (repeatable); `seating` ∈ `SEATED|UNSEATED|NEEDS_ATTENTION` (repeatable); `origin` (repeatable); `mealOptionId` (repeatable, any-of: attending guests whose answer has that meal; G-1, slice 7.5); `sort` ∈ `lastName` (default; then `firstName`, `id`), `firstName`, `householdName`, `createdAt`; `page`, `size`. `NO_ANSWER` and `UNSEATED` use the provider's `Exclude` sets (LLD §3.3). "Seated + no answer" (a moved guest, LLD §6.6) is `seating=SEATED&rsvpStatus=NO_ANSWER`.
 
 ```ts
 type GuestOrigin = 'MANUAL' | 'IMPORT' | 'PLUS_ONE';
 type Household = { id: UUID; displayName: string; contactEmail: string | null; contactPhone: string | null;
                    plusOneAllowance: number; notes: string | null; memberCount: number;
                    anonymized: boolean; version: number; createdAt: Instant; updatedAt: Instant };
-type HouseholdDetail = Household & { members: Guest[] };          // invitation: listInvitations?householdId=
+type HouseholdDetail = Household & { members: HouseholdMemberDetail[] };   // invitation: listInvitations?householdId=
+type HouseholdMemberDetail = Guest & { rsvp: GuestRsvp | null };   // G-1; null = no answer
+type GuestRsvp = { attending: boolean; mealOptionId: UUID | null; answeredAt: Instant;
+                   dietaryNotes: string | null;          // always null when dietaryNotesRedacted (D-57)
+                   dietaryNotesRedacted: boolean };      // true iff the caller is a VIEWER, whatever the answer holds
+type PersonName = { firstName: string; lastName: string | null };   // G-8; the SPA formats it (order, <bdi>)
+type SearchRequest = { q: string /* 2..100, A4 normalization */ };   // body of the …/search operations (G-4)
 type NewGuest = { firstName: string; lastName?: string; ageGroup?: AgeGroup /* ADULT */; needsSeat?: boolean;
                   email?: string; phone?: string; notes?: string; tagIds?: UUID[] };
 type CreateHouseholdRequest = { displayName: string; contactEmail?: string; contactPhone?: string;
@@ -315,7 +324,9 @@ type CreateGuestRequest = NewGuest & { householdId: UUID };
 type UpdateGuestRequest = Partial<Omit<NewGuest, 'tagIds'>> & { tagIds?: UUID[] /* replaces */; version: number };
 type GuestListItem = Omit<Guest, 'notes'> & { householdName: string;
                      rsvpStatus: 'ATTENDING' | 'DECLINED' | 'NO_ANSWER';
-                     seating: 'SEATED' | 'UNSEATED' | 'NEEDS_ATTENTION' };
+                     seating: 'SEATED' | 'UNSEATED' | 'NEEDS_ATTENTION';
+                     mealOptionId: UUID | null;        // G-1: the attending answer's meal; never dietary notes
+                     tableId: UUID | null; tableName: string | null };   // G-8: set iff seating is SEATED or NEEDS_ATTENTION
 type Tag = { id: UUID; name: string; guestCount: number; version: number };
 type BulkTagRequest = { guestIds: UUID[] /* 1..1000 */; addTagIds?: UUID[]; removeTagIds?: UUID[] };
 type VersionedRef = { id: UUID; version: number };
@@ -344,8 +355,9 @@ type ImportBatch = { id: UUID; status: 'PREVIEWED' | 'COMMITTED' | 'CANCELLED'; 
                      expiresAt: Instant; createdAt: Instant; result: ImportResult | null };
 type ImportRow = { rowNo: number /* 1-based data row */; status: 'VALID' | 'ERROR';
                    values: Record<string, string | null>;      // the template columns
-                   errors: { column: string; code: string }[];
-                   duplicates: { on: 'NAME' | 'EMAIL' | 'PHONE'; matchedGuestId: UUID | null; matchedRowNo: number | null }[] };
+                   errors: { column: string; code: string }[];   // code: PROBLEM_TYPES §5 (G-2)
+                   duplicates: { on: 'NAME' | 'EMAIL' | 'PHONE'; matchedGuestId: UUID | null; matchedRowNo: number | null;
+                                 matchedGuestName: PersonName | null }[] };   // G-8: the existing guest's current name; null for row matches or a guest deleted since
 type CommitImportRequest = { version: number; excludedRows: number[] /* ERROR rows are always excluded */ };
 type ImportResult = { householdsCreated: number; guestsCreated: number; tagsCreated: number;
                       rowsImported: number; rowsExcluded: number };
@@ -355,9 +367,10 @@ type ImportResult = { householdsCreated: number; guestsCreated: number; tagsCrea
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
-| `listInvitations` | `GET …/invitations?state&householdId&q&page&size&sort` | V · R | 200 `Page<Invitation>` | — | `state` (repeatable) = display state (`REVOKED > RESPONDED > OPENED > delivery`, DBD §4.4); `sort` ∈ `householdName` (default), `lastSentAt`, `lastRespondedAt` | INV-3 |
+| `listInvitations` | `GET …/invitations?state&householdId&page&size&sort` | V · R | 200 `Page<Invitation>` | — | `state` (repeatable) = display state (`REVOKED > RESPONDED > OPENED > delivery`, DBD §4.4); `sort` ∈ `householdName` (default), `lastSentAt`, `lastRespondedAt` | INV-3 |
+| `searchInvitations` | `POST …/invitations/search?state&householdId&page&size&sort`, body `SearchRequest` | V · R | 200 `Page<Invitation>` | — | As `listInvitations`, plus the household-name search `q` in the body (§A3, G-4). Read-only | INV-3 |
 | `getInvitation` | `GET …/invitations/{invitationId}` | V · R | 200 `Invitation` | — | | INV-3 |
-| `listRsvpSubmissions` | `GET …/invitations/{invitationId}/submissions?page&size` | V · R | 200 `Page<RsvpSubmissionView>` (newest first) | — | History (RSVP-9); scrubbed entries show `changes: null` | RSVP-9 |
+| `listRsvpSubmissions` | `GET …/invitations/{invitationId}/submissions?page&size` | V · R | 200 `Page<RsvpSubmissionView>` (newest first) | — | History (RSVP-9); scrubbed entries show `changes: null`. For a `VIEWER`, `dietaryNotes` changes are left out (D-57, §B10) | RSVP-9 |
 | `sendInvitations` | `POST …/invitations/send` + **`Idempotency-Key`** | E · W | **202** `SendInvitationsResponse` | 400 missing key; 422 `idempotency-key-reused`; 409 `wedding-not-planning` (`COMPLETED`); 429 (W2) | L0 → L2 asc `FOR UPDATE` → per invitation `SENDING` + enqueue `inv:{id}:{requestId}` (L8) (CONC §8, LLD §6.3). Skips are reported, not errors. Emails go out asynchronously within the provider's daily quota | INV-4, D-33 |
 | `revealInvitationLink` | `POST …/invitations/{invitationId}/link` | E · W | 200 `InvitationLink`, `no-store` | 409 `invitation-revoked`; 409 `wedding-not-planning`; 429 (W5) | POST so it's never prefetched or cached; decrypt in memory; audit `LINK_REVEALED` in the same (read-write) tx (HLD §9.1) | INV-5 |
 | `regenerateInvitationLink` | `POST …/invitations/{invitationId}/regenerate` | E · W | 200 `Invitation` | 409 `wedding-not-planning` | One `UPDATE` (new hash/ciphertext, `token_generation + 1`, clears `revoked_at`); cancels queued email, `SENDING → NOT_SENT` (LLD §3.4); waits for an in-flight RSVP on L2 (CONC §16). Audit `LINK_REGENERATED`. Reveal separately | INV-6 |
@@ -367,14 +380,16 @@ type ImportResult = { householdsCreated: number; guestsCreated: number; tagsCrea
 type InvitationDisplayState = 'NOT_SENT' | 'SENDING' | 'SENT' | 'FAILED' | 'OPENED' | 'RESPONDED' | 'REVOKED';
 type Invitation = { id: UUID; householdId: UUID; householdName: string; hasContactEmail: boolean;
                     displayState: InvitationDisplayState; deliveryStatus: 'NOT_SENT' | 'SENDING' | 'SENT' | 'FAILED';
-                    lastSentAt: Instant | null; lastFailureCode: string | null; firstOpenedAt: Instant | null;
-                    lastRespondedAt: Instant | null; revokedAt: Instant | null; tokenGeneration: number };
+                    lastSentAt: Instant | null; lastFailureCode: string | null /* PROBLEM_TYPES §6 (G-2) */; firstOpenedAt: Instant | null;
+                    lastRespondedAt: Instant | null; revokedAt: Instant | null; tokenGeneration: number;
+                    memberCount: number; attendingCount: number };   // G-5: household members now; of them, answered attending
 type SendInvitationsRequest = { invitationIds: UUID[] /* 1..500, distinct */ };
 type SendInvitationsResponse = { requestId: UUID; queued: UUID[];
   skipped: { invitationId: UUID; reason: 'REVOKED' | 'NO_CONTACT_EMAIL' | 'ALREADY_SENDING' }[] };
 type InvitationLink = { url: string /* https://app.<domain>/rsvp#<43 chars> */; tokenGeneration: number };
 type RsvpSubmissionView = { id: UUID; submittedAt: Instant; tokenGeneration: number;
                             changes: { guestId: UUID; field: string; from: string | null; to: string | null }[] | null };
+// D-57 (G-1): for a VIEWER caller, entries with field = 'dietaryNotes' are left out of `changes`
 ```
 No contact email or PII appears in `Invitation` beyond the household name; the token never appears except in `InvitationLink`. INV-9 reminders (should-have) will be `POST …/invitations/remind` with the same shape and `Idempotency-Key` rules as `sendInvitations`.
 
@@ -397,6 +412,7 @@ type RsvpPage = {
   members: { guestId: UUID; firstName: string; lastName: string | null; ageGroup: AgeGroup; origin: GuestOrigin;
              answer: { attending: boolean; mealOptionId: UUID | null; dietaryNotes: string | null } | null }[];
   mealOptions: { id: UUID; name: string }[];      // active options only
+  confirmationEmailSent: boolean | null;          // G-7: null on GET; on PUT, true iff this save queued (or merged into) the D-18 summary email
 };
 type RsvpSubmission = {
   rsvpVersion: number;
@@ -427,7 +443,7 @@ type Dashboard = {
              seatsTaken: number; totalCapacity: number };                                         // DSH-4
 };
 ```
-"Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1). Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4).
+"Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1). Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4). Its response shape is **deferred** with DSH-5 (UX gap G-6, §B10).
 
 ### B9. Seating (SEAT-1…9, D-15, D-19, D-29)
 
@@ -452,13 +468,44 @@ type Assignment = { guestId: UUID; tableId: UUID; takesSeat: boolean; needsAtten
 type SeatingGuest = { guestId: UUID; firstName: string; lastName: string | null; householdId: UUID;
                       householdName: string; ageGroup: AgeGroup; needsSeat: boolean;
                       rsvpStatus: 'ATTENDING' | 'DECLINED' | 'NO_ANSWER'; tableId: UUID | null; tags: TagRef[] };
-type AttentionItem = { guestId: UUID; tableId: UUID; reason: 'DECLINED'; since: Instant };
+type AttentionItem = { guestId: UUID; tableId: UUID; reason: 'DECLINED'; since: Instant;
+                       guestName: PersonName; tableName: string };   // G-8
 type CreateTableRequest = { name: string; capacity: number; shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number };
 type UpdateTableRequest = Partial<CreateTableRequest> & { version: number };   // merge patch
 type AssignSeatRequest = { guestId: UUID; tableId: UUID };
 type MoveSeatRequest = { tableId: UUID; fromTableId: UUID };
 ```
 Validation (DBD §4.5): `name` 1–50 (unique per plan, case-insensitive → `name-taken`, through the unique index `(wedding_id, plan_id, lower(name))` in V10, D-46), `capacity` 1–30, `posX`/`posY` −100,000…100,000; `tableId ≠ fromTableId`. SEAT-10 (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+
+### B10. UX gap additions (G-1…G-8)
+The UX design ([UX.md §13](../ux/UX.md#13-api-gaps-found-by-the-ux-design)) found eight places where the screens need more than this API returned. They are closed here, before the slices that use them, by the types and rows marked "G-n" in §B4–§B9. Every change is additive under §A15 (new fields, new operations, new filter values), with one exception: the `q` parameter is removed from three `GET` lists before any of them exists in `contracts/openapi.yaml` (G-4), so no deployed client is affected. None needs a migration.
+
+| Gap | Resolution | Where | Slice |
+|---|---|---|---|
+| G-1 RSVP answer details for the couple | `HouseholdDetail.members[].rsvp: GuestRsvp \| null`; `GuestListItem.mealOptionId`; `mealOptionId` filter on `listGuests`/`searchGuests`. Dietary notes only for `EDITOR`+ (D-57), see below | §B4; LLD §3.3–§3.4 | 7.5 (needs `rsvp_response`, V8); the SPI hook may land in 7.3 |
+| G-2 Field error codes | Closed lists: `errors[].code` and `ImportRow.errors[].code` in [PROBLEM_TYPES §5](PROBLEM_TYPES.md#5-field-error-codes-g-2), `Invitation.lastFailureCode` in [§6](PROBLEM_TYPES.md#6-invitation-delivery-failure-codes-g-2) | §B4–§B6 | Each code from the slice that first emits it: 7.2 (wedding fields), 7.3 (guests, import), 7.4 (`lastFailureCode`), 7.5 (RSVP) |
+| G-3 Portal language | No API change in the MVP: a browser-local preference overrides `Me.user.locale` (D-55). `PATCH /api/v1/users/me { locale }` comes with NTF-3 (post-MVP) | — | SPA shell (any slice) |
+| G-4 Guest names in request URIs | Name search moves to a POST body: `searchGuests`, `searchHouseholds`, `searchInvitations`; the `GET` lists keep every other filter and lose `q` (§A3). Reasoning below | §A3, §B4, §B6; THREAT_MODEL TM-I14 | 7.3 (guests, households), 7.4 (invitations) |
+| G-5 Invitation member and answer counts | `Invitation.memberCount`, `Invitation.attendingCount` | §B6; LLD §3.3–§3.4 | 7.4 (`attendingCount` is 0 until 7.5 stores answers) |
+| G-6 DSH-5 activity shape | **Deferred** with DSH-5, a should-have outside the MVP scope (PRD §7). UX's proposed `ActivityItem = { invitationId, householdName, submittedAt, attending, declined }` is the starting point; when it is scheduled it must stay within what a `VIEWER` may read (no dietary notes, D-57) and adds the `(wedding_id, submitted_at DESC)` index (DBD §4.4). The dashboard slot stays hidden until then | §B8 | Not scheduled |
+| G-7 Confirmation email flag | `RsvpPage.confirmationEmailSent: boolean \| null` | §B7; LLD §3.4 | 7.5 |
+| G-8 Names returned as ids only | `PersonName`; `GuestListItem.tableId`/`tableName`; `AttentionItem.guestName`/`tableName`; `ImportRow.duplicates[].matchedGuestName` | §B4, §B5, §B9; LLD §3.3, §3.5 | 7.3 (`matchedGuestName`), 7.8 (table and attention names; `tableId`/`tableName` stay `null` until seating exists) |
+
+**G-1 with D-57: how dietary notes are withheld from `VIEWER`s.** The owner's decision: "EDITOR and OWNER (Recommended)". Dietary notes are shown to `EDITOR`+ only; `VIEWER`s see meal choices and counts (D-57, [OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)).
+- **Decided on the server from the caller's role, never by the client.** `getHousehold` runs under `WeddingAccess.require(w, VIEWER, READ)`; the guest service reads `WeddingContext.role()` and asks the `invitation` module's `GuestAnswerProvider` for answers **with or without** notes (LLD §3.3). For a `VIEWER` the notes are not selected from the database at all, so they can't leak through a serializer, a log line or a later refactoring of the response mapping.
+- **Shape for a `VIEWER`:** every `GuestRsvp` has `dietaryNotes: null` and `dietaryNotesRedacted: true`, on every answer whatever it holds (also for declines, which can't have notes). The flag depends only on the role, so it doesn't reveal **whether** a guest wrote a note; `null` alone would be ambiguous with "no notes" (§A2 keeps optional fields present). For `EDITOR`/`OWNER`: the stored notes (or `null`) and `dietaryNotesRedacted: false`.
+- **Everywhere else notes could reach a `VIEWER`:** `GuestListItem` carries `mealOptionId` only, never notes (any role); `listRsvpSubmissions` leaves out the `changes` entries whose `field` is `dietaryNotes` (the diff's field name for the notes, of members and plus-ones alike) for a `VIEWER` (the history diff was the other place they leaked, UX.md §13 G-1); `exportGuests` is already `EDITOR`+ (D-42); `getDashboard` and the planned DSH-5 feed carry none. Meal choices (`mealOptionId`, the meal filter, the DSH-2 counts) stay visible to every role, as D-57 says.
+- Tests: THREAT_MODEL AT-18.
+
+**G-4: why a POST body and not log redaction.** UX.md proposed either stripping the query string of `/api/**` from Caddy's access log and the app's request logging, or moving the search to a POST body, and recommended redaction. This design takes the POST body:
+- **THREAT_MODEL §8.5 is a rule about URLs, not about logs:** "PII never in URLs (ids only; tokens in the fragment; invite tokens in the body)". Redaction would keep guest names in URLs and add an exception to that rule; the body keeps the rule true without one.
+- **It follows the project's own precedent.** The co-owner invite token goes in a JSON body "never in a path, query or header" (§B2), and the RSVP token in `Authorization` rather than a custom header, because "a custom `X-` header would be logged in full unless every deployment remembered a `log` filter" (HLD §9.2). Query-string redaction is exactly that kind of filter: it has to be configured, and kept, in every layer that can record a URI (Caddy's `log` directive, any Tomcat access log, tracing spans or HTTP-exchange recording if they are enabled later, error logs that print a URL, a future CDN or load balancer). PII payloads are never logged by rule (CLAUDE.md, THREAT_MODEL TM-I10), so a body needs no per-layer filter.
+- **Cost is small and contained.** Three extra operations that reuse the list's parameter binding and query service; the `GET` lists keep every filter that isn't free text, so id-only URLs stay the norm and nothing is lost to caching (every API response is `no-store` anyway, §A13). A POST read needs the CSRF header (the SPA sends it on every unsafe request anyway) and isn't retried by default (§A7 now lists it as safe). An HTTP `QUERY` method (a safe method with a body, IETF httpbis work) would fit even better, but our toolchain (springdoc, Orval, the fetch client) can't be assumed to support it; POST works everywhere.
+- **Not done:** redacting the query string as well. With no free text in any query string, there is nothing to redact; the log-scanning test (THREAT_MODEL AT-14) now also searches for a known guest name, so a regression is caught instead of filtered.
+
+**G-7 semantics.** `confirmationEmailSent` is `true` in the `submitPublicRsvp` response when that save enqueued or merged into the household's coalesced confirmation email (`OutboundEmails.enqueue` returned `ENQUEUED` or `COALESCED`, D-18, CONC §14); `false` when no email was queued (no contact email on the household); `null` on `getPublicRsvp`. The email goes out within the coalescing window (5 min, 15 min cap) and can still fail, so the page says "We'll email you a summary", not "We've emailed you". It reveals no address; a link holder learns only whether the couple has an email for the household, which the confirmation email itself would show the household anyway (THREAT_MODEL TM-I3).
+
+**G-8 conventions.** Names are `PersonName` objects, not preformatted strings, like `Guest` and `SeatingGuest`: the SPA formats every name in one place (order, `<bdi>` for RTL, ACCESSIBILITY_AND_I18N §3.4). Names are read when the response is built: `matchedGuestName` is not stored in the import preview, so it shows the guest's current name and is `null` if the guest was deleted since the upload. No new exposure: each name is already readable by the same caller through another operation of the same wedding (`getGuest`, `getSeatingPlan`), and the import preview stays `EDITOR`+.
 
 ---
 
