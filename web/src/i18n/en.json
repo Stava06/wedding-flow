@@ -153,6 +153,7 @@
   "wedding.help.invitationMessage": "Plain text. Guests see it exactly as written, with your line breaks.",
   "wedding.preview": "Preview",
   "wedding.loading": "Loading the wedding…",
+  "shell.loadingPage": "Loading…",
   "wedding.loadFailed.title": "Wedding",
   "wedding.roleChanged": "Your role on this wedding is now {role}.",
   "wedding.readOnly.archived": "This wedding was archived on {date} and is read-only.",
