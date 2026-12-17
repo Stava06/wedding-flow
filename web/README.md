@@ -99,7 +99,8 @@ Production: `script-src 'self'; style-src 'self'` plus two hashes, with no `'uns
   `check:csp:browser` sees them: its iOS pass fails if the iOS style doesn't appear (the emulation
   stopped working) and both passes fail on any violation. After a React Aria upgrade that changes
   either text, update the hash in `csp.ts` and API.md §A12 together: `src/test/cspDoc.test.ts`
-  fails if the `style-src` (and the other core directives) of §A12 and `csp.ts` differ.
+  fails if the `style-src` (and the other core directives) of §A12 and `csp.ts` differ (it reads
+  `docs/api/API.md` with Node's `fs`: Vite's `?raw` import refuses files outside its workspace root).
 
 ## API layer
 
@@ -125,13 +126,22 @@ Production: `script-src 'self'; style-src 'self'` plus two hashes, with no `'uns
   `oauth2Login().loginPage`); after login the BFF always redirects to `/app` (API.md §A14).
 - **`/app`** shows a skeleton while `getMe` provisions the user, then goes to `wf.returnTo` if set,
   else by wedding count: 0 → `/weddings/new`, 1 → its dashboard, more → `/weddings` (UX.md §2.2).
-  A non-401 failure shows the error panel (message by error class, "Try again", `traceId`).
+  A non-401 failure shows the error panel (message by error class, "Try again", `traceId`; only the
+  message is `role="alert"`).
+- **`wf.returnTo` is validated on write and on read** (`isLocalPath`, THREAT_MODEL TM-E7): a path
+  starting with exactly one `/`, no control characters, resolving to our own origin; never `/app`
+  or `/app/`. A tampered value is dropped and `/app` routes by wedding count.
+- **Sign-in loop guard:** `signIn()` stores `wf.signInAt` (a timestamp). A 401 on `/app` within
+  30 s of it means the session didn't stick (cookie not stored, proxy misconfigured): `/app` shows
+  "We couldn't keep you signed in" with "Try again" (a new, deliberate sign-in) instead of
+  redirecting through Keycloak's SSO forever. A successful `getMe` on `/app` clears it.
 - **The portal shell** calls `getMe` (`useMe`, 60 s stale time) on every portal page: it checks the
   session, bootstraps the `__Host-XSRF-TOKEN` cookie (API.md §A10) and shows "Signed in as
   `<bdi>`name`</bdi>`" (display name, else email) next to the account menu.
 - **The landing page** probes `getMe` once (no retry): signed in → `/app`; 401 → stays.
 - **Sign-out** is `SignOutForm`: a top-level POST to `/logout` with the raw cookie value in `_csrf`
-  (D-62). If the cookie is missing, one `getMe` call sets it first. It clears `wf.invite` and writes
+  (D-62). If the cookie is missing, one `getMe` call sets it first; if that fails (other than 401),
+  a visible error replaces the silent no-op. It clears `wf.invite` and writes
   `wf.signedOut` so other tabs show `/signed-out`. The BFF then sends the browser through Keycloak's
   end-session endpoint back to the fixed `post_logout_redirect_uri` **`/signed-out`** (D-68).
 - **`/signed-out`** confirms the sign-out and links "Sign in again" (top-level, BFF login start). It
@@ -164,8 +174,12 @@ value). Such errors are logged in development and **fail any test** that causes 
 `i18n.test.tsx` formats every catalog message through both `t()` and `rich()` with sample values and
 asserts no ICU syntax reaches the output; a new argument name needs a sample there.
 
+`I18nProvider` takes the account locale as a prop (`App` reads it from the cached `getMe`), so it
+doesn't depend on TanStack Query: the separate RSVP entry (D-63) can use it without the portal's
+data layer.
+
 Locale (D-55): the browser-local override (`localStorage` `wf.locale`, account menu) wins over the
-account's locale (`Me.user.locale`, once `getMe` exists), then the browser's languages, then
+account's locale (`Me.user.locale` from `getMe`), then the browser's languages, then
 English. `<html lang dir>` follows the active locale, and React Aria gets it through its
 `I18nProvider`.
 

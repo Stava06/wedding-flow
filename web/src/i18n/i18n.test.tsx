@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { createIntl, type IntlConfig } from 'react-intl';
 import { describe, expect, it } from 'vitest';
@@ -96,11 +95,9 @@ function withI18n(): I18nContextValue {
     return null;
   }
   render(
-    <QueryClientProvider client={new QueryClient()}>
-      <I18nProvider>
-        <Probe />
-      </I18nProvider>
-    </QueryClientProvider>,
+    <I18nProvider>
+      <Probe />
+    </I18nProvider>,
   );
   if (captured === undefined) throw new Error('I18nProvider did not render');
   return captured;

@@ -1,6 +1,13 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import apiDoc from '../../../docs/api/API.md?raw';
 import { productionCsp, REACT_ARIA_STYLE_HASHES } from '../../csp';
+
+// Read with Node, not a Vite `?raw` import: Vite only serves files inside its workspace root, and
+// docs/ is outside web/ (whether it's allowed depended on files in parent directories).
+// Vitest runs from web/ (its root), under jsdom, where import.meta.url isn't a file: URL.
+const apiDoc = readFileSync(resolve(process.cwd(), '../docs/api/API.md'), 'utf8');
 
 // API.md §A12 documents the production CSP that Caddy will send; web/csp.ts is what `vite preview`
 // sends and `check:csp:browser` verifies. After a React Aria upgrade both must change together (D-61).

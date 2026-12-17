@@ -11,7 +11,6 @@ import {
   storeLocaleOverride,
   type MessageKey,
 } from './locale';
-import { useMe } from '../api/me';
 import { PLAIN_TAGS, RICH_TAGS, type MessageValues, type RichValues } from './richTags';
 
 export interface I18nContextValue {
@@ -71,11 +70,13 @@ function I18nBridge({
   return <I18nContext value={value}>{children}</I18nContext>;
 }
 
-/** react-intl (D-60) with the English catalog; the locale follows D-55. Needs a QueryClientProvider above it. */
-export function I18nProvider({ children }: { children: ReactNode }) {
+/**
+ * react-intl (D-60) with the English catalog; the locale follows D-55. The account's locale comes in
+ * as a prop, so this provider doesn't depend on TanStack Query or the generated client: the separate
+ * RSVP entry (D-63) can use it without them.
+ */
+export function I18nProvider({ children, accountLocale }: { children: ReactNode; accountLocale?: string | undefined }) {
   const [override, setOverrideState] = useState(readLocaleOverride);
-  // The account's locale (D-55) from getMe, once the portal has loaded it; this only reads the cache.
-  const accountLocale = useMe({ enabled: false }).data?.user.locale;
   const locale = override ?? resolveLocale(accountLocale);
 
   const setOverride = useCallback((next: string | undefined) => {

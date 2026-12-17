@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   Button,
   Header,
@@ -10,6 +10,7 @@ import {
   Separator,
   type Selection,
 } from 'react-aria-components';
+import { ApiProblemError } from '../api/http/problem';
 import { ensureCsrfCookie } from '../api/me';
 import { useI18n } from '../i18n/I18nProvider';
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from '../i18n/locale';
@@ -33,6 +34,7 @@ export function AccountMenu() {
   const { t, override, setOverride } = useI18n();
   const [theme, setTheme] = useThemePreference();
   const signOutForm = useRef<HTMLFormElement>(null);
+  const [signOutFailed, setSignOutFailed] = useState(false);
 
   return (
     <>
@@ -90,9 +92,13 @@ export function AccountMenu() {
               className={itemClass}
               onAction={() => {
                 // The form posts the CSRF cookie's value (D-62); getMe sets the cookie if it's missing.
+                setSignOutFailed(false);
                 void ensureCsrfCookie().then(
                   () => signOutForm.current?.requestSubmit(),
-                  () => undefined, // a 401 starts the session-expiry handling; other errors: nothing to post
+                  (error: unknown) => {
+                    // A 401 starts the session-expiry handling (sign in again); anything else is shown.
+                    if (!(error instanceof ApiProblemError && error.status === 401)) setSignOutFailed(true);
+                  },
                 );
               }}
             >
@@ -102,6 +108,11 @@ export function AccountMenu() {
         </Popover>
       </MenuTrigger>
       <SignOutForm ref={signOutForm} />
+      {signOutFailed && (
+        <p role="alert" className="text-sm text-danger-fg">
+          {t('shell.account.signOutFailed')}
+        </p>
+      )}
     </>
   );
 }
