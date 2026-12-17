@@ -45,6 +45,9 @@ class MeEndpointIT extends AbstractPostgresIT {
     @Autowired
     JsonMapper json;
 
+    @Autowired
+    com.weddingflow.shared.TenantContext tenantContext;
+
     @Test
     void firstCallProvisionsAndReturnsTheExactMeShape() throws Exception {
         String subject = "me-" + UUID.randomUUID();
@@ -101,6 +104,23 @@ class MeEndpointIT extends AbstractPostgresIT {
         assertThat(json.readTree(second).get("user").get("id")).isEqualTo(json.readTree(first).get("user").get("id"));
         assertThat(jdbc.sql("SELECT count(*) FROM identity.app_user WHERE subject = :sub")
                 .param("sub", subject).query(Long.class).single()).isEqualTo(1L);
+    }
+
+    /**
+     * ProvisioningFilter's finally (TENANCY §6.2): MockMvc runs the filter chain on this thread,
+     * so a leaked thread-local would be visible here after the request, successful or failed.
+     */
+    @Test
+    void tenantContextIsClearedAfterEachRequest() throws Exception {
+        tenantContext.clear();
+        mvc.perform(get("/api/v1/users/me").with(user("ctx-" + UUID.randomUUID(), "en")))
+                .andExpect(status().isOk());
+        assertThat(tenantContext.user()).isEmpty();
+        assertThat(tenantContext.wedding()).isEmpty();
+
+        mvc.perform(get("/api/v1/nothing-here").with(user("ctx-" + UUID.randomUUID(), "en")))
+                .andExpect(status().isNotFound());
+        assertThat(tenantContext.user()).isEmpty();
     }
 
     // ---- authorization matrix rows for 7.1 (THREAT_MODEL §5) -------------------------------
