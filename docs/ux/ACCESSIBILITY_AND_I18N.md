@@ -166,7 +166,7 @@ Playwright visual snapshots of the six wireframed screens in `he` (pseudo-conten
 
 ### 4.1 Message catalogs
 - One catalog per locale: `web/src/i18n/en.json` (source of truth) and `he.json`. Keys are semantic and namespaced by screen: `guests.bulk.delete.confirm.title`, never the English text as the key.
-- **Error texts come from the catalog keyed by the Problem `code`** (and sub-codes such as `PREVIEW_CHANGED`, field `errors[].code`), never from the Problem's `title`/`detail`, which are fixed English for developers (PROBLEM_TYPES §1). Unknown codes fall back to a per-status generic message (UX §7).
+- **Error texts come from the catalog keyed by the Problem `code`** (and sub-codes such as `PREVIEW_CHANGED`, field `errors[].code` from the closed list of [PROBLEM_TYPES §5](../api/PROBLEM_TYPES.md#5-field-error-codes-g-2), `Invitation.lastFailureCode` from §6), never from the Problem's `title`/`detail`, which are fixed English for developers (PROBLEM_TYPES §1). Unknown codes fall back to a per-status generic message (UX §7).
 - Enum values (RSVP status, invitation state, age group, role, wedding status) are translated through catalog keys; unknown enum values from a newer API (API.md §A2) render as the neutral "Other" label.
 - Missing keys: a CI check fails when `he.json` lacks a key in `en.json`, unless the key is listed in an allowlist during development (Hebrew translation can lag the first slices; the RSVP page's keys can't).
 - The catalogs are bundled (no runtime fetch from another origin, CSP `connect-src 'self'`); code-split per route so the RSVP page loads only its own keys.

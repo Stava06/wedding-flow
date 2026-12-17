@@ -304,8 +304,10 @@ class BffLoginFlowIT extends AbstractPostgresIT {
     static Stream<Arguments> brokenLogoutTokens() {
         return Stream.of(
                 Arguments.of("wrong iss", "iss", "https://other-issuer.example/realms/weddingflow"),
+                Arguments.of("missing iss", "iss", null),
                 Arguments.of("wrong aud", "aud", List.of("another-client")),
                 Arguments.of("missing events", "events", null),
+                Arguments.of("events as a string", "events", "http://schemas.openid.net/event/backchannel-logout"),
                 Arguments.of("nonce present", "nonce", "n-" + UUID.randomUUID()));
     }
 

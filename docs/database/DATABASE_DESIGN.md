@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-17 (UX gaps G-1, G-2: `last_failure_code` values, `changes` field name; no schema change) |
 | Scope | MVP tables only ([PRD §7](../product/PRD.md#7-mvp-scope)). Nothing for deferred features (vendors, budget, tasks, seating optimizer, planner workspaces) |
 | Inputs | [HLD §13](../architecture/HLD.md#13-inputs-for-phase-2-and-later); decisions D-01…D-25 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); [ADR-003](../adr/ADR-003-multi-tenancy.md), [ADR-005](../adr/ADR-005-api-design.md) |
 | Companion docs | [TENANCY_AND_SECURITY](TENANCY_AND_SECURITY.md) · [CONCURRENCY](CONCURRENCY.md) · [MIGRATIONS_AND_ENVIRONMENTS](MIGRATIONS_AND_ENVIRONMENTS.md) · [OPERATIONS](OPERATIONS.md) |
@@ -334,7 +334,7 @@ PK `(wedding_id, guest_id, tag_id)`; index `(wedding_id, tag_id)` for the tag fi
 | `delivery_status` | text | no | `'NOT_SENT'` | `IN ('NOT_SENT','SENDING','SENT','FAILED')` | INV-3 |
 | `send_request_id` | uuid | yes | | | INV-4: the request that moved it to `SENDING` (HLD §6.1 guard) |
 | `last_sent_at` | timestamptz | yes | | | |
-| `last_failure_code` | text | yes | | `≤ 64`, no PII | |
+| `last_failure_code` | text | yes | | `≤ 64`, no PII; one of the closed codes of [PROBLEM_TYPES §6](../api/PROBLEM_TYPES.md#6-invitation-delivery-failure-codes-g-2) (app rule, not a CHECK, so a new code needs no migration); set on `FAILED`, cleared by a re-send (LLD §5.2) | INV-3 (G-2) |
 | `first_opened_at` | timestamptz | yes | | | INV-3 `OPENED` |
 | `last_responded_at` | timestamptz | yes | | | INV-3 `RESPONDED` |
 | `rsvp_version` | bigint | no | `0` | | RSVP-6 household-level version (not JPA `@Version`) |
@@ -406,7 +406,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `submitted_at` | timestamptz | no | `now()` | |
 | `token_generation` | integer | no | | which link generation was used |
 | `rsvp_version_after` | bigint | no | | |
-| `changes` | jsonb | yes | | `[{guestId, field, from, to}]`, incl. plus-ones added/removed. Contains dietary text (PII) and plus-one names → scrubbed on erasure and anonymization |
+| `changes` | jsonb | yes | | `[{guestId, field, from, to}]`, incl. plus-ones added/removed. Contains dietary text (PII; `field = 'dietaryNotes'`, filtered out for `VIEWER`s by the API, D-57) and plus-one names → scrubbed on erasure and anonymization |
 | `scrubbed_at` | timestamptz | yes | | |
 
 - "Who answered" (RSVP-9) is the household link; guests have no identity (A-08), so no IP or device data is stored (PRV-1 minimization).
