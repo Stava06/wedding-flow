@@ -32,6 +32,12 @@ The ITs share one application context on a random port. Its OIDC client points a
 and logout tokens and checks the client secret and the PKCE verifier), so the real
 authorization-code flow runs without Keycloak. `MeEndpointIT` uses `oidcLogin()` instead.
 
+Because the context is shared, a test must never change its beans' state. In particular, don't use
+spring-security-test's `csrf()` (or `SecurityMockMvcRequestBuilders.formLogin()`/`logout()`, which
+call it): it replaces the `CsrfFilter`'s token repository for every later test, which then gets no
+`__Host-XSRF-TOKEN` cookie. Send the real double submit instead (the server's cookie echoed in
+`X-XSRF-TOKEN` or `_csrf`, as `MeEndpointIT` does). `TestCodeArchitectureTest` enforces this.
+
 ### Colima (macOS)
 Testcontainers needs the Colima socket and, for its cleanup container (Ryuk), the socket path
 *inside* the VM:
