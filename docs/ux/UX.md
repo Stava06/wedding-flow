@@ -333,7 +333,7 @@ Two clearly separated cards; flow in §10.8.
 - **Confirmation** (replaces the form, focus to its heading): "Thank you, your answers are saved." + a summary per member + "You can change your answers until 30 April 2027 using the same link." + "Keep your invitation email: the link in it is how you come back." Then "Change answers" (re-opens the form with the saved state). The page does not claim a confirmation email was sent (gap G-7).
 - **Errors:** 404 `invalid-invitation` → the generic invalid-link page (§6.17), identical for every cause (RSVP-7); 409 `stale-rsvp` → §10.4; 409 `rsvp-closed` → switch to the closed summary; 429 → "Too many attempts. Please wait a minute and try again." with the `Retry-After` countdown; 400 → field errors.
 - **Language:** `RsvpPage.wedding.locale` by default; the toggle is remembered on this device (`localStorage`, no PII).
-- **Mobile-first:** single column at 360 px, 44 px targets, `font.size.lg` body, no horizontal scroll at 320 px; works without the portal's JavaScript chunks (separate route chunk).
+- **Mobile-first:** single column at 360 px, 44 px targets, `font.size.lg` body, no horizontal scroll at 320 px; works without the portal's JavaScript chunks. **Bundle (D-63):** `/rsvp` is a separate Vite entry without React Router or TanStack Query, budget **~120 kB gzipped JavaScript**; a route chunk alone can't meet it, because React + React Router + TanStack Query + the React Aria primitives the page needs already weigh ~134 kB gzipped (PR #24 review). Built in the RSVP slice.
 
 ### 6.16 Co-owner invite acceptance (`/invite#<token>`)
 Flow in §10.6. Screens:
