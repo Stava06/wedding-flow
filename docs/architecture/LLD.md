@@ -444,11 +444,13 @@ public sealed interface RenderOutcome {
 public record EmailDispatched(WeddingId weddingId, EmailMessageId messageId, EmailKind kind, UUID contentRef,
                               Optional<UUID> requestRef, String providerMessageId, Instant occurredAt) { }
 public record EmailFailed(WeddingId weddingId, EmailMessageId messageId, EmailKind kind, UUID contentRef,
-                          Optional<UUID> requestRef, boolean permanent, String reasonCode, Instant occurredAt) { }
+                          Optional<UUID> requestRef, boolean permanent,
+                          Optional<EmailFailureCode> reasonCode, Instant occurredAt) { }  // present iff permanent
+public enum EmailFailureCode { INVALID_RECIPIENT, REJECTED, PROVIDER_ERROR, MAX_ATTEMPTS }  // PROBLEM_TYPES §6
 ```
 Internal: `EmailTransport` (`SmtpTransport` for Mailpit, a provider HTTP adapter later, Q-08), `EmailDispatcher` (§7.5), `DailyQuota` (`sent_count_today()`).
 
-**`EmailFailed.reasonCode` (G-2).** Each transport classifies a provider or SMTP response as transient or permanent. Permanent failures carry one of the closed codes of [PROBLEM_TYPES §6](../api/PROBLEM_TYPES.md#6-invitation-delivery-failure-codes-g-2) (`INVALID_RECIPIENT`, `REJECTED`, `PROVIDER_ERROR`; the reaper's `MAX_ATTEMPTS`), never a provider message. Transient codes (for example `TIMEOUT`, `PROVIDER_THROTTLED`, `PROVIDER_UNAVAILABLE`) stay in `email_message.last_error_code` and `email_attempt.error_code` and never reach the API; `invitation` ignores `permanent = false` events (§5.3).
+**`EmailFailed.reasonCode` (G-2).** Each transport classifies a provider or SMTP response as transient or permanent. Permanent failures carry one of the closed codes of [PROBLEM_TYPES §6](../api/PROBLEM_TYPES.md#6-invitation-delivery-failure-codes-g-2) (`INVALID_RECIPIENT`, `REJECTED`, `PROVIDER_ERROR`; `MAX_ATTEMPTS` when the 6th attempt fails transiently or the reaper fails the message), never a provider message. The set is closed by construction: `reasonCode` is an `Optional<EmailFailureCode>`, present exactly when `permanent` (the record's constructor enforces it). Detailed codes (for example `SMTP_550_5.1.1`, `SMTP_TIMEOUT`, `RENDER_ERROR`) stay in `email_message.last_error_code` and `email_attempt.error_code` and never leave the module; `invitation` ignores `permanent = false` events (§5.3). SMTP authentication failures are permanent `PROVIDER_ERROR`, as PROBLEM_TYPES §6 lists them, and so is a message whose kind has no registered `EmailContentProvider` (#30 review follow-ups).
 
 `cancelAll` runs under `app.wedding_id`, so the RLS policy scopes the `DELETE`. It deletes rather than cancels, because the rows hold recipient addresses (PII) of a wedding that no longer exists. A row the worker has already claimed is deleted too; the worker's "record outcome" step then finds no row and stops without publishing (§7.5).
 
@@ -1074,9 +1076,9 @@ public interface EndOfTransaction {
 ### 7.5 Email worker transactions
 1. **Claim** (autocommit statement): `claim_due_emails(limit, lease)`; the definer function crosses weddings by design (TEN §4.3).
 2. **Render** per message, transaction bound to its wedding: `EmailContentProvider.render`. `Cancel` → `status = CANCELLED`, attempt row `CANCELLED`, commit. The rendered body stays in memory.
-3. **Send** outside any transaction, throttled by `DailyQuota`.
+3. **Send** outside any transaction, throttled by `DailyQuota` (which counts `SENT` attempts only, V5). Right before it, a short transaction bound to the wedding re-checks the claim with a guarded update that also extends the lease (`status = 'SENDING' AND attempts = :attempt AND claimed_until > now()`); if the claim is gone, the message is skipped. Step 2 likewise only renders a row whose lease hasn't expired. A pass over a batch can outlive the claim-time lease, and this keeps a row another instance has re-claimed from going out twice (#30 review follow-up).
 4. **Record** per message, transaction bound to its wedding: insert `email_attempt`, update status (`SENT` / `PENDING` with backoff / `FAILED`), publish `EmailDispatched` or `EmailFailed` **in the same transaction**. If the row is gone (`cancelAll`), do nothing.
-5. **Reap** (one transaction, no wedding context): `reap_dead_emails()` returns `(id, wedding_id, kind, content_ref, request_ref)` and the worker publishes one `EmailFailed(permanent = true, "MAX_ATTEMPTS")` per row **in the same transaction**, so a crash can't leave a reaped message without its event (Phase 2 review follow-up). The registry table has no RLS, so publishing for several weddings in one transaction is fine. The richer return columns are DB delta Δ1 (§13).
+5. **Reap** (one transaction, no wedding context): `reap_dead_emails()` returns `(id, wedding_id, kind, content_ref, request_ref)` and the worker publishes one `EmailFailed(permanent = true, MAX_ATTEMPTS)` per row **in the same transaction**, so a crash can't leave a reaped message without its event (Phase 2 review follow-up). The registry table has no RLS, so publishing for several weddings in one transaction is fine. The richer return columns are DB delta Δ1 (§13).
 
 ---
 
@@ -1279,7 +1281,7 @@ Package roles used by the rules below (any depth under `internal`): `..app..` = 
 | R7 | No string-concatenated SQL: `JdbcClient.sql(…)` arguments are compile-time constants | ArchUnit (constant-argument check), TEN §3.5 |
 | R8 | `@Transactional` (incl. via `@ApplicationModuleListener`) only on classes in `..internal..app..`, `..internal..listeners..` and `platform.idempotency..`; never in `..web..`, `..publicweb..`, `..jobs..` or `..persistence..` | ArchUnit |
 | R9 | Every `Update*Request`/`Patch*Request` record has a `long version` component | ArchUnit/reflection (ADR-005) |
-| R10 | Event records: in a module's base package, are `record`s, contain only typed ids, enums, numbers, booleans, `Instant`, `LocalDate` and collections of those. No `String` fields, except an explicit allow-list: `reasonCode` (`EmailFailed`), `providerMessageId` (`EmailDispatched`, an opaque provider id) and `AccountDeleted.subject` (`OidcSubject`: issuer URL + Keycloak subject, pseudonymous, needed to delete the Keycloak user) | ArchUnit (guards "no PII in events", HLD §6) |
+| R10 | Event records: in a module's base package, are `record`s, contain only typed ids, enums, numbers, booleans, `Instant`, `LocalDate` and collections of those. No `String` fields, except an explicit allow-list: `providerMessageId` (`EmailDispatched`, an opaque provider id) and `AccountDeleted.subject` (`OidcSubject`: issuer URL + Keycloak subject, pseudonymous, needed to delete the Keycloak user) | ArchUnit (guards "no PII in events", HLD §6) |
 | R11 | Application code never calls `set_config(…, false)`, `SET app.`, `SET ROLE` | SQL-text scan test (TEN §6.4) |
 | R12 | `@Retryable`/`@RetryOnTransientDbError` only on `..internal..app..` public methods that are also `@Transactional` | ArchUnit |
 | R13 | `MANDATORY` propagation on the module API implementations listed in §7.1 | ArchUnit |
