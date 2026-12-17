@@ -46,6 +46,8 @@ import com.weddingflow.shared.WeddingId;
  *       batch size and the daily quota left.</li>
  *   <li>Per message: <b>render</b> in a transaction bound to its wedding through the kind's
  *       {@link EmailContentProvider} ({@code Cancel} → {@code CANCELLED} there and then);
+ *       <b>re-check the claim</b> (a guarded update that also extends the lease, in a short
+ *       transaction bound to the wedding) and skip the message if it was lost;
  *       <b>send</b> outside any transaction; <b>record</b> in a new transaction bound to the
  *       wedding: the attempt row, the status ({@code SENT} / {@code PENDING} with backoff /
  *       {@code FAILED}) and {@link EmailDispatched} or {@link EmailFailed}, together.</li>
@@ -57,6 +59,18 @@ import com.weddingflow.shared.WeddingId;
  * Every write after the claim is guarded by {@code status = 'SENDING' AND attempts = :attempt},
  * so a worker that lost its claim (lease expired and re-claimed, reaped, or deleted by
  * {@code cancelAll}) changes nothing and publishes nothing.
+ *
+ * <p><b>Claim re-check before each send.</b> A pass over a batch can outlive the claim-time
+ * lease (20 rows with slow SMTP replies take minutes), and another instance may then re-claim a
+ * row at the tail of the batch. So {@code findClaimed} only returns a row whose lease hasn't
+ * expired, and right before the send {@code renewClaim} confirms the claim and extends the lease
+ * from now; a row that fails either check is skipped without sending or recording anything.
+ *
+ * <p><b>Daily quota.</b> {@code sent_count_today()} counts only {@code SENT} attempts (V5), so
+ * failures that never reached the provider don't use it up. The check isn't atomic across
+ * instances: each instance reads the count and then claims, so during a rolling deploy two
+ * instances can overshoot the quota by up to one batch. That is acceptable for the
+ * single-instance demo (ADR-006); the provider enforces its own cap anyway.
  *
  * <p>Delivery is at-least-once: a crash after the provider accepted a message and before the
  * outcome is recorded resends it after the lease expires. Transports pass the message id as the
@@ -181,14 +195,22 @@ public class EmailDispatcher {
         switch (prepared) {
             case Prepared.Done done -> { }
             case Prepared.Failure failure -> record(claimed, failure.result());
-            case Prepared.Ready ready -> record(claimed, send(ready.email()));
+            case Prepared.Ready ready -> {
+                throttle();
+                if (Boolean.TRUE.equals(inWedding(claimed,
+                        () -> repository.renewClaim(claimed.id(), claimed.attempt(), properties.lease())))) {
+                    record(claimed, send(ready.email()));
+                } else {
+                    lost(claimed);
+                }
+            }
         }
     }
 
     private Prepared render(ClaimedEmail claimed) {
         Optional<QueuedEmail> found = repository.findClaimed(claimed.id(), claimed.attempt());
         if (found.isEmpty()) {
-            return new Prepared.Done();       // deleted by cancelAll, or the claim was lost
+            return new Prepared.Done();       // deleted by cancelAll, or the claim was lost or expired
         }
         QueuedEmail email = found.get();
         EmailContentProvider provider = providers.get(email.kind());
@@ -223,7 +245,6 @@ public class EmailDispatcher {
     }
 
     private SendResult send(OutgoingEmail email) {
-        throttle();
         try {
             return transport.orElseThrow().send(email);
         } catch (RuntimeException e) {

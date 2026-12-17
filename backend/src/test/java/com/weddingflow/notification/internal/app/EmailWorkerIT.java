@@ -19,6 +19,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -438,6 +439,84 @@ class EmailWorkerIT extends AbstractPostgresIT {
         assertThat(events).isEmpty();
     }
 
+    /**
+     * A pass can outlive the claim-time lease: a row whose lease expired while the worker was busy
+     * with an earlier row of the batch may already be re-claimed elsewhere, so it is skipped.
+     */
+    @Test
+    void aRowWhoseLeaseExpiredDuringTheBatchIsNotSent() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        enqueue(keyed(wedding, first, "inv:" + first));
+        enqueue(keyed(wedding, second, "inv:" + second));
+        AtomicBoolean expired = new AtomicBoolean();
+        provider.onRender(request -> {
+            if (expired.compareAndSet(false, true)) {
+                uncheckedSuperuser("UPDATE notification.email_message SET claimed_until = now() - interval '1 second' "
+                        + "WHERE status = 'SENDING' AND content_ref <> '" + request.contentRef() + "'");
+            }
+        });
+
+        assertThat(dispatcher().dispatchDue()).isEqualTo(2);
+
+        UUID rendered = provider.requests().getFirst().contentRef();
+        UUID skipped = rendered.equals(first) ? second : first;
+        assertThat(provider.requests()).hasSize(1);
+        assertThat(transport.sent()).singleElement()
+                .satisfies(email -> assertThat(email.to()).isEqualTo("guest-" + rendered + "@example.test"));
+        assertThat(column("status || ' ' || attempts", skipped)).isEqualTo("SENDING 1");
+        assertThat(attempts(UUID.fromString(column("id::text", skipped)))).isEmpty();
+        assertThat(events).singleElement().isInstanceOf(EmailDispatched.class);
+
+        // The expired row is claimable again and goes out on the next pass.
+        provider.onRender(request -> { });
+        assertThat(dispatcher().dispatchDue()).isEqualTo(1);
+        assertThat(column("status || ' ' || attempts", skipped)).isEqualTo("SENT 2");
+    }
+
+    /** The claim is re-checked (and the lease extended) right before the send, after rendering. */
+    @Test
+    void aLeaseThatExpiresBetweenRenderAndSendSkipsTheSend() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        provider.onRender(request -> uncheckedSuperuser("UPDATE notification.email_message "
+                + "SET claimed_until = now() - interval '1 second' WHERE content_ref = '" + request.contentRef() + "'"));
+
+        assertThat(dispatcher().dispatchDue()).isEqualTo(1);
+
+        assertThat(provider.requests()).hasSize(1);
+        assertThat(transport.sent()).isEmpty();
+        assertThat(column("status || ' ' || attempts", invitation)).isEqualTo("SENDING 1");
+        assertThat(attempts(UUID.fromString(column("id::text", invitation)))).isEmpty();
+        assertThat(events).isEmpty();
+    }
+
+    @Test
+    void theClaimIsRenewedBeforeTheSend() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        // Little lease left after rendering: the renewal gives the send a full lease from now.
+        provider.onRender(request -> uncheckedSuperuser("UPDATE notification.email_message "
+                + "SET claimed_until = now() + interval '1 second' WHERE content_ref = '" + request.contentRef() + "'"));
+        List<String> leaseAtSend = new CopyOnWriteArrayList<>();
+        transport.onSend(email -> {
+            try {
+                leaseAtSend.add(column("(claimed_until > now() + interval '90 seconds')::text", invitation));
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+            return null;
+        });
+
+        dispatcher().dispatchDue();
+
+        assertThat(leaseAtSend).containsExactly("true");
+        assertThat(column("status", invitation)).isEqualTo("SENT");
+    }
+
     // ---- concurrency, reaper, quota, purge -------------------------------------------------------
 
     /** CONCURRENCY §14: two workers (a rolling deploy) never claim, so never send, the same row. */
@@ -528,6 +607,33 @@ class EmailWorkerIT extends AbstractPostgresIT {
                 .containsExactlyInAnyOrder("SENT", "SENT", "PENDING");
     }
 
+    /** V5: failures that never reached the provider don't use up the daily quota. */
+    @Test
+    void failuresBeforeTheProviderDontUseUpTheQuota() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID broken = UUID.randomUUID();
+        enqueue(keyed(wedding, broken, "inv:" + broken));
+        superuser("UPDATE notification.email_message SET not_before = now() - interval '1 minute' WHERE content_ref = '"
+                + broken + "'");
+        UUID connectFails = UUID.randomUUID();
+        enqueue(keyed(wedding, connectFails, "inv:" + connectFails));
+        provider.fail(broken, new IllegalStateException("source unavailable"));
+        transport.thenAnswer(SendResult.Failed.transientFailure("SMTP_CONNECT"));
+        EmailDispatcher worker = dispatcher(properties(20, 2));
+
+        assertThat(worker.dispatchDue()).isEqualTo(2);      // a render error and a connection failure
+        assertThat(repository.sentCountToday()).isZero();
+
+        List<UUID> next = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        for (UUID ref : next) {
+            enqueue(keyed(wedding, ref, "inv:" + ref));
+        }
+        assertThat(worker.dispatchDue()).isEqualTo(2);      // the full quota is still there
+        assertThat(repository.sentCountToday()).isEqualTo(2);
+        assertThat(worker.dispatchDue()).isZero();
+        assertThat(transport.sent()).hasSize(3);             // the failed connection, then two sends
+    }
+
     @Test
     void withoutATransportNothingIsClaimed() throws SQLException {
         WeddingId wedding = newWedding();
@@ -607,6 +713,14 @@ class EmailWorkerIT extends AbstractPostgresIT {
     private static List<String> attempts(UUID messageId) throws SQLException {
         return superuserStrings("SELECT attempt_no || ' ' || outcome || ' ' || coalesce(error_code, 'null') "
                 + "FROM notification.email_attempt WHERE message_id = '" + messageId + "' ORDER BY attempt_no");
+    }
+
+    private static void uncheckedSuperuser(String sql) {
+        try {
+            superuser(sql);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void superuser(String sql) throws SQLException {
