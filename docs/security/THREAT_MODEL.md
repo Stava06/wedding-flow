@@ -127,7 +127,7 @@ flowchart LR
 | TM-I12 | Bearer tokens in session rows | No-op authorized-client repository: no access/refresh token persisted | ADR-004 §2, LLD §9.1; S6 |
 | TM-I13 | Cross-tenant facts through constraint errors | Covert-channel review; errors mapped to generic types | TEN §2.3 |
 | TM-I14 | Guest names in request URIs end up in Caddy access logs, app or trace logs (name search) | Free-text search is a POST body (`searchGuests`, `searchHouseholds`, `searchInvitations`); query strings carry only ids, enums and numbers; the SPA keeps the search out of its own URL too (UX.md §12) | UX gap G-4, D-66, API.md §A3, §B10; AT-14 |
-| TM-I15 | A `VIEWER` reads guests' dietary notes (health or religion, §8.2) | Withheld on the server by role: notes not even selected for a `VIEWER`; `dietaryNotes: null` + `dietaryNotesRedacted: true` on every answer, so existence isn't revealed; `dietaryNotes` entries dropped from the RSVP history; export `EDITOR`+ | D-57, D-67, D-42, API.md §B10; AT-18 |
+| TM-I15 | A `VIEWER` reads guests' dietary notes (health or religion, §8.2) | Withheld on the server by role: notes not even selected for a `VIEWER`; `dietaryNotes: null` + `dietaryNotesRedacted: true` on every answer, so existence isn't revealed; `dietaryNotes` entries filtered out of the RSVP history in SQL (`jsonb_path_query_array`, never selected); a notes-only edit shows a `VIEWER` an empty diff, indistinguishable from a no-op save because every `PUT` records a submission (CONC §5 step 7); export `EDITOR`+ | D-57, D-67, D-42, API.md §B10; AT-18 |
 
 ### Denial of service
 | ID | Threat | Mitigation | Trace |
@@ -147,7 +147,7 @@ flowchart LR
 | TM-E4 | Demoting/removing the last owner, or deleting an account that orphans a wedding | L1 lock + owner count → `last-owner`; account deletion blocked while last `OWNER` of a `PLANNING`/`COMPLETED` wedding elsewhere (D-39). On a read-only wedding the last owner may leave (D-47): the wedding stays with its workspace, read-only, and is anonymized by retention, so account erasure is never stuck | CONC §12, D-39, D-47; T14 |
 | TM-E5 | App role escalates in the DB | No `BYPASSRLS`, owns nothing, no role membership | D-21; T4, T11 |
 | TM-E6 | Code execution via Java-serialized session attributes (Spring Session JDBC) | Only the app writes session rows; the read-only ops role has no access; DB not exposed. Accepted residual risk (needs DB write access first) | TEN §5 |
-| TM-E7 | Open redirect after login/logout used for phishing | Fixed post-login `/app` and fixed `post_logout_redirect_uri`; no redirect parameters | API.md §A14; AT-16 |
+| TM-E7 | Open redirect after login/logout used for phishing | Fixed post-login `/app` and fixed `post_logout_redirect_uri` (`/signed-out`, D-68); no redirect parameters | API.md §A14; AT-16 |
 
 ### Abuse by legitimate users
 | ID | Threat | Mitigation | Trace |
@@ -236,7 +236,7 @@ HLD §13 "Phase 4" item; applied in the committed realm export (synthetic users 
 | AT-15 | Every `✓ʷ` operation on an `ARCHIVED` and a `CANCELLED` wedding → 409 `wedding-archived`; `deleteWedding`, `eraseGuest`, `exportGuests`, `updateMemberRole` and `removeMember` (incl. the last `OWNER` leaving) succeed; account deletion of the last `OWNER` of such a wedding in another workspace succeeds | TM-E2, D-37, D-47 |
 | AT-16 | Login and logout ignore any redirect parameters; post-login lands on `/app` | TM-E7 |
 | AT-17 | Realm checks against Keycloak in Testcontainers: Google first-login with an existing email doesn't link without re-authentication; 10 bad passwords → temporary lockout; weak password rejected | TM-S2, TM-S3 |
-| AT-18 | Dietary notes by role (D-57): a household with one note and one attending member without; as `VIEWER`, `getHousehold` returns `dietaryNotes: null` and `dietaryNotesRedacted: true` for both members (identical shape), and `listRsvpSubmissions` contains no `dietaryNotes` change; as `EDITOR` and `OWNER` the note and the change are present and `dietaryNotesRedacted` is `false`; no response of `listGuests`/`searchGuests` contains a note for any role | TM-I15 |
+| AT-18 | Dietary notes by role (D-57): a household with one note and one attending member without; as `VIEWER`, `getHousehold` returns `dietaryNotes: null` and `dietaryNotesRedacted: true` for both members (identical shape), and `listRsvpSubmissions` contains no `dietaryNotes` change; **notes-only resubmission:** the household saves again changing only a note, then saves once more with no change; as `VIEWER` both new submissions show `changes: []` (identical); as `EDITOR` the first shows the `dietaryNotes` change and the second `[]`; as `EDITOR` and `OWNER` the note and the change are present and `dietaryNotesRedacted` is `false`; no response of `listGuests`/`searchGuests` contains a note for any role | TM-I15 |
 
 ## 8. Data privacy (GDPR baseline, D-03)
 

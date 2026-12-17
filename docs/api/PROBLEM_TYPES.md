@@ -19,7 +19,7 @@ RFC 9457 rules this design relies on [src: RFC 9457, https://www.rfc-editor.org/
 | `status` | The HTTP status |
 | `detail` | Safe, occurrence-specific English sentence for logs and developers. Never PII, ids of other weddings, SQL, constraint names, class names or stack traces |
 | `instance` | The request path (Spring's default). For the public chain it is always `/api/v1/public/rsvp`; the token is never part of a path (D-22) |
-| `code` (ext.) | UPPER_SNAKE machine code. Equal to the slug (`STALE_VERSION`) unless a row lists sub-codes (`forbidden`: `ROLE`, `CSRF`; `conflict`: `ALLOWANCE_BELOW_PLUS_ONES`, `ANONYMIZED`). **For `validation-failed` it is always `VALIDATION_FAILED`**; the specific reasons are in `errors[].code` (§5). Where API.md writes "400 `code = X`" (`VERSION_REQUIRED`, `CONFIRMATION_MISMATCH`, `CSV_*`, …), `X` is an `errors[].code` |
+| `code` (ext.) | UPPER_SNAKE machine code. Equal to the slug (`STALE_VERSION`) unless a row lists sub-codes (`forbidden`: `ROLE`, `CSRF`; `stale-version`: `PREVIEW_CHANGED`; `conflict`: `ALLOWANCE_BELOW_PLUS_ONES`, `ANONYMIZED`). **For `validation-failed` it is always `VALIDATION_FAILED`**; the specific reasons are in `errors[].code` (§5). Where API.md writes "400 `code = X`" (`VERSION_REQUIRED`, `CONFIRMATION_MISMATCH`, `CSV_*`, …), `X` is an `errors[].code` |
 | `errors` (ext.) | `validation-failed` only, never empty: `[{ pointer, code, detail }]`, `pointer` = RFC 6901 JSON Pointer into the body (`""` = the whole body), or `#/query/<name>`, `#/header/<name>`, `#/path/<name>`; `code` from §5 |
 | `traceId` (ext.) | The request's trace id (also in `X-Trace-Id`, [API.md §A9](API.md#a9-correlation-ids)), so support can find the log line |
 | type-specific (ext.) | Listed per row; ids only from the caller's own wedding |
@@ -123,7 +123,7 @@ X-Content-Type-Options: nosniff
 | `DATE_IN_PAST` | The date is before today in the wedding's time zone | `eventDate` on create | 7.2 |
 | `DEADLINE_AFTER_EVENT` | `rsvpDeadline` is after `eventDate` | `rsvpDeadline` | 7.2 |
 | `NEEDS_SEAT_REQUIRED` | `needsSeat` is `false` for an `ADULT` or `CHILD` (D-19) | `needsSeat`; CSV `needs_seat` | 7.3 |
-| `MOVE_TARGET_IS_SOURCE` | The target household is one of the source households | `/targetHouseholdId` in `moveGuests` | 7.3 |
+| `MOVE_TARGET_IS_SOURCE` | A move's target is (one of) its source(s) | `/targetHouseholdId` in `moveGuests` (target = a source household); `/tableId` in `moveSeat` (`tableId = fromTableId`) | 7.3, 7.8 |
 | `LIMIT_REACHED` | A per-wedding cap would be exceeded | ≤ 20 active meal options, ≤ 200 tags (pointer `""`; CSV `tags` when the import would pass the tag cap) | 7.2, 7.3 |
 | `TOO_MANY_PLUS_ONES` | More plus-ones than the household's allowance | `/plusOnes` in `submitPublicRsvp` | 7.5 |
 | `MEAL_NOT_ACTIVE` | The meal option is retired, or isn't one of this wedding's | `mealOptionId` in `submitPublicRsvp` | 7.5 |
