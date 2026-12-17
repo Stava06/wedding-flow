@@ -23,7 +23,7 @@ jobs:
   web:
     name: Web lint, typecheck, tests and build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
@@ -74,3 +74,13 @@ jobs:
       # as desktop Chrome and as emulated iOS WebKit (React Aria's hash-allowed styles, D-61).
       - name: CSP check (browser)
         run: pnpm check:csp:browser
+
+      # E2E (D-70): Playwright drives the built SPA under `vite preview` (production CSP), with every
+      # BFF call answered by an in-memory fake (web/e2e/fakeBff.ts), plus axe on every slice route in
+      # light and dark. Chromium only; the browser comes from Playwright's own CDN at the pinned
+      # @playwright/test version, with its system libraries.
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: E2E and accessibility tests (Playwright)
+        run: pnpm test:e2e
