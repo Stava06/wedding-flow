@@ -1,0 +1,581 @@
+package com.weddingflow.notification.internal.app;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.Supplier;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.weddingflow.notification.EmailContentProvider;
+import com.weddingflow.notification.EmailDispatched;
+import com.weddingflow.notification.EmailFailed;
+import com.weddingflow.notification.EmailKind;
+import com.weddingflow.notification.EmailRequest;
+import com.weddingflow.notification.EnqueueResult;
+import com.weddingflow.notification.OutboundEmails;
+import com.weddingflow.notification.RenderOutcome;
+import com.weddingflow.notification.internal.persistence.EmailQueueRepository;
+import com.weddingflow.notification.internal.transport.EmailTransport;
+import com.weddingflow.notification.internal.transport.OutgoingEmail;
+import com.weddingflow.notification.internal.transport.SendResult;
+import com.weddingflow.shared.EmailMessageId;
+import com.weddingflow.shared.TenantContext;
+import com.weddingflow.shared.WeddingId;
+import com.weddingflow.support.AbstractPostgresIT;
+import com.weddingflow.support.PostgresTestContainer;
+
+/**
+ * The email queue and worker against PostgreSQL (LLD §7.5, CONCURRENCY §14, HLD §10): enqueue
+ * through {@link OutboundEmails} in the caller's transaction, claim, render, send through a test
+ * transport, record. Each test builds its own {@link EmailDispatcher} with a recording transport,
+ * a stub content provider and a recording event publisher, on the application's real repository,
+ * transaction manager and tenant context. The SMTP-to-Mailpit path is covered by the transport's
+ * own IT.
+ */
+class EmailWorkerIT extends AbstractPostgresIT {
+
+    private static final String FROM = "WeddingFlow <no-reply@weddingflow.invalid>";
+
+    @Autowired
+    OutboundEmails outboundEmails;
+
+    @Autowired
+    EmailQueueRepository repository;
+
+    @Autowired
+    TenantContext tenantContext;
+
+    @Autowired
+    PlatformTransactionManager transactionManager;
+
+    @Autowired
+    Clock clock;
+
+    private final RecordingTransport transport = new RecordingTransport();
+    private final List<Object> events = new CopyOnWriteArrayList<>();
+    private StubContentProvider provider;
+    private TransactionTemplate transactions;
+
+    @BeforeEach
+    void setUp() throws SQLException {
+        superuser("DELETE FROM notification.email_message");
+        transport.reset();
+        events.clear();
+        provider = new StubContentProvider(tenantContext);
+        transactions = new TransactionTemplate(transactionManager);
+    }
+
+    // ---- queue → claim → render → send → record -----------------------------------------------
+
+    @Test
+    void aQueuedEmailIsRenderedUnderItsWeddingSentAndRecorded() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invite = UUID.randomUUID();
+        UUID request = UUID.randomUUID();
+
+        assertThat(enqueue(new EmailRequest.Keyed(wedding, EmailKind.MEMBER_INVITE, invite, "Co.Owner@Example.test",
+                Locale.of("he"), "invite:" + invite, OptionalLong.of(3), Optional.of(request))))
+                .isEqualTo(EnqueueResult.ENQUEUED);
+        assertThat(column("status", invite)).isEqualTo("PENDING");
+
+        assertThat(dispatcher().dispatchDue()).isEqualTo(1);
+
+        assertThat(transport.sent()).singleElement().satisfies(email -> {
+            assertThat(email.from()).isEqualTo(FROM);
+            assertThat(email.to()).isEqualTo("Co.Owner@Example.test");
+            assertThat(email.replyTo()).contains("couple@example.test");
+            assertThat(email.subject()).isEqualTo("Subject " + invite);
+            assertThat(email.idempotencyKey()).isEqualTo("wf-email-" + email.messageId());
+            assertThat(email.toString()).doesNotContain("Example.test").doesNotContain("Subject");
+        });
+        assertThat(provider.requests()).singleElement().satisfies(r -> {
+            assertThat(r.weddingId()).isEqualTo(wedding);
+            assertThat(r.kind()).isEqualTo(EmailKind.MEMBER_INVITE);
+            assertThat(r.contentVersion()).hasValue(3);
+            assertThat(r.locale()).isEqualTo(Locale.of("he"));
+        });
+        assertThat(provider.boundWeddings()).containsExactly(Optional.of(wedding));
+
+        UUID messageId = transport.sent().getFirst().messageId();
+        assertThat(column("status || ' ' || attempts || ' ' || (sent_at IS NOT NULL) || ' ' || (finished_at IS NOT NULL)"
+                + " || ' ' || (claimed_until IS NULL)", invite)).isEqualTo("SENT 1 true true true");
+        assertThat(attempts(messageId)).containsExactly("1 SENT null");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailDispatched.class, e -> {
+            assertThat(e.weddingId()).isEqualTo(wedding);
+            assertThat(e.messageId()).isEqualTo(EmailMessageId.of(messageId));
+            assertThat(e.kind()).isEqualTo(EmailKind.MEMBER_INVITE);
+            assertThat(e.contentRef()).isEqualTo(invite);
+            assertThat(e.requestRef()).contains(request);
+            assertThat(e.providerMessageId()).startsWith("provider-");
+        });
+
+        // Nothing left to do.
+        assertThat(dispatcher().dispatchDue()).isZero();
+        assertThat(transport.sent()).hasSize(1);
+    }
+
+    @Test
+    void theSameIdempotencyKeyQueuesOneEmail() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        EmailRequest.Keyed request = keyed(wedding, invitation, "inv:" + invitation + ":r1");
+
+        assertThat(enqueue(request)).isEqualTo(EnqueueResult.ENQUEUED);
+        assertThat(enqueue(request)).isEqualTo(EnqueueResult.ALREADY_ENQUEUED);
+        assertThat(superuserScalar("SELECT count(*)::text FROM notification.email_message WHERE content_ref = '"
+                + invitation + "'")).isEqualTo("1");
+    }
+
+    @Test
+    void theApiNeedsATransactionAndTheRequestsWeddingBound() {
+        WeddingId wedding = newWedding();
+        EmailRequest.Keyed request = keyed(wedding, UUID.randomUUID(), "k:" + UUID.randomUUID());
+
+        assertThatThrownBy(() -> tenantContext.callAs(wedding, () -> outboundEmails.enqueue(request)))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> inWedding(newWedding(), () -> outboundEmails.enqueue(request)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> transactions.execute(status -> outboundEmails.cancelAll(wedding)))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    // ---- coalescing (D-18, CONCURRENCY §14) ------------------------------------------------------
+
+    @Test
+    void quickEditsCoalesceIntoOneEmailWithinTheFifteenMinuteCap() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID household = UUID.randomUUID();
+        EmailRequest.Coalesced request = new EmailRequest.Coalesced(wedding, EmailKind.RSVP_CONFIRMATION, household,
+                "guest@example.test", Locale.ENGLISH, "rsvp-confirm:" + household);
+
+        assertThat(enqueue(request)).isEqualTo(EnqueueResult.ENQUEUED);
+        for (int edit = 0; edit < 4; edit++) {
+            assertThat(enqueue(request)).isEqualTo(EnqueueResult.COALESCED);
+        }
+        assertThat(superuserScalar("SELECT count(*)::text FROM notification.email_message WHERE content_ref = '"
+                + household + "'")).isEqualTo("1");
+        assertThat(column("(not_before BETWEEN now() + interval '4 minutes' AND now() + interval '5 minutes')::text",
+                household)).isEqualTo("true");
+        assertThat(dispatcher().dispatchDue()).isZero();       // not due yet
+
+        // The first edit was 14 minutes ago: the next edit can't push it past first + 15 min.
+        superuser("UPDATE notification.email_message SET first_enqueued_at = now() - interval '14 minutes' "
+                + "WHERE content_ref = '" + household + "'");
+        assertThat(enqueue(request)).isEqualTo(EnqueueResult.COALESCED);
+        assertThat(column("(not_before <= now() + interval '61 seconds')::text", household)).isEqualTo("true");
+
+        // Once the worker has claimed it, a new edit queues a second, later email.
+        superuser("UPDATE notification.email_message SET status = 'SENDING', attempts = 1, "
+                + "claimed_until = now() + interval '1 minute' WHERE content_ref = '" + household + "'");
+        assertThat(enqueue(request)).isEqualTo(EnqueueResult.ENQUEUED);
+        assertThat(superuserStrings("SELECT status FROM notification.email_message WHERE content_ref = '" + household
+                + "'")).containsExactlyInAnyOrder("SENDING", "PENDING");
+    }
+
+    // ---- retries and failures (NTF-2, HLD §10) ---------------------------------------------------
+
+    @Test
+    void aTransientFailureIsRetriedAfterTheBackoff() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        transport.thenAnswer(new SendResult.Failed(false, "SMTP_CONNECT"));
+
+        assertThat(dispatcher().dispatchDue()).isEqualTo(1);
+
+        UUID messageId = transport.sent().getFirst().messageId();
+        assertThat(column("status || ' ' || attempts || ' ' || last_error_code || ' ' || (claimed_until IS NULL)",
+                invitation)).isEqualTo("PENDING 1 SMTP_CONNECT true");
+        assertThat(column("(not_before BETWEEN now() + interval '50 seconds' AND now() + interval '70 seconds')::text",
+                invitation)).isEqualTo("true");
+        assertThat(attempts(messageId)).containsExactly("1 TRANSIENT_FAILURE SMTP_CONNECT");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.permanent()).isFalse();
+            assertThat(e.reasonCode()).isEqualTo("SMTP_CONNECT");
+            assertThat(e.contentRef()).isEqualTo(invitation);
+        });
+
+        // Not due before the backoff has passed.
+        assertThat(dispatcher().dispatchDue()).isZero();
+
+        superuser("UPDATE notification.email_message SET not_before = now() - interval '1 second' WHERE id = '"
+                + messageId + "'");
+        assertThat(dispatcher().dispatchDue()).isEqualTo(1);
+        assertThat(column("status || ' ' || attempts || ' ' || coalesce(last_error_code, '-')", invitation))
+                .isEqualTo("SENT 2 -");
+        assertThat(attempts(messageId)).containsExactly("1 TRANSIENT_FAILURE SMTP_CONNECT", "2 SENT null");
+        assertThat(events).hasSize(2).last().isInstanceOf(EmailDispatched.class);
+    }
+
+    @Test
+    void aPermanentFailureFailsAtOnce() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        transport.thenAnswer(new SendResult.Failed(true, "SMTP_550"));
+
+        dispatcher().dispatchDue();
+
+        assertThat(column("status || ' ' || last_error_code || ' ' || (finished_at IS NOT NULL)", invitation))
+                .isEqualTo("FAILED SMTP_550 true");
+        assertThat(attempts(transport.sent().getFirst().messageId())).containsExactly("1 PERMANENT_FAILURE SMTP_550");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class,
+                e -> assertThat(e.permanent()).isTrue());
+    }
+
+    @Test
+    void theSixthFailedAttemptIsPermanent() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        superuser("UPDATE notification.email_message SET attempts = 5 WHERE content_ref = '" + invitation + "'");
+        transport.thenAnswer(new SendResult.Failed(false, "SMTP_TIMEOUT"));
+
+        dispatcher().dispatchDue();
+
+        assertThat(column("status || ' ' || attempts || ' ' || last_error_code", invitation))
+                .isEqualTo("FAILED 6 SMTP_TIMEOUT");
+        assertThat(attempts(transport.sent().getFirst().messageId())).containsExactly("6 TRANSIENT_FAILURE SMTP_TIMEOUT");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class,
+                e -> assertThat(e.permanent()).isTrue());
+    }
+
+    @Test
+    void aRenderErrorIsRetriedWithoutSending() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        provider.fail(invitation, new IllegalStateException("source unavailable"));
+
+        dispatcher().dispatchDue();
+
+        assertThat(transport.sent()).isEmpty();
+        assertThat(column("status || ' ' || attempts || ' ' || last_error_code", invitation))
+                .isEqualTo("PENDING 1 RENDER_ERROR");
+    }
+
+    @Test
+    void renderedHeadersWithALineBreakFailPermanently() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        provider.answer(invitation, new RenderOutcome.Render("Hello\r\nBcc: victim@example.test", "t", "<p>h</p>",
+                Optional.empty()));
+
+        dispatcher().dispatchDue();
+
+        assertThat(transport.sent()).isEmpty();
+        assertThat(column("status || ' ' || last_error_code", invitation)).isEqualTo("FAILED RENDER_INVALID");
+    }
+
+    @Test
+    void aTransportExceptionCountsAsATransientFailure() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        transport.onSend(email -> {
+            throw new IllegalStateException("connection reset");
+        });
+
+        dispatcher().dispatchDue();
+
+        assertThat(column("status || ' ' || last_error_code", invitation)).isEqualTo("PENDING TRANSPORT_ERROR");
+    }
+
+    // ---- cancellation ----------------------------------------------------------------------------
+
+    @Test
+    void anEmailCancelledBeforeSendingIsNeverSent() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+
+        assertThat(inWedding(wedding, () -> outboundEmails.cancel(wedding, EmailKind.MEMBER_INVITE, invitation))).isZero();
+        assertThat(inWedding(wedding, () -> outboundEmails.cancel(wedding, EmailKind.INVITATION, invitation))).isEqualTo(1);
+        assertThat(inWedding(wedding, () -> outboundEmails.cancel(wedding, EmailKind.INVITATION, invitation))).isZero();
+
+        assertThat(dispatcher().dispatchDue()).isZero();
+        assertThat(transport.sent()).isEmpty();
+        assertThat(column("status || ' ' || (finished_at IS NOT NULL)", invitation)).isEqualTo("CANCELLED true");
+        assertThat(events).isEmpty();
+    }
+
+    @Test
+    void aProviderCancelAtRenderTimeCancelsTheMessage() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invite = UUID.randomUUID();
+        enqueue(keyed(wedding, invite, "invite:" + invite));
+        provider.answer(invite, new RenderOutcome.Cancel("INVITE_NOT_PENDING"));
+
+        dispatcher().dispatchDue();
+
+        assertThat(transport.sent()).isEmpty();
+        assertThat(column("status || ' ' || last_error_code", invite)).isEqualTo("CANCELLED INVITE_NOT_PENDING");
+        UUID messageId = UUID.fromString(column("id::text", invite));
+        assertThat(attempts(messageId)).containsExactly("1 CANCELLED INVITE_NOT_PENDING");
+        assertThat(events).isEmpty();
+    }
+
+    @Test
+    void cancelAllDeletesEveryRowOfTheWeddingAndAnInFlightSendRecordsNothing() throws SQLException {
+        WeddingId wedding = newWedding();
+        WeddingId other = newWedding();
+        UUID first = UUID.randomUUID();
+        enqueue(keyed(wedding, first, "inv:" + first));
+        UUID otherInvitation = UUID.randomUUID();
+        enqueue(keyed(other, otherInvitation, "inv:" + otherInvitation));
+        // While the first message is with the provider, the wedding is deleted (D-28).
+        transport.onSend(email -> {
+            if (email.to().equals("guest-" + first + "@example.test")) {
+                assertThat(inWedding(wedding, () -> outboundEmails.cancelAll(wedding))).isEqualTo(1);
+            }
+            return null;
+        });
+
+        assertThat(dispatcher().dispatchDue()).isEqualTo(2);
+
+        assertThat(superuserScalar("SELECT count(*)::text FROM notification.email_message WHERE wedding_id = '"
+                + wedding + "'")).isEqualTo("0");
+        assertThat(column("status", otherInvitation)).isEqualTo("SENT");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailDispatched.class,
+                e -> assertThat(e.weddingId()).isEqualTo(other));
+    }
+
+    @Test
+    void aWorkerThatLostItsClaimRecordsNothing() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        enqueue(keyed(wedding, invitation, "inv:" + invitation));
+        // The lease expired during a slow send and another worker re-claimed the row.
+        transport.onSend(email -> {
+            try {
+                superuser("UPDATE notification.email_message SET attempts = attempts + 1 WHERE id = '"
+                        + email.messageId() + "'");
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+            return null;
+        });
+
+        dispatcher().dispatchDue();
+
+        assertThat(column("status || ' ' || attempts", invitation)).isEqualTo("SENDING 2");
+        assertThat(attempts(transport.sent().getFirst().messageId())).isEmpty();
+        assertThat(events).isEmpty();
+    }
+
+    // ---- concurrency, reaper, quota, purge -------------------------------------------------------
+
+    /** CONCURRENCY §14: two workers (a rolling deploy) never claim, so never send, the same row. */
+    @Test
+    void concurrentWorkersNeverSendTheSameMessageTwice() throws Exception {
+        List<WeddingId> weddings = List.of(newWedding(), newWedding(), newWedding());
+        int messages = 60;
+        for (int i = 0; i < messages; i++) {
+            UUID ref = UUID.randomUUID();
+            enqueue(keyed(weddings.get(i % weddings.size()), ref, "inv:" + ref));
+        }
+        transport.onSend(email -> {
+            try {
+                Thread.sleep(3);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        });
+        NotificationProperties smallBatches = properties(5, 100);
+        List<EmailDispatcher> workers = List.of(dispatcher(smallBatches), dispatcher(smallBatches),
+                dispatcher(smallBatches));
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<Integer>> runs = new ArrayList<>();
+            for (EmailDispatcher worker : workers) {
+                runs.add(executor.submit(() -> {
+                    int claimed = 0;
+                    for (int pass = 0; pass < 40; pass++) {
+                        claimed += worker.dispatchDue();
+                    }
+                    return claimed;
+                }));
+            }
+            int total = 0;
+            for (Future<Integer> run : runs) {
+                total += run.get();
+            }
+            assertThat(total).isEqualTo(messages);
+        }
+
+        assertThat(transport.sent()).hasSize(messages);
+        assertThat(transport.sent().stream().map(OutgoingEmail::messageId).distinct()).hasSize(messages);
+        assertThat(superuserStrings("SELECT status || ' ' || attempts FROM notification.email_message"))
+                .hasSize(messages).containsOnly("SENT 1");
+        assertThat(superuserScalar("SELECT count(*)::text FROM notification.email_attempt")).isEqualTo(String.valueOf(messages));
+        assertThat(events).hasSize(messages).allMatch(EmailDispatched.class::isInstance);
+    }
+
+    @Test
+    void theReaperFailsDeadMessagesAndPublishesTheirEvents() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID invitation = UUID.randomUUID();
+        UUID request = UUID.randomUUID();
+        enqueue(new EmailRequest.Keyed(wedding, EmailKind.INVITATION, invitation, "guest@example.test", Locale.ENGLISH,
+                "inv:" + invitation + ":" + request, OptionalLong.of(1), Optional.of(request)));
+        superuser("UPDATE notification.email_message SET status = 'SENDING', attempts = 6, "
+                + "claimed_until = now() - interval '1 second' WHERE content_ref = '" + invitation + "'");
+
+        assertThat(dispatcher().dispatchDue()).isZero();
+
+        assertThat(column("status || ' ' || last_error_code", invitation)).isEqualTo("FAILED MAX_ATTEMPTS");
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailFailed.class, e -> {
+            assertThat(e.weddingId()).isEqualTo(wedding);
+            assertThat(e.kind()).isEqualTo(EmailKind.INVITATION);
+            assertThat(e.contentRef()).isEqualTo(invitation);
+            assertThat(e.requestRef()).contains(request);
+            assertThat(e.permanent()).isTrue();
+            assertThat(e.reasonCode()).isEqualTo("MAX_ATTEMPTS");
+        });
+        assertThat(transport.sent()).isEmpty();
+    }
+
+    @Test
+    void theDailyQuotaKeepsTheRestQueued() throws SQLException {
+        WeddingId wedding = newWedding();
+        for (int i = 0; i < 3; i++) {
+            UUID ref = UUID.randomUUID();
+            enqueue(keyed(wedding, ref, "inv:" + ref));
+        }
+        EmailDispatcher worker = dispatcher(properties(20, 2));
+
+        assertThat(worker.dispatchDue()).isEqualTo(2);
+        assertThat(worker.dispatchDue()).isZero();
+
+        assertThat(transport.sent()).hasSize(2);
+        assertThat(superuserStrings("SELECT status FROM notification.email_message"))
+                .containsExactlyInAnyOrder("SENT", "SENT", "PENDING");
+    }
+
+    @Test
+    void withoutATransportNothingIsClaimed() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID ref = UUID.randomUUID();
+        enqueue(keyed(wedding, ref, "inv:" + ref));
+        EmailDispatcher worker = new EmailDispatcher(repository, List.of(provider), Optional.empty(), tenantContext,
+                transactionManager, events::add, clock, properties(20, 100));
+
+        assertThat(worker.dispatchDue()).isZero();
+        assertThat(column("status || ' ' || attempts", ref)).isEqualTo("PENDING 0");
+    }
+
+    @Test
+    void thePurgeRemovesFinishedMessagesAfterNinetyDays() throws SQLException {
+        WeddingId wedding = newWedding();
+        UUID old = UUID.randomUUID();
+        UUID recent = UUID.randomUUID();
+        enqueue(keyed(wedding, old, "inv:" + old));
+        enqueue(keyed(wedding, recent, "inv:" + recent));
+        dispatcher().dispatchDue();
+        superuser("UPDATE notification.email_message SET finished_at = now() - interval '91 days' WHERE content_ref = '"
+                + old + "'");
+
+        assertThat(dispatcher().purgeFinished()).isEqualTo(1);
+        assertThat(superuserStrings("SELECT content_ref::text FROM notification.email_message"))
+                .containsExactly(recent.toString());
+    }
+
+    @Test
+    void twoProvidersForOneKindAreRejected() {
+        EmailContentProvider second = new StubContentProvider(tenantContext);
+        assertThatThrownBy(() -> new EmailDispatcher(repository, List.of(provider, second),
+                Optional.<EmailTransport>of(transport), tenantContext, transactionManager, events::add, clock,
+                properties(20, 100)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("more than one EmailContentProvider");
+    }
+
+    // ---- helpers ---------------------------------------------------------------------------------
+
+    private static WeddingId newWedding() {
+        return WeddingId.of(UUID.randomUUID());
+    }
+
+    private static EmailRequest.Keyed keyed(WeddingId wedding, UUID contentRef, String key) {
+        return new EmailRequest.Keyed(wedding, EmailKind.INVITATION, contentRef, "guest-" + contentRef + "@example.test",
+                Locale.ENGLISH, key, OptionalLong.empty(), Optional.empty());
+    }
+
+    private EnqueueResult enqueue(EmailRequest request) {
+        return inWedding(request.weddingId(), () -> outboundEmails.enqueue(request));
+    }
+
+    private <T> T inWedding(WeddingId wedding, Supplier<T> work) {
+        return tenantContext.callAs(wedding, () -> transactions.execute(status -> work.get()));
+    }
+
+    private static NotificationProperties properties(int batchSize, int dailyQuota) {
+        return new NotificationProperties(FROM, batchSize, Duration.ofMinutes(2), dailyQuota, Duration.ZERO,
+                Duration.ofSeconds(5));
+    }
+
+    private EmailDispatcher dispatcher() {
+        return dispatcher(properties(20, 100));
+    }
+
+    private EmailDispatcher dispatcher(NotificationProperties properties) {
+        return new EmailDispatcher(repository, List.of(provider), Optional.of(transport), tenantContext,
+                transactionManager, events::add, clock, properties);
+    }
+
+    private static String column(String expression, UUID contentRef) throws SQLException {
+        return superuserScalar("SELECT " + expression + " FROM notification.email_message WHERE content_ref = '"
+                + contentRef + "'");
+    }
+
+    private static List<String> attempts(UUID messageId) throws SQLException {
+        return superuserStrings("SELECT attempt_no || ' ' || outcome || ' ' || coalesce(error_code, 'null') "
+                + "FROM notification.email_attempt WHERE message_id = '" + messageId + "' ORDER BY attempt_no");
+    }
+
+    private static void superuser(String sql) throws SQLException {
+        try (Connection c = PostgresTestContainer.connectAsSuperuser(); Statement st = c.createStatement()) {
+            st.execute(sql);
+        }
+    }
+
+    private static String superuserScalar(String sql) throws SQLException {
+        List<String> values = superuserStrings(sql);
+        assertThat(values).hasSize(1);
+        return values.getFirst();
+    }
+
+    private static List<String> superuserStrings(String sql) throws SQLException {
+        try (Connection c = PostgresTestContainer.connectAsSuperuser(); Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery(sql)) {
+            List<String> result = new ArrayList<>();
+            while (rs.next()) {
+                result.add(rs.getString(1));
+            }
+            return result;
+        }
+    }
+}

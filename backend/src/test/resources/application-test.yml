@@ -9,3 +9,6 @@ spring:
 springdoc:
   api-docs:
     enabled: true                       # OpenApiContractIT generates the contract from it
+weddingflow:
+  scheduling:
+    enabled: false                      # no @Scheduled jobs in tests: they call the services directly
