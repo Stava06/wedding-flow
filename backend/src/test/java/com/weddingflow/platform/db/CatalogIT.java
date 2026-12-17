@@ -21,8 +21,8 @@ import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.PostgresTestContainer;
 
 /**
- * Catalog checks for every migration (V1 platform baseline, V2 identity, …), derived from
- * TENANCY_AND_SECURITY §5 and §7 (T4, T5 FK part, T6, T7/T7b for the definer functions, T11, T13)
+ * Catalog checks for every migration (V1 platform baseline, V2 identity, V3 audit, …), derived from
+ * TENANCY_AND_SECURITY §5 and §7 (T4, T5 FK part, T6, T7/T7b for the definer functions, T11, T12, T13)
  * and the context-function contract of §3.1. Renamed from {@code V1CatalogIT} with V2: the
  * matrix below grows with each migration. Extends the Spring base class so that Flyway has migrated the database first; the checks
  * themselves use plain JDBC as the superuser (catalog reads only) and as the runtime roles.
@@ -57,7 +57,9 @@ class CatalogIT extends AbstractPostgresIT {
             // V2
             "identity.app_user", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")),
             "identity.workspace", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")),
-            "identity.workspace_member", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")));
+            "identity.workspace_member", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT")),
+            // V3: append-only for the app (PRV-5, T12)
+            "audit.audit_entry", Map.of("wf_app", Set.of("INSERT"), "wf_readonly", Set.of("SELECT")));
 
     /**
      * Sequences and their grants (USAGE, SELECT, UPDATE). The design uses application-generated
@@ -66,11 +68,13 @@ class CatalogIT extends AbstractPostgresIT {
      */
     private static final Map<String, Map<String, Set<String>>> SEQUENCE_MATRIX = Map.of();
 
-    /** TENANCY §5.3 "Functions": EXECUTE grantees per V1 function. */
+    /** TENANCY §5.3 "Functions": EXECUTE grantees per function. */
     private static final Map<String, Set<String>> FUNCTION_EXECUTE = Map.of(
             "platform.ctx_wedding_id()", Set.of("wf_app", "wf_readonly"),
             "platform.ctx_user_id()", Set.of("wf_app", "wf_readonly"),
-            "platform.purge_expired_idempotency_keys()", Set.of("wf_app"));
+            "platform.purge_expired_idempotency_keys()", Set.of("wf_app"),
+            // V3
+            "audit.purge_expired_audit_entries()", Set.of("wf_app"));
 
     // ---------------------------------------------------------------------------------------
     // T4: role attributes (D-21) and ownership
@@ -292,7 +296,8 @@ class CatalogIT extends AbstractPostgresIT {
                       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                      WHERE n.nspname = ANY (?) AND p.prosecdef
                     """, MODULE_SCHEMAS);
-            assertThat(definers).contains("platform.purge_expired_idempotency_keys()");
+            assertThat(definers).contains("platform.purge_expired_idempotency_keys()",
+                    "audit.purge_expired_audit_entries()");
 
             assertThat(strings(c, """
                     SELECT p.oid::regprocedure::text
@@ -306,7 +311,7 @@ class CatalogIT extends AbstractPostgresIT {
                     """, MODULE_SCHEMAS)).as("definer functions violating TENANCY §4").isEmpty();
 
             // T7b (catalog part): no time-typed argument, so a caller can't move the cutoff.
-            // The only allowed exception, notification.claim_due_emails' p_lease, arrives with V5.
+            // The only allowed exception, notification.claim_due_emails' p_lease, arrives with V4.
             assertThat(strings(c, """
                     SELECT p.oid::regprocedure::text
                       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
@@ -426,6 +431,44 @@ class CatalogIT extends AbstractPostgresIT {
         try (Connection app = PostgresTestContainer.connectAsApp()) {
             assertThatThrownBy(() -> app.createStatement().execute("SET ROLE wf_owner"))
                     .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // T12: the audit log is append-only for the app (PRV-5)
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * T12 by behaviour, on top of the matrix above: as {@code wf_app}, INSERT works, while
+     * SELECT, UPDATE, DELETE and TRUNCATE on {@code audit.audit_entry} fail with 42501, also on a
+     * row that exists. {@code RETURNING} needs SELECT, so it fails too.
+     */
+    @Test
+    void auditEntryIsAppendOnlyForTheApp() throws SQLException {
+        UUID id = UUID.randomUUID();
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
+            try (PreparedStatement insert = app.prepareStatement("""
+                    INSERT INTO audit.audit_entry (id, actor_kind, action) VALUES (?, 'SYSTEM', 'ACCOUNT_DELETED')
+                    """)) {
+                insert.setObject(1, id);
+                assertThat(insert.executeUpdate()).isEqualTo(1);
+            }
+
+            for (String sql : List.of(
+                    "SELECT 1 FROM audit.audit_entry WHERE id = '" + id + "'",
+                    "SELECT count(*) FROM audit.audit_entry",
+                    "UPDATE audit.audit_entry SET action = 'WEDDING_DELETED' WHERE id = '" + id + "' RETURNING 1",
+                    "DELETE FROM audit.audit_entry WHERE id = '" + id + "' RETURNING 1",
+                    "INSERT INTO audit.audit_entry (actor_kind, action) VALUES ('SYSTEM', 'ACCOUNT_DELETED') RETURNING id",
+                    "TRUNCATE audit.audit_entry")) {
+                assertThatThrownBy(() -> app.createStatement().execute(sql))
+                        .as(sql)
+                        .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
+            }
+        }
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            assertThat(strings(su, "SELECT action FROM audit.audit_entry WHERE id = ?", id))
+                    .containsExactly("ACCOUNT_DELETED");
         }
     }
 
