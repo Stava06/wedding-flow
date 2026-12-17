@@ -11,6 +11,7 @@ import java.time.LocalDate;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -160,8 +161,9 @@ class ArchitectureTest {
             .allowEmptyShould(true);
 
     /**
-     * R10 (LLD §4.3): event records (records with an {@code occurredAt}) carry only ids, enums,
-     * numbers, booleans, time types and optionals of them: no names, emails or free text.
+     * R10 (LLD §4.3, §11.2): event records (records with an {@code occurredAt}) carry only ids, enums,
+     * numbers, booleans, time types and optionals of them: no names, emails or free text. The only
+     * strings are LLD §11.2's allow-list ({@link #EVENT_STRING_ALLOW_LIST}).
      */
     @ArchTest
     static final ArchRule event_records_carry_no_free_text = classes()
@@ -174,11 +176,20 @@ class ArchitectureTest {
                     }
                     type.getFields().stream().filter(f -> !f.getModifiers().contains(JavaModifier.STATIC))
                             .filter(f -> !allowedInEvents(f.getRawType()))
+                            .filter(f -> !EVENT_STRING_ALLOW_LIST.contains(type.getName() + "." + f.getName()))
                             .forEach(f -> events.add(SimpleConditionEvent.violated(type,
                                     type.getName() + "." + f.getName() + " has type " + f.getRawType().getName())));
                 }
             })
             .allowEmptyShould(true);
+
+    /**
+     * LLD §11.2 R10's explicit allow-list: a PII-free reason code and an opaque provider id.
+     * ({@code AccountDeleted.subject} joins it with the account-deletion slice.)
+     */
+    static final Set<String> EVENT_STRING_ALLOW_LIST = Set.of(
+            "com.weddingflow.notification.EmailFailed.reasonCode",
+            "com.weddingflow.notification.EmailDispatched.providerMessageId");
 
     /** R12 (LLD §7.2): retries only around transactional public application-service methods. */
     @ArchTest
@@ -216,7 +227,7 @@ class ArchitectureTest {
     static final ArchRule membership_intent_only_in_membership_service = noClasses()
             .that().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.MembershipService")
             .and().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingAccessService")
-            .and(notAccessPolicy())
+            .and(notAccessPolicy()).and().doNotBelongToAnyOf(AccessIntent.class)
             .should().accessField(AccessIntent.class, "MEMBERSHIP");
 
     /** R15: {@code DELETE} only for the privacy and lifecycle duties of D-37 (list grows per slice). */
@@ -224,7 +235,7 @@ class ArchitectureTest {
     static final ArchRule delete_intent_only_in_listed_services = noClasses()
             .that().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingDeletionService")
             .and().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingAccessService")
-            .and(notAccessPolicy())
+            .and(notAccessPolicy()).and().doNotBelongToAnyOf(AccessIntent.class)   // the enum's own $values()
             .should().accessField(AccessIntent.class, "DELETE");
 
     private static DescribedPredicate<JavaClass> notAccessPolicy() {
