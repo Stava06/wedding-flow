@@ -107,5 +107,7 @@ on `http://localhost`. The OpenAPI document is at `http://localhost:8080/v3/api-
 | `WF_OIDC_CLIENT_SECRET` | Secret of the Keycloak client `weddingflow-bff` (also substituted into the local realm import) | yes |
 | `WF_OIDC_ISSUER_URI` | Realm issuer; endpoints are Keycloak's fixed paths below it, no discovery at startup | no (`http://localhost:8180/realms/weddingflow`) |
 | `WF_PROBLEM_TYPE_BASE_URI` | Base of Problem `type` URIs (PROBLEM_TYPES §1; the domain waits on Q-01) | no (`https://weddingflow.invalid/problems/`) |
+| `WF_MAIL_FROM` | Sender address of the email worker (`notification`) | no (`WeddingFlow <no-reply@weddingflow.invalid>`) |
+| `WF_MAIL_DAILY_QUOTA` | Emails the worker sends per UTC day; the rest stays queued (ADR-006: Resend's free tier allows 100) | no (`100`) |
 
 Values for local development are in the repository's `.env.example`. Never commit `.env`.

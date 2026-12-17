@@ -1,0 +1,296 @@
+package com.weddingflow.notification.internal.app;
+
+import java.time.Clock;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.weddingflow.notification.EmailAddresses;
+import com.weddingflow.notification.EmailContentProvider;
+import com.weddingflow.notification.EmailDispatched;
+import com.weddingflow.notification.EmailFailed;
+import com.weddingflow.notification.EmailKind;
+import com.weddingflow.notification.RenderOutcome;
+import com.weddingflow.notification.RenderRequest;
+import com.weddingflow.notification.internal.persistence.AttemptOutcome;
+import com.weddingflow.notification.internal.persistence.ClaimedEmail;
+import com.weddingflow.notification.internal.persistence.EmailQueueRepository;
+import com.weddingflow.notification.internal.persistence.EmailQueueRepository.TerminalStatus;
+import com.weddingflow.notification.internal.persistence.MessageRef;
+import com.weddingflow.notification.internal.persistence.QueuedEmail;
+import com.weddingflow.notification.internal.persistence.ReapedEmail;
+import com.weddingflow.notification.internal.transport.EmailTransport;
+import com.weddingflow.notification.internal.transport.OutgoingEmail;
+import com.weddingflow.notification.internal.transport.SendResult;
+import com.weddingflow.shared.EmailMessageId;
+import com.weddingflow.shared.TenantContext;
+import com.weddingflow.shared.WeddingId;
+
+/**
+ * The email worker (LLD §7.5, HLD §10, CONCURRENCY §14). One pass:
+ * <ol>
+ *   <li><b>Reap</b> (one transaction, no wedding): {@code reap_dead_emails()} and one
+ *       {@code EmailFailed(permanent, MAX_ATTEMPTS)} per row, in that transaction.</li>
+ *   <li><b>Claim</b> (autocommit): {@code claim_due_emails} with {@code SKIP LOCKED}, at most the
+ *       batch size and the daily quota left.</li>
+ *   <li>Per message: <b>render</b> in a transaction bound to its wedding through the kind's
+ *       {@link EmailContentProvider} ({@code Cancel} → {@code CANCELLED} there and then);
+ *       <b>send</b> outside any transaction; <b>record</b> in a new transaction bound to the
+ *       wedding: the attempt row, the status ({@code SENT} / {@code PENDING} with backoff /
+ *       {@code FAILED}) and {@link EmailDispatched} or {@link EmailFailed}, together.</li>
+ * </ol>
+ * Every write after the claim is guarded by {@code status = 'SENDING' AND attempts = :attempt},
+ * so a worker that lost its claim (lease expired and re-claimed, reaped, or deleted by
+ * {@code cancelAll}) changes nothing and publishes nothing.
+ *
+ * <p>Delivery is at-least-once: a crash after the provider accepted a message and before the
+ * outcome is recorded resends it after the lease expires. Transports pass the message id as the
+ * provider idempotency key where the provider supports one (HLD §6.3, risk R5).
+ *
+ * <p>Logs carry ids, kinds and codes only: never the recipient, subject or body (THREAT_MODEL,
+ * HLD §9.1).
+ */
+@Service
+public class EmailDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(EmailDispatcher.class);
+
+    private final EmailQueueRepository repository;
+    private final Map<EmailKind, EmailContentProvider> providers;
+    private final Optional<EmailTransport> transport;
+    private final TenantContext tenantContext;
+    private final TransactionTemplate transactions;
+    private final ApplicationEventPublisher events;
+    private final Clock clock;
+    private final NotificationProperties properties;
+    private final ReentrantLock running = new ReentrantLock();
+    private long lastSendNanos;
+
+    EmailDispatcher(EmailQueueRepository repository, List<EmailContentProvider> providers,
+                    Optional<EmailTransport> transport, TenantContext tenantContext,
+                    PlatformTransactionManager transactionManager, ApplicationEventPublisher events, Clock clock,
+                    NotificationProperties properties) {
+        this.repository = repository;
+        this.providers = byKind(providers);
+        this.transport = transport;
+        this.tenantContext = tenantContext;
+        this.transactions = new TransactionTemplate(transactionManager);
+        this.events = events;
+        this.clock = clock;
+        this.properties = properties;
+        if (transport.isEmpty()) {
+            log.warn("No EmailTransport is configured: queued emails stay PENDING until one is");
+        }
+    }
+
+    private static Map<EmailKind, EmailContentProvider> byKind(List<EmailContentProvider> providers) {
+        Map<EmailKind, EmailContentProvider> byKind = new EnumMap<>(EmailKind.class);
+        for (EmailContentProvider provider : providers) {
+            for (EmailKind kind : provider.kinds()) {
+                if (byKind.putIfAbsent(kind, provider) != null) {
+                    throw new IllegalStateException("more than one EmailContentProvider for " + kind);
+                }
+            }
+        }
+        return byKind;
+    }
+
+    /**
+     * One worker pass. Returns the number of messages claimed, or 0 when another pass of this
+     * instance is already running (it will see the same rows).
+     */
+    public int dispatchDue() {
+        if (!running.tryLock()) {
+            return 0;
+        }
+        try {
+            reapDead();
+            if (transport.isEmpty()) {
+                return 0;
+            }
+            int quotaLeft = properties.dailyQuota() - repository.sentCountToday();
+            if (quotaLeft <= 0) {
+                log.info("email daily quota of {} reached; queued emails wait for the next UTC day",
+                        properties.dailyQuota());
+                return 0;
+            }
+            List<ClaimedEmail> claimed = repository.claimDue(Math.min(properties.batchSize(), quotaLeft),
+                    properties.lease());
+            for (ClaimedEmail email : claimed) {
+                try {
+                    process(email);
+                } catch (RuntimeException e) {
+                    // The claim stays until its lease expires; then the row is retried or reaped.
+                    log.warn("email {} attempt {} not recorded: {}", email.id(), email.attempt(),
+                            e.getClass().getSimpleName());
+                }
+            }
+            return claimed.size();
+        } finally {
+            running.unlock();
+        }
+    }
+
+    /** Daily purge of finished rows (HLD §10); the 90-day cutoff is fixed in the function. */
+    public int purgeFinished() {
+        int purged = repository.purgeFinished();
+        log.info("email purge removed {} finished messages", purged);
+        return purged;
+    }
+
+    // ---- reap ---------------------------------------------------------------------------------
+
+    void reapDead() {
+        transactions.executeWithoutResult(status -> {
+            for (ReapedEmail reaped : repository.reapDead()) {
+                log.warn("email {} failed: MAX_ATTEMPTS (reaped)", reaped.id());
+                events.publishEvent(new EmailFailed(WeddingId.of(reaped.weddingId()), EmailMessageId.of(reaped.id()),
+                        reaped.kind(), reaped.contentRef(), reaped.requestRef(), true, "MAX_ATTEMPTS",
+                        clock.instant()));
+            }
+        });
+    }
+
+    // ---- per message --------------------------------------------------------------------------
+
+    private void process(ClaimedEmail claimed) {
+        Prepared prepared;
+        try {
+            prepared = inWedding(claimed, () -> render(claimed));
+        } catch (RuntimeException e) {
+            // The provider (or its transaction) failed; its writes rolled back. Retry later.
+            log.warn("email {} render failed: {}", claimed.id(), e.getClass().getSimpleName());
+            record(claimed, new SendResult.Failed(false, "RENDER_ERROR"));
+            return;
+        }
+        switch (prepared) {
+            case Prepared.Done done -> { }
+            case Prepared.Failure failure -> record(claimed, failure.result());
+            case Prepared.Ready ready -> record(claimed, send(ready.email()));
+        }
+    }
+
+    private Prepared render(ClaimedEmail claimed) {
+        Optional<QueuedEmail> found = repository.findClaimed(claimed.id(), claimed.attempt());
+        if (found.isEmpty()) {
+            return new Prepared.Done();       // deleted by cancelAll, or the claim was lost
+        }
+        QueuedEmail email = found.get();
+        EmailContentProvider provider = providers.get(email.kind());
+        if (provider == null) {
+            log.warn("email {} has no content provider for {}", email.id(), email.kind());
+            return new Prepared.Failure(new SendResult.Failed(false, "NO_CONTENT_PROVIDER"));
+        }
+        RenderOutcome outcome = provider.render(new RenderRequest(WeddingId.of(email.weddingId()), email.kind(),
+                email.contentRef(), email.contentVersion(), email.locale()));
+        return switch (outcome) {
+            case RenderOutcome.Cancel cancel -> {
+                repository.markFinished(email.id(), email.attempt(), TerminalStatus.CANCELLED, cancel.reasonCode())
+                        .ifPresent(ref -> repository.insertAttempt(email.weddingId(), email.id(), email.attempt(),
+                                AttemptOutcome.CANCELLED, cancel.reasonCode(), null));
+                log.info("email {} cancelled at render: {}", email.id(), cancel.reasonCode());
+                yield new Prepared.Done();
+            }
+            case RenderOutcome.Render render -> {
+                if (!isSingleLine(render.subject()) || !render.replyTo().map(EmailAddresses::isValid).orElse(true)) {
+                    log.warn("email {} rendered invalid headers", email.id());
+                    yield new Prepared.Failure(new SendResult.Failed(true, "RENDER_INVALID"));
+                }
+                yield new Prepared.Ready(new OutgoingEmail(email.id(), properties.from(), email.recipient(),
+                        render.replyTo(), render.subject(), render.text(), render.html()));
+            }
+        };
+    }
+
+    private SendResult send(OutgoingEmail email) {
+        throttle();
+        try {
+            return transport.orElseThrow().send(email);
+        } catch (RuntimeException e) {
+            // A transport must classify failures itself; an exception is treated as transient.
+            log.warn("email {} transport error: {}", email.messageId(), e.getClass().getSimpleName());
+            return new SendResult.Failed(false, "TRANSPORT_ERROR");
+        }
+    }
+
+    private void record(ClaimedEmail claimed, SendResult result) {
+        inWedding(claimed, () -> {
+            switch (result) {
+                case SendResult.Accepted accepted -> repository
+                        .markSent(claimed.id(), claimed.attempt(), accepted.providerMessageId())
+                        .ifPresentOrElse(ref -> {
+                            repository.insertAttempt(claimed.weddingId(), claimed.id(), claimed.attempt(),
+                                    AttemptOutcome.SENT, null, accepted.providerMessageId());
+                            events.publishEvent(new EmailDispatched(WeddingId.of(claimed.weddingId()),
+                                    EmailMessageId.of(claimed.id()), ref.kind(), ref.contentRef(), ref.requestRef(),
+                                    accepted.providerMessageId(), clock.instant()));
+                            log.info("email {} sent (attempt {})", claimed.id(), claimed.attempt());
+                        }, () -> lost(claimed));
+                case SendResult.Failed failed -> recordFailure(claimed, failed);
+            }
+            return null;
+        });
+    }
+
+    private void recordFailure(ClaimedEmail claimed, SendResult.Failed failed) {
+        boolean permanent = failed.permanent() || !RetryPolicy.attemptsLeft(claimed.attempt());
+        Optional<MessageRef> updated = permanent
+                ? repository.markFinished(claimed.id(), claimed.attempt(), TerminalStatus.FAILED, failed.code())
+                : repository.markRetry(claimed.id(), claimed.attempt(), failed.code(),
+                        RetryPolicy.backoffAfter(claimed.attempt()));
+        updated.ifPresentOrElse(ref -> {
+            repository.insertAttempt(claimed.weddingId(), claimed.id(), claimed.attempt(),
+                    failed.permanent() ? AttemptOutcome.PERMANENT_FAILURE : AttemptOutcome.TRANSIENT_FAILURE,
+                    failed.code(), null);
+            events.publishEvent(new EmailFailed(WeddingId.of(claimed.weddingId()), EmailMessageId.of(claimed.id()),
+                    ref.kind(), ref.contentRef(), ref.requestRef(), permanent, failed.code(), clock.instant()));
+            log.info("email {} attempt {} failed: {} ({})", claimed.id(), claimed.attempt(), failed.code(),
+                    permanent ? "permanent" : "will retry");
+        }, () -> lost(claimed));
+    }
+
+    private static void lost(ClaimedEmail claimed) {
+        log.info("email {} attempt {}: claim lost (deleted, reaped or re-claimed); outcome dropped",
+                claimed.id(), claimed.attempt());
+    }
+
+    private <T> T inWedding(ClaimedEmail claimed, java.util.function.Supplier<T> work) {
+        return tenantContext.callAs(WeddingId.of(claimed.weddingId()), () -> transactions.execute(status -> work.get()));
+    }
+
+    private void throttle() {
+        long interval = properties.sendInterval().toNanos();
+        if (interval > 0 && lastSendNanos != 0) {
+            long wait = lastSendNanos + interval - System.nanoTime();
+            if (wait > 0) {
+                try {
+                    TimeUnit.NANOSECONDS.sleep(wait);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        lastSendNanos = System.nanoTime();
+    }
+
+    private static boolean isSingleLine(String value) {
+        return !value.isBlank() && value.length() <= 998 && value.chars().noneMatch(c -> c == '\r' || c == '\n');
+    }
+
+    /** The result of the render step. */
+    private sealed interface Prepared {
+        record Done() implements Prepared { }
+        record Failure(SendResult.Failed result) implements Prepared { }
+        record Ready(OutgoingEmail email) implements Prepared { }
+    }
+}
