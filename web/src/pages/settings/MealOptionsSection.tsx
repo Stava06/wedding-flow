@@ -262,20 +262,30 @@ export function MealOptionsSection() {
     );
   };
 
-  /** Up/down: renumber the active list in steps of 10 and patch the options whose order changed. */
+  /**
+   * Up/down: swap the `sortOrder`s of the option and its neighbour, two PATCHes. If both have the
+   * same value (the API allows ties), only the moved option is nudged past its neighbour, one PATCH.
+   * A failure in between refetches the list, so the screen shows what the server has.
+   */
   const move = async (option: MealOption, direction: -1 | 1) => {
     const from = active.findIndex((candidate) => candidate.id === option.id);
-    const to = from + direction;
-    if (from < 0 || to < 0 || to >= active.length) return;
-    const order = [...active];
-    [order[from], order[to]] = [order[to] as MealOption, order[from] as MealOption];
+    const neighbour = active[from + direction];
+    if (from < 0 || neighbour === undefined) return;
+    const changes: { item: MealOption; sortOrder: number }[] =
+      option.sortOrder !== neighbour.sortOrder
+        ? [
+            { item: option, sortOrder: neighbour.sortOrder },
+            { item: neighbour, sortOrder: option.sortOrder },
+          ]
+        : direction < 0 && neighbour.sortOrder > 0
+          ? [{ item: option, sortOrder: neighbour.sortOrder - 1 }]
+          : direction > 0 && neighbour.sortOrder < SORT_MAX
+            ? [{ item: option, sortOrder: neighbour.sortOrder + 1 }]
+            : [{ item: neighbour, sortOrder: neighbour.sortOrder - direction }];
     setMoving(true);
     try {
-      for (const [index, item] of order.entries()) {
-        const sortOrder = Math.min(SORT_MAX, (index + 1) * SORT_STEP);
-        if (item.sortOrder !== sortOrder) {
-          await updateMealOption(wedding.id, item.id, { sortOrder, version: item.version });
-        }
+      for (const { item, sortOrder } of changes) {
+        await updateMealOption(wedding.id, item.id, { sortOrder, version: item.version });
       }
       announce(t(direction < 0 ? 'meals.movedUp' : 'meals.movedDown', { name: option.name }));
     } catch (error) {

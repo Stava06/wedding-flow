@@ -342,6 +342,38 @@ describe('wedding settings: meal options (UX.md §6.11, WED-5)', () => {
     expect(bodiesOf(`POST ${BASE}/meal-options`)[1]).toEqual({ name: 'Vegan', sortOrder: 30 });
   });
 
+  it('moves an option by swapping sortOrder with its neighbour: two PATCHes, the others untouched', async () => {
+    const user = userEvent.setup();
+    const three = [meal('1', 'Fish', 5), meal('2', 'Vegetarian', 50), meal('4', 'Pasta', 70, { version: 3 })];
+    api.routes.set(`GET ${BASE}/meal-options`, () => json(three));
+    for (const option of three) {
+      api.routes.set(`PATCH ${BASE}/meal-options/${option.id}`, () => json(option));
+    }
+    renderApp(`/weddings/${WEDDING_ID}/settings`);
+    await openMeals(user);
+
+    await user.click(await screen.findByRole('button', { name: plain('Move Pasta up') }));
+    await waitFor(() => {
+      expect(bodiesOf(`PATCH ${BASE}/meal-options/${meal('2', '', 0).id}`)).toEqual([{ sortOrder: 70, version: 1 }]);
+    });
+    expect(bodiesOf(`PATCH ${BASE}/meal-options/${meal('4', '', 0).id}`)).toEqual([{ sortOrder: 50, version: 3 }]);
+    expect(callsTo(`PATCH ${BASE}/meal-options/${meal('1', '', 0).id}`)).toBe(0);
+  });
+
+  it('breaks a sortOrder tie with one PATCH of the moved option', async () => {
+    const user = userEvent.setup();
+    const tied = [meal('1', 'Fish', 10), meal('2', 'Vegetarian', 10)];
+    api.routes.set(`GET ${BASE}/meal-options`, () => json(tied));
+    api.routes.set(`PATCH ${BASE}/meal-options/${meal('2', '', 0).id}`, () => json(meal('2', 'Vegetarian', 9)));
+    renderApp(`/weddings/${WEDDING_ID}/settings`);
+    await openMeals(user);
+
+    await user.click(await screen.findByRole('button', { name: plain('Move Vegetarian up') }));
+    await waitFor(() => {
+      expect(bodiesOf(`PATCH ${BASE}/meal-options/${meal('2', '', 0).id}`)).toEqual([{ sortOrder: 9, version: 1 }]);
+    });
+  });
+
   it('retires after a confirmation, and reorders with up/down buttons', async () => {
     const user = userEvent.setup();
     api.routes.set(`GET ${BASE}/meal-options`, () => json(meals));
