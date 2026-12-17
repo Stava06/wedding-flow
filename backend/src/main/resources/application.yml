@@ -46,6 +46,11 @@ spring:
   # Spring Modulith JDBC event publication registry. The table is created by Flyway V1,
   # never by Modulith (MIGRATIONS §1 rule 1, DATABASE_DESIGN §4.6, LLD §4.4).
   modulith:
+    # Off: Moments' auto-configuration carries its own @EnableScheduling, which would register every
+    # @Scheduled job even with weddingflow.scheduling.enabled=false (platform SchedulingConfiguration).
+    # We publish no Moments events, so nothing is lost. Pinned by SchedulingSwitchIT.
+    moments:
+      enabled: false
     events:
       jdbc:
         schema: platform
