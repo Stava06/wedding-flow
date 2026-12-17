@@ -10,7 +10,7 @@ const PHYSICAL_CLASS =
   '/(^|\\s|:)-?(ml|mr|pl|pr|left|right|border-l|border-r|rounded-l|rounded-r|rounded-tl|rounded-tr|rounded-bl|rounded-br|scroll-ml|scroll-mr|scroll-pl|scroll-pr)-|(^|\\s|:)(text-left|text-right|float-left|float-right|clear-left|clear-right|border-l|border-r)(\\s|$)/';
 
 export default tseslint.config(
-  { ignores: ['dist/', 'coverage/', 'src/api/generated/'] },
+  { ignores: ['dist/', 'coverage/', 'src/api/generated/', 'playwright-report/', 'test-results/'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.strictTypeChecked],
