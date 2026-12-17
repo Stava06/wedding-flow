@@ -126,8 +126,8 @@ flowchart LR
 | TM-I11 | Cross-origin reads | No CORS at all | ADR-004, API.md §A11; AT-06 |
 | TM-I12 | Bearer tokens in session rows | No-op authorized-client repository: no access/refresh token persisted | ADR-004 §2, LLD §9.1; S6 |
 | TM-I13 | Cross-tenant facts through constraint errors | Covert-channel review; errors mapped to generic types | TEN §2.3 |
-| TM-I14 | Guest names in request URIs end up in Caddy access logs, app or trace logs (name search) | Free-text search is a POST body (`searchGuests`, `searchHouseholds`, `searchInvitations`); query strings carry only ids, enums and numbers; the SPA keeps the search out of its own URL too (UX.md §12) | UX gap G-4, API.md §A3, §B10; AT-14 |
-| TM-I15 | A `VIEWER` reads guests' dietary notes (health or religion, §8.2) | Withheld on the server by role: notes not even selected for a `VIEWER`; `dietaryNotes: null` + `dietaryNotesRedacted: true` on every answer, so existence isn't revealed; `dietaryNotes` entries dropped from the RSVP history; export `EDITOR`+ | D-57, D-42, API.md §B10; AT-18 |
+| TM-I14 | Guest names in request URIs end up in Caddy access logs, app or trace logs (name search) | Free-text search is a POST body (`searchGuests`, `searchHouseholds`, `searchInvitations`); query strings carry only ids, enums and numbers; the SPA keeps the search out of its own URL too (UX.md §12) | UX gap G-4, D-66, API.md §A3, §B10; AT-14 |
+| TM-I15 | A `VIEWER` reads guests' dietary notes (health or religion, §8.2) | Withheld on the server by role: notes not even selected for a `VIEWER`; `dietaryNotes: null` + `dietaryNotesRedacted: true` on every answer, so existence isn't revealed; `dietaryNotes` entries dropped from the RSVP history; export `EDITOR`+ | D-57, D-67, D-42, API.md §B10; AT-18 |
 
 ### Denial of service
 | ID | Threat | Mitigation | Trace |
@@ -196,7 +196,7 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `getDashboard`, `getSeatingPlan`, `listSeatingAttention` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
 | `createTable`, `updateTable`, `deleteTable`, `assignSeat`, `moveSeat`, `unassignSeat` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 
-Notes: **✓ᵈ** = allowed, with guests' dietary notes withheld (D-57): `getHousehold` returns `dietaryNotes: null`, `dietaryNotesRedacted: true` on every answer, and `listRsvpSubmissions` leaves out `dietaryNotes` changes (API.md §B10); the other operations in those rows carry no notes for any role. The `…/search` operations are POSTs with `READ` intent, so they work on every status and need the CSRF header (AT-01). The "non-member" outcome is also what any member gets for a child id belonging to another wedding (US-02). The 401 for "guest token" holds because the BFF chain never reads `Authorization: Invitation` (TM-E3). `deleteAccount` can still end in 409 `last-owner` (D-39), and `acceptMemberInvite` in 404 `invalid-invite` (D-26), for any caller.
+Notes: **✓ᵈ** = allowed, with guests' dietary notes withheld (D-57): `getHousehold` returns `dietaryNotes: null`, `dietaryNotesRedacted: true` on every answer, and `listRsvpSubmissions` leaves out `dietaryNotes` changes (D-67, API.md §B10); the other operations in those rows carry no notes for any role. The `…/search` operations are POSTs with `READ` intent, so they work on every status and need the CSRF header (AT-01). The "non-member" outcome is also what any member gets for a child id belonging to another wedding (US-02). The 401 for "guest token" holds because the BFF chain never reads `Authorization: Invitation` (TM-E3). `deleteAccount` can still end in 409 `last-owner` (D-39), and `acceptMemberInvite` in 404 `invalid-invite` (D-26), for any caller.
 
 ## 6. Keycloak realm hardening
 
@@ -277,7 +277,7 @@ The authoritative column-level inventory, with the erasure and retention action 
 | Backups | 14 daily + 8 weekly ≈ 8 weeks, disclosed in the privacy notice; retention re-run after every restore; erasures replayed from `GUEST_ERASED` audit rows when possible (D-31) |
 
 ### 8.5 Privacy by design in the API
-Data minimization in responses (public page, list items without notes); no IP or device stored for guests (DBD §4.4); PII never in URLs (ids only; tokens in the fragment; invite tokens in the body; name search in a POST body, G-4, TM-I14); no PII in events, audit, idempotency bodies or Problem `detail`; exports and link reveals audited.
+Data minimization in responses (public page, list items without notes); no IP or device stored for guests (DBD §4.4); PII never in URLs (ids only; tokens in the fragment; invite tokens in the body; name search in a POST body, G-4, D-66, TM-I14); no PII in events, audit, idempotency bodies or Problem `detail`; exports and link reveals audited.
 
 ## 9. Accepted residual risks
 | Risk | Why accepted | Revisit |
