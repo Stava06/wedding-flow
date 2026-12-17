@@ -36,6 +36,7 @@
   "dashboard.title": "Dashboard",
   "guests.title": "Guests",
   "guests.count": "{count, plural, =0 {No guests} one {# guest} other {# guests}}",
+  "seating.assigned": "<bdi>{guest}</bdi> seated at <bdi>{table}</bdi>. {taken, number} of {capacity, number} seats taken.",
   "householdNew.title": "New household",
   "household.title": "Household",
   "import.title": "Import guests",
