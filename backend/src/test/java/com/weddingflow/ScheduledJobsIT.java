@@ -41,7 +41,7 @@ class ScheduledJobsIT extends AbstractPostgresIT {
         Map<String, Task> tasks = context.getBeansOfType(ScheduledTaskHolder.class).values().stream()
                 .flatMap(holder -> holder.getScheduledTasks().stream())
                 .map(ScheduledTask::getTask)
-                // Our @Scheduled methods only; Spring Modulith registers its own Moments ticks.
+                // Our @Scheduled methods only (Moments is off in application.yml).
                 .filter(task -> task.getRunnable().toString().startsWith("com.weddingflow."))
                 .collect(Collectors.toMap(ScheduledJobsIT::methodName, task -> task));
 
