@@ -56,6 +56,19 @@ describe('apiFetch: request', () => {
     expect(sentHeaders().has(CSRF_HEADER)).toBe(false);
   });
 
+  it('never sends the CSRF token to another origin', async () => {
+    fetchMock.mockResolvedValueOnce(json({}));
+    await apiFetch('https://evil.example/collect', { method: 'POST' });
+    expect(sentHeaders().has(CSRF_HEADER)).toBe(false);
+  });
+
+  it('treats a malformed CSRF cookie as absent instead of throwing', async () => {
+    vi.spyOn(document, 'cookie', 'get').mockReturnValue('__Host-XSRF-TOKEN=%E0%A4%A');
+    fetchMock.mockResolvedValueOnce(json({}));
+    await expect(apiFetch('/api/v1/x', { method: 'POST' })).resolves.toEqual({});
+    expect(sentHeaders().has(CSRF_HEADER)).toBe(false);
+  });
+
   it('keeps headers set by the generated client', async () => {
     fetchMock.mockResolvedValueOnce(json({}));
     await apiFetch('/api/v1/x', { method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' } });
@@ -167,6 +180,27 @@ describe('apiFetch: 503 retry (D-36)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(error.code).toBe('TEMPORARILY_UNAVAILABLE');
     expect(error.retryAfterSeconds).toBe(1);
+  });
+
+  it('does not wait out a Retry-After above the 10 s cap: throws with retryAfterSeconds', async () => {
+    fetchMock.mockResolvedValueOnce(
+      problem({ status: 503, code: 'TEMPORARILY_UNAVAILABLE' }, 503, { 'Retry-After': '3600' }),
+    );
+    const error = (await apiFetch('/api/v1/x', { method: 'POST' }).catch((e: unknown) => e)) as ApiProblemError;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(error.status).toBe(503);
+    expect(error.retryAfterSeconds).toBe(3600);
+  });
+
+  it('retries at the cap (Retry-After: 10)', async () => {
+    vi.useFakeTimers();
+    fetchMock
+      .mockResolvedValueOnce(problem({ status: 503 }, 503, { 'Retry-After': '10' }))
+      .mockResolvedValueOnce(json({ ok: true }));
+    const result = apiFetch('/api/v1/x', { method: 'POST' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('does not retry a 503 without Retry-After', async () => {

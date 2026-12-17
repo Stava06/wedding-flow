@@ -2,6 +2,13 @@
 // API.md §A7 (D-36 retry), §A10 (CSRF, D-45), §A14 (401); PROBLEM_TYPES.md (RFC 9457).
 import { ApiNetworkError, ApiProblemError, toProblemDetails } from './problem';
 
+/**
+ * Orval reads `ErrorType` from the mutator file and uses it as the generated hooks' error type, so
+ * `useQuery(...).error` is what apiFetch really throws, not the spec's Problem schema.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the parameter is the spec's error schema, which Orval passes in
+export type ErrorType<_SpecError> = ApiProblemError | ApiNetworkError;
+
 /** D-45: Spring Security's `csrf.spa()` cookie repository, renamed with the `__Host-` prefix. */
 export const CSRF_COOKIE = '__Host-XSRF-TOKEN';
 export const CSRF_HEADER = 'X-XSRF-TOKEN';
@@ -9,7 +16,10 @@ export const CSRF_HEADER = 'X-XSRF-TOKEN';
 /** RFC 9110 §9.2.1 safe methods; everything else carries the CSRF header. */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
-/** The server sends `Retry-After: 1` (D-36); anything longer is capped so a click never hangs. */
+/**
+ * The server sends `Retry-After: 1` (D-36). A longer delay isn't waited out inside a request (a
+ * click would hang): the error is thrown with `retryAfterSeconds` and the caller decides.
+ */
 const MAX_RETRY_AFTER_SECONDS = 10;
 
 export interface UnauthenticatedEvent {
@@ -37,7 +47,11 @@ export function readCookie(name: string): string | undefined {
     const separator = part.indexOf('=');
     if (separator < 0) continue;
     if (part.slice(0, separator).trim() === name) {
-      return decodeURIComponent(part.slice(separator + 1).trim());
+      try {
+        return decodeURIComponent(part.slice(separator + 1).trim());
+      } catch {
+        return undefined; // malformed %-encoding: treat the token as absent (the server answers 403 CSRF)
+      }
     }
   }
   return undefined;
@@ -91,10 +105,19 @@ async function readBody(response: Response): Promise<unknown> {
   return text;
 }
 
-function buildHeaders(method: string, initHeaders: HeadersInit | undefined): Headers {
+/** The CSRF token is only ever sent to our own origin, whatever URL a caller passes. */
+function isSameOrigin(url: string): boolean {
+  try {
+    return new URL(url, window.location.href).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function buildHeaders(method: string, url: string, initHeaders: HeadersInit | undefined): Headers {
   const headers = new Headers(initHeaders);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json, application/problem+json');
-  if (!SAFE_METHODS.has(method)) {
+  if (!SAFE_METHODS.has(method) && isSameOrigin(url)) {
     // Read at send time: Spring rotates the token after login and logout (API.md §A10).
     const token = readCookie(CSRF_COOKIE);
     if (token !== undefined) headers.set(CSRF_HEADER, token);
@@ -107,8 +130,8 @@ function buildHeaders(method: string, initHeaders: HeadersInit | undefined): Hea
  * rejects with ApiProblemError (any non-2xx, body parsed as RFC 9457) or ApiNetworkError.
  *
  * - `credentials: 'same-origin'`: the BFF session cookie is sent; nothing goes cross-origin.
- * - Unsafe methods echo the `__Host-XSRF-TOKEN` cookie in `X-XSRF-TOKEN` (D-45).
- * - 503 with `Retry-After` is retried once after the delay (D-36): the server rolled the
+ * - Unsafe methods to our own origin echo the `__Host-XSRF-TOKEN` cookie in `X-XSRF-TOKEN` (D-45).
+ * - 503 with `Retry-After` ≤ 10 s is retried once after the delay (D-36): the server rolled the
  *   transaction back on a lock timeout, so repeating the request is safe for every method.
  *   Longer retry policies (the Idempotency-Key endpoints, TanStack Query's read retries) sit above.
  * - 401 calls the registered unauthenticated handler before rejecting.
@@ -119,7 +142,7 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
     ...init,
     method,
     credentials: 'same-origin',
-    headers: buildHeaders(method, init.headers),
+    headers: buildHeaders(method, url, init.headers),
   };
 
   let retried = false;
@@ -137,10 +160,10 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
     }
 
     const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
-    if (response.status === 503 && retryAfter !== undefined && !retried) {
+    if (response.status === 503 && retryAfter !== undefined && retryAfter <= MAX_RETRY_AFTER_SECONDS && !retried) {
       retried = true;
       await response.body?.cancel();
-      await wait(Math.min(retryAfter, MAX_RETRY_AFTER_SECONDS) * 1000, init.signal);
+      await wait(retryAfter * 1000, init.signal);
       continue;
     }
 
