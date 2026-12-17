@@ -1,7 +1,6 @@
 package com.weddingflow.wedding.internal.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -12,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+
+import jakarta.servlet.http.Cookie;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,10 +32,17 @@ import com.weddingflow.support.AbstractPostgresIT;
  * real login: 401 Problems, CSRF on unsafe methods, security headers, no CORS, the guest-token
  * and public-chain rows of the authorization matrix (THREAT_MODEL §5, AT-01, AT-02, AT-05, AT-06).
  * Sessions here come from {@code oidcLogin()}; the full OIDC flow is in {@code BffLoginFlowIT}.
+ *
+ * <p>CSRF tokens are the real double submit the SPA does (D-45, D-62): the cookie the server
+ * handed out, echoed in {@code X-XSRF-TOKEN} or {@code _csrf}. Never spring-security-test's
+ * {@code csrf()}: it swaps the shared context's {@code CsrfFilter} repository for a
+ * session-backed one, and every later test in the JVM gets no {@code __Host-XSRF-TOKEN} cookie
+ * ({@code TestCodeArchitectureTest} bans it).
  */
 class MeEndpointIT extends AbstractPostgresIT {
 
     static final String ISSUER = "https://issuer.example/realms/weddingflow";
+    static final String CSRF_COOKIE = "__Host-XSRF-TOKEN";
 
     @Autowired
     MockMvc mvc;
@@ -150,15 +158,21 @@ class MeEndpointIT extends AbstractPostgresIT {
                 .andReturn().getResponse();
         assertProblem(denied, "forbidden", 403, "CSRF", "/api/v1/users/me");
 
-        // With a token the request passes CSRF and reaches MVC, which has no POST here.
-        MockHttpServletResponse withToken = mvc.perform(post("/api/v1/users/me").with(user(subject, "en")).with(csrf()))
+        // With the cookie echoed in the header the request passes CSRF and reaches MVC, which
+        // has no POST here.
+        Cookie csrf = csrfCookie();
+        MockHttpServletResponse withToken = mvc.perform(post("/api/v1/users/me").with(user(subject, "en"))
+                        .cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue()))
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(header().string("Allow", "GET"))
                 .andReturn().getResponse();
         assertProblem(withToken, "method-not-allowed", 405, "METHOD_NOT_ALLOWED", "/api/v1/users/me");
 
-        // A token in the header that doesn't match is refused too.
-        mvc.perform(post("/api/v1/users/me").with(user(subject, "en")).header("X-XSRF-TOKEN", "forged"))
+        // A header that doesn't match the cookie is refused, and so is a cookie without the header.
+        mvc.perform(post("/api/v1/users/me").with(user(subject, "en"))
+                        .cookie(csrf).header("X-XSRF-TOKEN", "forged"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/users/me").with(user(subject, "en")).cookie(csrf))
                 .andExpect(status().isForbidden());
     }
 
@@ -170,7 +184,9 @@ class MeEndpointIT extends AbstractPostgresIT {
 
     @Test
     void anonymousLogoutWithCsrfRedirectsToTheRoot() throws Exception {
-        mvc.perform(post("/logout").with(csrf()))
+        // API.md §A10: the sign-out form's _csrf field carries the cookie value, compared plain (D-62).
+        Cookie csrf = csrfCookie();
+        mvc.perform(post("/logout").cookie(csrf).param("_csrf", csrf.getValue()))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location", "/"));
     }
@@ -247,6 +263,13 @@ class MeEndpointIT extends AbstractPostgresIT {
     }
 
     // ---- helpers ----------------------------------------------------------------------------
+
+    /** The {@code __Host-XSRF-TOKEN} cookie the server hands out, as the SPA bootstraps it (spike S10). */
+    private Cookie csrfCookie() throws Exception {
+        Cookie cookie = mvc.perform(get("/api/v1/users/me")).andReturn().getResponse().getCookie(CSRF_COOKIE);
+        assertThat(cookie).as("Set-Cookie " + CSRF_COOKIE + " on an anonymous getMe").isNotNull();
+        return new Cookie(CSRF_COOKIE, cookie.getValue());
+    }
 
     static OidcLoginRequestPostProcessor user(String subject, String locale) {
         return oidcLogin().idToken(t -> t
