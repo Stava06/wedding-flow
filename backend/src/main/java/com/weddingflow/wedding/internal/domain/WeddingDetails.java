@@ -9,6 +9,8 @@ import java.time.ZoneOffset;
 import java.util.Currency;
 import java.util.Set;
 
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.TextInput;
 
 /**
@@ -49,28 +51,28 @@ public record WeddingDetails(String displayName, String partner1Name, String par
         text(errors, "/venueAddress", venueAddress, false, 500, false);
         text(errors, "/invitationMessage", invitationMessage, false, 2000, true);
         if (eventDate == null) {
-            errors.add("/eventDate", "REQUIRED");
+            errors.add("/eventDate", FieldErrorCode.REQUIRED);
         }
         ZoneId zone = zone(timeZone);
         if (zone == null) {
-            errors.add("/timeZone", timeZone == null ? "REQUIRED" : "INVALID_TIME_ZONE");
+            errors.add("/timeZone", timeZone == null ? FieldErrorCode.REQUIRED : FieldErrorCode.INVALID_TIME_ZONE);
         }
         if (currency == null) {
-            errors.add("/currency", "REQUIRED");
+            errors.add("/currency", FieldErrorCode.REQUIRED);
         } else if (!isCurrency(currency)) {
-            errors.add("/currency", "INVALID_CURRENCY");
+            errors.add("/currency", FieldErrorCode.INVALID_CURRENCY);
         }
         if (locale == null || !LOCALES.contains(locale)) {
-            errors.add("/locale", locale == null ? "REQUIRED" : "INVALID_LOCALE");
+            errors.add("/locale", locale == null ? FieldErrorCode.REQUIRED : FieldErrorCode.UNKNOWN_VALUE);
         }
         if (expectedGuestCount != null && (expectedGuestCount < 0 || expectedGuestCount > 5000)) {
-            errors.add("/expectedGuestCount", "RANGE");
+            errors.add("/expectedGuestCount", FieldErrorCode.OUT_OF_RANGE);
         }
         if (eventDate != null && rsvpDeadline != null && rsvpDeadline.isAfter(eventDate)) {
-            errors.add("/rsvpDeadline", "AFTER_EVENT_DATE");
+            errors.add("/rsvpDeadline", FieldErrorCode.DEADLINE_AFTER_EVENT);
         }
         if (creating && eventDate != null && zone != null && eventDate.isBefore(LocalDate.now(clock.withZone(zone)))) {
-            errors.add("/eventDate", "IN_THE_PAST");
+            errors.add("/eventDate", FieldErrorCode.DATE_IN_PAST);
         }
         errors.throwIfAny();
     }
@@ -108,14 +110,14 @@ public record WeddingDetails(String displayName, String partner1Name, String par
                              boolean multiline) {
         if (value == null || value.isEmpty()) {
             if (required) {
-                errors.add(pointer, "REQUIRED");
+                errors.add(pointer, FieldErrorCode.REQUIRED);
             }
             return;
         }
         if (value.codePointCount(0, value.length()) > max) {
-            errors.add(pointer, "SIZE");
+            errors.add(pointer, FieldErrorCode.TOO_LONG);
         } else if (TextInput.hasForbiddenControlCharacters(value, multiline)) {
-            errors.add(pointer, "CONTROL_CHARACTERS");
+            errors.add(pointer, FieldErrorCode.INVALID_CHARACTERS);
         }
     }
 

@@ -33,7 +33,7 @@ final class MembershipDtos {
     }
 
     @Schema(name = "UpdateMemberRoleRequest")
-    record UpdateMemberRoleRequest(WeddingRole role, @Schema(requiredMode = RequiredMode.REQUIRED) Long version) {
+    record UpdateMemberRoleRequest(WeddingRole role, @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 
     @Schema(name = "MemberInvite")
@@ -97,6 +97,6 @@ final class MembershipDtos {
     record UpdateMealOptionRequest(
             @Schema(maxLength = 100) String name,
             @Schema(minimum = "0", maximum = "1000") Integer sortOrder,
-            @Schema(requiredMode = RequiredMode.REQUIRED) Long version) {
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 }

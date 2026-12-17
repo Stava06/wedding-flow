@@ -102,7 +102,7 @@ final class WeddingDtos {
             @Schema(types = {"integer", "null"}, minimum = "0", maximum = "5000") Integer expectedGuestCount,
             @Schema(allowableValues = {"en", "he"}) String locale,
             @Schema(types = {"string", "null"}, maxLength = 2000) String invitationMessage,
-            @Schema(requiredMode = RequiredMode.REQUIRED) Long version) {
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 
     @Schema(name = "CancelWeddingRequest")

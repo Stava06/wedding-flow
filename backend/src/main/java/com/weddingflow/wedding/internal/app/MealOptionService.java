@@ -11,16 +11,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.shared.AccessIntent;
-import com.weddingflow.shared.DomainProblem;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.Ids;
 import com.weddingflow.shared.MealOptionId;
-import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.TextInput;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.wedding.WeddingAccess;
 import com.weddingflow.wedding.internal.domain.AccessPolicy;
-import com.weddingflow.wedding.internal.domain.FieldErrors;
 import com.weddingflow.wedding.internal.domain.MealOption;
 import com.weddingflow.wedding.internal.persistence.MealOptionRepository;
 import com.weddingflow.wedding.internal.persistence.WeddingSql;
@@ -62,7 +61,7 @@ public class MealOptionService {
         validSortOrder(order);
         sql.lockForUpdate(wedding.value()).orElseThrow(AccessPolicy::notFound);          // L1
         if (options.countActive(wedding.value()) >= MealOption.MAX_ACTIVE_PER_WEDDING) {
-            throw new DomainProblem(ProblemType.CONFLICT,
+            throw FieldErrors.single("", FieldErrorCode.LIMIT_REACHED,
                     "A wedding can have at most " + MealOption.MAX_ACTIVE_PER_WEDDING + " active meal options.");
         }
         MealOption option = options.saveAndFlush(MealOption.create(Ids.newId(), wedding.value(), clean, order,
@@ -111,20 +110,22 @@ public class MealOptionService {
     private static String validName(String raw) {
         String name = TextInput.normalize(raw);
         if (name == null || name.isEmpty()) {
-            throw FieldErrors.field("REQUIRED", "/name", "A name is required.");
+            throw FieldErrors.single("/name", FieldErrorCode.REQUIRED, "A name is required.");
         }
         if (name.codePointCount(0, name.length()) > 100) {
-            throw FieldErrors.field("SIZE", "/name", "The name is too long.");
+            throw FieldErrors.single("/name", FieldErrorCode.TOO_LONG, "The name is too long.");
         }
         if (TextInput.hasForbiddenControlCharacters(name, false)) {
-            throw FieldErrors.field("CONTROL_CHARACTERS", "/name", "The name contains control characters.");
+            throw FieldErrors.single("/name", FieldErrorCode.INVALID_CHARACTERS,
+                    "The name contains control characters.");
         }
         return name;
     }
 
     private static void validSortOrder(int sortOrder) {
         if (sortOrder < 0 || sortOrder > 1000) {
-            throw FieldErrors.field("RANGE", "/sortOrder", "sortOrder must be between 0 and 1000.");
+            throw FieldErrors.single("/sortOrder", FieldErrorCode.OUT_OF_RANGE,
+                    "sortOrder must be between 0 and 1000.");
         }
     }
 }

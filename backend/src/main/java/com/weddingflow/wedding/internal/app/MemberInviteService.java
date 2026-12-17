@@ -22,6 +22,8 @@ import com.weddingflow.platform.crypto.TokenCodec;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.DomainProblem;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.Ids;
 import com.weddingflow.shared.MemberInviteId;
 import com.weddingflow.shared.ProblemType;
@@ -34,7 +36,6 @@ import com.weddingflow.shared.WeddingStatus;
 import com.weddingflow.wedding.MembershipChanged;
 import com.weddingflow.wedding.WeddingAccess;
 import com.weddingflow.wedding.internal.domain.AccessPolicy;
-import com.weddingflow.wedding.internal.domain.FieldErrors;
 import com.weddingflow.wedding.internal.domain.InviteEmailAddress;
 import com.weddingflow.wedding.internal.persistence.WeddingMemberRepository;
 import com.weddingflow.wedding.internal.persistence.WeddingRepository;
@@ -102,12 +103,14 @@ public class MemberInviteService {
     public MemberInviteView create(WeddingId wedding, String rawEmail, WeddingRole role) {
         WeddingContext ctx = access.require(wedding, WeddingRole.OWNER, AccessIntent.WRITE);
         String email = InviteEmailAddress.normalize(rawEmail)
-                .orElseThrow(() -> FieldErrors.field("/email", "EMAIL", "Enter a valid email address."));
+                .orElseThrow(() -> FieldErrors.single("/email", FieldErrorCode.INVALID_EMAIL,
+                        "Enter a valid email address."));
         if (role == WeddingRole.VIEWER) {
-            throw FieldErrors.field("/role", "INVALID_ROLE", "Invites are for OWNER or EDITOR.");
+            throw FieldErrors.single("/role", FieldErrorCode.UNKNOWN_VALUE, "Invites are for OWNER or EDITOR.");
         }
         if (isMemberAddress(wedding, email)) {
-            throw FieldErrors.single("ALREADY_MEMBER", "/email", "This address already belongs to a member.");
+            throw FieldErrors.named("/email", FieldErrorCode.ALREADY_MEMBER,
+                    "This address already belongs to a member.");
         }
         Instant now = clock.instant();
         List<UUID> replaced = sql.revokeOpenInvitesTo(wedding.value(), email, now);         // L1a

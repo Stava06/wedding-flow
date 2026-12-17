@@ -12,6 +12,8 @@ import com.weddingflow.audit.AuditAction;
 import com.weddingflow.platform.tx.EndOfTransaction;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.shared.AccessIntent;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.TextInput;
 import com.weddingflow.shared.WeddingContext;
 import com.weddingflow.shared.WeddingId;
@@ -19,7 +21,6 @@ import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.wedding.WeddingAccess;
 import com.weddingflow.wedding.WeddingDeleted;
 import com.weddingflow.wedding.internal.domain.AccessPolicy;
-import com.weddingflow.wedding.internal.domain.FieldErrors;
 import com.weddingflow.wedding.internal.persistence.WeddingSql;
 
 /**
@@ -58,7 +59,7 @@ public class WeddingDeletionService {
         WeddingSql.LockedWedding wedding = sql.lockForDeletion(id.value()).orElseThrow(AccessPolicy::notFound); // L1
         String typed = TextInput.normalize(confirmName);
         if (typed == null || !typed.equals(wedding.displayName())) {
-            throw FieldErrors.single("CONFIRMATION_MISMATCH", "/confirmName",
+            throw FieldErrors.named("/confirmName", FieldErrorCode.CONFIRMATION_MISMATCH,
                     "The confirmation doesn't match the wedding's name.");
         }
         Instant now = clock.instant();
