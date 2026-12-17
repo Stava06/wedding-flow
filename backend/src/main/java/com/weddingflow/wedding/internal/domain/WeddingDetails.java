@@ -71,7 +71,7 @@ public record WeddingDetails(String displayName, String partner1Name, String par
         if (eventDate != null && rsvpDeadline != null && rsvpDeadline.isAfter(eventDate)) {
             errors.add("/rsvpDeadline", FieldErrorCode.DEADLINE_AFTER_EVENT);
         }
-        if (creating && eventDate != null && zone != null && eventDate.isBefore(LocalDate.now(clock.withZone(zone)))) {
+        if (creating && eventDate != null && zone != null && eventDate.isBefore(LocalDate.ofInstant(clock.instant(), zone))) {
             errors.add("/eventDate", FieldErrorCode.DATE_IN_PAST);
         }
         errors.throwIfAny();
