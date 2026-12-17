@@ -517,6 +517,45 @@ class EmailWorkerIT extends AbstractPostgresIT {
         assertThat(column("status", invitation)).isEqualTo("SENT");
     }
 
+    // ---- rejected credentials pause the worker (#33 review) --------------------------------------
+
+    @Test
+    void rejectedCredentialsPauseTheWorkerWithoutUsingUpAttempts() throws Exception {
+        WeddingId wedding = newWedding();
+        List<UUID> refs = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        for (UUID ref : refs) {
+            enqueue(keyed(wedding, ref, "inv:" + ref));
+        }
+        transport.thenAnswer(new SendResult.CredentialsRejected("SMTP_AUTH_535_5.7.8"));
+        Duration pause = Duration.ofSeconds(1);
+        EmailDispatcher worker = dispatcher(properties(20, 100, pause));
+
+        assertThat(worker.dispatchDue()).isEqualTo(3);
+
+        // The pass stopped at the first send: one attempt reached the transport, nothing more.
+        assertThat(transport.sent()).hasSize(1);
+        // Every claimed message is back as it was: PENDING, no attempt used, no lease, no error.
+        assertThat(superuserStrings("SELECT status || ' ' || attempts || ' ' || (claimed_until IS NULL) || ' ' "
+                + "|| coalesce(last_error_code, '-') FROM notification.email_message"))
+                .containsExactly("PENDING 0 true -", "PENDING 0 true -", "PENDING 0 true -");
+        assertThat(superuserScalar("SELECT count(*)::text FROM notification.email_attempt")).isEqualTo("0");
+        assertThat(repository.sentCountToday()).isZero();
+        assertThat(events).isEmpty();
+
+        // Paused: the next passes claim nothing.
+        assertThat(worker.dispatchDue()).isZero();
+        assertThat(transport.sent()).hasSize(1);
+        assertThat(superuserStrings("SELECT status FROM notification.email_message")).containsOnly("PENDING");
+
+        // After the pause, the next pass tries again (the credentials were fixed meanwhile).
+        Thread.sleep(pause.toMillis() + 100);
+        assertThat(worker.dispatchDue()).isEqualTo(3);
+        assertThat(transport.sent()).hasSize(4);
+        assertThat(superuserStrings("SELECT status || ' ' || attempts FROM notification.email_message"))
+                .containsOnly("SENT 1");
+        assertThat(events).hasSize(3).allMatch(EmailDispatched.class::isInstance);
+    }
+
     // ---- concurrency, reaper, quota, purge -------------------------------------------------------
 
     /** CONCURRENCY §14: two workers (a rolling deploy) never claim, so never send, the same row. */
@@ -692,8 +731,12 @@ class EmailWorkerIT extends AbstractPostgresIT {
     }
 
     private static NotificationProperties properties(int batchSize, int dailyQuota) {
+        return properties(batchSize, dailyQuota, Duration.ofMinutes(5));
+    }
+
+    private static NotificationProperties properties(int batchSize, int dailyQuota, Duration credentialsPause) {
         return new NotificationProperties(FROM, batchSize, Duration.ofMinutes(2), dailyQuota, Duration.ZERO,
-                Duration.ofSeconds(5));
+                Duration.ofSeconds(5), credentialsPause);
     }
 
     private EmailDispatcher dispatcher() {

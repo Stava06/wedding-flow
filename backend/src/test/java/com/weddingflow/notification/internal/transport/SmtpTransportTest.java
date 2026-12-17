@@ -2,10 +2,12 @@ package com.weddingflow.notification.internal.transport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.util.Map;
 
+import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.InternetAddress;
 
@@ -19,9 +21,10 @@ import org.springframework.mail.MailSendException;
 import com.weddingflow.notification.EmailFailureCode;
 
 /**
- * Failure classification of {@link SmtpTransport}: 4xx and network errors transient; 5xx,
- * authentication and unbuildable messages permanent, each with a closed G-2 code (PROBLEM_TYPES
- * §6) and a detailed code for the module's tables.
+ * Failure classification of {@link SmtpTransport}: 4xx and network errors transient (also during
+ * AUTH); 5xx and unbuildable messages permanent, each with a closed G-2 code (PROBLEM_TYPES §6)
+ * and a detailed code for the module's tables; rejected credentials are their own result, which
+ * pauses the worker.
  */
 class SmtpTransportTest {
 
@@ -43,7 +46,7 @@ class SmtpTransportTest {
         }
     }
 
-    private static SendResult.Failed classifyReply(int reply, String serverText) {
+    private static SendResult classifyReply(int reply, String serverText) {
         MessagingException top = new MessagingException("send failed");
         top.setNextException(new SmtpReplyException(reply, serverText));
         return SmtpTransport.classify(new MailSendException(Map.of(new Object(), top)));
@@ -59,7 +62,6 @@ class SmtpTransportTest {
             554 | 554 Transaction failed                                                    | SMTP_554       | REJECTED
             554 | 554-5.7.1 Suppressed address                                              | SMTP_554_5.7.1 | REJECTED
             552 | 552 5.3.4 Message size exceeds fixed limit                                | SMTP_552_5.3.4 | PROVIDER_ERROR
-            535 | 535 5.7.8 Authentication credentials invalid                              | SMTP_535_5.7.8 | PROVIDER_ERROR
             500 | 500 Syntax error                                                          | SMTP_500       | PROVIDER_ERROR
             550 | 550 4.1.1 inconsistent status class is ignored                            | SMTP_550       | INVALID_RECIPIENT
             """)
@@ -102,20 +104,68 @@ class SmtpTransportTest {
                 .isEqualTo(SendResult.Failed.transientFailure("SMTP_ERROR"));
     }
 
-    /** PROBLEM_TYPES §6: authentication and configuration errors are PROVIDER_ERROR (permanent). */
     @Test
-    void authenticationAndABadMessageArePermanentProviderErrors() {
-        assertThat(SmtpTransport.classify(new MailAuthenticationException("bad credentials")))
-                .isEqualTo(SendResult.Failed.permanentFailure("SMTP_AUTH", EmailFailureCode.PROVIDER_ERROR));
+    void aBadMessageIsAPermanentProviderError() {
         assertThat(SmtpTransport.classify(new MailParseException("bad address")))
                 .isEqualTo(SendResult.Failed.permanentFailure("SMTP_MESSAGE_INVALID", EmailFailureCode.PROVIDER_ERROR));
     }
 
+    // ---- authentication (Spring maps every AuthenticationFailedException to MailAuthenticationException)
+
+    /** RFC 4954 §6: 454 is a temporary authentication failure. */
+    @Test
+    void aTemporaryAuthenticationFailureIsTransient() {
+        MailAuthenticationException failure = new MailAuthenticationException(
+                new AuthenticationFailedException("454 4.7.0 Temporary authentication failure"));
+        assertThat(SmtpTransport.classify(failure)).isEqualTo(SendResult.Failed.transientFailure("SMTP_AUTH_454_4.7.0"));
+    }
+
+    @Test
+    void rejectedCredentialsPauseTheWorkerInsteadOfFailingTheMessage() {
+        MailAuthenticationException failure = new MailAuthenticationException(
+                new AuthenticationFailedException("535 5.7.8 Authentication credentials invalid"));
+        assertThat(SmtpTransport.classify(failure)).isEqualTo(new SendResult.CredentialsRejected("SMTP_AUTH_535_5.7.8"));
+    }
+
+    @Test
+    void anAuthenticationFailureWithoutAReplyIsAConfigurationProblem() {
+        assertThat(SmtpTransport.classify(new MailAuthenticationException("No authentication mechanisms supported")))
+                .isEqualTo(new SendResult.CredentialsRejected("SMTP_AUTH"));
+    }
+
+    /** Angus wraps I/O errors during AUTH in an AuthenticationFailedException too. */
+    @Test
+    void aNetworkErrorDuringAuthenticationIsTransient() {
+        MessagingException read = new MessagingException("Exception reading response",
+                new SocketTimeoutException("Read timed out"));
+        assertThat(SmtpTransport.classify(new MailAuthenticationException(new AuthenticationFailedException(null, read))))
+                .isEqualTo(SendResult.Failed.transientFailure("SMTP_TIMEOUT"));
+
+        MessagingException connect = new MessagingException("connect", new ConnectException("refused"));
+        assertThat(SmtpTransport.classify(new MailAuthenticationException(new AuthenticationFailedException(null, connect))))
+                .isEqualTo(SendResult.Failed.transientFailure("SMTP_CONNECT"));
+
+        MessagingException reset = new MessagingException("Exception reading response",
+                new IOException("Connection reset"));
+        assertThat(SmtpTransport.classify(new MailAuthenticationException(new AuthenticationFailedException(null, reset))))
+                .isEqualTo(SendResult.Failed.transientFailure("SMTP_AUTH_IO"));
+    }
+
+    /** An authentication requirement can also arrive as a reply to a later command. */
+    @Test
+    void anAuthenticationReplyAtMailFromIsRejectedCredentials() {
+        assertThat(classifyReply(530, "530 5.7.0 Authentication required"))
+                .isEqualTo(new SendResult.CredentialsRejected("SMTP_530_5.7.0"));
+        assertThat(classifyReply(454, "454 4.7.0 Temporary authentication failure"))
+                .isEqualTo(SendResult.Failed.transientFailure("SMTP_454_4.7.0"));
+    }
+
     @Test
     void codesNeverCarryTheServerText() {
-        SendResult.Failed failed = SmtpTransport.classify(new MailSendException("x", new SmtpReplyException(550)));
-        assertThat(failed.code()).isEqualTo("SMTP_550").doesNotContain("@").doesNotContain("ruth");
-        assertThat(classifyReply(550, "550 5.1.1 <ruth@example.test> unknown").code())
-                .doesNotContain("@").doesNotContain("ruth");
+        SendResult failed = SmtpTransport.classify(new MailSendException("x", new SmtpReplyException(550)));
+        assertThat(failed).isInstanceOfSatisfying(SendResult.Failed.class,
+                f -> assertThat(f.code()).isEqualTo("SMTP_550").doesNotContain("@").doesNotContain("ruth"));
+        assertThat(classifyReply(550, "550 5.1.1 <ruth@example.test> unknown")).isInstanceOfSatisfying(
+                SendResult.Failed.class, f -> assertThat(f.code()).doesNotContain("@").doesNotContain("ruth"));
     }
 }

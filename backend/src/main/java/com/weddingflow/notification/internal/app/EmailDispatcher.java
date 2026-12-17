@@ -1,6 +1,7 @@
 package com.weddingflow.notification.internal.app;
 
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,18 @@ import com.weddingflow.shared.WeddingId;
  * instances can overshoot the quota by up to one batch. That is acceptable for the
  * single-instance demo (ADR-006); the provider enforces its own cap anyway.
  *
+ * <p><b>Rejected credentials pause the worker</b> (owner decision on the #33 review). When the
+ * transport reports {@link SendResult.CredentialsRejected} (an SMTP 5xx AUTH reply, an
+ * authentication requirement, or an AUTH failure without a reply), the pass stops at once: the
+ * affected message and every message claimed but not yet processed in this pass go back to
+ * {@code PENDING} without using up an attempt ({@code releaseClaim}), nothing is recorded,
+ * published or counted against the quota, and the worker skips its passes for
+ * {@code credentials-pause}, then tries again. It logs one ERROR per pause, without credentials
+ * or PII. No message ever fails because of credentials, so nobody has to re-send once the
+ * operator fixes the configuration. The pause is in-process state: each instance pauses on its
+ * own (fine for the single-instance demo, ADR-006); another instance with the same bad
+ * credentials pauses itself on its next send.
+ *
  * <p>Delivery is at-least-once: a crash after the provider accepted a message and before the
  * outcome is recorded resends it after the lease expires. Transports pass the message id as the
  * provider idempotency key where the provider supports one (HLD §6.3, risk R5).
@@ -94,6 +107,9 @@ public class EmailDispatcher {
     private final NotificationProperties properties;
     private final ReentrantLock running = new ReentrantLock();
     private long lastSendNanos;
+    /** {@code System.nanoTime()} until which passes are skipped; meaningful while {@code paused}. */
+    private long pausedUntilNanos;
+    private boolean paused;
 
     EmailDispatcher(EmailQueueRepository repository, List<EmailContentProvider> providers,
                     Optional<EmailTransport> transport, TenantContext tenantContext,
@@ -134,7 +150,7 @@ public class EmailDispatcher {
         }
         try {
             reapDead();
-            if (transport.isEmpty()) {
+            if (transport.isEmpty() || isPaused()) {
                 return 0;
             }
             int quotaLeft = properties.dailyQuota() - repository.sentCountToday();
@@ -145,9 +161,14 @@ public class EmailDispatcher {
             }
             List<ClaimedEmail> claimed = repository.claimDue(Math.min(properties.batchSize(), quotaLeft),
                     properties.lease());
-            for (ClaimedEmail email : claimed) {
+            for (int i = 0; i < claimed.size(); i++) {
+                ClaimedEmail email = claimed.get(i);
                 try {
-                    process(email);
+                    Optional<SendResult.CredentialsRejected> rejected = process(email);
+                    if (rejected.isPresent()) {
+                        pause(rejected.get(), email, claimed.subList(i + 1, claimed.size()));
+                        break;
+                    }
                 } catch (RuntimeException e) {
                     // The claim stays until its lease expires; then the row is retried or reaped.
                     log.warn("email {} attempt {} not recorded: {}", email.id(), email.attempt(),
@@ -167,6 +188,46 @@ public class EmailDispatcher {
         return purged;
     }
 
+    // ---- credentials pause ----------------------------------------------------------------------
+
+    private boolean isPaused() {
+        if (paused && System.nanoTime() - pausedUntilNanos < 0) {
+            return true;
+        }
+        if (paused) {
+            paused = false;
+            log.info("email worker resumes after the credentials pause");
+        }
+        return false;
+    }
+
+    /** Releases the affected message and the rest of the batch, then pauses (one ERROR log). */
+    private void pause(SendResult.CredentialsRejected rejected, ClaimedEmail affected, List<ClaimedEmail> rest) {
+        int released = 0;
+        for (ClaimedEmail email : concat(affected, rest)) {
+            try {
+                if (Boolean.TRUE.equals(inWedding(email, () -> repository.releaseClaim(email.id(), email.attempt())))) {
+                    released++;
+                }
+            } catch (RuntimeException e) {
+                // Its lease expires and it is claimed again later (using up that attempt).
+                log.warn("email {} claim not released: {}", email.id(), e.getClass().getSimpleName());
+            }
+        }
+        paused = true;
+        pausedUntilNanos = System.nanoTime() + properties.credentialsPause().toNanos();
+        log.error("email transport credentials rejected ({}): worker paused for {}; {} claimed messages back to "
+                        + "PENDING without using an attempt. Check the SMTP credentials and configuration",
+                rejected.code(), properties.credentialsPause(), released);
+    }
+
+    private static List<ClaimedEmail> concat(ClaimedEmail first, List<ClaimedEmail> rest) {
+        List<ClaimedEmail> all = new ArrayList<>(rest.size() + 1);
+        all.add(first);
+        all.addAll(rest);
+        return all;
+    }
+
     // ---- reap ---------------------------------------------------------------------------------
 
     void reapDead() {
@@ -182,7 +243,8 @@ public class EmailDispatcher {
 
     // ---- per message --------------------------------------------------------------------------
 
-    private void process(ClaimedEmail claimed) {
+    /** Processes one claimed message; returns the rejection when the credentials were rejected. */
+    private Optional<SendResult.CredentialsRejected> process(ClaimedEmail claimed) {
         Prepared prepared;
         try {
             prepared = inWedding(claimed, () -> render(claimed));
@@ -190,21 +252,26 @@ public class EmailDispatcher {
             // The provider (or its transaction) failed; its writes rolled back. Retry later.
             log.warn("email {} render failed: {}", claimed.id(), e.getClass().getSimpleName());
             record(claimed, SendResult.Failed.transientFailure("RENDER_ERROR"));
-            return;
+            return Optional.empty();
         }
         switch (prepared) {
             case Prepared.Done done -> { }
             case Prepared.Failure failure -> record(claimed, failure.result());
             case Prepared.Ready ready -> {
-                throttle();
-                if (Boolean.TRUE.equals(inWedding(claimed,
+                if (!Boolean.TRUE.equals(inWedding(claimed,
                         () -> repository.renewClaim(claimed.id(), claimed.attempt(), properties.lease())))) {
-                    record(claimed, send(ready.email()));
-                } else {
                     lost(claimed);
+                    break;
                 }
+                throttle();
+                SendResult result = send(ready.email());
+                if (result instanceof SendResult.CredentialsRejected rejected) {
+                    return Optional.of(rejected);
+                }
+                record(claimed, result);
             }
         }
+        return Optional.empty();
     }
 
     private Prepared render(ClaimedEmail claimed) {
@@ -268,6 +335,8 @@ public class EmailDispatcher {
                             log.info("email {} sent (attempt {})", claimed.id(), claimed.attempt());
                         }, () -> lost(claimed));
                 case SendResult.Failed failed -> recordFailure(claimed, failed);
+                case SendResult.CredentialsRejected rejected ->
+                        throw new IllegalStateException("rejected credentials are never recorded");
             }
             return null;
         });

@@ -113,6 +113,7 @@ weddingflow:
     daily-quota: ${WF_MAIL_DAILY_QUOTA:100}  # ADR-006: Resend free tier, 100/day
     send-interval: 0s
     poll-interval: 5s
+    credentials-pause: 5m              # rejected SMTP credentials pause the worker (#33 review)
   db:
     # Base JDBC URL without parameters; each pool appends its own (§5.4).
     url: jdbc:postgresql://${WF_DB_HOST:localhost}:${WF_DB_PORT:5432}/weddingflow

@@ -1,5 +1,6 @@
 package com.weddingflow.notification.internal.transport;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
@@ -51,16 +52,24 @@ import com.weddingflow.notification.EmailFailureCode;
  *   <li>5xx with an enhanced status 5.1.x, or 550/551/553 without one: {@code INVALID_RECIPIENT}.
  *       </li>
  *   <li>5xx with an enhanced status 5.7.x, or 554 without one: {@code REJECTED}.</li>
- *   <li>Any other 5xx, a message that can't be built, and authentication failures:
- *       {@code PROVIDER_ERROR}.</li>
+ *   <li>Any other 5xx, and a message that can't be built: {@code PROVIDER_ERROR}.</li>
  * </ul>
- * <b>Authentication is permanent</b>, as PROBLEM_TYPES §6 lists authentication and configuration
- * errors under {@code PROVIDER_ERROR}. The alternative, retrying it as transient, would deliver
- * the backlog once a broken credential is fixed (within the ~15 h retry window), but it would
- * also hide a misconfiguration for hours behind {@code SENDING} invitations and then report it as
- * {@code MAX_ATTEMPTS}, the wrong remedy. Failing fast shows {@code PROVIDER_ERROR} at once, and
- * the couple re-sends after the operator fixes the credential; the failure is logged at
- * {@code ERROR} so the operator sees it.
+ * <b>Authentication.</b> Spring maps every Jakarta Mail {@code AuthenticationFailedException} to
+ * {@link MailAuthenticationException}, and Angus raises one for any AUTH reply other than 235 and
+ * for I/O errors during the AUTH exchange. So an authentication failure is split further:
+ * <ul>
+ *   <li>a network cause (timeout, refused connection, other I/O) is transient, as anywhere else;
+ *       </li>
+ *   <li>a 4xx AUTH reply (RFC 4954 §6 {@code 454 4.7.0 Temporary authentication failure}) is
+ *       transient ({@code SMTP_AUTH_454_4.7.0});</li>
+ *   <li>a 5xx AUTH reply (535, 534, 538, 530), an AUTH failure without any reply (for example no
+ *       common mechanism, a configuration problem), and an authentication reply to a later
+ *       command ({@code 530 5.7.0 Authentication required} at {@code MAIL FROM}) mean
+ *       <b>rejected credentials</b>: {@link SendResult.CredentialsRejected}. Rejected credentials
+ *       pause the worker (owner decision on the #33 review): no message fails or uses up an
+ *       attempt because of them, so no couple has to re-send once the operator fixes the
+ *       configuration. {@code PROVIDER_ERROR} stays for real permanent provider errors.</li>
+ * </ul>
  *
  * <p>Nothing about the message is logged except its id: SMTP error texts often quote the
  * recipient address. The server text is only matched for the enhanced status code, never stored.
@@ -75,6 +84,9 @@ public class SmtpTransport implements EmailTransport {
     private static final Set<Integer> AUTH_REPLIES = Set.of(530, 534, 535, 538);
 
     /** An enhanced status code (RFC 3463) right after the reply code: {@code 550 5.1.1 …}. */
+    /** A server reply line starting with a 4xx or 5xx code: {@code 535 5.7.8 …}, {@code 454-…}. */
+    private static final Pattern REPLY_LINE = Pattern.compile("^\\s*([45]\\d\\d)(?:[ -]|$)");
+
     private static final Pattern ENHANCED_STATUS = Pattern.compile("^\\s*(\\d)\\d\\d[ -]([245]\\.\\d{1,3}\\.\\d{1,3})\\b");
 
     private final JavaMailSender mailSender;
@@ -108,14 +120,15 @@ public class SmtpTransport implements EmailTransport {
             mailSender.send(message);
             return new SendResult.Accepted(messageId);
         } catch (MailException e) {
-            SendResult.Failed failed = classify(e);
-            if (e instanceof MailAuthenticationException) {
-                log.error("email {} SMTP authentication failed: check the SMTP credentials", email.messageId());
-            } else {
-                log.info("email {} SMTP failure {} ({})", email.messageId(), failed.code(),
-                        e.getClass().getSimpleName());
-            }
-            return failed;
+            SendResult result = classify(e);
+            // Rejected credentials are logged at ERROR once per pause by the dispatcher.
+            String code = switch (result) {
+                case SendResult.Failed failed -> failed.code();
+                case SendResult.CredentialsRejected rejected -> rejected.code();
+                case SendResult.Accepted accepted -> "ACCEPTED";
+            };
+            log.info("email {} SMTP failure {} ({})", email.messageId(), code, e.getClass().getSimpleName());
+            return result;
         }
     }
 
@@ -132,9 +145,9 @@ public class SmtpTransport implements EmailTransport {
     }
 
     /** Maps a send failure to codes without PII (see the class comment). Package-private for the unit test. */
-    static SendResult.Failed classify(MailException e) {
+    static SendResult classify(MailException e) {
         if (e instanceof MailAuthenticationException) {
-            return SendResult.Failed.permanentFailure("SMTP_AUTH", EmailFailureCode.PROVIDER_ERROR);
+            return classifyAuthentication(e);
         }
         if (e instanceof MailParseException || e instanceof MailPreparationException) {
             return SendResult.Failed.permanentFailure("SMTP_MESSAGE_INVALID", EmailFailureCode.PROVIDER_ERROR);
@@ -143,6 +156,9 @@ public class SmtpTransport implements EmailTransport {
         if (reply.isPresent()) {
             Reply r = reply.get();
             String code = "SMTP_" + r.code() + r.enhanced().map(status -> "_" + status).orElse("");
+            if (AUTH_REPLIES.contains(r.code())) {
+                return new SendResult.CredentialsRejected(code);       // e.g. 530 5.7.0 at MAIL FROM
+            }
             return r.code() >= 500
                     ? SendResult.Failed.permanentFailure(code, closedCode(r))
                     : SendResult.Failed.transientFailure(code);
@@ -156,11 +172,44 @@ public class SmtpTransport implements EmailTransport {
         return SendResult.Failed.transientFailure("SMTP_ERROR");
     }
 
-    /** PROBLEM_TYPES §6 for a 5xx reply. */
-    private static EmailFailureCode closedCode(Reply reply) {
-        if (AUTH_REPLIES.contains(reply.code())) {
-            return EmailFailureCode.PROVIDER_ERROR;     // 5.7.x as well, but not a recipient policy
+    /** A {@link MailAuthenticationException}: transient unless the credentials were rejected. */
+    private static SendResult classifyAuthentication(MailException e) {
+        if (hasCause(e, ConnectException.class) || hasCause(e, UnknownHostException.class)) {
+            return SendResult.Failed.transientFailure("SMTP_CONNECT");
         }
+        if (hasCause(e, SocketTimeoutException.class)) {
+            return SendResult.Failed.transientFailure("SMTP_TIMEOUT");
+        }
+        if (hasCause(e, IOException.class)) {
+            return SendResult.Failed.transientFailure("SMTP_AUTH_IO");
+        }
+        Optional<Reply> reply = causes(e).stream()
+                .map(SmtpTransport::replyFromText)
+                .flatMap(Optional::stream)
+                .findFirst();
+        String code = "SMTP_AUTH" + reply.map(r -> "_" + r.code() + r.enhanced().map(s -> "_" + s).orElse(""))
+                .orElse("");
+        if (reply.isPresent() && reply.get().code() < 500) {
+            return SendResult.Failed.transientFailure(code);            // 454 4.7.0 and friends
+        }
+        return new SendResult.CredentialsRejected(code);               // 5xx, or no reply at all
+    }
+
+    /** A reply parsed from a server reply line ({@code AuthenticationFailedException}'s message). */
+    private static Optional<Reply> replyFromText(Throwable t) {
+        if (t.getMessage() == null) {
+            return Optional.empty();
+        }
+        Matcher m = REPLY_LINE.matcher(t.getMessage());
+        if (!m.find()) {
+            return Optional.empty();
+        }
+        int code = Integer.parseInt(m.group(1));
+        return Optional.of(new Reply(code, enhancedStatus(code, t.getMessage())));
+    }
+
+    /** PROBLEM_TYPES §6 for a 5xx reply other than an authentication one. */
+    private static EmailFailureCode closedCode(Reply reply) {
         if (reply.enhanced().isPresent()) {
             String status = reply.enhanced().get();
             if (status.startsWith("5.1.")) {

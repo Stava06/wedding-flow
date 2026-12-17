@@ -16,6 +16,20 @@ public sealed interface SendResult {
     }
 
     /**
+     * The provider rejected the transport's credentials or configuration (an SMTP 5xx AUTH reply
+     * such as 535, an authentication requirement such as {@code 530 5.7.0} at {@code MAIL FROM},
+     * or an AUTH failure without a reply). Not the message's fault: the worker pauses and puts
+     * the message back as it was, without using up an attempt (see {@code EmailDispatcher}).
+     *
+     * @param code a detailed code for the logs, e.g. {@code SMTP_AUTH_535_5.7.8}; no PII
+     */
+    record CredentialsRejected(String code) implements SendResult {
+        public CredentialsRejected {
+            Objects.requireNonNull(code, "code");
+        }
+    }
+
+    /**
      * The provider didn't accept it.
      *
      * @param code          the detailed code for the {@code notification} tables, e.g.

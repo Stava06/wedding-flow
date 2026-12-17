@@ -17,9 +17,10 @@ public enum EmailFailureCode {
     /** The provider refused to send to this address (SMTP 5.7.x policy rejection, 554). */
     REJECTED,
     /**
-     * Any other permanent provider or configuration error: authentication, a message the
-     * transport can't build, a content provider that rendered invalid headers, or a kind with
-     * no registered content provider.
+     * Any other permanent provider or configuration error: a non-retryable provider reply, a
+     * message the transport can't build, a content provider that rendered invalid headers, or a
+     * kind with no registered content provider. Not rejected SMTP credentials: those pause the
+     * worker and fail no message.
      */
     PROVIDER_ERROR,
     /** Six attempts failed transiently, or the worker crashed on the message six times (reaper). */
