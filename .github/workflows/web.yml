@@ -13,9 +13,10 @@ permissions:
   contents: read
 
 concurrency:
-  # One run per PR (or per branch on push). A new push to a PR cancels its superseded run;
-  # runs on main are never cancelled.
-  group: web-${{ github.event.pull_request.number || github.ref }}
+  # PRs: one group per PR, so a new push cancels the superseded run.
+  # Push to main: one group per commit. GitHub keeps only one *pending* run per group, so a
+  # shared group would silently drop the middle commit when several PRs merge in a row.
+  group: web-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -69,6 +70,7 @@ jobs:
       - name: CSP check (static, dist/)
         run: pnpm check:csp
 
-      # Headless Chrome (preinstalled on ubuntu-latest) against `vite preview` with the production CSP.
+      # Headless Chrome (preinstalled on ubuntu-latest) against `vite preview` with the production CSP,
+      # as desktop Chrome and as emulated iOS WebKit (React Aria's hash-allowed styles, D-61).
       - name: CSP check (browser)
         run: pnpm check:csp:browser
