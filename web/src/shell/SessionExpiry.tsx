@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { useLocation, useNavigate } from 'react-router';
 import { setUnauthenticatedHandler } from '../api/http/fetcher';
-import { signIn, SIGNED_OUT_STORAGE_KEY } from '../api/session';
+import { isAppEntry, signIn, SIGNED_OUT_STORAGE_KEY, signInStartedRecently } from '../api/session';
 import { useI18n } from '../i18n/I18nProvider';
 import { useAnnounce } from './LiveRegions';
 import { collectUnsavedChanges } from './unsavedChanges';
@@ -23,6 +23,8 @@ export interface SessionExpiryState {
  *   (top-level navigation to the BFF login start);
  * - a write, or any 401 while a form is dirty → don't navigate away; a modal explains and offers
  *   "Copy my changes" (when there are some) and "Sign in again" (D-53: no stored drafts).
+ * - a 401 on `/app` within SIGN_IN_LOOP_WINDOW_MS of this tab's last sign-in start → no redirect: the
+ *   session didn't stick, and `/app` shows "We couldn't keep you signed in" instead of looping.
  * Signing out in another tab sends this tab to the signed-out page.
  *
  * The path comes from the router (not `window.location`), so it is the route the user is on.
@@ -42,6 +44,7 @@ export function useSessionExpiry(): SessionExpiryState {
     () =>
       setUnauthenticatedHandler(({ method }) => {
         if (PUBLIC_PATHS.includes(currentPath.current) || redirecting.current) return;
+        if (isAppEntry(currentPath.current) && signInStartedRecently()) return; // AppEntryPage explains
         const changes = collectUnsavedChanges();
         if ((method === 'GET' || method === 'HEAD') && changes === undefined) {
           redirecting.current = true;

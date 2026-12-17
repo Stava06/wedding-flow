@@ -61,6 +61,60 @@ describe('/app entry (UX.md §6.2, API.md §A14)', () => {
   });
 
   it.each([
+    ['//evil.example/x'],
+    ['/\\evil.example'],
+    ['/\t/evil.example'],
+    ['javascript:alert(1)'],
+    ['https://evil.example/x'],
+    ['/app/'],
+  ])('ignores a tampered wf.returnTo %j and routes by wedding count', async (tampered) => {
+    sessionStorage.setItem('wf.returnTo', tampered);
+    const { router } = renderApp('/app');
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/weddings/new');
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Create a wedding' })).toBeInTheDocument();
+    expect(assign()).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('wf.returnTo')).toBeNull();
+  });
+
+  it('shows an error instead of redirecting again on a 401 within 30 s of a sign-in (loop guard)', async () => {
+    signedOut();
+    sessionStorage.setItem('wf.signInAt', String(Date.now() - 2_000)); // back from Keycloak, session didn't stick
+    renderApp('/app');
+
+    const message = await screen.findByText(
+      "We couldn't keep you signed in. Check that this site may store cookies, then try again.",
+    );
+    expect(message).toHaveAttribute('role', 'alert');
+    expect(assign()).not.toHaveBeenCalled();
+
+    // "Try again" is a deliberate new attempt.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(assign()).toHaveBeenCalledWith(LOGIN_PATH);
+    expect(sessionStorage.getItem('wf.returnTo')).toBeNull();
+  });
+
+  it('redirects normally on a 401 when the last sign-in is older than 30 s', async () => {
+    signedOut();
+    sessionStorage.setItem('wf.signInAt', String(Date.now() - 31_000));
+    renderApp('/app');
+    await waitFor(() => {
+      expect(assign()).toHaveBeenCalledWith(LOGIN_PATH);
+    });
+    expect(Number(sessionStorage.getItem('wf.signInAt'))).toBeGreaterThan(Date.now() - 1_000);
+  });
+
+  it('forgets the sign-in attempt once getMe succeeds', async () => {
+    sessionStorage.setItem('wf.signInAt', String(Date.now()));
+    const { router } = renderApp('/app');
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/weddings/new');
+    });
+    expect(sessionStorage.getItem('wf.signInAt')).toBeNull();
+  });
+
+  it.each([
     ['no weddings', [], '/weddings/new'],
     ['one wedding', [wedding(WEDDING_ID, 'Dana & Noa')], `/weddings/${WEDDING_ID}`],
     [
@@ -100,8 +154,11 @@ describe('/app entry (UX.md §6.2, API.md §A14)', () => {
     const { router } = renderApp('/app');
 
     const message = await screen.findByText('Something went wrong on our side.');
-    const panel = message.closest<HTMLElement>('[role="alert"]');
-    if (panel === null) throw new Error('the error panel is not an alert');
+    // Only the message is the alert; the button and the reference aren't announced with it.
+    expect(message).toHaveAttribute('role', 'alert');
+    const panel = message.parentElement;
+    if (panel === null) throw new Error('the error panel is missing');
+    expect(within(message).queryByRole('button')).not.toBeInTheDocument();
     expect(panel).toHaveTextContent('Something went wrong on our side.');
     expect(panel).toHaveTextContent('Reference: 4bf92f3577b34da6');
     expect(callsTo(ME_PATH)).toBe(4); // the first call and 3 read retries (queryClient.ts)
@@ -167,6 +224,27 @@ describe('sign-out (API.md §A10, D-62)', () => {
     expect(callsTo(ME_PATH)).toBe(2);
   });
 
+  it('shows an error when the CSRF bootstrap fails, instead of doing nothing', async () => {
+    renderApp('/weddings');
+    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    api.cookies.delete(CSRF_COOKIE);
+    api.routes.set(ME_PATH, () => problem(500, 'INTERNAL_ERROR'));
+    const submitted = vi.fn();
+    document.addEventListener('submit', submitted);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Account menu' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+
+    expect(await screen.findByText("We couldn't sign you out. Check your connection and try again.")).toHaveAttribute(
+      'role',
+      'alert',
+    );
+    expect(submitted).not.toHaveBeenCalled();
+    expect(assign()).not.toHaveBeenCalled();
+    document.removeEventListener('submit', submitted);
+  });
+
   it('clears the invite token before posting (API.md §B2 step 4)', async () => {
     sessionStorage.setItem('wf.invite', 'synthetic-invite-token');
     renderApp('/weddings');
@@ -221,6 +299,9 @@ describe('session expired during a write (UX.md §8.3, D-53)', () => {
 
     const dialog = await screen.findByRole('alertdialog', { name: 'Your session has ended' });
     expect(assign()).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(dialog).toContainElement(document.activeElement as HTMLElement); // focus moved into the dialog
+    });
     expect(within(dialog).queryByRole('button', { name: 'Copy my changes' })).not.toBeInTheDocument();
 
     await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Sign in again' }));
@@ -239,7 +320,12 @@ describe('session expired during a write (UX.md §8.3, D-53)', () => {
 
     const dialog = await screen.findByRole('alertdialog');
     expect(assign()).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    });
     await user.click(within(dialog).getByRole('button', { name: 'Copy my changes' }));
+    // Focus stays in the dialog, on the (relabelled) button, so "Sign in again" is one Tab away.
+    expect(within(dialog).getByRole('button', { name: 'Copied' })).toHaveFocus();
     expect(await navigator.clipboard.readText()).toBe('Partner 1: Dana\nPartner 2: Noa');
     expect(within(dialog).getByRole('button', { name: 'Copied' })).toBeInTheDocument();
     expect(localStorage.length + sessionStorage.length).toBe(0); // no drafts stored
