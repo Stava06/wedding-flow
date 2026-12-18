@@ -137,7 +137,7 @@ X-Content-Type-Options: nosniff
 | `CSV_TOO_MANY_ROWS` | More than 2,000 data rows | `/file` | 7.3 |
 | `CHECK_VIOLATION` | A database CHECK (23514) that validation should have caught; logged as a bug | pointer `""` | any |
 
-`ImportRow.errors[]` uses the codes whose sources list a CSV column; its `column` is the template column name (API.md §B5).
+`ImportRow.errors[]` uses the codes whose sources list a CSV column; its `column` is the template column name (API.md §B5). `ImportRow.warnings[].code` has its own closed list, so far one code: `HOUSEHOLD_VALUE_CONFLICT` (D-74, a household value that differs from an earlier row's; the earlier one is kept). A warning doesn't make the row an error.
 
 ## 6. Invitation delivery failure codes (G-2)
 
