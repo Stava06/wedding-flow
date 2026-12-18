@@ -3459,6 +3459,7 @@ components:
           items:
             type: string
             format: uuid
+          maxItems: 200
         guestIds:
           type: array
           description: "1–1,000 ids"
@@ -3470,6 +3471,7 @@ components:
           items:
             type: string
             format: uuid
+          maxItems: 200
       required:
       - guestIds
     BulkTagResponse:
@@ -3547,6 +3549,7 @@ components:
           items:
             type: string
             format: uuid
+          maxItems: 200
       required:
       - firstName
       - householdId
@@ -4493,6 +4496,7 @@ components:
           items:
             type: string
             format: uuid
+          maxItems: 200
       required:
       - firstName
     PageGuestListItem:

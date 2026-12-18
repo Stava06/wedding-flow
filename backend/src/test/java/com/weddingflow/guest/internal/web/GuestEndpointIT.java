@@ -428,7 +428,7 @@ class GuestEndpointIT extends AbstractPostgresIT {
 
         Response wrongSource = api.postJson(editor, path + "/guests/move", Map.of("targetHouseholdId", to,
                 "guests", List.of(Map.of("id", dana, "version", 0, "fromHouseholdId", to))));
-        assertThat(wrongSource.fieldErrors()).containsExactly(Map.entry("/guests/0/fromHouseholdId",
+        assertThat(wrongSource.fieldErrors()).containsExactly(Map.entry("/targetHouseholdId",
                 "MOVE_TARGET_IS_SOURCE"));
         assertThat(api.postJson(editor, path + "/guests/move", Map.of("targetHouseholdId", to, "guests",
                 List.of(Map.of("id", dana, "fromHouseholdId", from)))).code()).isEqualTo("VERSION_REQUIRED");
@@ -484,9 +484,17 @@ class GuestEndpointIT extends AbstractPostgresIT {
         UUID alone = household("Solo household", Map.of("contactEmail", "solo@example.test"));
         UUID guest = guest(alone, "Dana", Map.of("lastName", "Levi", "email", "d@example.test", "notes", "n"));
 
+        String oldHash = tokenHash(alone);
+        assertThat(resolves(oldHash)).isTrue();
+
         Response erased = api.postJson(editor, path + "/guests/" + guest + "/erasure", Map.of());
         assertThat(erased.status()).isEqualTo(200);
         assertThat(erased.text("firstName")).isEqualTo("Guest");
+        // D-77: the anonymized household's link is revoked for good, as retention does it.
+        assertThat(resolves(oldHash)).as("the old link no longer resolves").isFalse();
+        assertThat(rows("SELECT (token_hash IS NULL AND token_ciphertext IS NULL AND anonymized_at IS NOT NULL)::text "
+                + "AS revoked FROM invitation.invitation WHERE household_id = ?", alone))
+                .containsExactly(Map.of("revoked", "true"));
         assertThat(erased.body().get("anonymized").asBoolean()).isTrue();
         for (String cleared : List.of("lastName", "email", "phone", "notes")) {
             assertThat(erased.body().get(cleared).isNull()).as(cleared).isTrue();
@@ -515,10 +523,70 @@ class GuestEndpointIT extends AbstractPostgresIT {
         UUID dana = guest(id, "Dana", Map.of());
         guest(id, "Ori", Map.of());
 
+        String hash = tokenHash(id);
         assertThat(api.postJson(editor, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
         Response household = api.get(viewer, path + "/households/" + id);
         assertThat(household.body().get("anonymized").asBoolean()).isFalse();
         assertThat(household.text("displayName")).isEqualTo("Levis");
+        assertThat(resolves(hash)).as("the household's link still works").isTrue();
+    }
+
+    // ---- review follow-ups: null and oversized tag lists, expanding names, ';' in tags ------------
+
+    @Test
+    void tagIdListsRejectNullItemsAndTooManyIds() throws Exception {
+        UUID vip = tag("VIP");
+        UUID id = household("Levis");
+        UUID a = guest(id, "A", Map.of());
+        List<UUID> withNull = new ArrayList<>(java.util.Arrays.asList(null, vip));
+
+        Map<String, Object> create = new HashMap<>(Map.of("householdId", id, "firstName", "N"));
+        create.put("tagIds", withNull);
+        Response created = api.postJson(editor, path + "/guests", create);
+        assertThat(created.status()).isEqualTo(400);
+        assertThat(created.fieldErrors()).containsExactly(Map.entry("/tagIds/0", "REQUIRED"));
+
+        Map<String, Object> household = new HashMap<>(Map.of("displayName", "H"));
+        Map<String, Object> member = new HashMap<>(Map.of("firstName", "M"));
+        member.put("tagIds", withNull);
+        household.put("guests", List.of(member));
+        assertThat(api.postJson(editor, path + "/households", household).fieldErrors())
+                .containsExactly(Map.entry("/guests/0/tagIds/0", "REQUIRED"));
+
+        Map<String, Object> patch = new HashMap<>(Map.of("version", 0));
+        patch.put("tagIds", withNull);
+        assertThat(api.patchJson(editor, path + "/guests/" + a, patch).fieldErrors())
+                .containsExactly(Map.entry("/tagIds/0", "REQUIRED"));
+
+        Map<String, Object> bulk = new HashMap<>(Map.of("guestIds", List.of(a)));
+        bulk.put("addTagIds", withNull);
+        bulk.put("removeTagIds", java.util.Collections.nCopies(201, UUID.randomUUID()));
+        assertThat(api.postJson(editor, path + "/guests/bulk-tag", bulk).fieldErrors()).containsExactly(
+                Map.entry("/addTagIds/0", "REQUIRED"), Map.entry("/removeTagIds", "TOO_MANY_ITEMS"));
+        assertThat(count("SELECT count(*) FROM guest.guest_tag WHERE wedding_id = ?", wedding)).isZero();
+    }
+
+    /** U+FDFA decomposes to 18 characters under NFKD: the name key is capped, not a 23514. */
+    @Test
+    void namesThatExpandUnderNormalizationAreAccepted() throws Exception {
+        UUID id = household("Levis");
+        Response created = api.postJson(editor, path + "/guests", Map.of("householdId", id,
+                "firstName", "\uFDFA".repeat(100), "lastName", "\uFDFA".repeat(100)));
+        assertThat(created.status()).as(String.valueOf(created.body())).isEqualTo(201);
+        assertThat(count("SELECT char_length(name_key) FROM guest.guest WHERE id = ?", created.id()))
+                .isEqualTo(1000);
+    }
+
+    /** D-73: ';' separates tags in the CSV, so tag names can't contain it. */
+    @Test
+    void tagNamesCantContainTheCsvSeparator() throws Exception {
+        Response created = api.postJson(editor, path + "/tags", Map.of("name", "Family;Friends"));
+        assertThat(created.status()).isEqualTo(400);
+        assertThat(created.fieldErrors()).containsExactly(Map.entry("/name", "INVALID_CHARACTERS"));
+        UUID tag = tag("Family");
+        assertThat(api.patchJson(editor, path + "/tags/" + tag, Map.of("name", "a;b", "version", 0)).fieldErrors())
+                .containsExactly(Map.entry("/name", "INVALID_CHARACTERS"));
+        assertThat(count("SELECT count(*) FROM guest.tag WHERE wedding_id = ? AND name LIKE '%;%'", wedding)).isZero();
     }
 
     @Test
@@ -606,6 +674,17 @@ class GuestEndpointIT extends AbstractPostgresIT {
     }
 
     // ---- helpers ------------------------------------------------------------------------------
+
+    /** The household's current token hash, hex-encoded ({@code null} once revoked). */
+    private static String tokenHash(UUID household) throws Exception {
+        return rows("SELECT encode(token_hash, 'hex') AS h FROM invitation.invitation WHERE household_id = ?",
+                household).getFirst().get("h");
+    }
+
+    /** Whether the public lookup (the definer function the RSVP page uses) finds the link. */
+    private static boolean resolves(String hexHash) throws Exception {
+        return count("SELECT count(*) FROM invitation.resolve_invitation_token(decode(?, 'hex'))", hexHash) == 1;
+    }
 
     private UUID tag(String name) throws Exception {
         Response created = api.postJson(editor, path + "/tags", Map.of("name", name));

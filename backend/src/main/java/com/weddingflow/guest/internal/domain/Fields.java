@@ -51,6 +51,23 @@ public final class Fields {
         return checked(value, pointer, max, multiline, errors);
     }
 
+    /**
+     * A tag name: required, at most {@value #TAG_NAME_MAX} characters, and no {@code ;} (D-73):
+     * {@code ;} separates tags in the CSV {@code tags} column, so a name containing it couldn't
+     * survive an export and re-import. Reported as {@code INVALID_CHARACTERS}.
+     */
+    public static String tagName(String raw, String pointer, FieldErrors errors) {
+        String name = required(raw, pointer, TAG_NAME_MAX, errors);
+        if (name != null && name.indexOf(TAG_SEPARATOR) >= 0) {
+            errors.add(pointer, FieldErrorCode.INVALID_CHARACTERS);
+            return null;
+        }
+        return name;
+    }
+
+    /** The separator of the CSV {@code tags} column (API.md §B5), forbidden in tag names (D-73). */
+    public static final char TAG_SEPARATOR = ';';
+
     public static String email(String raw, String pointer, FieldErrors errors) {
         String value = TextInput.normalize(raw);
         if (value == null || value.isEmpty()) {

@@ -27,4 +27,15 @@ class NormalizedKeysTest {
         assertThat(NormalizedKeys.email(null)).isNull();
         assertThat(NormalizedKeys.phone(null)).isNull();
     }
+
+    /** U+FDFA decomposes to 18 characters: a valid 100 + 100 name must still fit ck_guest_name_key. */
+    @Test
+    void keysNeverExceedTheirColumnLimits() {
+        String expanding = "\uFDFA".repeat(100);
+        assertThat(NormalizedKeys.text(expanding).length()).isGreaterThan(1000);
+        assertThat(NormalizedKeys.name(expanding, expanding)).hasSize(NormalizedKeys.NAME_KEY_MAX);
+        String emailKey = NormalizedKeys.email("\u0130".repeat(300) + "@example.test");
+        assertThat(emailKey.codePointCount(0, emailKey.length())).isEqualTo(NormalizedKeys.EMAIL_KEY_MAX);
+        assertThat(NormalizedKeys.cut("a\uD83D\uDE00b", 2)).isEqualTo("a\uD83D\uDE00");
+    }
 }

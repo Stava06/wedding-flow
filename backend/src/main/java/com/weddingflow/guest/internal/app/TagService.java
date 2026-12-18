@@ -86,7 +86,7 @@ public class TagService {
 
     private static String validName(String raw) {
         FieldErrors errors = new FieldErrors();
-        String name = Fields.required(raw, "/name", Fields.TAG_NAME_MAX, errors);
+        String name = Fields.tagName(raw, "/name", errors);
         errors.throwIfAny();
         return name;
     }
