@@ -7,9 +7,12 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 
+import com.weddingflow.guest.GuestErased;
+import com.weddingflow.guest.GuestErasureStarting;
 import com.weddingflow.guest.GuestHouseholdChanged;
 import com.weddingflow.guest.HouseholdCreated;
 import com.weddingflow.guest.HouseholdDeleted;
@@ -31,6 +34,13 @@ import com.weddingflow.wedding.WeddingRetentionDue;
  */
 @Component
 class InvitationGuestListeners {
+
+    /**
+     * {@code invitation} is the first listener of every event it shares with other modules (LLD
+     * §4.2): its L2 comes before the guest rows (L3, L4) and before {@code seating} (L6, L7).
+     * Fixed with {@code @Order}, so a listener added in a later slice can't run before it.
+     */
+    static final int FIRST = 1;
 
     private final InvitationSql sql;
     private final TokenCodec tokens;
@@ -65,6 +75,7 @@ class InvitationGuestListeners {
      * of the invitation's queued email (L8) in the end phase.
      */
     @EventListener
+    @Order(FIRST)
     void on(HouseholdDeleted event) {
         UUID wedding = event.weddingId().value();
         Optional<UUID> invitation = sql.lockForDeletion(wedding, event.householdId().value());    // L2
@@ -80,6 +91,7 @@ class InvitationGuestListeners {
      * answers exist (slice 7.5, {@code rsvp_response}).
      */
     @EventListener
+    @Order(FIRST)
     void on(GuestHouseholdChanged event) {
         Set<UUID> households = new LinkedHashSet<>();
         households.add(event.targetHouseholdId().value());
@@ -87,8 +99,32 @@ class InvitationGuestListeners {
         sql.bumpRsvpVersions(event.weddingId().value(), households, event.occurredAt());       // L2
     }
 
-    /** WED-6 (LLD §6.7): L2 on every invitation now, the deletes in the end phase (order 1). */
+    /** PRV-3, D-77: L2 on the household's invitation before {@code guest} takes L3 (the link may be revoked below). */
     @EventListener
+    @Order(FIRST)
+    void on(GuestErasureStarting event) {
+        sql.lockForUpdate(event.weddingId().value(), event.householdId().value());                // L2
+    }
+
+    /**
+     * PRV-3, D-77: when the erased guest was the household's only member, the household's link is
+     * revoked for good and its queued invitation email cancelled (L8). L2 is already held.
+     */
+    @EventListener
+    @Order(FIRST)
+    void on(GuestErased event) {
+        if (event.householdAnonymized()) {
+            sql.anonymize(event.weddingId().value(), event.householdId().value(), event.occurredAt())
+                    .ifPresent(id -> emails.cancel(event.weddingId(), EmailKind.INVITATION, id));    // L8
+        }
+    }
+
+    /**
+     * WED-6 (LLD §4.2, §6.7): L2 on every invitation now, before {@code guest}'s L3/L4 (listener
+     * order 2); the deletes in the end phase (order 1), where slice 7.5 adds answers and history (L5).
+     */
+    @EventListener
+    @Order(FIRST)
     void on(WeddingDeleted event) {
         UUID wedding = event.weddingId().value();
         sql.lockAllForDeletion(wedding);                                                         // L2

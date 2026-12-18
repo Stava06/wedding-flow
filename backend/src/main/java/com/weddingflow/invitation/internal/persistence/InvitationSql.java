@@ -92,6 +92,38 @@ public class InvitationSql {
                 .update();
     }
 
+    /** L2 {@code FOR NO KEY UPDATE} on a household's invitation (guest erasure, D-77): its link may be revoked later in the transaction. */
+    public Optional<UUID> lockForUpdate(UUID wedding, UUID household) {
+        return jdbc.sql("""
+                SELECT id FROM invitation.invitation WHERE wedding_id = :wedding AND household_id = :household
+                   FOR NO KEY UPDATE
+                """)
+                .param("wedding", wedding)
+                .param("household", household)
+                .query(UUID.class)
+                .optional();
+    }
+
+    /**
+     * D-77: the household's link stops working for good, as retention does it (PRV-2): the token
+     * columns nulled and {@code anonymized_at} set, which a later regeneration (slice 7.4) must
+     * refuse. Guarded, so a repeat changes nothing. Returns the invitation id when it changed.
+     */
+    public Optional<UUID> anonymize(UUID wedding, UUID household, Instant now) {
+        return jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET token_hash = NULL, token_ciphertext = NULL, token_kid = NULL,
+                       anonymized_at = :now, updated_at = :now
+                 WHERE wedding_id = :wedding AND household_id = :household AND anonymized_at IS NULL
+                RETURNING id
+                """)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("household", household)
+                .query(UUID.class)
+                .optional();
+    }
+
     /** L2 {@code FOR UPDATE} on every invitation of the wedding, ascending id (wedding deletion, LLD §6.7). */
     public List<UUID> lockAllForDeletion(UUID wedding) {
         return jdbc.sql("SELECT id FROM invitation.invitation WHERE wedding_id = :wedding ORDER BY id FOR UPDATE")

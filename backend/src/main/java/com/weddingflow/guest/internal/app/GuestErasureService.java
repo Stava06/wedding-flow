@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.audit.AuditAction;
 import com.weddingflow.guest.GuestErased;
+import com.weddingflow.guest.GuestErasureStarting;
 import com.weddingflow.guest.internal.app.Views.GuestView;
 import com.weddingflow.guest.internal.persistence.GuestSql;
 import com.weddingflow.platform.tx.ConcurrentMoveDetected;
@@ -26,7 +27,8 @@ import com.weddingflow.wedding.WeddingAccess;
 /**
  * {@code eraseGuest} (PRV-3, DATABASE_DESIGN §6): the guest's personal data replaced by
  * placeholders and the keys recomputed; the household anonymized too when the guest is its only
- * member; {@link GuestErased} for the other modules' copies; audit {@code GUEST_ERASED} (ids only,
+ * member, and then its invitation link revoked (D-77); {@link GuestErasureStarting} first (L2 in
+ * {@code invitation}), {@link GuestErased} for the other modules' copies; audit {@code GUEST_ERASED} (ids only,
  * replayable after a restore, D-31). {@code DELETE} intent, so it works on archived and cancelled
  * weddings (D-37). Idempotent: erasing an erased guest changes nothing and returns it.
  */
@@ -55,18 +57,20 @@ public class GuestErasureService {
     public GuestView erase(WeddingId wedding, GuestId id) {
         WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.DELETE);
         UUID household = sql.householdOf(wedding.value(), id.value()).orElseThrow(GuestProblems::notFound);
+        Instant now = clock.instant();
+        events.publishEvent(new GuestErasureStarting(wedding, HouseholdId.of(household), id, now));   // L2
         // L3 then L4, re-checking the household: the "only member" test must not race a move.
         if (!sql.lockHousehold(wedding.value(), household)
                 || !sql.lockGuest(wedding.value(), id.value())
                 || !sql.householdOf(wedding.value(), id.value()).map(household::equals).orElse(false)) {
             throw new ConcurrentMoveDetected();
         }
-        Instant now = clock.instant();
         if (sql.eraseGuest(wedding.value(), id.value(), now) == 1) {
-            if (sql.countMembers(wedding.value(), household) == 1) {
+            boolean soleMember = sql.countMembers(wedding.value(), household) == 1;
+            if (soleMember) {
                 sql.anonymizeHousehold(wedding.value(), household, now);
             }
-            events.publishEvent(new GuestErased(wedding, HouseholdId.of(household), id, now));
+            events.publishEvent(new GuestErased(wedding, HouseholdId.of(household), id, soleMember, now));
             audit.record(wedding, ctx.userId(), AuditAction.GUEST_ERASED, GuestAudit.GUEST, id.value(),
                     Map.of("householdId", household), Map.of());
         }
