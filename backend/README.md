@@ -153,8 +153,11 @@ Re-importing the whole file means dropping the realm in the admin console and re
 | `WF_APP_BASE_URL` | Public origin of the SPA, for emailed links such as `<base>/invite#<token>` (API.md §B2; the token stays in the fragment) | no (`http://localhost:5173`) |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | SMTP server of the email worker (Boot's `spring.mail.*`); set by the `local` profile to Mailpit, by the environment for the demo's provider (Q-08) | for sending (no host = no transport) |
 
-Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns all of
-them off. The daily audit purge (D-30) runs at `weddingflow.audit.purge-cron` (default
+Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns off
+every `@Scheduled`/`SchedulingConfigurer` task (all of the jobs below). It does not cover Spring
+Session JDBC's per-minute expired-session cleanup, which runs on the session repository's own
+scheduler; set `spring.session.jdbc.cleanup-cron=-` if that ever has to stop too.
+The daily audit purge (D-30) runs at `weddingflow.audit.purge-cron` (default
 `0 17 3 * * *`, UTC); the 24-month cutoff itself is fixed in `audit.purge_expired_audit_entries()`.
 The email dispatcher runs every `weddingflow.notification.poll-interval` (5 s), and the email purge
 daily at 03:27 UTC (90 days, fixed in `notification.purge_finished_emails()`). The `wedding` jobs
