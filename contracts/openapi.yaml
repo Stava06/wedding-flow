@@ -4219,12 +4219,41 @@ components:
           additionalProperties:
             type: string
           description: The template columns' values as uploaded (null when empty)
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportWarning"
       required:
       - duplicates
       - errors
       - rowNo
       - status
       - values
+      - warnings
+    ImportWarning:
+      type: object
+      description: "D-74: a household value that differs from an earlier row's; the\
+        \ earlier one is kept"
+      properties:
+        code:
+          type: string
+          enum:
+          - HOUSEHOLD_VALUE_CONFLICT
+        column:
+          type: string
+          description: Template column name
+        keptRowNo:
+          type: integer
+          format: int32
+          description: The row it comes from
+        keptValue:
+          type: string
+          description: The value the household keeps
+      required:
+      - code
+      - column
+      - keptRowNo
+      - keptValue
     Me:
       type: object
       properties:
