@@ -1941,6 +1941,446 @@ paths:
       - conflict
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/imports:
+    post:
+      description: "multipart/form-data with the part 'file', at most 1 MB and 2,000\
+        \ rows; strict UTF-8 (a byte-order mark is stripped). Header row required;\
+        \ names case-insensitive. Nothing is created until commitImport."
+      operationId: createImport
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportBatch"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is too large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Upload a guest CSV and get a preview (kept 24 h)
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - payload-too-large
+      - unsupported-media-type
+      - wedding-archived
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/imports/{importId}:
+    delete:
+      operationId: cancelImport
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: importId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Import can no longer be committed; Wedding is read-only
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Discard a preview (idempotent; 409 once committed)
+      tags:
+      - guest
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - import-not-committable
+      - wedding-archived
+      - temporarily-unavailable
+      - internal-error
+    get:
+      operationId: getImport
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: importId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportBatch"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: An import batch with its counts (404 once purged)
+      tags:
+      - guest
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/imports/{importId}/commit:
+    post:
+      description: "All or nothing. Idempotency-Key is required (D-33): a retry with\
+        \ the same key and body replays the first response; the same key with another\
+        \ body → 422. A batch that is already committed returns its result."
+      operationId: commitImport
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          pattern: "^[A-Za-z0-9._:-]+$"
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: importId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommitImportRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; Import can no longer be committed;
+            Wedding is read-only
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Idempotency key already used
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Create the households and guests of a preview
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - import-not-committable
+      - wedding-archived
+      - idempotency-key-reused
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/imports/{importId}/rows:
+    get:
+      description: "409 import-not-committable once the batch is committed, cancelled\
+        \ or expired."
+      operationId: listImportRows
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: importId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: filter
+        required: false
+        schema:
+          type: string
+          enum:
+          - ALL
+          - ERRORS
+          - DUPLICATES
+      - in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageImportRow"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Import can no longer be committed
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The preview's rows, in row order"
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - import-not-committable
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/meal-options:
     get:
       operationId: listMealOptions
@@ -3048,6 +3488,20 @@ components:
           format: int64
       required:
       - version
+    CommitImportRequest:
+      type: object
+      properties:
+        excludedRows:
+          type: array
+          description: Row numbers to leave out; ERROR rows are always excluded
+          items:
+            type: integer
+            format: int32
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
     CreateGuestRequest:
       type: object
       properties:
@@ -3622,6 +4076,152 @@ components:
       - tags
       - updatedAt
       - version
+    ImportBatch:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        duplicateCount:
+          type: integer
+          format: int32
+        errorCount:
+          type: integer
+          format: int32
+        expiresAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        result:
+          type: "null"
+          $ref: "#/components/schemas/ImportResult"
+          description: Set once COMMITTED
+        rowCount:
+          type: integer
+          format: int32
+        status:
+          type: string
+          enum:
+          - PREVIEWED
+          - COMMITTED
+          - CANCELLED
+        validCount:
+          type: integer
+          format: int32
+        version:
+          type: integer
+          format: int64
+      required:
+      - createdAt
+      - duplicateCount
+      - errorCount
+      - expiresAt
+      - id
+      - result
+      - rowCount
+      - status
+      - validCount
+      - version
+    ImportCellError:
+      type: object
+      properties:
+        code:
+          type: string
+          description: A field error code (PROBLEM_TYPES §5)
+        column:
+          type: string
+          description: Template column name
+      required:
+      - code
+      - column
+    ImportDuplicate:
+      type: object
+      properties:
+        matchedGuestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: An existing guest; null for a match with an earlier row
+        matchedGuestName:
+          type: "null"
+          $ref: "#/components/schemas/PersonName"
+          description: The existing guest's current name; null for row matches or
+            a guest deleted since the upload
+        matchedRowNo:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: An earlier row of the same file
+        "on":
+          type: string
+          enum:
+          - NAME
+          - EMAIL
+          - PHONE
+      required:
+      - matchedGuestId
+      - matchedGuestName
+      - matchedRowNo
+      - "on"
+    ImportResult:
+      type: object
+      properties:
+        guestsCreated:
+          type: integer
+          format: int32
+        householdsCreated:
+          type: integer
+          format: int32
+        rowsExcluded:
+          type: integer
+          format: int32
+        rowsImported:
+          type: integer
+          format: int32
+        tagsCreated:
+          type: integer
+          format: int32
+      required:
+      - guestsCreated
+      - householdsCreated
+      - rowsExcluded
+      - rowsImported
+      - tagsCreated
+    ImportRow:
+      type: object
+      properties:
+        duplicates:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportDuplicate"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportCellError"
+        rowNo:
+          type: integer
+          format: int32
+          description: 1-based data row
+        status:
+          type: string
+          enum:
+          - VALID
+          - ERROR
+        values:
+          type: object
+          additionalProperties:
+            type: string
+          description: The template columns' values as uploaded (null when empty)
+      required:
+      - duplicates
+      - errors
+      - rowNo
+      - status
+      - values
     Me:
       type: object
       properties:
@@ -3937,6 +4537,40 @@ components:
       - page
       - size
       - totalItems
+    PageImportRow:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportRow"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalItems:
+          type: integer
+          format: int64
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+    PersonName:
+      type: object
+      description: "G-8: the SPA formats it (order, bidi isolation)"
+      properties:
+        firstName:
+          type: string
+        lastName:
+          type:
+          - string
+          - "null"
+      required:
+      - firstName
+      - lastName
     Problem:
       type: object
       description: RFC 9457 Problem Details; catalog in docs/api/PROBLEM_TYPES.md
