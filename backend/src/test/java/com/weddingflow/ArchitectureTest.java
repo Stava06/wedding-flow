@@ -6,9 +6,22 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
 
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.domain.JavaParameterizedType;
+import com.tngtech.archunit.core.domain.JavaType;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
@@ -26,7 +39,10 @@ import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Controller;
+import org.springframework.resilience.annotation.Retryable;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.weddingflow.shared.AccessIntent;
 
 /**
  * ArchUnit baseline for LLD §11.2. Rules whose subject classes exist since slice 7.1 no longer
@@ -42,13 +58,9 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>R5: only {@code invitation.internal.publicweb} maps {@code /api/v1/public/**}.</li>
  *   <li>R6 (second part): SQL text references only the module's own schema (SQL-text scan).</li>
  *   <li>R7: {@code JdbcClient.sql(…)} arguments are compile-time constants.</li>
- *   <li>R9: every {@code Update*Request}/{@code Patch*Request} has a {@code long version}.</li>
- *   <li>R10: event records hold only ids, enums, numbers, booleans, time types (allow-list).</li>
  *   <li>R11: no {@code set_config(…, false)}, {@code SET app.}, {@code SET ROLE} (SQL-text scan).</li>
- *   <li>R12: {@code @Retryable} only on transactional public methods in {@code ..internal..app..}.</li>
- *   <li>R13: {@code MANDATORY} propagation on the API implementations of LLD §7.1.</li>
- *   <li>R14: {@code *Token*} types override {@code toString} without the value.</li>
- *   <li>R15: {@code AccessIntent.DELETE}/{@code MEMBERSHIP} referenced only by the listed services.</li>
+ *   <li>R13: {@code MANDATORY} propagation on the API implementations of LLD §7.1 (each module
+ *       asserts its own in its module test; a generic rule needs the API-to-implementation map).</li>
  * </ul>
  */
 @AnalyzeClasses(packages = "com.weddingflow", importOptions = ImportOption.DoNotIncludeTests.class)
@@ -132,4 +144,116 @@ class ArchitectureTest {
             .and().doNotHaveSimpleName("package-info")   // its @ApplicationModule metadata is fine
             .should().dependOnClassesThat().resideInAnyPackage(
                     "org.springframework..", "jakarta.persistence..", "org.hibernate..");
+
+    /** R9 (API.md §A5): every merge-patch request record carries a primitive {@code long version}. */
+    @ArchTest
+    static final ArchRule patch_requests_carry_a_version = classes()
+            .that().haveSimpleNameStartingWith("Update").and().haveSimpleNameEndingWith("Request")
+            .or().haveSimpleNameStartingWith("Patch").and().haveSimpleNameEndingWith("Request")
+            .should(new ArchCondition<JavaClass>("declare a long version field") {
+                @Override
+                public void check(JavaClass type, ConditionEvents events) {
+                    boolean ok = type.getAllFields().stream().anyMatch(f -> f.getName().equals("version")
+                            && f.getRawType().isEquivalentTo(long.class));
+                    if (!ok) {
+                        events.add(SimpleConditionEvent.violated(type, type.getName() + " has no long version"));
+                    }
+                }
+            })
+            .allowEmptyShould(true);
+
+    /**
+     * R10 (LLD §4.3, §11.2): event records (records with an {@code occurredAt}) carry only ids, enums,
+     * numbers, booleans, time types and optionals of them: no names, emails or free text. Generic
+     * types are checked with their type arguments, so {@code Optional<String>} fails like
+     * {@code String} does. The only strings are LLD §11.2's allow-list ({@link #EVENT_STRING_ALLOW_LIST}).
+     */
+    @ArchTest
+    static final ArchRule event_records_carry_no_free_text = classes()
+            .that().areRecords()
+            .should(new ArchCondition<JavaClass>("hold only allow-listed component types if an event") {
+                @Override
+                public void check(JavaClass type, ConditionEvents events) {
+                    if (type.getAllFields().stream().noneMatch(f -> f.getName().equals("occurredAt"))) {
+                        return;
+                    }
+                    type.getFields().stream().filter(f -> !f.getModifiers().contains(JavaModifier.STATIC))
+                            .filter(f -> !allowedInEvents(f.getType()))
+                            .filter(f -> !EVENT_STRING_ALLOW_LIST.contains(type.getName() + "." + f.getName()))
+                            .forEach(f -> events.add(SimpleConditionEvent.violated(type,
+                                    type.getName() + "." + f.getName() + " has type " + f.getType().getName())));
+                }
+            })
+            .allowEmptyShould(true);
+
+    /**
+     * LLD §11.2 R10's explicit allow-list of strings in events: the opaque provider id.
+     * ({@code EmailFailed.reasonCode} is an enum since #33; {@code AccountDeleted.subject} joins
+     * the list with the account-deletion slice.)
+     */
+    static final Set<String> EVENT_STRING_ALLOW_LIST = Set.of(
+            "com.weddingflow.notification.EmailDispatched.providerMessageId");
+
+    /** R12 (LLD §7.2): retries only around transactional public application-service methods. */
+    @ArchTest
+    static final ArchRule retries_only_on_transactional_app_methods = methods()
+            .that().areMetaAnnotatedWith(Retryable.class).or().areAnnotatedWith(Retryable.class)
+            .should().bePublic()
+            .andShould().beAnnotatedWith(Transactional.class)
+            .andShould().beDeclaredInClassesThat().resideInAPackage("..internal..app..")
+            .allowEmptyShould(true);
+
+    /** R14 (HLD §9.1): token holders override {@code toString}, so a log line never prints a token. */
+    @ArchTest
+    static final ArchRule token_holders_redact_to_string = classes()
+            .that(new DescribedPredicate<JavaClass>("end with Token or hold a token field") {
+                @Override
+                public boolean test(JavaClass type) {
+                    return !type.isInterface() && !type.isEnum() && (type.getSimpleName().endsWith("Token")
+                            || type.getFields().stream().anyMatch(f -> f.getName().equals("token")
+                                    && f.getRawType().isEquivalentTo(String.class)));
+                }
+            })
+            .should(new ArchCondition<JavaClass>("declare toString") {
+                @Override
+                public void check(JavaClass type, ConditionEvents events) {
+                    if (type.getMethods().stream().noneMatch(m -> m.getName().equals("toString")
+                            && m.getRawParameterTypes().isEmpty())) {
+                        events.add(SimpleConditionEvent.violated(type, type.getName() + " doesn't redact toString"));
+                    }
+                }
+            })
+            .allowEmptyShould(true);
+
+    /** R15 (D-37, D-47): the intents that pass read-only weddings are used only where designed. */
+    @ArchTest
+    static final ArchRule membership_intent_only_in_membership_service = noClasses()
+            .that().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.MembershipService")
+            .and().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingAccessService")
+            .and().doNotBelongToAnyOf(AccessIntent.class)   // the enum's own $values()
+            .should().accessField(AccessIntent.class, "MEMBERSHIP");
+
+    /** R15: {@code DELETE} only for the privacy and lifecycle duties of D-37 (list grows per slice). */
+    @ArchTest
+    static final ArchRule delete_intent_only_in_listed_services = noClasses()
+            .that().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingDeletionService")
+            .and().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingAccessService")
+            .and().doNotBelongToAnyOf(AccessIntent.class)   // the enum's own $values()
+            .should().accessField(AccessIntent.class, "DELETE");
+
+    /** A generic type is allowed when its erasure and every type argument are (recursively). */
+    private static boolean allowedInEvents(JavaType type) {
+        if (type instanceof JavaParameterizedType parameterized) {
+            return allowedInEvents(parameterized.toErasure())
+                    && parameterized.getActualTypeArguments().stream().allMatch(ArchitectureTest::allowedInEvents);
+        }
+        return allowedInEvents(type.toErasure());
+    }
+
+    private static boolean allowedInEvents(JavaClass type) {
+        return type.isPrimitive() || type.isEnum()
+                || type.getPackageName().equals("com.weddingflow.shared")
+                || Stream.of(UUID.class, Instant.class, LocalDate.class, Long.class, Integer.class, Boolean.class,
+                        Optional.class, OptionalLong.class, OptionalInt.class).anyMatch(type::isEquivalentTo);
+    }
 }

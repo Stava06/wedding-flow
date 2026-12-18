@@ -29,7 +29,11 @@ import com.weddingflow.support.AbstractPostgresIT;
  */
 @TestPropertySource(properties = {
         "weddingflow.scheduling.enabled=true",
-        "weddingflow.notification.poll-interval=1h"})
+        "weddingflow.notification.poll-interval=1h",
+        // The test profile switches the wedding crons off; restore the production schedules here.
+        "weddingflow.wedding.jobs.lifecycle-cron=0 7 * * * *",
+        "weddingflow.wedding.jobs.retention-cron=0 37 2 * * *",
+        "weddingflow.wedding.jobs.invite-purge-cron=0 47 3 * * *"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ScheduledJobsIT extends AbstractPostgresIT {
 
@@ -46,7 +50,8 @@ class ScheduledJobsIT extends AbstractPostgresIT {
                 .collect(Collectors.toMap(ScheduledJobsIT::methodName, task -> task));
 
         assertThat(tasks).containsOnlyKeys(List.of(
-                "EmailJobs.dispatch", "EmailJobs.purge", "AuditPurgeJob.purge"));
+                "EmailJobs.dispatch", "EmailJobs.purge", "AuditPurgeJob.purge",
+                "WeddingJobs.runLifecycle", "WeddingJobs.runRetention", "WeddingJobs.purgeInvites"));
 
         assertThat(tasks.get("EmailJobs.dispatch")).isInstanceOfSatisfying(FixedDelayTask.class, task -> {
             assertThat(task.getIntervalDuration()).isEqualTo(Duration.ofHours(1));
@@ -56,6 +61,12 @@ class ScheduledJobsIT extends AbstractPostgresIT {
                 task -> assertThat(task.getExpression()).isEqualTo("0 27 3 * * *"));
         assertThat(tasks.get("AuditPurgeJob.purge")).isInstanceOfSatisfying(CronTask.class,
                 task -> assertThat(task.getExpression()).isEqualTo("0 17 3 * * *"));
+        assertThat(tasks.get("WeddingJobs.runLifecycle")).isInstanceOfSatisfying(CronTask.class,
+                task -> assertThat(task.getExpression()).isEqualTo("0 7 * * * *"));
+        assertThat(tasks.get("WeddingJobs.runRetention")).isInstanceOfSatisfying(CronTask.class,
+                task -> assertThat(task.getExpression()).isEqualTo("0 37 2 * * *"));
+        assertThat(tasks.get("WeddingJobs.purgeInvites")).isInstanceOfSatisfying(CronTask.class,
+                task -> assertThat(task.getExpression()).isEqualTo("0 47 3 * * *"));
     }
 
     private static String methodName(Task task) {

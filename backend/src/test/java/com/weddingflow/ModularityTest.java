@@ -88,6 +88,6 @@ class ModularityTest {
         assertThat(platform.getNamedInterfaces().stream()
                 .map(named -> named.getName())
                 .filter(name -> !name.startsWith("<<")))
-                .containsExactlyInAnyOrder("web", "tx");
+                .containsExactlyInAnyOrder("web", "tx", "crypto");
     }
 }

@@ -3,14 +3,18 @@ package com.weddingflow.identity.internal.persistence;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import com.weddingflow.identity.UserProfile;
+import com.weddingflow.identity.UserSummary;
 import com.weddingflow.identity.WorkspaceKind;
 import com.weddingflow.identity.WorkspaceRole;
 import com.weddingflow.identity.WorkspaceSummary;
@@ -140,5 +144,20 @@ public class IdentityRepository {
                         WorkspaceKind.valueOf(rs.getString("kind")),
                         WorkspaceRole.valueOf(rs.getString("role"))))
                 .list();
+    }
+
+    /** Member lists (UserDirectory): name and lower-cased email of the given users. */
+    public Map<UserId, UserSummary> findSummaries(Collection<UUID> userIds) {
+        return jdbc.sql("""
+                SELECT id, display_name, lower(email) AS email
+                  FROM identity.app_user WHERE id = ANY (:ids)
+                """)
+                .param("ids", userIds.toArray(UUID[]::new))
+                .query((rs, row) -> new UserSummary(
+                        new UserId(rs.getObject("id", UUID.class)),
+                        Optional.ofNullable(rs.getString("display_name")),
+                        Optional.ofNullable(rs.getString("email"))))
+                .list().stream()
+                .collect(Collectors.toMap(UserSummary::id, summary -> summary));
     }
 }

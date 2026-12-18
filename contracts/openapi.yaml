@@ -8,6 +8,78 @@ servers:
 security:
 - bffSession: []
 paths:
+  /api/v1/member-invites/acceptance:
+    post:
+      description: "The token travels in the body only. Every failure (unknown, expired,\
+        \ revoked, used, email mismatch or unverified, read-only wedding) is the same\
+        \ 404 invalid-invite (D-26)."
+      operationId: acceptMemberInvite
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptMemberInviteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcceptMemberInviteResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: This invite is not valid
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Accept a co-owner invite
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - invalid-invite
+      - unsupported-media-type
+      - temporarily-unavailable
+      - internal-error
   /api/v1/users/me:
     get:
       description: Provisions the profile and personal workspace on first use (IAM-3)
@@ -45,8 +117,1235 @@ paths:
       - unauthenticated
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings:
+    post:
+      description: "The caller becomes its OWNER (WED-1, WED-7)."
+      operationId: createWedding
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWeddingRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wedding"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Create a wedding in the caller's personal workspace
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - unsupported-media-type
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}:
+    get:
+      operationId: getWedding
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wedding"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: A wedding with the caller's role
+      tags:
+      - wedding
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - temporarily-unavailable
+      - internal-error
+    patch:
+      operationId: updateWedding
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/UpdateWeddingRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wedding"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; Wedding is read-only
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Edit a wedding's details (JSON Merge Patch)
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - wedding-archived
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/cancellation:
+    post:
+      description: "Afterwards the wedding is read-only (D-23, D-37). Revokes every\
+        \ pending co-owner invite and cancels its queued email."
+      operationId: cancelWedding
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelWeddingRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wedding"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; Wedding is read-only; Wedding is no
+            longer in planning
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Cancel a wedding in planning (irreversible)
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - wedding-archived
+      - wedding-not-planning
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/deletion:
+    post:
+      description: "confirmName must equal the wedding's displayName (trimmed, case-sensitive).\
+        \ Works on every status (WED-6, D-28)."
+      operationId: deleteWedding
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteWeddingRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Delete a wedding and all its data (typed confirmation)
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/meal-options:
+    get:
+      operationId: listMealOptions
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: includeRetired
+        required: false
+        schema:
+          type: boolean
+          default: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MealOption"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Meal options, by sortOrder then name"
+      tags:
+      - wedding
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - temporarily-unavailable
+      - internal-error
+    post:
+      operationId: createMealOption
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMealOptionRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MealOption"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Name already in use; Request conflicts
+            with current state
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Add a meal option (at most 20 active)
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - name-taken
+      - conflict
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/meal-options/{mealOptionId}:
+    delete:
+      operationId: retireMealOption
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: mealOptionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Retire a meal option (answers keep it)
+      tags:
+      - wedding
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - temporarily-unavailable
+      - internal-error
+    patch:
+      operationId: updateMealOption
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: mealOptionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/UpdateMealOptionRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MealOption"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; Wedding is read-only; Name already
+            in use
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Rename or reorder a meal option (JSON Merge Patch)
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - wedding-archived
+      - name-taken
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/member-invites:
+    get:
+      operationId: listMemberInvites
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MemberInvite"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Open co-owner invites (pending and expired)
+      tags:
+      - wedding
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - temporarily-unavailable
+      - internal-error
+    post:
+      description: Revokes any open invite to the same address and emails a single-use
+        link valid for 7 days. An address that already belongs to a member → 400 code
+        ALREADY_MEMBER.
+      operationId: createMemberInvite
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMemberInviteRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberInvite"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; An invite is already pending
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Invite a co-owner or editor by email
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - invite-pending
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/member-invites/{inviteId}:
+    delete:
+      operationId: revokeMemberInvite
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: inviteId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Revoke a co-owner invite (204 also when closed)
+      tags:
+      - wedding
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/members:
+    get:
+      operationId: listMembers
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Member"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: The wedding's members
+      tags:
+      - wedding
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/members/{userId}:
+    delete:
+      description: On a read-only wedding the last OWNER may leave (D-47).
+      operationId: removeMember
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: A wedding needs an owner
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Remove a member, or leave (userId = self)"
+      tags:
+      - wedding
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - last-owner
+      - temporarily-unavailable
+      - internal-error
+    patch:
+      description: Allowed on read-only weddings (D-47). Demoting the last OWNER is
+        refused on every status.
+      operationId: updateMemberRole
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: userId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/UpdateMemberRoleRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; A wedding needs an owner
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Change a member's role (JSON Merge Patch)
+      tags:
+      - wedding
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - last-owner
+      - temporarily-unavailable
+      - internal-error
 components:
   schemas:
+    AcceptMemberInviteRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+      required:
+      - token
+    AcceptMemberInviteResponse:
+      type: object
+      properties:
+        role:
+          type: string
+          enum:
+          - VIEWER
+          - EDITOR
+          - OWNER
+        weddingId:
+          type: string
+          format: uuid
+      required:
+      - role
+      - weddingId
+    CancelWeddingRequest:
+      type: object
+      properties:
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    CreateMealOptionRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        sortOrder:
+          type: integer
+          format: int32
+          default: 0
+          maximum: 1000
+          minimum: 0
+      required:
+      - name
+    CreateMemberInviteRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          maxLength: 320
+        role:
+          type: string
+          enum:
+          - OWNER
+          - EDITOR
+      required:
+      - email
+      - role
+    CreateWeddingRequest:
+      type: object
+      properties:
+        currency:
+          type: string
+          description: ISO 4217
+        displayName:
+          type: string
+          maxLength: 200
+        eventDate:
+          type: string
+          format: date
+        expectedGuestCount:
+          type:
+          - integer
+          - "null"
+          format: int32
+          maximum: 5000
+          minimum: 0
+        invitationMessage:
+          type:
+          - string
+          - "null"
+          maxLength: 2000
+        locale:
+          type: string
+          default: en
+          enum:
+          - en
+          - he
+        partner1Name:
+          type: string
+          maxLength: 200
+        partner2Name:
+          type:
+          - string
+          - "null"
+          maxLength: 200
+        rsvpDeadline:
+          type:
+          - string
+          - "null"
+          format: date
+        startTime:
+          type:
+          - string
+          - "null"
+          format: time-local
+          pattern: "^\\d{2}:\\d{2}$"
+        timeZone:
+          type: string
+          description: IANA region id
+        venueAddress:
+          type:
+          - string
+          - "null"
+          maxLength: 500
+        venueName:
+          type:
+          - string
+          - "null"
+          maxLength: 200
+      required:
+      - currency
+      - displayName
+      - eventDate
+      - partner1Name
+      - timeZone
+    DeleteWeddingRequest:
+      type: object
+      properties:
+        confirmName:
+          type: string
+      required:
+      - confirmName
     Me:
       type: object
       properties:
@@ -147,6 +1446,96 @@ components:
       - kind
       - name
       - role
+    MealOption:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        retired:
+          type: boolean
+        sortOrder:
+          type: integer
+          format: int32
+        version:
+          type: integer
+          format: int64
+      required:
+      - id
+      - name
+      - retired
+      - sortOrder
+      - version
+    Member:
+      type: object
+      properties:
+        displayName:
+          type:
+          - string
+          - "null"
+        email:
+          type:
+          - string
+          - "null"
+        joinedAt:
+          type: string
+          format: date-time
+        role:
+          type: string
+          enum:
+          - VIEWER
+          - EDITOR
+          - OWNER
+        userId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+      required:
+      - displayName
+      - email
+      - joinedAt
+      - role
+      - userId
+      - version
+    MemberInvite:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        email:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        invitedByUserId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+          - OWNER
+          - EDITOR
+        status:
+          type: string
+          enum:
+          - PENDING
+          - EXPIRED
+      required:
+      - createdAt
+      - email
+      - expiresAt
+      - id
+      - invitedByUserId
+      - role
+      - status
     Problem:
       type: object
       description: RFC 9457 Problem Details; catalog in docs/api/PROBLEM_TYPES.md
@@ -186,6 +1575,214 @@ components:
       - status
       - title
       - type
+    UpdateMealOptionRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        sortOrder:
+          type: integer
+          format: int32
+          maximum: 1000
+          minimum: 0
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    UpdateMemberRoleRequest:
+      type: object
+      properties:
+        role:
+          type: string
+          enum:
+          - VIEWER
+          - EDITOR
+          - OWNER
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    UpdateWeddingRequest:
+      type: object
+      properties:
+        currency:
+          type: string
+        displayName:
+          type: string
+          maxLength: 200
+        eventDate:
+          type: string
+          format: date
+        expectedGuestCount:
+          type:
+          - integer
+          - "null"
+          format: int32
+          maximum: 5000
+          minimum: 0
+        invitationMessage:
+          type:
+          - string
+          - "null"
+          maxLength: 2000
+        locale:
+          type: string
+          enum:
+          - en
+          - he
+        partner1Name:
+          type: string
+          maxLength: 200
+        partner2Name:
+          type:
+          - string
+          - "null"
+          maxLength: 200
+        rsvpDeadline:
+          type:
+          - string
+          - "null"
+          format: date
+        startTime:
+          type:
+          - string
+          - "null"
+          format: time-local
+          pattern: "^\\d{2}:\\d{2}$"
+        timeZone:
+          type: string
+        venueAddress:
+          type:
+          - string
+          - "null"
+          maxLength: 500
+        venueName:
+          type:
+          - string
+          - "null"
+          maxLength: 200
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    Wedding:
+      type: object
+      properties:
+        archivedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        cancelledAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        completedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        currency:
+          type: string
+        displayName:
+          type: string
+        eventDate:
+          type: string
+          format: date
+        expectedGuestCount:
+          type:
+          - integer
+          - "null"
+          format: int32
+        id:
+          type: string
+          format: uuid
+        invitationMessage:
+          type:
+          - string
+          - "null"
+        locale:
+          type: string
+          enum:
+          - en
+          - he
+        myRole:
+          type: string
+          enum:
+          - VIEWER
+          - EDITOR
+          - OWNER
+        partner1Name:
+          type: string
+        partner2Name:
+          type:
+          - string
+          - "null"
+        rsvpDeadline:
+          type:
+          - string
+          - "null"
+          format: date
+        startTime:
+          type:
+          - string
+          - "null"
+          format: time-local
+          pattern: "^\\d{2}:\\d{2}$"
+        status:
+          type: string
+          enum:
+          - PLANNING
+          - COMPLETED
+          - ARCHIVED
+          - CANCELLED
+        timeZone:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+        venueAddress:
+          type:
+          - string
+          - "null"
+        venueName:
+          type:
+          - string
+          - "null"
+        version:
+          type: integer
+          format: int64
+      required:
+      - archivedAt
+      - cancelledAt
+      - completedAt
+      - createdAt
+      - currency
+      - displayName
+      - eventDate
+      - expectedGuestCount
+      - id
+      - invitationMessage
+      - locale
+      - myRole
+      - partner1Name
+      - partner2Name
+      - rsvpDeadline
+      - startTime
+      - status
+      - timeZone
+      - updatedAt
+      - venueAddress
+      - venueName
+      - version
   securitySchemes:
     bffSession:
       description: BFF session cookie set after the OIDC login (ADR-004).

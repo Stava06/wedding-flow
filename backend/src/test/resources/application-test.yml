@@ -12,3 +12,14 @@ springdoc:
 weddingflow:
   scheduling:
     enabled: false                      # no @Scheduled jobs in tests: they call the services directly
+  # Synthetic test-only token keys (two, so rotation is exercised); never used anywhere else.
+  tokens:
+    keys: test-1:tGsGWZkHfOzxYm8MmhxyZq0RM5F9e6u6NuPNnIzaRKE=,test-0:QUBq00YHyRtt06jdJAQ+HaclYjrzhluiyLIOyRthoaU=
+  app:
+    base-url: https://app.weddingflow.invalid
+  wedding:
+    jobs:
+      run-on-startup: false             # tests call the jobs directly
+      lifecycle-cron: "-"
+      retention-cron: "-"
+      invite-purge-cron: "-"
