@@ -117,8 +117,9 @@ services:
       WF_OIDC_BACKCHANNEL_URI: http://keycloak:8180/realms/weddingflow
       WF_TOKEN_KEYS: ${WF_TOKEN_KEYS:?set it in .env}
       WF_APP_BASE_URL: http://localhost:${WF_STACK_PORT:-8088}
-      # X-Forwarded-* are trusted from Caddy's fixed address only (HLD §9.2, TM-S6).
-      WF_TRUSTED_PROXIES: 10.231.88.10/32
+      # X-Forwarded-* are trusted from Caddy's fixed address only (HLD §9.2, TM-S6). The /32 is
+      # required: Tomcat reads a value without "/" as a regex, not as an address.
+      WF_TRUSTED_PROXIES: ${WF_CADDY_IP:-10.231.88.10}/32
     networks:
       default: {}
       edge: {}
@@ -150,7 +151,7 @@ services:
     ports: ["127.0.0.1:${WF_STACK_PORT:-8088}:8088"]
     networks:
       edge:
-        ipv4_address: 10.231.88.10   # the app's only trusted proxy (WF_TRUSTED_PROXIES)
+        ipv4_address: ${WF_CADDY_IP:-10.231.88.10}   # the app's only trusted proxy (WF_TRUSTED_PROXIES)
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8088/"]
@@ -162,12 +163,13 @@ services:
 
 networks:
   # Caddy ↔ app only. A fixed subnet outside Docker's default address pools, so Caddy's address is
-  # known to the app; dynamic addresses come from the upper half, away from Caddy's.
+  # known to the app; dynamic addresses come from WF_EDGE_IP_RANGE (the upper half by default),
+  # away from Caddy's. Override all three together (.env.example) if the subnet clashes.
   edge:
     ipam:
       config:
-        - subnet: 10.231.88.0/24
-          ip_range: 10.231.88.128/25
+        - subnet: ${WF_EDGE_SUBNET:-10.231.88.0/24}
+          ip_range: ${WF_EDGE_IP_RANGE:-10.231.88.128/25}
 
 volumes:
   pgdata: {}
