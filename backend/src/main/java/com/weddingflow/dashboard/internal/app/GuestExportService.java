@@ -58,7 +58,7 @@ public class GuestExportService {
         audit.record(new AuditEntry(Optional.of(wedding), new Actor.User(ctx.userId()), AuditAction.GUESTS_EXPORTED,
                 Optional.of(new TargetRef("WEDDING", wedding.value())),
                 new AuditDetails(Map.of(), Map.of("guests", rows.size()))));
-        LocalDate today = LocalDate.now(clock.withZone(ctx.zone()));
+        LocalDate today = LocalDate.ofInstant(clock.instant(), ctx.zone());
         return new GuestExport("guests-" + today + ".csv", GuestCsv.write(rows));
     }
 }

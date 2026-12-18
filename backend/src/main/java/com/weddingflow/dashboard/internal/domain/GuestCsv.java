@@ -1,6 +1,8 @@
 package com.weddingflow.dashboard.internal.domain;
 
+import java.io.IOException;
 import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -33,7 +35,15 @@ public final class GuestCsv {
     public static byte[] write(List<GuestExportRow> rows) {
         StringWriter out = new StringWriter();
         out.write(BOM);
-        CsvWriter csv = CsvWriter.builder().build(out);
+        try (CsvWriter csv = CsvWriter.builder().build(out)) {
+            write(csv, rows);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);   // a StringWriter doesn't fail
+        }
+        return out.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void write(CsvWriter csv, List<GuestExportRow> rows) {
         csv.writeRecord(COLUMNS);
         for (GuestExportRow row : rows) {
             csv.writeRecord(List.of(
@@ -56,7 +66,6 @@ public final class GuestCsv {
                     "",
                     row.origin().name()));
         }
-        return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     /**
