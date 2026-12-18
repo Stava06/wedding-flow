@@ -54,7 +54,10 @@ export function storedInvite(now: number = Date.now()): InviteState {
   return 'token' in entry ? { kind: 'token', token: entry.token } : { kind: 'malformed' };
 }
 
-/** Every terminal outcome (accepted, invalid, rate-limited, any other error) deletes the entry (§B2 step 4). */
+/**
+ * Every terminal outcome (accepted, invalid, rate-limited, another non-retryable 4xx) deletes the
+ * entry (§B2 step 4). A 5xx or network error isn't terminal: the entry stays for "Try again" (D-71).
+ */
 export function clearInvite(): void {
   sessionStorage.removeItem(INVITE_STORAGE_KEY);
 }

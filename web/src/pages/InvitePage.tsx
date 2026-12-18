@@ -87,7 +87,7 @@ export function InvitePage() {
             return;
           }
           if (isTransient(error)) {
-            setOutcome({ kind: 'failed', error }); // the token stays for "Try again"
+            setOutcome({ kind: 'failed', error }); // not terminal: the token stays for "Try again" (D-71)
             return;
           }
           clearInvite(); // every terminal outcome (§B2 step 4)
