@@ -179,6 +179,18 @@ public class GuestSql {
                 .single();
     }
 
+    /** Members not yet erased or anonymized (D-78: the household is anonymized once this is 0). */
+    public int countUnerasedMembers(UUID wedding, UUID household) {
+        return jdbc.sql("""
+                SELECT count(*) FROM guest.guest
+                 WHERE wedding_id = :wedding AND household_id = :household AND anonymized_at IS NULL
+                """)
+                .param("wedding", wedding)
+                .param("household", household)
+                .query(Integer.class)
+                .single();
+    }
+
     public int deleteHousehold(UUID wedding, UUID household) {
         return jdbc.sql("DELETE FROM guest.household WHERE wedding_id = :wedding AND id = :household")
                 .param("wedding", wedding)

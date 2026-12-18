@@ -107,15 +107,17 @@ class InvitationGuestListeners {
     }
 
     /**
-     * PRV-3, D-77: when the erased guest was the household's only member, the household's link is
-     * revoked for good and its queued invitation email cancelled (L8). L2 is already held.
+     * PRV-3, D-77, D-78: once the household has no un-erased member, its link is revoked for good
+     * now (L2 is already held), and its queued invitation email is cancelled (L8) in the end phase,
+     * as household deletion does, after the answer and history work slice 7.5 adds here.
      */
     @EventListener
     @Order(FIRST)
     void on(GuestErased event) {
         if (event.householdAnonymized()) {
             sql.anonymize(event.weddingId().value(), event.householdId().value(), event.occurredAt())
-                    .ifPresent(id -> emails.cancel(event.weddingId(), EmailKind.INVITATION, id));    // L8
+                    .ifPresent(id -> endOfTransaction.run(HouseholdDeleted.INVITATION_END_PHASE_ORDER,
+                            () -> emails.cancel(event.weddingId(), EmailKind.INVITATION, id)));       // L8
         }
     }
 
