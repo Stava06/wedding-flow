@@ -87,6 +87,14 @@ How it fits together:
 
 **Register a user:** open http://localhost:8088, choose *Create account*, then *Register* on the Keycloak page and enter an email address and your name (any address: Mailpit catches every mail, nothing leaves your machine). Keycloak asks you to verify the email: open Mailpit (http://localhost:8025), open the "Verify email" message and follow the link. Keycloak then asks for your password (at least 15 characters, D-43; Keycloak 26.8 asks for it only after the address is verified) and you land in the app, signed in, ready to create a wedding.
 
+**Create a test user without the email step** (for quick manual testing; works for the full stack and for `pnpm dev`):
+
+```sh
+infra/seed/create-user.sh dana@example.test Dana Test
+```
+
+It creates the user in Keycloak with a verified email and the local-only password `wf-local-stack-test-user-only` (set `WF_TEST_PASSWORD` to choose another of at least 15 characters), or resets an existing one. Only reserved test domains such as `@example.test` are accepted. The user's `identity.app_user` row appears on their first sign-in: Keycloak owns accounts, so a row inserted into the app's database by hand can't sign in.
+
 **Seed synthetic data** (optional, re-runnable):
 
 ```sh
@@ -108,7 +116,7 @@ cd web && pnpm install && pnpm exec playwright install chromium   # once
 pnpm test:stack
 ```
 
-**A Keycloak volume from before the stack existed** (Keycloak imports the realm file only on its first start): add the missing `weddingflow-bff-stack` client once, without touching anything else in the realm. `seed.sh` runs this too.
+**A Keycloak volume from before the stack existed** (Keycloak imports the realm file only on its first start): add the missing `weddingflow-bff-stack` client and, if the realm has none, its Mailpit mail server (without it, self-registration never gets its verification email), without touching anything else in the realm. `seed.sh` runs this too.
 
 ```sh
 infra/keycloak/sync-realm-clients.sh
