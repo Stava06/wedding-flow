@@ -4,8 +4,8 @@
 # OpenAPI drift check (D-12, ADR-005 §2): OpenApiContractIT writes the springdoc output to
 # backend/target/openapi/openapi.yaml and fails on drift; the step after the build prints the diff.
 #
-# Still to come, in the PRs that introduce what they check:
-#   - Frontend job (lint, type-check, tests, build), once the SPA exists.
+# The frontend has its own workflow (web.yml). The full local stack (compose.yaml profile `stack`)
+# is validated and its images are built here, never pushed; the stack itself isn't started in CI.
 #
 # Third-party actions are pinned to full commit SHAs (tags are mutable); the comment names the
 # release tag the SHA was resolved from.
@@ -122,3 +122,28 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config -q
+          # The full local stack (profile `stack`): migrate, app, web (Caddy).
+          docker compose --profile stack config -q
+          # The development dependencies alone must stay exactly postgres, keycloak and mailpit.
+          test "$(docker compose config --services | sort | tr '\n' ' ')" = "keycloak mailpit postgres "
+
+  images:
+    name: Stack images build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Builds the two images of the full local stack (backend/Dockerfile, web/Dockerfile) as
+      # `docker compose --profile stack up --build` does. Nothing is pushed: no registry, no login.
+      - name: docker compose build
+        run: |
+          cp .env.example .env
+          docker compose --profile stack build
+
+      # The Caddyfile the web image carries must parse (Caddy's own validator, inside the image).
+      - name: caddy validate
+        run: docker run --rm -e WF_KEYCLOAK_ORIGIN=http://localhost:8180 weddingflow-web:local caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
