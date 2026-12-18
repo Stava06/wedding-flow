@@ -5,7 +5,8 @@
  */
 @ApplicationModule(
         displayName = "Dashboard",
-        allowedDependencies = {"wedding", "guest", "invitation", "seating", "audit", "shared", "platform"})
+        allowedDependencies = {"wedding", "guest", "invitation", "seating", "audit", "shared", "platform",
+                "platform :: web", "platform :: tx"})
 package com.weddingflow.dashboard;
 
 import org.springframework.modulith.ApplicationModule;

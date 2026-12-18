@@ -31,6 +31,28 @@ class ArchitectureRulesSelfTest {
     record PlainStringEvent(UUID weddingId, String name, Instant occurredAt) {
     }
 
+    record BatchEvent(UUID weddingId, List<Item> items, Instant occurredAt) {
+
+        record Item(UUID id, Optional<UUID> from) {
+        }
+    }
+
+    record BatchWithNamesEvent(UUID weddingId, List<Item> items, Instant occurredAt) {
+
+        record Item(UUID id, String name) {
+        }
+    }
+
+    /** A record nested in a class that isn't an event record. */
+    static final class Holder {
+
+        record Item(UUID id) {
+        }
+    }
+
+    record ForeignItemEvent(UUID weddingId, List<Holder.Item> items, Instant occurredAt) {
+    }
+
     /** Not an event (no occurredAt): strings are fine. */
     record NotAnEvent(String name) {
     }
@@ -43,17 +65,27 @@ class ArchitectureRulesSelfTest {
                 .contains("ListOfStringsEvent.names");
         assertThat(violations(PlainStringEvent.class)).singleElement().asString()
                 .contains("PlainStringEvent.name has type java.lang.String");
+        // A nested record is checked component by component: a name in it fails the event.
+        assertThat(violations(BatchWithNamesEvent.class)).singleElement().asString()
+                .contains("BatchWithNamesEvent.items");
+        // Only records nested in an event record count as part of the event.
+        assertThat(violations(ForeignItemEvent.class, Holder.Item.class)).singleElement().asString()
+                .contains("ForeignItemEvent.items");
     }
 
     @Test
     void r10AcceptsIdsTimesAndOptionalsOfThem() {
         assertThat(violations(NotAnEvent.class)).isEmpty();
-        // List itself isn't on the allow-list: collections of ids are flagged by their raw type.
-        assertThat(violations(CleanEvent.class)).singleElement().asString().contains("CleanEvent.ids");
+        // Lists and sets of allowed types, and nested records of them, pass (GuestHouseholdChanged.moves).
+        assertThat(violations(CleanEvent.class)).isEmpty();
+        assertThat(violations(BatchEvent.class)).isEmpty();
     }
 
-    private static List<String> violations(Class<?> fixture) {
-        JavaClasses classes = new ClassFileImporter().importClasses(fixture);
+    private static List<String> violations(Class<?> fixture, Class<?>... extra) {
+        List<Class<?>> types = new java.util.ArrayList<>(List.of(fixture.getDeclaredClasses()));
+        types.addAll(List.of(extra));
+        types.add(fixture);
+        JavaClasses classes = new ClassFileImporter().importClasses(types);
         EvaluationResult result = ArchitectureTest.event_records_carry_no_free_text.evaluate(classes);
         return result.getFailureReport().getDetails();
     }

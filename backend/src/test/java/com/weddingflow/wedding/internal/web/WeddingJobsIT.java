@@ -1,9 +1,9 @@
 package com.weddingflow.wedding.internal.web;
 
-import static com.weddingflow.wedding.internal.web.WeddingApi.addMember;
-import static com.weddingflow.wedding.internal.web.WeddingApi.count;
-import static com.weddingflow.wedding.internal.web.WeddingApi.rows;
-import static com.weddingflow.wedding.internal.web.WeddingApi.update;
+import static com.weddingflow.support.WeddingApi.addMember;
+import static com.weddingflow.support.WeddingApi.count;
+import static com.weddingflow.support.WeddingApi.rows;
+import static com.weddingflow.support.WeddingApi.update;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.LocalDate;
@@ -31,7 +31,8 @@ import com.weddingflow.wedding.MembershipChanged;
 import com.weddingflow.wedding.WeddingDeleted;
 import com.weddingflow.wedding.WeddingRetentionDue;
 import com.weddingflow.wedding.WeddingStatusChanged;
-import com.weddingflow.wedding.internal.web.WeddingApi.User;
+import com.weddingflow.support.WeddingApi;
+import com.weddingflow.support.WeddingApi.User;
 
 /**
  * The wedding jobs (LLD §4.5, §5.1; WED-3/4, PRV-2, D-23) through the real {@code WeddingJobs}

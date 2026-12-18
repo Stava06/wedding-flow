@@ -252,7 +252,7 @@ public interface GuestQueries {
     Optional<HouseholdContact> contactOf(WeddingId w, HouseholdId h);       // display name, email, locale
     Map<GuestId, AgeGroup> ageGroups(WeddingId w, Set<GuestId> ids);       // DSH-1
     long guestCount(WeddingId w);
-    Stream<GuestExportRow> exportRows(WeddingId w);   // GST-7; must be consumed inside the caller's tx
+    List<GuestExportRow> exportRows(WeddingId w);     // GST-7; a List as built in slice 7.3 (§3.8)
     Map<GuestId, PersonName> names(WeddingId w, Set<GuestId> ids);              // G-8: seating's attention list
     Map<HouseholdId, Integer> memberCounts(WeddingId w, Set<HouseholdId> hs);   // G-5: invitation list page
 }
@@ -487,6 +487,8 @@ No tables, no events, no public API. Two internal read services:
 - `DashboardService.dashboard(ctx)`: read-only transaction; calls `RsvpQueries.totals`, `RsvpQueries.attendingGuestIds`, `GuestQueries.ageGroups(attending)`, `SeatingQueries.progress(attending)`, `InvitationQueries.counts`, `WeddingQueries.rsvpWindow`. About six indexed queries at ≤ 1,000 guests (HLD §4.2 budget).
 - `GuestExportService.export(ctx, OutputStream)`: read-write transaction (audit `GUESTS_EXPORTED` first, HLD §4.2), streams `GuestQueries.exportRows` joined in memory with `answersForExport`, and escapes every cell that starts with `=`, `+`, `-`, `@`, TAB or CR by prefixing `'` (GST-7).
 
+**As built in slice 7.3:** `GuestQueries.exportRows` returns a `List` (not a `Stream`), and `GuestExportService.export(weddingId)` builds the whole file in memory and returns it, instead of writing to an `OutputStream`. At ≤ 1,000 guests (A-03) the file is well under 1 MB, and the transaction (with the audit entry) has committed before the first byte is sent, so a failure can't leave a half-written download or an export without its audit entry. The file is UTF-8 **with a byte-order mark** (D-72) so spreadsheet programs read Hebrew correctly (the import strips it, API.md §B5). `needs_seat` is written only for infants (the import accepts it only for them), and `rsvp_status`/`meal`/`dietary_notes`/`table` are `NO_ANSWER` and empty until slices 7.5 and 7.8 provide them. The W4 rate limit (API.md §A8) is not enforced yet: no limiter exists in the app so far. The in-memory bound is soft: a typical row is under 300 B, but the worst case (2,000-character notes plus 200 tags of 50 characters) is about 13 KB, and no per-wedding guest cap is enforced (imports are 2,000 rows per file, any number of files), so peak heap grows linearly with the guest count rather than being bounded by A-03. Acceptable for the MVP; revisit with W4, or stream the body once the audit-before-body ordering has another guarantee.
+
 ---
 
 ## 4. Event catalog v1
@@ -523,14 +525,15 @@ A plain `@EventListener` is invoked synchronously by `ApplicationEventPublisher.
 | `HouseholdDeleted` | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitation (L2) | `DELETE invitation` (cascades submissions; answers are already gone through `GuestDeleted`), then `OutboundEmails.cancel(INVITATION)` and `cancel(RSVP_CONFIRMATION)` | L2 → [guest: L3 → L4 asc → `GuestDeleted` per member → L5, L7] → L2 row delete, L5 cascade, L8 |
 | `GuestDeleted` | after L3 (couple) or under L2 (RSVP plus-one removal) and after L4 `FOR UPDATE` | `invitation` (1), `seating` (2) | `DELETE rsvp_response` (L5); `DELETE seat_assignment` (L7, no L6, CONC §7) | — | L3/L2 → L4 → L5 → L7 |
 | `GuestSeatRequirementChanged` | after L4 `FOR NO KEY UPDATE` | `seating` | read assignment; L6; capacity check or throw `capacity-exceeded`; update `takes_seat` (L7) | — | L4 → L6 → L7 (CONC §13) |
-| `GuestErased` | after L3 → L4 | `invitation` | `dietary_notes = NULL` (L5); scrub `rsvp_submission.changes` of the household (L5) | — | L3 → L4 → L5. `seating` has nothing to erase |
+| `GuestErasureStarting` (D-77) | **first**, before guest locks anything | `invitation` | `SELECT … FOR NO KEY UPDATE` on the household's invitation (L2) | — | L2 → [guest: L3 → L4] |
+| `GuestErased` | after L3 → L4 | `invitation` | if `householdAnonymized` (the guest was the only member): revoke the link for good, token columns nulled and `anonymized_at` set as retention does, and `OutboundEmails.cancel(INVITATION)` (L2 row already held, L8) (D-77). From 7.5: `dietary_notes = NULL` (L5); scrub `rsvp_submission.changes` of the household (L5) | — | L2 → L3 → L4 → L5 → L8. `seating` has nothing to erase |
 | `GuestHouseholdChanged` (D-27) | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitations of every source household and the target, ascending id (L2); `rsvp_version = rsvp_version + 1` on each | `DELETE rsvp_response WHERE guest_id IN (:moved)` (L5) | L2 asc → [guest: L4 asc `FOR UPDATE`, update `household_id`] → L5 |
 | `WeddingDeleted` (D-28) | after `wedding` locks the wedding row (L1 `FOR UPDATE`) | `invitation` (1), `guest` (2), `seating` (3) | `invitation`: `SELECT id FROM invitation … ORDER BY id FOR UPDATE` (L2). `guest`: lock households, then guests, by id (L3, L4), and delete all its rows | `invitation` (order 1): delete answers, history, invitations (L5, L2 rows). `seating` (order 2): delete the plan, cascading tables and assignments (L6, L7) | L1 → L2 → L3 → L4 → L5 → L6 → L7 → L8; `wedding`'s own end-phase action (order 3) calls `OutboundEmails.cancelAll` (L8) and deletes its own rows |
 
 Notes:
 - **`notification` never listens** to `WeddingDeleted`: it sits below `wedding` (HLD §5.1), so `wedding` calls `OutboundEmails.cancelAll(weddingId)` itself, in its own end-phase action after the listeners'.
 - **`WeddingDeleted` ordering** is still exposed to CONC §15.2's accepted race (a concurrent writer's deferred FK check at commit). The `ORDER BY id FOR UPDATE` pre-locks keep the deletion itself in hierarchy order; the D-20 deferred FKs make the listener order irrelevant for correctness.
-- **Listener order** within one event is fixed with `@Order` on the listener methods, so the lock trace above is deterministic.
+- **Listener order** within one event is fixed with `@Order` on the listener methods, so the lock trace above is deterministic. As built in slice 7.3: `invitation`'s listeners of `HouseholdDeleted`, `GuestHouseholdChanged`, `GuestErasureStarting`, `GuestErased` and `WeddingDeleted` are `@Order(1)`; `guest`'s `WeddingDeleted` listener is `@Order(2)` and takes L3 then L4 (`ORDER BY id FOR UPDATE`) and deletes its rows immediately, not in the end phase, so `invitation`'s end-phase deletes (L5 from 7.5) come after them. `GuestConcurrencyIT` checks that the deletion holds L2 and L3 while it waits for L4 and hasn't deleted any invitation yet.
 - **The guest move doesn't take L3.** It modifies no household row; the target household's FK check takes `FOR KEY SHARE`, which conflicts only with a household deletion, and that deletion holds the same invitation's L2 first. Serialization against RSVPs and seat assignments happens at L2 (§6.6).
 
 ### 4.3 Event publication from the producer side

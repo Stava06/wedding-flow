@@ -1,9 +1,9 @@
 package com.weddingflow.wedding.internal.web;
 
-import static com.weddingflow.wedding.internal.web.WeddingApi.addMember;
-import static com.weddingflow.wedding.internal.web.WeddingApi.auditActions;
-import static com.weddingflow.wedding.internal.web.WeddingApi.count;
-import static com.weddingflow.wedding.internal.web.WeddingApi.rows;
+import static com.weddingflow.support.WeddingApi.addMember;
+import static com.weddingflow.support.WeddingApi.auditActions;
+import static com.weddingflow.support.WeddingApi.count;
+import static com.weddingflow.support.WeddingApi.rows;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
@@ -18,8 +18,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.weddingflow.support.AbstractPostgresIT;
-import com.weddingflow.wedding.internal.web.WeddingApi.Response;
-import com.weddingflow.wedding.internal.web.WeddingApi.User;
+import com.weddingflow.support.WeddingApi;
+import com.weddingflow.support.WeddingApi.Response;
+import com.weddingflow.support.WeddingApi.User;
 
 /**
  * Members (API.md §B2; IAM-5, D-47, CONC §12) and meal options (§B3, WED-5) over HTTP, with

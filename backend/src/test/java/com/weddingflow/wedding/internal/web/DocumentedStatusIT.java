@@ -1,6 +1,6 @@
 package com.weddingflow.wedding.internal.web;
 
-import static com.weddingflow.wedding.internal.web.WeddingApi.addMember;
+import static com.weddingflow.support.WeddingApi.addMember;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.LinkedHashMap;
@@ -29,8 +29,9 @@ import com.weddingflow.notification.RenderRequest;
 import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.support.AbstractPostgresIT;
-import com.weddingflow.wedding.internal.web.WeddingApi.Response;
-import com.weddingflow.wedding.internal.web.WeddingApi.User;
+import com.weddingflow.support.WeddingApi;
+import com.weddingflow.support.WeddingApi.Response;
+import com.weddingflow.support.WeddingApi.User;
 
 /**
  * The contract's success statuses are the real ones (API.md §B): every operation in the generated
@@ -95,6 +96,41 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         Response another = api.postJson(owner, path + "/member-invites",
                 Map.of("email", "later@example.test", "role", "EDITOR"));
         actual.put("revokeMemberInvite", api.delete(owner, path + "/member-invites/" + another.id()));
+
+        // Slice 7.3: households, guests, tags, export (API.md §B4, §B5).
+        Response tag = api.postJson(owner, path + "/tags", Map.of("name", "Family"));
+        actual.put("createTag", tag);
+        actual.put("listTags", api.get(owner, path + "/tags"));
+        actual.put("updateTag", api.patchJson(owner, path + "/tags/" + tag.id(), Map.of("name", "Kin", "version", 0)));
+        Response household = api.postJson(owner, path + "/households", Map.of("displayName", "The Levis",
+                "guests", List.of(Map.of("firstName", "Dana", "tagIds", List.of(tag.id())))));
+        actual.put("createHousehold", household);
+        Response other = api.postJson(owner, path + "/households", Map.of("displayName", "The Cohens"));
+        actual.put("listHouseholds", api.get(owner, path + "/households"));
+        actual.put("searchHouseholds", api.postJson(owner, path + "/households/search", Map.of("q", "levi")));
+        actual.put("getHousehold", api.get(owner, path + "/households/" + household.id()));
+        actual.put("updateHousehold", api.patchJson(owner, path + "/households/" + household.id(),
+                Map.of("plusOneAllowance", 1, "version", 0)));
+        Response guest = api.postJson(owner, path + "/guests", Map.of("householdId", household.id(),
+                "firstName", "Noa"));
+        actual.put("createGuest", guest);
+        actual.put("listGuests", api.get(owner, path + "/guests"));
+        actual.put("searchGuests", api.postJson(owner, path + "/guests/search", Map.of("q", "noa")));
+        actual.put("getGuest", api.get(owner, path + "/guests/" + guest.id()));
+        actual.put("updateGuest", api.patchJson(owner, path + "/guests/" + guest.id(),
+                Map.of("lastName", "Levi", "version", 0)));
+        actual.put("bulkTagGuests", api.postJson(owner, path + "/guests/bulk-tag",
+                Map.of("guestIds", List.of(guest.id()), "addTagIds", List.of(tag.id()))));
+        actual.put("moveGuests", api.postJson(owner, path + "/guests/move", Map.of("targetHouseholdId", other.id(),
+                "guests", List.of(Map.of("id", guest.id(), "version", 1, "fromHouseholdId", household.id())))));
+        actual.put("eraseGuest", api.postJson(owner, path + "/guests/" + guest.id() + "/erasure", Map.of()));
+        actual.put("exportGuests", api.get(owner, path + "/exports/guests.csv"));
+        actual.put("deleteGuest", api.delete(owner, path + "/guests/" + guest.id()));
+        Response doomed = api.postJson(owner, path + "/guests", Map.of("householdId", other.id(), "firstName", "Ari"));
+        actual.put("bulkDeleteGuests", api.postJson(owner, path + "/guests/bulk-delete",
+                Map.of("guestIds", List.of(doomed.id()))));
+        actual.put("deleteTag", api.delete(owner, path + "/tags/" + tag.id()));
+        actual.put("deleteHousehold", api.delete(owner, path + "/households/" + household.id()));
 
         actual.put("cancelWedding", api.postJson(owner, path + "/cancellation",
                 Map.of("version", api.get(owner, path).version())));

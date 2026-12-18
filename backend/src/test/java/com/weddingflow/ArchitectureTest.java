@@ -8,6 +8,7 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
@@ -163,7 +164,8 @@ class ArchitectureTest {
 
     /**
      * R10 (LLD §4.3, §11.2): event records (records with an {@code occurredAt}) carry only ids, enums,
-     * numbers, booleans, time types and optionals of them: no names, emails or free text. Generic
+     * numbers, booleans, time types, optionals and lists or sets of them, and records nested in the event
+ * that hold only those: no names, emails or free text. Generic
      * types are checked with their type arguments, so {@code Optional<String>} fails like
      * {@code String} does. The only strings are LLD §11.2's allow-list ({@link #EVENT_STRING_ALLOW_LIST}).
      */
@@ -234,6 +236,7 @@ class ArchitectureTest {
     static final ArchRule delete_intent_only_in_listed_services = noClasses()
             .that().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingDeletionService")
             .and().doNotHaveFullyQualifiedName("com.weddingflow.wedding.internal.app.WeddingAccessService")
+            .and().doNotHaveFullyQualifiedName("com.weddingflow.guest.internal.app.GuestErasureService")
             .and().doNotBelongToAnyOf(AccessIntent.class)   // the enum's own $values()
             .should().accessField(AccessIntent.class, "DELETE");
 
@@ -250,6 +253,19 @@ class ArchitectureTest {
         return type.isPrimitive() || type.isEnum()
                 || type.getPackageName().equals("com.weddingflow.shared")
                 || Stream.of(UUID.class, Instant.class, LocalDate.class, Long.class, Integer.class, Boolean.class,
-                        Optional.class, OptionalLong.class, OptionalInt.class).anyMatch(type::isEquivalentTo);
+                        Optional.class, OptionalLong.class, OptionalInt.class, List.class, Set.class)
+                        .anyMatch(type::isEquivalentTo)
+                || isAllowedNestedRecord(type);
+    }
+
+    /**
+     * A record nested in an event record (such as {@code GuestHouseholdChanged.Move}) is allowed
+     * when its own components are, so a batch event can carry a list of id pairs. A record nested
+     * in any other class isn't: an event can't borrow another class's value types.
+     */
+    private static boolean isAllowedNestedRecord(JavaClass type) {
+        return type.isRecord() && type.getEnclosingClass().filter(JavaClass::isRecord).isPresent()
+                && type.getFields().stream().filter(f -> !f.getModifiers().contains(JavaModifier.STATIC))
+                        .allMatch(f -> allowedInEvents(f.getType()));
     }
 }

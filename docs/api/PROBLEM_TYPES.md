@@ -115,7 +115,7 @@ X-Content-Type-Options: nosniff
 | `INVALID_PHONE` | Not E.164 (`^\+[1-9][0-9]{1,14}$`) | `phone`, `contactPhone`; CSV `phone`, `household_phone` | 7.3 |
 | `INVALID_TIME_ZONE` | Not a region id known to `ZoneId` (fixed offsets rejected) | `timeZone` | 7.2 |
 | `INVALID_CURRENCY` | Not an ISO 4217 code known to `java.util.Currency` | `currency` | 7.2 |
-| `INVALID_CHARACTERS` | Contains C0/C1 control characters other than `\n` where allowed (API.md §A4) | any string field; any CSV cell | 7.2 |
+| `INVALID_CHARACTERS` | Contains C0/C1 control characters other than `\n` where allowed (API.md §A4), or a `;` in a tag name (D-73: `;` separates tags in the CSV) | any string field; any CSV cell; `/name` in `createTag`/`updateTag` | 7.2, 7.3 |
 | `UNKNOWN_VALUE` | Not one of the allowed values | an enum (`ageGroup`, `role`, `shape`, filter values); a `sort` field outside the endpoint's whitelist (`#/query/sort`); CSV `age_group` | 7.2 |
 | `UNKNOWN_PROPERTY` | The body has a property the DTO doesn't declare (API.md §A2) | pointer to that property | 7.2 |
 | `MALFORMED_BODY` | The body isn't readable JSON | pointer `""` | 7.2 |

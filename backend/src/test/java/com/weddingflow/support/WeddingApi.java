@@ -1,4 +1,4 @@
-package com.weddingflow.wedding.internal.web;
+package com.weddingflow.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
@@ -27,7 +27,6 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import com.weddingflow.support.PostgresTestContainer;
 
 /**
  * A small client for the wedding endpoints in integration tests. Each {@link User} signs in
@@ -36,57 +35,57 @@ import com.weddingflow.support.PostgresTestContainer;
  * {@code __Host-XSRF-TOKEN} cookie the server handed out, echoed in {@code X-XSRF-TOKEN} (D-45,
  * D-62). Never spring-security-test's {@code csrf()} (#27, {@code TestCodeArchitectureTest}).
  */
-final class WeddingApi {
+public final class WeddingApi {
 
-    static final String ISSUER = "https://issuer.example/realms/weddingflow";
-    static final String MERGE_PATCH = "application/merge-patch+json";
+    public static final String ISSUER = "https://issuer.example/realms/weddingflow";
+    public static final String MERGE_PATCH = "application/merge-patch+json";
 
     private final MockMvc mvc;
     private final JsonMapper json;
     private Cookie csrf;
 
-    WeddingApi(MockMvc mvc, JsonMapper json) {
+    public WeddingApi(MockMvc mvc, JsonMapper json) {
         this.mvc = mvc;
         this.json = json;
     }
 
     /** A signed-in person; {@code id} is filled in by {@link #signIn}. */
-    record User(String subject, String email, boolean emailVerified, UUID id) {
+    public record User(String subject, String email, boolean emailVerified, UUID id) {
     }
 
-    record Response(int status, JsonNode body, MockHttpServletResponse raw) {
+    public record Response(int status, JsonNode body, MockHttpServletResponse raw) {
 
-        String text(String field) {
+        public String text(String field) {
             return body.get(field).asString();
         }
 
-        UUID id() {
+        public UUID id() {
             return UUID.fromString(text("id"));
         }
 
-        long version() {
+        public long version() {
             return body.get("version").asLong();
         }
 
         /** The Problem's slug (the last path segment of {@code type}). */
-        String problem() {
+        public String problem() {
             String type = body.get("type").asString();
             return type.substring(type.lastIndexOf('/') + 1);
         }
 
-        String code() {
+        public String code() {
             return body.has("code") ? body.get("code").asString() : null;
         }
 
         /** {@code errors[]} as {@code pointer → code}, in order. */
-        Map<String, String> fieldErrors() {
+        public Map<String, String> fieldErrors() {
             Map<String, String> errors = new LinkedHashMap<>();
             body.get("errors").forEach(e -> errors.put(e.get("pointer").asString(), e.get("code").asString()));
             return errors;
         }
 
         /** The Problem body minus the per-request members, to compare two Problems for leaks. */
-        String problemShape() {
+        public String problemShape() {
             Map<String, Object> shape = new LinkedHashMap<>();
             body.propertyNames().forEach(name -> {
                 if (!name.equals("traceId") && !name.equals("instance")) {
@@ -98,11 +97,11 @@ final class WeddingApi {
     }
 
     /** A new user with a unique, verified address; provisioned by a first {@code getMe}. */
-    User signIn(String label) throws Exception {
+    public User signIn(String label) throws Exception {
         return signIn(label, true);
     }
 
-    User signIn(String label, boolean emailVerified) throws Exception {
+    public User signIn(String label, boolean emailVerified) throws Exception {
         String unique = label + "-" + UUID.randomUUID();
         User user = new User(unique, unique + "@example.test", emailVerified, null);
         Response me = get(user, "/api/v1/users/me");
@@ -113,23 +112,23 @@ final class WeddingApi {
 
     // ---- requests ---------------------------------------------------------------------------
 
-    Response get(User user, String path) throws Exception {
+    public Response get(User user, String path) throws Exception {
         return perform(user, MockMvcRequestBuilders.get(path));
     }
 
-    Response postJson(User user, String path, Object body) throws Exception {
+    public Response postJson(User user, String path, Object body) throws Exception {
         return perform(user, unsafe(post(path)).contentType(MediaType.APPLICATION_JSON).content(write(body)));
     }
 
-    Response patchJson(User user, String path, Object body) throws Exception {
+    public Response patchJson(User user, String path, Object body) throws Exception {
         return perform(user, unsafe(patch(path)).contentType(MERGE_PATCH).content(write(body)));
     }
 
-    Response delete(User user, String path) throws Exception {
+    public Response delete(User user, String path) throws Exception {
         return perform(user, unsafe(MockMvcRequestBuilders.delete(path)));
     }
 
-    Response perform(User user, MockHttpServletRequestBuilder request) throws Exception {
+    public Response perform(User user, MockHttpServletRequestBuilder request) throws Exception {
         if (user != null) {
             request.with(oidcLogin().idToken(t -> t.issuer(ISSUER).subject(user.subject())
                     .claim("email", user.email()).claim("email_verified", user.emailVerified())
@@ -138,11 +137,14 @@ final class WeddingApi {
         }
         MockHttpServletResponse response = mvc.perform(request).andReturn().getResponse();
         String content = response.getContentAsString();
-        return new Response(response.getStatus(), content.isEmpty() ? null : json.readTree(content), response);
+        String type = response.getContentType();
+        boolean isJson = type == null || type.contains("json");   // a CSV download is read from raw()
+        return new Response(response.getStatus(), content.isEmpty() || !isJson ? null : json.readTree(content),
+                response);
     }
 
     /** Adds the CSRF cookie and header to an unsafe request. */
-    MockHttpServletRequestBuilder unsafe(MockHttpServletRequestBuilder request) throws Exception {
+    public MockHttpServletRequestBuilder unsafe(MockHttpServletRequestBuilder request) throws Exception {
         Cookie cookie = csrf();
         return request.cookie(cookie).header("X-XSRF-TOKEN", cookie.getValue());
     }
@@ -157,14 +159,14 @@ final class WeddingApi {
         return csrf;
     }
 
-    String write(Object body) {
+    public String write(Object body) {
         return body instanceof String s ? s : json.writeValueAsString(body);
     }
 
     // ---- fixtures -----------------------------------------------------------------------------
 
     /** A valid create body; {@code overrides} replace or add members ({@code null} values kept). */
-    static Map<String, Object> weddingBody(Map<String, Object> overrides) {
+    public static Map<String, Object> weddingBody(Map<String, Object> overrides) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("displayName", "Dana & Noa");
         body.put("partner1Name", "Dana");
@@ -180,11 +182,11 @@ final class WeddingApi {
     }
 
     /** A {@code PLANNING} wedding owned by {@code owner}. */
-    Response createWedding(User owner) throws Exception {
+    public Response createWedding(User owner) throws Exception {
         return createWedding(owner, Map.of());
     }
 
-    Response createWedding(User owner, Map<String, Object> overrides) throws Exception {
+    public Response createWedding(User owner, Map<String, Object> overrides) throws Exception {
         Response created = postJson(owner, "/api/v1/weddings", weddingBody(overrides));
         assertThat(created.status()).as(String.valueOf(created.body())).isEqualTo(201);
         return created;
@@ -193,12 +195,12 @@ final class WeddingApi {
     // ---- direct database access (superuser; verification and set-up only) ----------------------
 
     /** Adds a member directly (the invite flow is covered by its own tests). */
-    static void addMember(UUID wedding, User user, String role) throws SQLException {
+    public static void addMember(UUID wedding, User user, String role) throws SQLException {
         update("INSERT INTO wedding.wedding_member (wedding_id, user_id, role) VALUES (?, ?, ?)", wedding, user.id(), role);
     }
 
     /** Moves a wedding to a status as the lifecycle job or a cancellation would, without side effects. */
-    static void forceStatus(UUID wedding, String status) throws SQLException {
+    public static void forceStatus(UUID wedding, String status) throws SQLException {
         update("""
                 UPDATE wedding.wedding
                    SET status = ?,
@@ -210,7 +212,7 @@ final class WeddingApi {
                 """, status, status, status, status, wedding);
     }
 
-    static int update(String sql, Object... params) throws SQLException {
+    public static int update(String sql, Object... params) throws SQLException {
         try (Connection c = PostgresTestContainer.connectAsSuperuser(); PreparedStatement ps = c.prepareStatement(sql)) {
             bind(ps, params);
             return ps.executeUpdate();
@@ -218,7 +220,7 @@ final class WeddingApi {
     }
 
     /** Rows as column → value (text) maps. */
-    static List<Map<String, String>> rows(String sql, Object... params) throws SQLException {
+    public static List<Map<String, String>> rows(String sql, Object... params) throws SQLException {
         try (Connection c = PostgresTestContainer.connectAsSuperuser(); PreparedStatement ps = c.prepareStatement(sql)) {
             bind(ps, params);
             List<Map<String, String>> rows = new ArrayList<>();
@@ -235,12 +237,12 @@ final class WeddingApi {
         }
     }
 
-    static long count(String sql, Object... params) throws SQLException {
+    public static long count(String sql, Object... params) throws SQLException {
         return Long.parseLong(rows(sql, params).getFirst().values().iterator().next());
     }
 
     /** Audit actions of a wedding, oldest first. */
-    static List<String> auditActions(UUID wedding) throws SQLException {
+    public static List<String> auditActions(UUID wedding) throws SQLException {
         return rows("SELECT action FROM audit.audit_entry WHERE wedding_id = ? ORDER BY occurred_at, id", wedding)
                 .stream().map(r -> r.get("action")).toList();
     }

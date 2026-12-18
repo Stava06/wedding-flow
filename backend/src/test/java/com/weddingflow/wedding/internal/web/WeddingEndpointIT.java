@@ -1,10 +1,10 @@
 package com.weddingflow.wedding.internal.web;
 
-import static com.weddingflow.wedding.internal.web.WeddingApi.addMember;
-import static com.weddingflow.wedding.internal.web.WeddingApi.auditActions;
-import static com.weddingflow.wedding.internal.web.WeddingApi.count;
-import static com.weddingflow.wedding.internal.web.WeddingApi.forceStatus;
-import static com.weddingflow.wedding.internal.web.WeddingApi.rows;
+import static com.weddingflow.support.WeddingApi.addMember;
+import static com.weddingflow.support.WeddingApi.auditActions;
+import static com.weddingflow.support.WeddingApi.count;
+import static com.weddingflow.support.WeddingApi.forceStatus;
+import static com.weddingflow.support.WeddingApi.rows;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 
@@ -26,8 +26,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.weddingflow.support.AbstractPostgresIT;
-import com.weddingflow.wedding.internal.web.WeddingApi.Response;
-import com.weddingflow.wedding.internal.web.WeddingApi.User;
+import com.weddingflow.support.WeddingApi;
+import com.weddingflow.support.WeddingApi.Response;
+import com.weddingflow.support.WeddingApi.User;
 
 /**
  * Weddings over HTTP (API.md §B0, §B3; WED-1…4, WED-6, D-23, D-28, D-37): the authorization

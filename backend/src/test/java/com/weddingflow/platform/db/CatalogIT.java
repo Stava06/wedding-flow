@@ -71,7 +71,16 @@ class CatalogIT extends AbstractPostgresIT {
             Map.entry("wedding.meal_option", Map.of(
                     "wf_app", Set.of("SELECT", "INSERT", "UPDATE"), "wf_readonly", Set.of("SELECT"))),
             Map.entry("wedding.member_invite", Map.of(
-                    "wf_app", Set.of("SELECT", "INSERT", "UPDATE"), "wf_readonly", Set.of("SELECT"))));
+                    "wf_app", Set.of("SELECT", "INSERT", "UPDATE"), "wf_readonly", Set.of("SELECT"))),
+            // V7 (slice 7.3). import_batch has DELETE (wedding deletion and retention, amends §5.3).
+            Map.entry("guest.household", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("guest.guest", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("guest.tag", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("guest.guest_tag", Map.of(
+                    "wf_app", Set.of("SELECT", "INSERT", "DELETE"), "wf_readonly", Set.of("SELECT"))),
+            Map.entry("guest.import_batch", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            // V8 (slice 7.3, D-34).
+            Map.entry("invitation.invitation", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))));
 
     /**
      * Sequences and their grants (USAGE, SELECT, UPDATE). The design uses application-generated
@@ -98,7 +107,9 @@ class CatalogIT extends AbstractPostgresIT {
             Map.entry("wedding.retention_due()", Set.of("wf_app")),
             Map.entry("wedding.purge_closed_member_invites()", Set.of("wf_app")),
             Map.entry("wedding.weddings_in_my_personal_workspace()", Set.of("wf_app")),
-            Map.entry("wedding.co_owner_personal_workspace_id(uuid,uuid)", Set.of("wf_app")));
+            Map.entry("wedding.co_owner_personal_workspace_id(uuid,uuid)", Set.of("wf_app")),
+            Map.entry("guest.purge_expired_import_batches()", Set.of("wf_app")),
+            Map.entry("invitation.resolve_invitation_token(bytea)", Set.of("wf_app")));
 
     // ---------------------------------------------------------------------------------------
     // T4: role attributes (D-21) and ownership
@@ -332,7 +343,9 @@ class CatalogIT extends AbstractPostgresIT {
                     "wedding.retention_due()",
                     "wedding.purge_closed_member_invites()",
                     "wedding.weddings_in_my_personal_workspace()",
-                    "wedding.co_owner_personal_workspace_id(uuid,uuid)");
+                    "wedding.co_owner_personal_workspace_id(uuid,uuid)",
+                    "guest.purge_expired_import_batches()",
+                    "invitation.resolve_invitation_token(bytea)");
 
             assertThat(strings(c, """
                     SELECT p.oid::regprocedure::text
