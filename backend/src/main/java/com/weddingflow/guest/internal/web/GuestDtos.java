@@ -1,0 +1,365 @@
+package com.weddingflow.guest.internal.web;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
+
+import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.GuestOrigin;
+import com.weddingflow.guest.internal.app.GuestInput;
+import com.weddingflow.guest.internal.app.HouseholdInput;
+import com.weddingflow.guest.internal.app.Views.GuestListItemView;
+import com.weddingflow.guest.internal.app.Views.GuestView;
+import com.weddingflow.guest.internal.app.Views.HouseholdDetailView;
+import com.weddingflow.guest.internal.app.Views.MemberView;
+import com.weddingflow.guest.internal.persistence.GuestSql.GuestRow;
+import com.weddingflow.guest.internal.persistence.GuestSql.HouseholdRow;
+import com.weddingflow.guest.internal.persistence.GuestSql.TagRef;
+import com.weddingflow.guest.internal.persistence.GuestSql.TagRow;
+import com.weddingflow.shared.Page;
+
+/**
+ * Request and response bodies of API.md §B4 (households, guests, tags). Optional response fields
+ * are present with {@code null} (§A2); unknown request members are rejected (§A2).
+ */
+final class GuestDtos {
+
+    private GuestDtos() {
+    }
+
+    // ---- shared ---------------------------------------------------------------------------------
+
+    @Schema(name = "TagRef")
+    record TagRefResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+                          @Schema(requiredMode = RequiredMode.REQUIRED) String name) {
+
+        static List<TagRefResponse> of(List<TagRef> tags) {
+            return tags.stream().map(t -> new TagRefResponse(t.id(), t.name())).toList();
+        }
+    }
+
+    /** Body of the {@code …/search} operations (G-4, D-66): the name search stays out of URLs. */
+    @Schema(name = "SearchRequest")
+    record SearchRequest(@Schema(requiredMode = RequiredMode.REQUIRED, minLength = 2, maxLength = 100,
+            description = "Name search: a substring of the normalized name (GST-6)") String q) {
+    }
+
+    // ---- households -----------------------------------------------------------------------------
+
+    @Schema(name = "Household")
+    record HouseholdResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String displayName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String contactEmail,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String contactPhone,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int plusOneAllowance,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String notes,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int memberCount,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean anonymized,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant updatedAt) {
+
+        static HouseholdResponse of(HouseholdRow h) {
+            return new HouseholdResponse(h.id(), h.displayName(), h.contactEmail(), h.contactPhone(),
+                    h.plusOneAllowance(), h.notes(), h.memberCount(), h.anonymized(), h.version(), h.createdAt(),
+                    h.updatedAt());
+        }
+    }
+
+    @Schema(name = "PageHousehold")
+    record HouseholdPage(@Schema(requiredMode = RequiredMode.REQUIRED) List<HouseholdResponse> items,
+                         @Schema(requiredMode = RequiredMode.REQUIRED) int page,
+                         @Schema(requiredMode = RequiredMode.REQUIRED) int size,
+                         @Schema(requiredMode = RequiredMode.REQUIRED) long totalItems) {
+
+        static HouseholdPage of(Page<HouseholdRow> page) {
+            return new HouseholdPage(page.items().stream().map(HouseholdResponse::of).toList(), page.page(),
+                    page.size(), page.totalItems());
+        }
+    }
+
+    /** G-1, D-57: {@code dietaryNotes} is always {@code null} when {@code dietaryNotesRedacted}. */
+    @Schema(name = "GuestRsvp")
+    record GuestRsvpResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean attending,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID mealOptionId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant answeredAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String dietaryNotes,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean dietaryNotesRedacted) {
+    }
+
+    @Schema(name = "HouseholdMemberDetail", description = "A Guest with its current RSVP answer (G-1)")
+    record HouseholdMemberResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID householdId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String firstName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String lastName,
+            @Schema(requiredMode = RequiredMode.REQUIRED) AgeGroup ageGroup,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean needsSeat,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String email,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String phone,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String notes,
+            @Schema(requiredMode = RequiredMode.REQUIRED) GuestOrigin origin,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<TagRefResponse> tags,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean anonymized,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant updatedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"object", "null"},
+                    description = "null = no answer") GuestRsvpResponse rsvp) {
+
+        static HouseholdMemberResponse of(MemberView member) {
+            GuestRow g = member.guest().guest();
+            GuestRsvpResponse rsvp = member.answer().map(a -> new GuestRsvpResponse(a.attending(),
+                    a.mealOptionId().orElse(null), a.answeredAt(),
+                    member.dietaryNotesRedacted() ? null : a.dietaryNotes().orElse(null),
+                    member.dietaryNotesRedacted())).orElse(null);
+            return new HouseholdMemberResponse(g.id(), g.householdId(), g.firstName(), g.lastName(), g.ageGroup(),
+                    g.needsSeat(), g.email(), g.phone(), g.notes(), g.origin(), TagRefResponse.of(member.guest().tags()),
+                    g.anonymized(), g.version(), g.createdAt(), g.updatedAt(), rsvp);
+        }
+    }
+
+    @Schema(name = "HouseholdDetail")
+    record HouseholdDetailResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String displayName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String contactEmail,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String contactPhone,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int plusOneAllowance,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String notes,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int memberCount,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean anonymized,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant updatedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<HouseholdMemberResponse> members) {
+
+        static HouseholdDetailResponse of(HouseholdDetailView view) {
+            HouseholdRow h = view.household();
+            return new HouseholdDetailResponse(h.id(), h.displayName(), h.contactEmail(), h.contactPhone(),
+                    h.plusOneAllowance(), h.notes(), h.memberCount(), h.anonymized(), h.version(), h.createdAt(),
+                    h.updatedAt(), view.members().stream().map(HouseholdMemberResponse::of).toList());
+        }
+    }
+
+    @Schema(name = "NewGuest")
+    record NewGuestRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, maxLength = 100) String firstName,
+            @Schema(types = {"string", "null"}, maxLength = 100) String lastName,
+            @Schema(defaultValue = "ADULT") AgeGroup ageGroup,
+            @Schema(description = "D-19: omitted → true, except infants → false; false only for infants")
+            Boolean needsSeat,
+            @Schema(types = {"string", "null"}, maxLength = 320) String email,
+            @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String phone,
+            @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
+            List<UUID> tagIds) {
+
+        GuestInput toInput() {
+            return new GuestInput(firstName, lastName, ageGroup, needsSeat, email, phone, notes,
+                    tagIds == null ? List.of() : tagIds);
+        }
+    }
+
+    @Schema(name = "CreateHouseholdRequest")
+    record CreateHouseholdRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, maxLength = 200) String displayName,
+            @Schema(types = {"string", "null"}, maxLength = 320) String contactEmail,
+            @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String contactPhone,
+            @Schema(minimum = "0", maximum = "10", defaultValue = "0") Integer plusOneAllowance,
+            @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
+            @Schema(description = "0–20 members") List<NewGuestRequest> guests) {
+
+        HouseholdInput toInput() {
+            return new HouseholdInput(displayName, contactEmail, contactPhone, plusOneAllowance, notes);
+        }
+    }
+
+    /** JSON Merge Patch (API.md §A5): absent = unchanged, {@code null} = cleared. */
+    @Schema(name = "UpdateHouseholdRequest")
+    record UpdateHouseholdRequest(
+            @Schema(maxLength = 200) String displayName,
+            @Schema(types = {"string", "null"}, maxLength = 320) String contactEmail,
+            @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String contactPhone,
+            @Schema(minimum = "0", maximum = "10") Integer plusOneAllowance,
+            @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+    }
+
+    // ---- guests ---------------------------------------------------------------------------------
+
+    @Schema(name = "Guest")
+    record GuestResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID householdId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String firstName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String lastName,
+            @Schema(requiredMode = RequiredMode.REQUIRED) AgeGroup ageGroup,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean needsSeat,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String email,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String phone,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String notes,
+            @Schema(requiredMode = RequiredMode.REQUIRED) GuestOrigin origin,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<TagRefResponse> tags,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean anonymized,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant updatedAt) {
+
+        static GuestResponse of(GuestView view) {
+            GuestRow g = view.guest();
+            return new GuestResponse(g.id(), g.householdId(), g.firstName(), g.lastName(), g.ageGroup(),
+                    g.needsSeat(), g.email(), g.phone(), g.notes(), g.origin(), TagRefResponse.of(view.tags()),
+                    g.anonymized(), g.version(), g.createdAt(), g.updatedAt());
+        }
+    }
+
+    @Schema(name = "GuestListItem")
+    record GuestListItemResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID householdId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String householdName,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String firstName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String lastName,
+            @Schema(requiredMode = RequiredMode.REQUIRED) AgeGroup ageGroup,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean needsSeat,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String email,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String phone,
+            @Schema(requiredMode = RequiredMode.REQUIRED) GuestOrigin origin,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<TagRefResponse> tags,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean anonymized,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant updatedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED) RsvpStatusFilter rsvpStatus,
+            @Schema(requiredMode = RequiredMode.REQUIRED) SeatingFilter seating,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID mealOptionId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String tableName) {
+
+        static GuestListItemResponse of(GuestListItemView view) {
+            GuestRow g = view.guest();
+            return new GuestListItemResponse(g.id(), g.householdId(), g.householdName(), g.firstName(), g.lastName(),
+                    g.ageGroup(), g.needsSeat(), g.email(), g.phone(), g.origin(), TagRefResponse.of(view.tags()),
+                    g.anonymized(), g.version(), g.createdAt(), g.updatedAt(),
+                    RsvpStatusFilter.valueOf(view.rsvpStatus()), SeatingFilter.valueOf(view.seating()),
+                    view.mealOptionId().orElse(null), view.tableId().orElse(null), view.tableName().orElse(null));
+        }
+    }
+
+    @Schema(name = "PageGuestListItem")
+    record GuestListPage(@Schema(requiredMode = RequiredMode.REQUIRED) List<GuestListItemResponse> items,
+                         @Schema(requiredMode = RequiredMode.REQUIRED) int page,
+                         @Schema(requiredMode = RequiredMode.REQUIRED) int size,
+                         @Schema(requiredMode = RequiredMode.REQUIRED) long totalItems) {
+
+        static GuestListPage of(Page<GuestListItemView> page) {
+            return new GuestListPage(page.items().stream().map(GuestListItemResponse::of).toList(), page.page(),
+                    page.size(), page.totalItems());
+        }
+    }
+
+    @Schema(name = "CreateGuestRequest")
+    record CreateGuestRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID householdId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, maxLength = 100) String firstName,
+            @Schema(types = {"string", "null"}, maxLength = 100) String lastName,
+            @Schema(defaultValue = "ADULT") AgeGroup ageGroup,
+            @Schema(description = "D-19: omitted → true, except infants → false; false only for infants")
+            Boolean needsSeat,
+            @Schema(types = {"string", "null"}, maxLength = 320) String email,
+            @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String phone,
+            @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
+            List<UUID> tagIds) {
+
+        GuestInput toInput() {
+            return new GuestInput(firstName, lastName, ageGroup, needsSeat, email, phone, notes,
+                    tagIds == null ? List.of() : tagIds);
+        }
+    }
+
+    /** JSON Merge Patch (API.md §A5). {@code householdId} is not a member: moves go through {@code moveGuests}. */
+    @Schema(name = "UpdateGuestRequest")
+    record UpdateGuestRequest(
+            @Schema(maxLength = 100) String firstName,
+            @Schema(types = {"string", "null"}, maxLength = 100) String lastName,
+            AgeGroup ageGroup,
+            @Schema(description = "D-19: false only for infants; omitted with a new ageGroup → that group's default")
+            Boolean needsSeat,
+            @Schema(types = {"string", "null"}, maxLength = 320) String email,
+            @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String phone,
+            @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
+            @Schema(description = "Replaces the guest's tags") List<UUID> tagIds,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+    }
+
+    @Schema(name = "BulkTagRequest")
+    record BulkTagRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–1,000 ids") List<UUID> guestIds,
+            List<UUID> addTagIds,
+            List<UUID> removeTagIds) {
+    }
+
+    @Schema(name = "BulkTagResponse")
+    record BulkTagResponse(@Schema(requiredMode = RequiredMode.REQUIRED) int updatedGuests) {
+    }
+
+    @Schema(name = "BulkDeleteGuestsRequest")
+    record BulkDeleteGuestsRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–1,000 distinct ids") List<UUID> guestIds) {
+    }
+
+    @Schema(name = "BulkDeleteGuestsResponse")
+    record BulkDeleteGuestsResponse(@Schema(requiredMode = RequiredMode.REQUIRED) int deleted) {
+    }
+
+    @Schema(name = "MoveGuestItem")
+    record MoveGuestItem(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+                         @Schema(requiredMode = RequiredMode.REQUIRED) Long version,
+                         @Schema(requiredMode = RequiredMode.REQUIRED) UUID fromHouseholdId) {
+    }
+
+    @Schema(name = "MoveGuestsRequest")
+    record MoveGuestsRequest(@Schema(requiredMode = RequiredMode.REQUIRED) UUID targetHouseholdId,
+                             @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–100 guests")
+                             List<MoveGuestItem> guests) {
+    }
+
+    @Schema(name = "MoveGuestsResponse")
+    record MoveGuestsResponse(@Schema(requiredMode = RequiredMode.REQUIRED) List<GuestResponse> moved) {
+    }
+
+    // ---- tags -----------------------------------------------------------------------------------
+
+    @Schema(name = "Tag")
+    record TagResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+                       @Schema(requiredMode = RequiredMode.REQUIRED) String name,
+                       @Schema(requiredMode = RequiredMode.REQUIRED) int guestCount,
+                       @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+
+        static TagResponse of(TagRow tag) {
+            return new TagResponse(tag.id(), tag.name(), tag.guestCount(), tag.version());
+        }
+    }
+
+    @Schema(name = "CreateTagRequest")
+    record CreateTagRequest(@Schema(requiredMode = RequiredMode.REQUIRED, maxLength = 50) String name) {
+    }
+
+    @Schema(name = "UpdateTagRequest")
+    record UpdateTagRequest(@Schema(maxLength = 50) String name,
+                            @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+    }
+
+    // ---- list parameters ------------------------------------------------------------------------
+
+    /** {@code rsvpStatus} filter and list value (API.md §B4). */
+    enum RsvpStatusFilter { ATTENDING, DECLINED, NO_ANSWER }
+
+    /** {@code seating} filter and list value (API.md §B4). */
+    enum SeatingFilter { SEATED, UNSEATED, NEEDS_ATTENTION }
+}

@@ -1,0 +1,34 @@
+package com.weddingflow.guest;
+
+import java.util.List;
+import java.util.Optional;
+
+import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
+import com.weddingflow.shared.WeddingId;
+
+/**
+ * Read API of the guest module for other modules (LLD §3.3). Joins the caller's transaction and
+ * reads only the given wedding. Grows with its consumers (the rest of LLD §3.3's list arrives
+ * with slices 7.4, 7.5 and 7.8).
+ */
+public interface GuestQueries {
+
+    /**
+     * Every guest of the wedding with their household, for the GST-7 export, ordered by household
+     * name, then household id, then last name, first name and id.
+     */
+    List<GuestExportRow> exportRows(WeddingId wedding);
+
+    /** One export line: the import template's columns (API.md §B5), so a round trip works. */
+    record GuestExportRow(GuestId guestId, HouseholdId householdId, String household, String firstName,
+                          Optional<String> lastName, AgeGroup ageGroup, boolean needsSeat, Optional<String> email,
+                          Optional<String> phone, List<String> tags, Optional<String> householdEmail,
+                          Optional<String> householdPhone, int plusOneAllowance, Optional<String> notes,
+                          GuestOrigin origin) {
+
+        public GuestExportRow {
+            tags = List.copyOf(tags);
+        }
+    }
+}
