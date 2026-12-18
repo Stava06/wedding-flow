@@ -531,6 +531,25 @@ class GuestEndpointIT extends AbstractPostgresIT {
         assertThat(resolves(hash)).as("the household's link still works").isTrue();
     }
 
+    /** D-78: erasing the members one at a time anonymizes the household and revokes its link after the last. */
+    @Test
+    void erasingTheLastUnerasedMemberAnonymizesTheHouseholdAndRevokesItsLink() throws Exception {
+        UUID id = household("Levis", Map.of("contactEmail", "levis@example.test"));
+        UUID dana = guest(id, "Dana", Map.of());
+        UUID ori = guest(id, "Ori", Map.of());
+        String hash = tokenHash(id);
+
+        assertThat(api.postJson(editor, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+        assertThat(api.get(viewer, path + "/households/" + id).body().get("anonymized").asBoolean()).isFalse();
+        assertThat(resolves(hash)).isTrue();
+
+        assertThat(api.postJson(editor, path + "/guests/" + ori + "/erasure", Map.of()).status()).isEqualTo(200);
+        Response household = api.get(viewer, path + "/households/" + id);
+        assertThat(household.body().get("anonymized").asBoolean()).isTrue();
+        assertThat(household.body().get("contactEmail").isNull()).isTrue();
+        assertThat(resolves(hash)).as("the old link no longer resolves").isFalse();
+    }
+
     // ---- review follow-ups: null and oversized tag lists, expanding names, ';' in tags ------------
 
     @Test

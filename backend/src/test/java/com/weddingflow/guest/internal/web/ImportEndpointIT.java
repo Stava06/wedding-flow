@@ -179,6 +179,16 @@ class ImportEndpointIT extends AbstractPostgresIT {
         Response unclosed = api.upload(editor, path + "/imports", bytes("household,first_name\n\"A,B\n"));
         assertThat(unclosed.status()).isEqualTo(400);
         assertThat(unclosed.fieldErrors()).containsExactly(Map.entry("/file", "MALFORMED_BODY"));
+        // FastCSV's default limit: at most 16,384 fields per row.
+        Response tooManyFields = api.upload(editor, path + "/imports",
+                bytes("household,first_name\nA,B" + ",x".repeat(16_383) + "\n"));
+        assertThat(tooManyFields.status()).isEqualTo(400);
+        assertThat(tooManyFields.fieldErrors()).containsExactly(Map.entry("/file", "MALFORMED_BODY"));
+
+        // NUL is valid UTF-8 but can't be stored (jsonb): refused for the whole file, wherever it is.
+        assertFileProblem(bytes("household,first_name,notes\nH,G,a\u0000b\n"), "CSV_ENCODING");
+        assertFileProblem(bytes("household,first_name\nH\u0000,G\n"), "CSV_ENCODING");
+        assertFileProblem(bytes("household,first_name,rsvp_status\nH,G,x\u0000\n"), "CSV_ENCODING");
 
         ByteArrayOutputStream big = new ByteArrayOutputStream();
         big.writeBytes(bytes("household,first_name,notes\n"));
@@ -325,6 +335,7 @@ class ImportEndpointIT extends AbstractPostgresIT {
 
         UUID expired = upload("The Levis,Dana\n");
         expire(expired);
+        assertThat(api.get(editor, path + "/imports/" + expired).text("status")).isEqualTo("EXPIRED");
         Response commitExpired = commit(editor, expired, 0, List.of(), "expired");
         assertThat(commitExpired.status()).isEqualTo(409);
         assertThat(commitExpired.text("importStatus")).isEqualTo("EXPIRED");
@@ -344,6 +355,39 @@ class ImportEndpointIT extends AbstractPostgresIT {
         assertThat(imports.purgeExpired()).isGreaterThanOrEqualTo(1);
         assertThat(count("SELECT count(*) FROM guest.import_batch WHERE id = ?", expired)).isZero();
         assertThat(count("SELECT count(*) FROM guest.import_batch WHERE id = ?", cancelled)).isEqualTo(1);
+    }
+
+    /** A member of wedding B can't reach wedding A's import through B's path (US-02): 404, no key row. */
+    @Test
+    void anotherWeddingsImportIsNotFound() throws Exception {
+        UUID batch = upload("The Levis,Dana\n");
+        User other = api.signIn("other");
+        String otherPath = "/api/v1/weddings/" + api.createWedding(other).id();
+
+        assertThat(api.get(other, otherPath + "/imports/" + batch).status()).isEqualTo(404);
+        assertThat(api.get(other, otherPath + "/imports/" + batch + "/rows").status()).isEqualTo(404);
+        assertThat(api.postJson(other, otherPath + "/imports/" + batch + "/commit", Map.of("version", 0),
+                Map.of("Idempotency-Key", "foreign")).status()).isEqualTo(404);
+        assertThat(api.delete(other, otherPath + "/imports/" + batch).status()).isEqualTo(404);
+
+        assertThat(count("SELECT count(*) FROM platform.idempotency_key WHERE idem_key = 'foreign'")).isZero();
+        assertThat(rows("SELECT status, version::text AS v FROM guest.import_batch WHERE id = ?", batch))
+                .containsExactly(Map.of("status", "PREVIEWED", "v", "0"));
+    }
+
+    /** A stored VALID row that no longer validates (rules changed since the upload) → 409 OUTDATED, not 500. */
+    @Test
+    void anOutdatedPreviewIsNotCommittable() throws Exception {
+        UUID batch = upload("The Levis,Dana\n");
+        update("UPDATE guest.import_batch SET preview = jsonb_set(preview, '{rows,0,values,first_name}', 'null') "
+                + "WHERE id = ?", batch);
+
+        Response outdated = commit(editor, batch, 0, List.of(), "outdated");
+
+        assertThat(outdated.status()).isEqualTo(409);
+        assertThat(outdated.problem()).isEqualTo("import-not-committable");
+        assertThat(outdated.text("importStatus")).isEqualTo("OUTDATED");
+        assertThat(count("SELECT count(*) FROM guest.guest WHERE wedding_id = ?", wedding)).isZero();
     }
 
     /** CONCURRENCY §9: a failure late in the commit rolls back everything, the idempotency row included. */
