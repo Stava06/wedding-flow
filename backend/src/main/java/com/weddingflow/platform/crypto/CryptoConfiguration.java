@@ -10,8 +10,8 @@ import org.springframework.core.env.Environment;
 
 /**
  * The {@link TokenCodec} bean, keyed from {@code weddingflow.tokens.keys} ({@code WF_TOKEN_KEYS}).
- * Start-up fails on a malformed key list and, outside the {@code local} and {@code test}
- * profiles, on the throwaway key of {@code .env.example} ({@link ThrowawayKeyGuard}).
+ * Start-up fails on a malformed key list and, unless every active profile is {@code local} or
+ * {@code test}, on the throwaway key of {@code .env.example} ({@link ThrowawayKeyGuard}).
  */
 @Configuration(proxyBeanMethods = false)
 class CryptoConfiguration {

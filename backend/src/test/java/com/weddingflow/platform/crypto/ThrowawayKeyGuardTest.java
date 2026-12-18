@@ -31,12 +31,11 @@ class ThrowawayKeyGuardTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "default", "prod", "demo"})
-    void theExampleKeyIsRefusedOutsideLocalAndTest(String profile) {
+    @ValueSource(strings = {"", "default", "prod", "demo", "demo,local", "prod,test", "local,demo,test"})
+    void theExampleKeyIsRefusedUnlessEveryProfileIsLocalOrTest(String profiles) {
         TokenKeyRing ring = TokenKeyRing.parse("local-1:" + EXAMPLE_KEY);
-        List<String> profiles = profile.isEmpty() ? List.of() : List.of(profile);
 
-        assertThatThrownBy(() -> ThrowawayKeyGuard.check(ring, profiles))
+        assertThatThrownBy(() -> ThrowawayKeyGuard.check(ring, profiles(profiles)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("'local-1'")
                 .hasMessageContaining(".env.example")
@@ -53,11 +52,11 @@ class ThrowawayKeyGuardTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"local", "test"})
-    void theExampleKeyIsAllowedWithTheLocalOrTestProfile(String profile) {
+    @ValueSource(strings = {"local", "test", "local,test"})
+    void theExampleKeyIsAllowedWhenEveryProfileIsLocalOrTest(String profiles) {
         TokenKeyRing ring = TokenKeyRing.parse("local-1:" + EXAMPLE_KEY);
 
-        assertThatCode(() -> ThrowawayKeyGuard.check(ring, List.of("demo", profile))).doesNotThrowAnyException();
+        assertThatCode(() -> ThrowawayKeyGuard.check(ring, profiles(profiles))).doesNotThrowAnyException();
     }
 
     @Test
@@ -73,12 +72,20 @@ class ThrowawayKeyGuardTest {
         MockEnvironment plain = new MockEnvironment();
         MockEnvironment local = new MockEnvironment();
         local.setActiveProfiles("local");
+        MockEnvironment demoAndLocal = new MockEnvironment();
+        demoAndLocal.setActiveProfiles("demo", "local");
 
         assertThatThrownBy(() -> configuration.tokenCodec("local-1:" + EXAMPLE_KEY, plain))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageNotContaining(EXAMPLE_KEY);
+        assertThatThrownBy(() -> configuration.tokenCodec("local-1:" + EXAMPLE_KEY, demoAndLocal))
+                .isInstanceOf(IllegalStateException.class);
         assertThat(configuration.tokenCodec("local-1:" + EXAMPLE_KEY, local)).isNotNull();
         assertThat(configuration.tokenCodec("prod-1:" + OTHER_KEY, plain)).isNotNull();
+    }
+
+    private static List<String> profiles(String commaSeparated) {
+        return commaSeparated.isEmpty() ? List.of() : List.of(commaSeparated.split(","));
     }
 
     /** Reads {@code WF_TOKEN_KEYS} from the repository's {@code .env.example} (tests run in {@code backend/}). */
