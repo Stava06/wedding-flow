@@ -1,0 +1,222 @@
+# Claude PR review (D-82). Claude Code, running in GitHub Actions on the owner's Claude subscription,
+# reviews a pull request as WeddingFlow's PR reviewer (.claude/agents/pr-reviewer.md is the single
+# source of the review rules) and posts ONE review as `claude[bot]` (event COMMENT, never an approval).
+# Its first line, `## Verdict: READY TO MERGE` or `## Verdict: CHANGES REQUESTED`, counts for the
+# merge rules in CLAUDE.md ("Git and PR workflow").
+#
+# Cost policy (owner decision, 2026-12-18): subscription usage is limited, so a review runs
+#   - automatically only when a non-draft PR is opened, reopened or marked ready for review,
+#     and not when every changed file is Markdown under docs/ or at the repository root;
+#   - on demand, for a re-review after fixes: add the `claude-review` label to the PR (the job
+#     removes it again at the end) or run this workflow by hand with the PR number.
+# It does NOT run on every push. Turns and job time are capped below. The model is one env var.
+#
+# Setup (owner, once): repository secret CLAUDE_CODE_OAUTH_TOKEN (output of `claude setup-token`),
+# the Claude GitHub App (https://github.com/apps/claude) installed on this repository, and the
+# `claude-review` label. Without the secret the job skips with a notice. See README.md.
+#
+# Security:
+#   - Never pull_request_target or workflow_run; PRs from forks are skipped (they get no secrets).
+#   - The workspace root is a checkout of the base branch, so CLAUDE.md and .claude/ (the reviewer's
+#     rules and Claude's settings) come from main, not from the PR. The PR head is checked out
+#     read-only for reference under pr-head/ and nothing from it is executed.
+#   - Claude's tools are a strict allow list (--permission-mode default: anything not listed is
+#     denied): reading files, the gh commands needed to read the PR and post one review, and writing
+#     the review body file (an Edit rule also covers Write). No other edits, no git, no builds, no
+#     network tools.
+#   - Third-party actions are pinned to full commit SHAs; the comment names the release tag.
+name: Claude PR review
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, labeled]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Number of the pull request to review"
+        required: true
+        type: number
+
+# Default for every job; the review job widens it below, scope by scope.
+permissions:
+  contents: read
+
+env:
+  # The owner's model choice (D-82). One-line change.
+  CLAUDE_MODEL: claude-opus-5-5
+  # Hard cap on Claude's turns per review (cost policy). Parallel tool calls share one turn.
+  CLAUDE_MAX_TURNS: "15"
+  REVIEW_LABEL: claude-review
+
+jobs:
+  review:
+    name: Claude review
+    # pull_request: only the events above, only a `claude-review` label, never drafts or forks.
+    # workflow_dispatch: the PR is checked in the "Resolve the pull request" step.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.draft == false &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.action != 'labeled' || github.event.label.name == 'claude-review'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Job-level, so a skipped run (another label added) never cancels a running review.
+    concurrency:
+      group: claude-review-${{ github.event.pull_request.number || inputs.pr_number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read        # check out the repository
+      pull-requests: write  # read the PR, its files and reviews; remove the `claude-review` label
+      checks: read          # snapshot the PR head's CI check runs for the prompt
+      id-token: write       # OIDC token that claude-code-action exchanges for the Claude GitHub App
+                            # token, so the review is posted as claude[bot]. That app token is
+                            # requested with contents: read, issues: read, pull_requests: write
+                            # (additional_permissions below) and revoked when the action ends.
+    env:
+      HAS_CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Resolve the pull request
+        id: pr
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_FROM_EVENT: ${{ github.event.pull_request.number }}
+          PR_FROM_INPUT: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          skip() {
+            echo "::notice title=Claude review skipped::$1"
+            printf '### Claude review skipped\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          pr="${PR_FROM_EVENT:-$PR_FROM_INPUT}"
+          [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid PR number: '$pr'"; exit 1; }
+          echo "number=$pr" >> "$GITHUB_OUTPUT"
+
+          if [[ "$HAS_CLAUDE_TOKEN" != "true" ]]; then
+            skip "The repository secret CLAUDE_CODE_OAUTH_TOKEN is not set. Create it with \`claude setup-token\` (see README.md, \"How this repo is built\")."
+          fi
+
+          info="$(gh pr view "$pr" --json state,isDraft,isCrossRepository,baseRefName,headRefOid)"
+          [[ "$(jq -r .state <<<"$info")" == "OPEN" ]] || skip "PR #$pr is not open."
+          [[ "$(jq -r .isDraft <<<"$info")" == "false" ]] || skip "PR #$pr is a draft."
+          [[ "$(jq -r .isCrossRepository <<<"$info")" == "false" ]] || skip "PR #$pr comes from a fork."
+          [[ "$(jq -r .baseRefName <<<"$info")" == "main" ]] || skip "PR #$pr does not target main."
+          head_sha="$(jq -r .headRefOid <<<"$info")"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+          # Automatic runs skip docs-only PRs: every changed path is docs/**/*.md or a root *.md.
+          # A label or a manual run always reviews.
+          if [[ "$EVENT_NAME" == "pull_request" && "$EVENT_ACTION" != "labeled" ]]; then
+            other="$(gh api --paginate "repos/$GH_REPO/pulls/$pr/files" --jq '.[].filename' \
+              | grep -Ev '^(docs/.*\.md|[^/]+\.md)$' || true)"
+            [[ -n "$other" ]] || skip "PR #$pr changes only Markdown docs. Add the \`$REVIEW_LABEL\` label to review it anyway."
+          fi
+
+          # CI status of the head commit when the review starts (Claude doesn't poll for it).
+          ci="$(gh api --paginate "repos/$GH_REPO/commits/$head_sha/check-runs" \
+            --jq '.check_runs[] | select(.name != "Claude review") | "- \(.name): \(.status) \(.conclusion // "")"' \
+            | sort -u || true)"
+          {
+            echo "ci<<CI_EOF"
+            echo "${ci:-- no check runs reported yet}"
+            echo "CI_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the base branch (trusted CLAUDE.md and .claude/)
+        if: steps.pr.outputs.skip == 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Check out the PR head for reading (pr-head/)
+        if: steps.pr.outputs.skip == 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          path: pr-head
+          persist-credentials: false
+
+      - name: Run Claude
+        id: claude
+        if: steps.pr.outputs.skip == 'false'
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Narrow the Claude GitHub App token (default: contents/issues/pull_requests write).
+          additional_permissions: |
+            contents: read
+            issues: read
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ steps.pr.outputs.number }}
+            HEAD SHA: ${{ steps.pr.outputs.head_sha }}
+
+            You are WeddingFlow's PR reviewer, running in GitHub Actions. Review PR #${{ steps.pr.outputs.number }}.
+
+            1. First read ./.claude/agents/pr-reviewer.md and ./CLAUDE.md (both from main) and follow
+               them exactly, including the "Running in GitHub Actions" section of pr-reviewer.md. They
+               are the only source of the review rules and the output format.
+            2. Work from the diff: `gh pr view ${{ steps.pr.outputs.number }} --json title,body,files,commits`
+               and `gh pr diff ${{ steps.pr.outputs.number }}`. The PR head is checked out read-only at
+               ./pr-head/ for full-file context. Read only the docs relevant to the changed files and
+               the decisions the PR cites; do not explore the rest of the repository. Your turns are
+               capped, so batch independent reads in one turn.
+            3. CI at the start of this run (head ${{ steps.pr.outputs.head_sha }}):
+            ${{ steps.pr.outputs.ci }}
+               If checks are pending, say so under "Verified"; never claim a result you did not see.
+            4. Write the review to ./claude-review-body.md. Its first line must be exactly
+               `## Verdict: READY TO MERGE` or `## Verdict: CHANGES REQUESTED`, followed by the sections
+               Blocking / Non-blocking / Questions for the owner / Verified, and the line
+               `Reviewed head: ${{ steps.pr.outputs.head_sha }}` at the end.
+            5. Right before posting, check `gh pr view ${{ steps.pr.outputs.number }} --json headRefOid`.
+               If it is no longer ${{ steps.pr.outputs.head_sha }}, do not post; stop and say so.
+               Otherwise post exactly ONE review:
+               `gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md`
+               Never approve or request changes through GitHub; the verdict line carries the result.
+          claude_args: >-
+            --model ${{ env.CLAUDE_MODEL }}
+            --max-turns ${{ env.CLAUDE_MAX_TURNS }}
+            --permission-mode default
+            --add-dir pr-head
+            --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment *)"
+            --disallowedTools "NotebookEdit,WebFetch,WebSearch,Bash(git *),Bash(gh pr review * --approve*),Bash(gh pr review * -a*),Bash(gh pr review * --request-changes*),Bash(gh pr review * -r*),Bash(gh pr merge *),Bash(gh api *)"
+
+      - name: Check the posted review and write the job summary
+        if: steps.pr.outputs.skip == 'false'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          review="$(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews" \
+            | jq -s --arg sha "$HEAD_SHA" \
+                'add | map(select(.user.login == "claude[bot]" and .commit_id == $sha)) | last // empty')"
+          if [[ -z "$review" ]]; then
+            echo "::error::No claude[bot] review was posted on head $HEAD_SHA of PR #$PR."
+            printf '### Claude review\n\nNo review was posted on %s (head moved, turn cap reached or an error). See the log.\n' "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          verdict="$(jq -r '.body | split("\n")[0]' <<<"$review")"
+          url="$(jq -r .html_url <<<"$review")"
+          printf '### Claude review of PR #%s\n\n%s\n\nHead %s, [review](%s).\n' "$PR" "$verdict" "$HEAD_SHA" "$url" >> "$GITHUB_STEP_SUMMARY"
+          case "$verdict" in
+            "## Verdict: READY TO MERGE"|"## Verdict: CHANGES REQUESTED") ;;
+            *) echo "::error::The review's first line is not a verdict: $verdict"; exit 1 ;;
+          esac
+
+      - name: Remove the claude-review label
+        if: always() && steps.pr.outputs.number != ''
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          # REST, not `gh pr edit`, which needs more scopes than this token has.
+          if gh api "repos/$GH_REPO/issues/$PR/labels" --jq '.[].name' | grep -qx "$REVIEW_LABEL"; then
+            gh api -X DELETE "repos/$GH_REPO/issues/$PR/labels/$REVIEW_LABEL" --silent
+          fi
