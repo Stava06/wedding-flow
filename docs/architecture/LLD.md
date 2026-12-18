@@ -526,7 +526,7 @@ A plain `@EventListener` is invoked synchronously by `ApplicationEventPublisher.
 | `GuestDeleted` | after L3 (couple) or under L2 (RSVP plus-one removal) and after L4 `FOR UPDATE` | `invitation` (1), `seating` (2) | `DELETE rsvp_response` (L5); `DELETE seat_assignment` (L7, no L6, CONC §7) | — | L3/L2 → L4 → L5 → L7 |
 | `GuestSeatRequirementChanged` | after L4 `FOR NO KEY UPDATE` | `seating` | read assignment; L6; capacity check or throw `capacity-exceeded`; update `takes_seat` (L7) | — | L4 → L6 → L7 (CONC §13) |
 | `GuestErasureStarting` (D-77) | **first**, before guest locks anything | `invitation` | `SELECT … FOR NO KEY UPDATE` on the household's invitation (L2) | — | L2 → [guest: L3 → L4] |
-| `GuestErased` | after L3 → L4 | `invitation` | if `householdAnonymized` (the guest was the only member): revoke the link for good, token columns nulled and `anonymized_at` set as retention does, and `OutboundEmails.cancel(INVITATION)` (L2 row already held, L8) (D-77). From 7.5: `dietary_notes = NULL` (L5); scrub `rsvp_submission.changes` of the household (L5) | — | L2 → L3 → L4 → L5 → L8. `seating` has nothing to erase |
+| `GuestErased` | after L3 → L4, and after the household is anonymized when no un-erased member is left (D-78) | `invitation` | if `householdAnonymized` (no un-erased member left: the only member, or the last of several erased one at a time, D-77/D-78): revoke the link for good, token columns nulled and `anonymized_at` set as retention does (L2 row already held). From 7.5: `dietary_notes = NULL` (L5); scrub `rsvp_submission.changes` of the household (L5) | if `householdAnonymized`: `OutboundEmails.cancel(INVITATION)` (L8, order 1, as for `HouseholdDeleted`) | L2 → L3 → L4 → L5 → L8. `seating` has nothing to erase |
 | `GuestHouseholdChanged` (D-27) | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitations of every source household and the target, ascending id (L2); `rsvp_version = rsvp_version + 1` on each | `DELETE rsvp_response WHERE guest_id IN (:moved)` (L5) | L2 asc → [guest: L4 asc `FOR UPDATE`, update `household_id`] → L5 |
 | `WeddingDeleted` (D-28) | after `wedding` locks the wedding row (L1 `FOR UPDATE`) | `invitation` (1), `guest` (2), `seating` (3) | `invitation`: `SELECT id FROM invitation … ORDER BY id FOR UPDATE` (L2). `guest`: lock households, then guests, by id (L3, L4), and delete all its rows | `invitation` (order 1): delete answers, history, invitations (L5, L2 rows). `seating` (order 2): delete the plan, cascading tables and assignments (L6, L7) | L1 → L2 → L3 → L4 → L5 → L6 → L7 → L8; `wedding`'s own end-phase action (order 3) calls `OutboundEmails.cancelAll` (L8) and deletes its own rows |
 
@@ -731,7 +731,7 @@ sequenceDiagram
     B->>C: POST /weddings/w/imports (multipart, at most 1 MB)
     C->>S: preview(w, stream)
     S->>DB: BEGIN, require(w, EDITOR, WRITE)
-    S->>S: strict UTF-8 decode (BOM stripped), streaming parse, at most 2000 rows
+    S->>S: strict UTF-8 decode (BOM stripped, NUL refused), parse in memory (at most 1 MB), at most 2000 rows
     S->>DB: SELECT name_key, email_key, phone_key of the wedding (one read)
     S->>S: validate rows, duplicate warnings (DB and intra-file)
     S->>DB: INSERT import_batch (PREVIEWED, preview JSONB, expires_at = now + 24h)
@@ -774,7 +774,8 @@ Any failure rolls back everything (all-or-nothing, CONC §9). The CSV parser is 
 - **Tag cap.** In the preview, rows whose new tags would pass 200 tags are errors (`tags`, `LIMIT_REACHED`). At commit, the cap is checked again; passing it there is a 400 with `LIMIT_REACHED` at pointer `""`, and everything rolls back.
 - **Header.** The header may contain the export's read-only columns, which are ignored. A trailing empty header cell is ignored too.
 - **Formula guard.** A leading `'` before `= + - @ TAB CR` is removed, which undoes the export's guard. An exported file therefore imports back unchanged, including E.164 phone numbers. A value that really starts with such an apostrophe loses it; accepted by the owner as D-75 (2026-12-18).
-- **Malformed CSV.** A file FastCSV can't parse (an unclosed quote) is 400 with `MALFORMED_BODY` at `/file`.
+- **Malformed CSV.** A file FastCSV can't parse (an unclosed quote, characters after a closing quote, or a row with more than FastCSV's default 16,384 fields) is 400 with `MALFORMED_BODY` at `/file`. A NUL (U+0000) anywhere in the file is 400 `CSV_ENCODING`: PostgreSQL can't store it, and TM-T9 rejects control characters (the others are reported per cell as `INVALID_CHARACTERS`).
+- **Outdated preview.** If a stored `VALID` row no longer validates at commit (the rules changed since the upload), the commit is 409 `import-not-committable` with `importStatus: OUTDATED`; `getImport` reports `EXPIRED` for a `PREVIEWED` batch past `expires_at` that the purge hasn't deleted yet.
 - **Purge jobs.** Previews are purged hourly at minute 23 (`weddingflow.guest.import-purge-cron`) and idempotency keys hourly at minute 13 (`weddingflow.idempotency.purge-cron`).
 - **Rate limit.** W3 is not enforced yet.
 
