@@ -20,7 +20,9 @@ import jakarta.servlet.http.Cookie;
 
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
@@ -120,6 +122,22 @@ public final class WeddingApi {
         return perform(user, unsafe(post(path)).contentType(MediaType.APPLICATION_JSON).content(write(body)));
     }
 
+    /** A JSON POST with extra headers (for example {@code Idempotency-Key}). */
+    public Response postJson(User user, String path, Object body, Map<String, String> headers) throws Exception {
+        MockHttpServletRequestBuilder request = unsafe(post(path)).contentType(MediaType.APPLICATION_JSON)
+                .content(write(body));
+        headers.forEach(request::header);
+        return perform(user, request);
+    }
+
+    /** A {@code multipart/form-data} upload with one part {@code file} (the CSV import). */
+    public Response upload(User user, String path, byte[] file) throws Exception {
+        Cookie cookie = csrf();
+        return perform(user, MockMvcRequestBuilders.multipart(path)
+                .file(new MockMultipartFile("file", "guests.csv", "text/csv", file))
+                .cookie(cookie).header("X-XSRF-TOKEN", cookie.getValue()));
+    }
+
     public Response patchJson(User user, String path, Object body) throws Exception {
         return perform(user, unsafe(patch(path)).contentType(MERGE_PATCH).content(write(body)));
     }
@@ -128,7 +146,7 @@ public final class WeddingApi {
         return perform(user, unsafe(MockMvcRequestBuilders.delete(path)));
     }
 
-    public Response perform(User user, MockHttpServletRequestBuilder request) throws Exception {
+    public Response perform(User user, AbstractMockHttpServletRequestBuilder<?> request) throws Exception {
         if (user != null) {
             request.with(oidcLogin().idToken(t -> t.issuer(ISSUER).subject(user.subject())
                     .claim("email", user.email()).claim("email_verified", user.emailVerified())

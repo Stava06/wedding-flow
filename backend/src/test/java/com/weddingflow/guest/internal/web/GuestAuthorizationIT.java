@@ -5,6 +5,7 @@ import static com.weddingflow.support.WeddingApi.count;
 import static com.weddingflow.support.WeddingApi.forceStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -47,6 +48,9 @@ class GuestAuthorizationIT extends AbstractPostgresIT {
     UUID other;
     UUID guest;
     UUID tag;
+    UUID batch;
+
+    static final byte[] CSV = "household,first_name\nThe Mizrahis,Avi\n".getBytes(StandardCharsets.UTF_8);
 
     enum Role { VIEWER, EDITOR }
 
@@ -75,6 +79,7 @@ class GuestAuthorizationIT extends AbstractPostgresIT {
         household = api.postJson(owner, path + "/households", Map.of("displayName", "Levis")).id();
         other = api.postJson(owner, path + "/households", Map.of("displayName", "Cohens")).id();
         guest = api.postJson(owner, path + "/guests", Map.of("householdId", household, "firstName", "Dana")).id();
+        batch = api.upload(owner, path + "/imports", CSV).id();
     }
 
     private List<Operation> operations() {
@@ -116,7 +121,16 @@ class GuestAuthorizationIT extends AbstractPostgresIT {
                 new Operation("eraseGuest", Role.EDITOR, Intent.DELETE,
                         u -> api.postJson(u, path + "/guests/" + guest + "/erasure", Map.of())),
                 new Operation("exportGuests", Role.EDITOR, Intent.READ,
-                        u -> api.get(u, path + "/exports/guests.csv")));
+                        u -> api.get(u, path + "/exports/guests.csv")),
+                new Operation("createImport", Role.EDITOR, Intent.WRITE, u -> api.upload(u, path + "/imports", CSV)),
+                new Operation("getImport", Role.EDITOR, Intent.READ, u -> api.get(u, path + "/imports/" + batch)),
+                new Operation("listImportRows", Role.EDITOR, Intent.READ,
+                        u -> api.get(u, path + "/imports/" + batch + "/rows")),
+                new Operation("commitImport", Role.EDITOR, Intent.WRITE,
+                        u -> api.postJson(u, path + "/imports/" + batch + "/commit", Map.of("version", 0),
+                                Map.of("Idempotency-Key", UUID.randomUUID().toString()))),
+                new Operation("cancelImport", Role.EDITOR, Intent.WRITE,
+                        u -> api.delete(u, path + "/imports/" + batch)));
     }
 
     @Test
@@ -177,5 +191,8 @@ class GuestAuthorizationIT extends AbstractPostgresIT {
         assertThat(count("SELECT count(*) FROM guest.guest_tag WHERE wedding_id = ?", wedding)).isZero();
         assertThat(count("SELECT count(*) FROM guest.guest WHERE household_id = ?", household)).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM invitation.invitation WHERE wedding_id = ?", wedding)).isEqualTo(2);
+        assertThat(count("SELECT count(*) FROM guest.import_batch WHERE wedding_id = ? AND status = 'PREVIEWED' "
+                + "AND version = 0", wedding)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM platform.idempotency_key WHERE wedding_id = ?", wedding)).isZero();
     }
 }

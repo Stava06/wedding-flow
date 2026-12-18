@@ -3,6 +3,7 @@ package com.weddingflow.wedding.internal.web;
 import static com.weddingflow.support.WeddingApi.addMember;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -131,6 +132,17 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 Map.of("guestIds", List.of(doomed.id()))));
         actual.put("deleteTag", api.delete(owner, path + "/tags/" + tag.id()));
         actual.put("deleteHousehold", api.delete(owner, path + "/households/" + household.id()));
+
+        // Slice 7.3: CSV import (API.md §B5).
+        byte[] csv = "household,first_name,tags\nThe Mizrahis,Avi,Friends\n".getBytes(StandardCharsets.UTF_8);
+        Response upload = api.upload(owner, path + "/imports", csv);
+        actual.put("createImport", upload);
+        actual.put("getImport", api.get(owner, path + "/imports/" + upload.id()));
+        actual.put("listImportRows", api.get(owner, path + "/imports/" + upload.id() + "/rows"));
+        actual.put("commitImport", api.postJson(owner, path + "/imports/" + upload.id() + "/commit",
+                Map.of("version", 0), Map.of("Idempotency-Key", "documented-status-1")));
+        Response discarded = api.upload(owner, path + "/imports", csv);
+        actual.put("cancelImport", api.delete(owner, path + "/imports/" + discarded.id()));
 
         actual.put("cancelWedding", api.postJson(owner, path + "/cancellation",
                 Map.of("version", api.get(owner, path).version())));
