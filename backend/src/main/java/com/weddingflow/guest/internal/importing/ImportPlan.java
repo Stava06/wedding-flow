@@ -23,6 +23,14 @@ public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames
     public record PlannedHousehold(HouseholdFields fields, List<ImportedGuest> guests) {
     }
 
+    /** A stored {@code VALID} row no longer passes validation: the preview must be uploaded again. */
+    public static final class Outdated extends RuntimeException {
+
+        Outdated() {
+            super("a stored VALID row no longer validates", null, false, false);
+        }
+    }
+
     public static ImportPlan of(ImportPreview preview, Set<Integer> excludedRows) {
         Map<String, List<ImportedGuest>> groups = new LinkedHashMap<>();
         Map<String, String> tagNames = new LinkedHashMap<>();
@@ -33,7 +41,8 @@ public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames
             }
             Validated v = ImportRowValidator.validate(row.raw());
             if (!v.valid()) {
-                throw new IllegalStateException("a stored VALID row no longer validates: row " + row.rowNo());
+                // Only if the validation rules changed since the upload (a deploy within the 24 h).
+                throw new Outdated();
             }
             groups.computeIfAbsent(v.guest().household(), k -> new ArrayList<>()).add(v.guest());
             v.guest().tags().forEach(t -> tagNames.putIfAbsent(ImportRowValidator.tagKey(t), t));

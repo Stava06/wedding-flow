@@ -70,6 +70,10 @@ public class ImportService {
 
     static final String COMMIT_ROUTE = "/api/v1/weddings/{weddingId}/imports/{importId}/commit";
     static final String IMPORT_BATCH = "IMPORT_BATCH";
+    /** Derived, never stored: a {@code PREVIEWED} batch past its 24 h. */
+    static final String EXPIRED = "EXPIRED";
+    /** {@code importStatus} when a stored valid row no longer validates (rules changed since the upload). */
+    static final String OUTDATED = "OUTDATED";
 
     public enum RowFilter { ALL, ERRORS, DUPLICATES }
 
@@ -218,7 +222,12 @@ public class ImportService {
         }
         GuestProblems.requireVersion(version, batch.version());
         ImportPreview preview = json.readValue(sql.preview(wedding, id).orElseThrow(), ImportPreview.class);
-        ImportPlan plan = ImportPlan.of(preview, excluded);
+        ImportPlan plan;
+        try {
+            plan = ImportPlan.of(preview, excluded);
+        } catch (ImportPlan.Outdated e) {
+            throw notCommittable(OUTDATED);
+        }
         Instant now = clock.instant();
 
         Map<String, UUID> tagIds = new HashMap<>();
@@ -304,15 +313,26 @@ public class ImportService {
 
     private BatchView view(BatchRow b) {
         ImportResult result = b.result() == null ? null : json.readValue(b.result(), ImportResult.class);
-        return new BatchView(b.id(), b.status(), b.version(), b.rowCount(), b.validCount(), b.errorCount(),
+        return new BatchView(b.id(), status(b), b.version(), b.rowCount(), b.validCount(), b.errorCount(),
                 b.duplicateCount(), b.expiresAt(), b.createdAt(), result);
     }
 
-    /** 409 {@code import-not-committable}; {@code importStatus} is the batch status, or {@code EXPIRED}. */
+    /**
+     * 409 {@code import-not-committable} (PROBLEM_TYPES §2): {@code importStatus} is the batch's
+     * status as {@link #status} reports it ({@code CANCELLED}, {@code COMMITTED}, {@code EXPIRED}).
+     */
     private static DomainProblem notCommittable(BatchRow batch) {
-        String status = batch.status().equals("PREVIEWED") && batch.expired() ? "EXPIRED" : batch.status();
+        return notCommittable(status(batch));
+    }
+
+    private static DomainProblem notCommittable(String importStatus) {
         return new DomainProblem(ProblemType.IMPORT_NOT_COMMITTABLE, "This import can no longer be used.",
-                Map.of("importStatus", status));
+                Map.of("importStatus", importStatus));
+    }
+
+    /** {@code EXPIRED}: a {@code PREVIEWED} batch past {@code expires_at} that the hourly purge hasn't deleted yet. */
+    static String status(BatchRow batch) {
+        return batch.status().equals("PREVIEWED") && batch.expired() ? EXPIRED : batch.status();
     }
 
     private static byte[] sha256(byte[] file) {

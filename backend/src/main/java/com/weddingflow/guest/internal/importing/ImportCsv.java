@@ -28,7 +28,9 @@ import com.weddingflow.shared.FieldErrors;
  * case-insensitive, at most {@value #MAX_ROWS} data rows. Empty lines are skipped. File-level
  * problems are 400 {@code validation-failed} at {@code /file} with the top-level {@code code}
  * {@code CSV_ENCODING}, {@code CSV_HEADER} or {@code CSV_TOO_MANY_ROWS} (PROBLEM_TYPES §5); a
- * file FastCSV can't parse (an unclosed quote) is {@code MALFORMED_BODY}. Row-level problems are
+ * file FastCSV can't parse (an unclosed quote, characters after a closing quote, or a row with
+ * more than FastCSV's default 16,384 fields) is {@code MALFORMED_BODY}. A NUL character anywhere
+ * is {@code CSV_ENCODING}. Row-level problems are
  * left to {@link ImportRowValidator}.
  */
 public final class ImportCsv {
@@ -120,8 +122,9 @@ public final class ImportCsv {
     }
 
     private static String decode(byte[] file) {
+        String text;
         try {
-            return StandardCharsets.UTF_8.newDecoder()
+            text = StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                     .decode(ByteBuffer.wrap(file))
@@ -129,6 +132,13 @@ public final class ImportCsv {
         } catch (CharacterCodingException e) {
             throw FieldErrors.named(POINTER, FieldErrorCode.CSV_ENCODING, "The file isn't valid UTF-8.");
         }
+        // U+0000 is valid UTF-8 but no text: PostgreSQL can't store it (text or jsonb), and no
+        // spreadsheet writes it into a cell on purpose. The whole file is refused (TM-T9); other
+        // control characters are reported per cell as INVALID_CHARACTERS by the row validator.
+        if (text.indexOf('\u0000') >= 0) {
+            throw FieldErrors.named(POINTER, FieldErrorCode.CSV_ENCODING, "The file contains a NUL character.");
+        }
+        return text;
     }
 
     /** Column index → template column; export-only columns map to {@code null} (ignored). */

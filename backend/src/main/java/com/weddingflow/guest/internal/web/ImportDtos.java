@@ -20,7 +20,8 @@ final class ImportDtos {
     private ImportDtos() {
     }
 
-    enum ImportStatus { PREVIEWED, COMMITTED, CANCELLED }
+    /** {@code EXPIRED} is derived: a {@code PREVIEWED} batch past {@code expiresAt}, not yet purged. */
+    enum ImportStatus { PREVIEWED, COMMITTED, CANCELLED, EXPIRED }
 
     enum ImportRowStatus { VALID, ERROR }
 
