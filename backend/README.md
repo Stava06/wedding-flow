@@ -95,6 +95,12 @@ returns the profile. Session cookies are `__Host-` cookies with `Secure`, which 
 on `http://localhost`. The OpenAPI document is at `http://localhost:8080/v3/api-docs.yaml` in the
 `local` profile only.
 
+Health (D-65): Actuator runs on a separate management port, `http://127.0.0.1:8081/actuator/health`
+(bound to `127.0.0.1` in the `local` profile), with the probe groups `/actuator/health/liveness`
+and `/actuator/health/readiness`. Responses carry the status only (no details or components).
+`health` is the only endpoint; everything else on the management port is 403, and `/actuator/**`
+on the application port stays blocked (401, the BFF chain). `ManagementPortIT` pins this.
+
 Email: the `local` profile sends through Mailpit's SMTP port (`spring.mail.host: localhost`,
 `spring.mail.port: 1025`; D-69). The email worker polls every 5 s and is also woken after each
 commit that queues an email; messages appear at `http://localhost:8025`. Without
@@ -150,6 +156,7 @@ Re-importing the whole file means dropping the realm in the admin console and re
 | `WF_MAIL_FROM` | Sender address of the email worker (`notification`) | no (`WeddingFlow <no-reply@weddingflow.invalid>`) |
 | `WF_MAIL_DAILY_QUOTA` | Emails the worker sends per UTC day; the rest stays queued (ADR-006: Resend's free tier allows 100) | no (`100`) |
 | `WF_TOKEN_KEYS` | AES-256 keys for invite tokens at rest (D-14, HLD §9.1): `kid:base64key[,kid:base64key…]`, 32-byte keys, the **first** encrypts new tokens and every listed key still decrypts (rotation: put the new key first, keep the old ones). Never in the repository or the database. The app refuses to start with `.env.example`'s throwaway key unless the `local` or `test` profile is active | yes |
+| `WF_MANAGEMENT_PORT` | Port of the Actuator management server (health only, D-65). Bound to `127.0.0.1` in the `local` profile; all interfaces otherwise, for container health checks | no (`8081`) |
 | `WF_APP_BASE_URL` | Public origin of the SPA, for emailed links such as `<base>/invite#<token>` (API.md §B2; the token stays in the fragment) | no (`http://localhost:5173`) |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | SMTP server of the email worker (Boot's `spring.mail.*`); set by the `local` profile to Mailpit, by the environment for the demo's provider (Q-08) | for sending (no host = no transport) |
 
