@@ -1,7 +1,14 @@
-# Local development stack (Phase 6). The Spring Boot app runs on the host
-# (./mvnw spring-boot:run) and the SPA dev server on the host as well.
-# Design: docs/database/MIGRATIONS_AND_ENVIRONMENTS.md §5.1, HLD §11.1.
-# Copy .env.example to .env first. Every port binds to 127.0.0.1 only.
+# Local Compose stack (Phase 6). Copy .env.example to .env first. Every port binds to 127.0.0.1 only.
+#
+# - `docker compose up -d --wait`: the development dependencies only (PostgreSQL, Keycloak,
+#   Mailpit); the Spring Boot app (./mvnw spring-boot:run) and the SPA dev server run on the host.
+# - `docker compose --profile stack up -d --build --wait`: the full local stack. Adds `migrate`
+#   (one-shot Flyway run as wf_owner), `app` (the BFF as wf_app, Flyway off) and `web` (Caddy with
+#   the SPA build) on http://localhost:8088. README "Run the full stack".
+#
+# Host ports can be moved with WF_*_PORT variables (for example to run a second copy of the stack
+# next to a running one); the defaults are the documented ones.
+# Design: docs/database/MIGRATIONS_AND_ENVIRONMENTS.md §5.1/§5.3, HLD §11, ADR-006, ADR-008.
 name: weddingflow
 
 services:
@@ -16,7 +23,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql   # PG 18+ images: mount here, not .../data
       - ./backend/db/bootstrap:/docker-entrypoint-initdb.d:ro
-    ports: ["127.0.0.1:5432:5432"]
+    ports: ["127.0.0.1:${WF_POSTGRES_PORT:-5432}:5432"]
     healthcheck:
       # -h 127.0.0.1: during first start the image runs a temporary, socket-only server
       # while the bootstrap scripts run; checking TCP waits for the real server.
@@ -29,9 +36,15 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.3
     # The synthetic realm (no users) is imported on first start only: an existing realm is
-    # never overwritten. To re-import after editing it, drop the realm in the admin console.
+    # never overwritten. infra/keycloak/sync-realm-clients.sh adds clients that a kept volume
+    # lacks; other changes: backend/README.md, "Updating the realm on an existing Keycloak volume".
     command: ["start-dev", "--http-port=8180", "--import-realm"]
     environment:
+      # The browser reaches Keycloak at http://localhost:8180 and that is the issuer of every token,
+      # also when the stack's app calls the token endpoint as http://keycloak:8180 (backchannel
+      # dynamic). The host-run app uses localhost for both, as before.
+      KC_HOSTNAME: http://localhost:${WF_KEYCLOAK_PORT:-8180}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: keycloak
@@ -39,14 +52,15 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?set it in .env}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set it in .env}
       KC_HEALTH_ENABLED: "true"
-      # Substituted into the realm import's ${WF_OIDC_CLIENT_SECRET} placeholder.
+      # Substituted into the realm import's ${WF_OIDC_CLIENT_SECRET} and ${WF_STACK_ORIGIN} placeholders.
       WF_OIDC_CLIENT_SECRET: ${WF_OIDC_CLIENT_SECRET:?set it in .env}
+      WF_STACK_ORIGIN: http://localhost:${WF_STACK_PORT:-8088}
     volumes:
       - ./infra/keycloak/import:/opt/keycloak/data/import:ro
       - ./infra/keycloak/password-blacklists:/opt/keycloak/data/password-blacklists:ro
     # Back-channel logout reaches the app running on the host.
     extra_hosts: ["host.docker.internal:host-gateway"]
-    ports: ["127.0.0.1:8180:8180"]
+    ports: ["127.0.0.1:${WF_KEYCLOAK_PORT:-8180}:8180"]
     restart: on-failure
     healthcheck:
       # The image has no curl; probe the management port (9000) with bash's /dev/tcp.
@@ -61,8 +75,99 @@ services:
   mailpit:
     image: axllent/mailpit:v1.35.1
     ports:
-      - "127.0.0.1:1025:1025"   # SMTP for the app
-      - "127.0.0.1:8025:8025"   # web UI: http://localhost:8025
+      - "127.0.0.1:${WF_MAILPIT_SMTP_PORT:-1025}:1025"   # SMTP for the host-run app
+      - "127.0.0.1:${WF_MAILPIT_UI_PORT:-8025}:8025"     # web UI and API: http://localhost:8025
+
+  # ---- Full local stack (profile `stack`) ----
+
+  # One-shot migration (ADR-008, MIGRATIONS §5.3): the app image with the `migrate` command runs
+  # Flyway as wf_owner and exits. It is the only container that gets the wf_owner password.
+  migrate:
+    profiles: [stack]
+    image: weddingflow-app:local
+    build:
+      context: ./backend
+    command: ["migrate"]
+    environment:
+      WF_DB_HOST: postgres
+      WF_OWNER_PASSWORD: ${WF_OWNER_PASSWORD:?set it in .env}
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # The BFF (Spring Boot) as wf_app, with Flyway off and no wf_owner password. Reached only through
+  # Caddy (no published port); health on the management port inside the container (D-65).
+  app:
+    profiles: [stack]
+    image: weddingflow-app:local
+    build:
+      context: ./backend
+    environment:
+      # `local` only: the ThrowawayKeyGuard accepts .env.example's token key just for local/test.
+      SPRING_PROFILES_ACTIVE: local
+      SPRING_FLYWAY_ENABLED: "false"
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: "1025"
+      WF_DB_HOST: postgres
+      WF_APP_PASSWORD: ${WF_APP_PASSWORD:?set it in .env}
+      # Its own Keycloak client (redirect URIs on the stack's origin, back-channel logout to app:8080).
+      WF_OIDC_CLIENT_ID: weddingflow-bff-stack
+      WF_OIDC_CLIENT_SECRET: ${WF_OIDC_CLIENT_SECRET:?set it in .env}
+      WF_OIDC_ISSUER_URI: http://localhost:${WF_KEYCLOAK_PORT:-8180}/realms/weddingflow
+      WF_OIDC_BACKCHANNEL_URI: http://keycloak:8180/realms/weddingflow
+      WF_TOKEN_KEYS: ${WF_TOKEN_KEYS:?set it in .env}
+      WF_APP_BASE_URL: http://localhost:${WF_STACK_PORT:-8088}
+      # X-Forwarded-* are trusted from Caddy's fixed address only (HLD §9.2, TM-S6).
+      WF_TRUSTED_PROXIES: 10.231.88.10/32
+    networks:
+      default: {}
+      edge: {}
+    mem_limit: 1280m          # ADR-006: about 1.25 GB; the heap is 70% of it (Dockerfile)
+    restart: unless-stopped
+    healthcheck:
+      # The image has no curl; ask the management port's readiness probe with bash's /dev/tcp
+      # (the image's /bin/sh is dash, which has no /dev/tcp).
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health/readiness HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+      mailpit: { condition: service_started }
+
+  # Caddy: the SPA build and the reverse proxy to the BFF on one origin (infra/caddy/Caddyfile).
+  web:
+    profiles: [stack]
+    image: weddingflow-web:local
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    environment:
+      WF_KEYCLOAK_ORIGIN: http://localhost:${WF_KEYCLOAK_PORT:-8180}
+    ports: ["127.0.0.1:${WF_STACK_PORT:-8088}:8088"]
+    networks:
+      edge:
+        ipv4_address: 10.231.88.10   # the app's only trusted proxy (WF_TRUSTED_PROXIES)
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8088/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      app: { condition: service_healthy }
+
+networks:
+  # Caddy ↔ app only. A fixed subnet outside Docker's default address pools, so Caddy's address is
+  # known to the app; dynamic addresses come from the upper half, away from Caddy's.
+  edge:
+    ipam:
+      config:
+        - subnet: 10.231.88.0/24
+          ip_range: 10.231.88.128/25
 
 volumes:
   pgdata: {}

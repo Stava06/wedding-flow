@@ -84,6 +84,40 @@
       },
       "defaultClientScopes": ["basic", "profile", "email"],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "weddingflow-bff-stack",
+      "name": "WeddingFlow BFF (local Compose stack)",
+      "description": "The app container of `docker compose --profile stack`, behind Caddy on ${WF_STACK_ORIGIN}.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${WF_OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "rootUrl": "${WF_STACK_ORIGIN}",
+      "redirectUris": [
+        "${WF_STACK_ORIGIN}/login/oauth2/code/keycloak"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "post.logout.redirect.uris": "${WF_STACK_ORIGIN}/signed-out",
+        "backchannel.logout.url": "http://app:8080/logout/connect/back-channel/keycloak",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false"
+      },
+      "defaultClientScopes": ["basic", "profile", "email"],
+      "optionalClientScopes": []
     }
   ]
 }
