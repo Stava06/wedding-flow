@@ -125,7 +125,7 @@ Infrastructure code that isn't a business capability (Flyway configuration, Jack
 | **GST-7 export lives in `dashboard`**, not `guest` | The export contains RSVP answers, meals and dietary notes, which `guest` can't read without depending on `invitation` (a cycle). `dashboard` already sits above both, so it composes `GuestQueries` and `RsvpQueries` and applies formula-injection escaping. The module is a read-side composition layer (it could later be renamed `reporting`). |
 | **Audit trade-offs** | (1) Auditing a read (exports, link reveal) means the request's transaction is read-write, because an `INSERT` fails in a `readOnly` transaction on PostgreSQL. The export runs in a read-write transaction that records the audit entry before streaming starts, so an aborted download is still logged as an attempt. (2) Denied or rolled-back actions leave **no** audit row, because the entry rolls back with the transaction. Authorization failures (404/403) and rate-limit hits are recorded as structured security log events instead (no PII). Both are accepted for the MVP. |
 | **`seating` stays separate even though it is small in the MVP** | Phase 8 (optimizer, constraints, versions, async jobs) lands entirely here. |
-| **No `public`/`rsvp-web` module** | The public RSVP controllers live in `invitation` under a distinct URL prefix (`/api/v1/public/**`) with their own security filter chain ([§8](#9-guest-tokens-and-public-rsvp-security-d-14-rsvp-7-rsvp-8)). |
+| **No `public`/`rsvp-web` module** | The public RSVP controllers live in `invitation` under a distinct URL prefix (`/api/v1/public/**`) with their own security filter chain ([§9](#9-guest-tokens-and-public-rsvp-security-d-14-rsvp-7-rsvp-8)). |
 
 ---
 
