@@ -93,7 +93,7 @@ How it fits together:
 infra/seed/create-user.sh dana@example.test Dana Test
 ```
 
-It creates the user in Keycloak with a verified email and the local-only password `wf-local-stack-test-user-only` (set `WF_TEST_PASSWORD` to choose another of at least 15 characters), or resets an existing one. Only reserved test domains such as `@example.test` are accepted. The user's `identity.app_user` row appears on their first sign-in: Keycloak owns accounts, so a row inserted into the app's database by hand can't sign in.
+It creates the user in Keycloak with a verified email and the local-only password `wf-local-stack-test-user-only` (set `WF_TEST_PASSWORD` to choose another of at least 15 characters), or resets an existing one. Only reserved test domains such as `@example.test` are accepted. Keycloak owns accounts, and the app creates the user's `identity.app_user` row on the first sign-in, so the script then signs the user in once through the BFF and the row appears right away. It uses the full stack by default; with the app on the host (`./mvnw spring-boot:run`) set `WF_SIGNIN_URL=http://localhost:8080`. If no app is running it skips that step and the row appears on the user's first real sign-in. A row inserted into the app's database by hand can't sign in.
 
 **Seed synthetic data** (optional, re-runnable):
 

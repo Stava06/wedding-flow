@@ -9,8 +9,9 @@
 # Synthetic data only (CLAUDE.md): the address must be on a reserved domain (.test, .example,
 # .invalid, .localhost, or example.com/.net/.org). The password defaults to a documented
 # throwaway one; it reaches the container on stdin, never on the host's command line. An existing user keeps
-# its name and gets the password set again. The app's identity.app_user row appears on the
-# user's first sign-in (Keycloak owns accounts; the app stores no passwords).
+# its name and gets the password set again. Keycloak owns accounts (the app stores no passwords);
+# the app's identity.app_user row is created on the first sign-in, so the script then signs the
+# user in once through the BFF (full stack by default; WF_SIGNIN_URL for dev mode).
 # Another copy of the stack: COMPOSE_PROJECT_NAME as for `up`.
 set -euo pipefail
 
@@ -58,4 +59,31 @@ printf '%s\n' "$password" | docker compose exec -T \
 if [[ -z "${WF_TEST_PASSWORD:-}" ]]; then
   echo "create-user: password: $password (the documented local-only default)"
 fi
-echo "create-user: sign in at http://localhost:${WF_STACK_PORT:-8088} (full stack) or http://localhost:5173 (pnpm dev)"
+
+# Sign in once through the real BFF (authorization code flow, as a browser would): the app creates
+# the user's identity.app_user row on the first signed-in request. Skipped when no BFF answers.
+# WF_SIGNIN_URL: the BFF's origin; default the full stack (Caddy), http://localhost:8080 for `./mvnw spring-boot:run`.
+BASE=${WF_SIGNIN_URL:-http://localhost:${WF_STACK_PORT:-8088}}
+command -v curl >/dev/null || { echo "create-user: curl not found; sign in once to create the app's user row"; exit 0; }
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+jar="$WORK/jar"
+pwfile="$WORK/password"
+( umask 077; printf '%s' "$password" >"$pwfile" )   # curl reads it from a file: off the command line
+c() { curl -sS --max-time 15 -c "$jar" -b "$jar" "$@"; }
+not_signed_in() { echo "create-user: $1; sign in once at $BASE to create the app's user row"; exit 0; }
+
+next=$(c -o /dev/null -w '%{redirect_url}' "$BASE/oauth2/authorization/keycloak" 2>/dev/null) \
+  || not_signed_in "no BFF answers at $BASE (full stack down? for dev mode set WF_SIGNIN_URL=http://localhost:8080)"
+[[ $next == http*://*/protocol/openid-connect/auth\?* ]] || not_signed_in "the BFF at $BASE did not redirect to Keycloak"
+action=$(c "$next" | grep -o 'action="[^"]*login-actions/authenticate[^"]*"' | head -n1 | sed 's/^action="//; s/"$//; s/&amp;/\&/g')
+[[ -n $action ]] || not_signed_in "no Keycloak login form"
+next=$(c -o /dev/null -w '%{redirect_url}' --data-urlencode "username=$email" --data-urlencode "password@$pwfile" \
+  --data-urlencode "credentialId=" "$action")
+[[ $next == "$BASE/login/oauth2/code/keycloak?"* ]] || not_signed_in "Keycloak did not accept the sign-in (next: ${next%%\?*})"
+c -o /dev/null "$next"
+status=$(c -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "$BASE/api/v1/users/me")
+[[ $status == 200 ]] || not_signed_in "GET /api/v1/users/me returned HTTP $status"
+c -o /dev/null -X POST -H "X-XSRF-TOKEN: $(awk '$6 == "__Host-XSRF-TOKEN" { print $7 }' "$jar" | tail -n1)" "$BASE/logout" || true
+echo "create-user: signed in once through $BASE: the app's identity.app_user row exists"
+echo "create-user: sign in at $BASE"
