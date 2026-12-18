@@ -26,6 +26,9 @@
         <archunit.version>1.5.1</archunit.version>
         <!-- ADR-002: springdoc 3.x targets Boot 4; not in the Boot BOM. -->
         <springdoc.version>3.3.0</springdoc.version>
+        <!-- D-49: CSV import and export. MIT licence, no transitive dependencies (checked against
+             the 4.4.1 POM on Maven Central). Pinned exactly. -->
+        <fastcsv.version>4.4.1</fastcsv.version>
     </properties>
 
     <dependencyManagement>
@@ -81,6 +84,13 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+
+        <!-- CSV reading and writing (D-49, GST-5, GST-7). -->
+        <dependency>
+            <groupId>de.siegmar</groupId>
+            <artifactId>fastcsv</artifactId>
+            <version>${fastcsv.version}</version>
         </dependency>
 
         <!-- Flyway: Boot 4 moved its auto-configuration into spring-boot-flyway (pulled in by
