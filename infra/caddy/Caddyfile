@@ -1,0 +1,73 @@
+# Caddy for the local Compose stack (`docker compose --profile stack up`): one origin for the SPA
+# and the BFF (ADR-004, HLD §11), http://localhost:8088 on the host. Standard Caddy image (D-41):
+# no rate limiting here, the app's limits are the only ones (API.md §A8).
+#
+# Headers follow API.md §A12/§A13. The CSP is web/csp.ts's productionCsp() with the Keycloak origin
+# added to form-action (sign-out is a form POST whose redirect goes to Keycloak's end-session
+# endpoint, and Chrome applies form-action to that redirect). web/src/test/cspCaddy.test.ts fails if
+# the two drift. Not set here because the local site is plain HTTP: HSTS and
+# `upgrade-insecure-requests` (both belong to the demo's TLS site, Phase 10). Browsers treat
+# http://localhost as a secure context, so the BFF's __Host- Secure cookies still work.
+#
+# Environment: WF_KEYCLOAK_ORIGIN, the Keycloak origin the browser uses (compose.yaml sets it).
+
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+(spa_headers) {
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o=' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' {$WF_KEYCLOAK_ORIGIN}"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		-Server
+	}
+}
+
+:8088 {
+	# The BFF (Spring Boot): the API, the OAuth2 login start and callback, sign-out and Keycloak's
+	# back-channel logout (/logout/connect/back-channel/keycloak). Its responses keep the app's own
+	# headers (API.md §A12). Caddy ignores incoming X-Forwarded-* (no trusted_proxies) and sets them
+	# from the real peer; the app trusts them only from this container's fixed address.
+	@bff path /api/* /oauth2/* /login /login/* /logout /logout/*
+	handle @bff {
+		# ADR-006 / API.md §A4: coarse limit; the app enforces the exact ones (256 KB JSON, 1 MB CSV).
+		request_body {
+			max_size 2MB
+		}
+		reverse_proxy app:8080 {
+			# Tomcat derives the port from X-Forwarded-Port; without it, it assumes 80 for http.
+			header_up X-Forwarded-Port {http.request.port}
+		}
+	}
+
+	# Everything else is the static SPA; nothing else is ever proxied.
+	handle {
+		root * /srv
+		import spa_headers
+		encode zstd gzip
+
+		# Hashed build assets: cache for a year (API.md §A13); a missing file is a 404, not the SPA.
+		handle /assets/* {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+
+		# History fallback: every client-side route (/app, /weddings/..., /invite, /signed-out, ...)
+		# gets index.html, always revalidated so a new build is picked up.
+		handle {
+			# Guest and invite links carry tokens: keep them out of search engines (API.md §A12).
+			@noindex path /rsvp /rsvp/* /invite /invite/*
+			header @noindex X-Robots-Tag "noindex, nofollow"
+			header Cache-Control "no-cache"
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

@@ -1,6 +1,6 @@
 # WeddingFlow
 
-> **Status:** planning is complete and Phase 6 (Foundation) has started; see [Project status](docs/PROJECT_STATUS.md). The local infrastructure stack exists; the backend and web app are being scaffolded.
+> **Status:** planning is complete and Phase 6 (Foundation) is in progress; see [Project status](docs/PROJECT_STATUS.md). The whole product runs locally with one command ([Run the full stack](#run-the-full-stack)).
 
 WeddingFlow is a multi-tenant SaaS platform for planning and running weddings. Couples can manage their guest list, send household invitations, collect RSVPs from guests without accounts, and build a seating plan, all from one place.
 
@@ -25,7 +25,7 @@ It is also a portfolio project focused on engineering depth:
 
 ## Local development
 
-Requirements: Docker with Compose v2 (for example Docker Desktop, or Colima on macOS; Colima shares only your home directory with its VM, so keep the checkout under `$HOME`). The backend, added in a later Phase 6 PR, will need JDK 25; it will ship the Maven wrapper, so no global Maven install is needed.
+Requirements: Docker with Compose v2 (for example Docker Desktop, or Colima on macOS; Colima shares only your home directory with its VM, so keep the checkout under `$HOME`). The backend needs JDK 25 and uses the Maven wrapper ([`backend/README.md`](backend/README.md)); the web app needs Node 26 and pnpm ([`web/README.md`](web/README.md)).
 
 ```sh
 cp .env.example .env        # throwaway local-only passwords; .env is git-ignored
@@ -39,3 +39,71 @@ docker compose up -d --wait # PostgreSQL 18, Keycloak 26.8, Mailpit
 | Mailpit | http://localhost:8025 | Catches all outgoing email (SMTP on `127.0.0.1:1025`) |
 
 Every port binds to `127.0.0.1` only; if you already run PostgreSQL locally on 5432, stop it first. The bootstrap script runs only when the database volume is empty, so changing it doesn't affect an existing volume.
+
+## Run the full stack
+
+One command runs everything in containers on your machine: PostgreSQL, Keycloak, Mailpit, a one-shot Flyway `migrate` step, the Spring Boot app and Caddy serving the web app. Nothing is hosted and nothing is paid. Use it to try the product end to end (register a user, create a wedding); for day-to-day coding, run the app and the dev server on the host as described in [`backend/README.md`](backend/README.md) and [`web/README.md`](web/README.md).
+
+**Prerequisites:** Docker with Compose v2. On macOS, Colima's default 2 GB VM is too tight for two JVMs plus image builds; the 4 CPU / 8 GB VM this project uses (`colima start --cpu 4 --memory 8`) is plenty: the running stack measured about 1.1 GB (Keycloak about 600 MB, the app about 340 MB with a 1.25 GB limit, PostgreSQL, Caddy and Mailpit under 100 MB each), and the Maven and pnpm builds need a little more while they run. The Docker CLI's `buildx` plugin is optional: without it Compose uses the classic builder, which these Dockerfiles support. No JDK or Node is needed on the host: the images build the app and the SPA. The first build downloads Maven and npm dependencies and takes several minutes; later builds reuse the cached layers. The seed script and the smoke test also need `jq` and `curl` (both ship with macOS 15+), and the smoke test needs the web toolchain (Node 26, pnpm).
+
+```sh
+cp .env.example .env                                   # once; throwaway local-only secrets
+docker compose --profile stack up -d --build --wait    # build the images, migrate, start everything
+```
+
+| What | Address |
+|---|---|
+| The app (SPA and API on one origin, through Caddy) | http://localhost:8088 |
+| Mailpit (every email: Keycloak's verification mails, co-owner invites) | http://localhost:8025 |
+| Keycloak (sign-in pages; admin console with the admin user from `.env`) | http://localhost:8180 |
+| PostgreSQL (`wf_readonly` for tools such as DBeaver) | `127.0.0.1:5432` |
+
+All ports bind to `127.0.0.1`. The app container has no published port; its health check uses the management port inside the container (D-65).
+
+How it fits together:
+- **`migrate`** runs once per `up`: the app image with the `migrate` command runs Flyway as `wf_owner` and exits 0 ([ADR-008](docs/adr/ADR-008-migrations-and-db-roles.md), [MIGRATIONS §5.3](docs/database/MIGRATIONS_AND_ENVIRONMENTS.md#53-demo-single-vm-adr-006-d-25)). It is the only container that gets the `wf_owner` password. `app` starts only after it completed successfully.
+- **`app`** is the BFF as `wf_app`, Flyway off, with the `local` profile (the only profile that accepts `.env.example`'s throwaway token key) and its own Keycloak client, `weddingflow-bff-stack`. It trusts `X-Forwarded-*` only from Caddy's fixed address on a private `edge` network.
+- **`web`** is the standard Caddy image with the SPA build and [`infra/caddy/Caddyfile`](infra/caddy/Caddyfile): history fallback, the production CSP and security headers of [API.md §A12](docs/api/API.md#a12-security-headers-and-csp) (without HSTS and `upgrade-insecure-requests`, which need TLS), a 2 MB request body limit on the API, and `/api`, `/oauth2`, `/login`, `/logout` proxied to the app.
+- Browsers treat `http://localhost` as a secure context, so the BFF's `__Host-` `Secure` cookies work without TLS (checked in Chromium by the smoke test below).
+
+**Register a user:** open http://localhost:8088, choose *Create account*, then *Register* on the Keycloak page and enter an email address and your name (any address: Mailpit catches every mail, nothing leaves your machine). Keycloak asks you to verify the email: open Mailpit (http://localhost:8025), open the "Verify email" message and follow the link. Keycloak then asks for your password (at least 15 characters, D-43; Keycloak 26.8 asks for it only after the address is verified) and you land in the app, signed in, ready to create a wedding.
+
+**Seed synthetic data** (optional, re-runnable):
+
+```sh
+infra/seed/seed.sh
+```
+
+It creates three Keycloak users with verified emails and, signed in as them through the real BFF login and API, a wedding "Seed wedding: Alice and Ben" with meal options, four households, Ben as a co-owner and Carol as an editor (both through the real invite emails in Mailpit). Everything is synthetic (`@example.test`). Throwaway passwords, for this local stack only:
+
+| User | Password | Role on the seed wedding |
+|---|---|---|
+| `alice.seed@example.test` | `seed-alice-local-stack-only` | OWNER (created it) |
+| `ben.seed@example.test` | `seed-ben-local-stack-only` | OWNER (co-owner) |
+| `carol.seed@example.test` | `seed-carol-local-stack-only` | EDITOR |
+
+**Smoke test** (manual, not in CI): registers a brand-new user through Keycloak's form, follows the verification link from Mailpit, creates a wedding and signs out to `/signed-out`, failing on any CSP violation.
+
+```sh
+cd web && pnpm install && pnpm exec playwright install chromium   # once
+pnpm test:stack
+```
+
+**A Keycloak volume from before the stack existed** (Keycloak imports the realm file only on its first start): add the missing `weddingflow-bff-stack` client once, without touching anything else in the realm. `seed.sh` runs this too.
+
+```sh
+infra/keycloak/sync-realm-clients.sh
+```
+
+**Stop, update, reset:**
+
+```sh
+docker compose --profile stack down              # stop and remove the containers; all data is kept
+docker compose --profile stack up -d --build --wait   # after a git pull: rebuild, migrate, restart
+```
+
+Data lives in the `pgdata` volume (both databases: the app's and Keycloak's users). `docker compose --profile stack down -v` **deletes that volume and with it every user, wedding and guest; it cannot be undone.** Do it only when you want an empty stack; the next `up` bootstraps the roles, imports the realm and migrates from scratch.
+
+Other ports, for example a second copy next to a running stack: set `WF_STACK_PORT`, `WF_KEYCLOAK_PORT`, `WF_MAILPIT_UI_PORT`, `WF_MAILPIT_SMTP_PORT` and `WF_POSTGRES_PORT` (and a project name, `docker compose -p <name> …`); the seed script and the smoke test read the same variables. The realm's stack client is created with the origin of the first import, so a different `WF_STACK_PORT` needs a fresh Keycloak volume, or the client's redirect URIs updated in the admin console.
+
+Base images (pinned by tag and digest in the Dockerfiles; bump both together): `eclipse-temurin:25.0.5.1_2-jdk-noble` (build) and `eclipse-temurin:25.0.5.1_2-jre-noble` (runtime) for the app, `node:26.15.1-trixie-slim` (build) and `caddy:2.11.9` (runtime) for the web image.

@@ -1,0 +1,7 @@
+# Build context of backend/Dockerfile: only what the Maven build needs.
+*
+!.mvn/
+!mvnw
+!pom.xml
+!src/
+src/test/

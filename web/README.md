@@ -25,10 +25,18 @@ Node 26 and pnpm 9 (`packageManager` in `package.json`).
 | `pnpm check:csp` | Static check of `dist/`: no inline scripts/styles/handlers, no `eval` |
 | `pnpm check:csp:browser` | Loads the build in headless Chrome under the production CSP, as desktop Chrome and as emulated iOS WebKit; answers `getMe` with a synthetic user (DevTools Fetch domain, no backend); exercises the signed-in shell; fails on any violation or a `<style>` the CSP doesn't allow by hash |
 | `pnpm test:e2e` | Playwright (Chromium) against `vite preview` of `dist/` with the production CSP and an in-memory fake BFF; the main flows plus axe (with contrast) on every slice 7.2 route and state in light and dark; plus an RTL run on the dev server. **Run `pnpm build` first**; once, `pnpm exec playwright install chromium` |
+| `pnpm test:stack` | Playwright smoke test of the **running full local stack** (root README, [Run the full stack](../README.md#run-the-full-stack)): registers a new user through Keycloak, verifies the email through Mailpit's API, sets the password, creates a wedding, signs out to `/signed-out`; fails on a CSP violation on our origin. Manual only, not in CI. `WF_STACK_PORT`/`WF_MAILPIT_UI_PORT` for other ports |
 | `pnpm api:generate` | Orval: `../contracts/openapi.yaml` → `src/api/generated/` (not committed). **Run it after `pnpm install`** and after every contract change: the app imports the generated hooks. Fails if the spec is missing |
 
 CI (`.github/workflows/web.yml`) runs install (frozen lockfile), `api:generate`, lint, typecheck,
 test, build, both CSP checks, then `playwright install --with-deps chromium` and `test:e2e`.
+
+### Production image
+`web/Dockerfile` builds the SPA (pnpm, `api:generate`, `build`) and serves `dist/` with the standard
+Caddy image and `infra/caddy/Caddyfile` (history fallback, the CSP of `csp.ts` plus the Keycloak
+origin in `form-action`, the API.md §A12 headers, `/api`, `/oauth2`, `/login`, `/logout` proxied to the
+BFF). `src/test/cspCaddy.test.ts` fails if the Caddyfile's CSP drifts from `csp.ts`. It runs as the
+`web` service of the full local stack.
 
 ### Running against the backend
 Start the Compose stack and the backend (see `backend/README.md`), then `pnpm dev`. The proxy keeps

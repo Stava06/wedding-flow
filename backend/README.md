@@ -75,7 +75,13 @@ git fetch origin
 The frontend job is added with the code it checks.
 
 ## Run locally
-Start the Compose stack from the repository root (see the root `README.md`), then:
+To run everything in containers instead (the app image, a separate Flyway `migrate` step, Caddy and
+the SPA on http://localhost:8088), see the root README's
+[Run the full stack](../README.md#run-the-full-stack). The image is built by `backend/Dockerfile`;
+`java … migrate` (the image's command `migrate`) runs only the Flyway migration as `wf_owner` and
+exits (`MigrationCommand`, MIGRATIONS §5.3).
+
+For development, start the Compose dependencies from the repository root (see the root `README.md`), then:
 
 ```sh
 cd backend
@@ -117,6 +123,9 @@ realm in place instead of deleting the volume:
   Clients → `weddingflow-bff` → Settings → *Valid post logout redirect URIs*: set
   `http://localhost:8080/signed-out` and `http://localhost:5173/signed-out` (remove the old `/`
   entries) → Save.
+- **Missing clients** (for example `weddingflow-bff-stack`, the full stack's client):
+  `infra/keycloak/sync-realm-clients.sh` adds every client of the realm file that the running realm
+  lacks (partial import with `SKIP`: existing clients, realm settings and users stay as they are).
 - **`kcadm`** (scriptable; `--no-config` keeps no credentials file in the container):
 
   ```sh
@@ -148,10 +157,13 @@ Re-importing the whole file means dropping the realm in the admin console and re
 | Variable | Used for | Required |
 |---|---|---|
 | `WF_APP_PASSWORD` | Runtime pool (`wf_app`) | yes |
-| `WF_OWNER_PASSWORD` | Flyway (`wf_owner`) | yes, while Flyway runs at startup |
+| `WF_OWNER_PASSWORD` | Flyway (`wf_owner`) | yes where Flyway runs: at startup (local, tests) or in the `migrate` command; never in the full stack's `app` container (`SPRING_FLYWAY_ENABLED=false`) |
 | `WF_DB_HOST`, `WF_DB_PORT` | Database host and port | no (`localhost`, `5432`) |
 | `WF_OIDC_CLIENT_SECRET` | Secret of the Keycloak client `weddingflow-bff` (also substituted into the local realm import) | yes |
 | `WF_OIDC_ISSUER_URI` | Realm issuer; endpoints are Keycloak's fixed paths below it, no discovery at startup | no (`http://localhost:8180/realms/weddingflow`) |
+| `WF_OIDC_BACKCHANNEL_URI` | Base of the endpoints the app calls itself (token, JWKS) when it reaches Keycloak by another address than the browser; the browser-facing ones (authorization, end session) and the expected `iss` stay on the issuer. The full stack sets `http://keycloak:8180/realms/weddingflow` (Keycloak keeps the issuer fixed with `KC_HOSTNAME`) | no (the issuer) |
+| `WF_OIDC_CLIENT_ID` | Keycloak client of the BFF | no (`weddingflow-bff`; the full stack uses `weddingflow-bff-stack`) |
+| `WF_TRUSTED_PROXIES` | Comma-separated CIDRs of the reverse proxies whose `X-Forwarded-For/-Proto/-Host/-Port` the app honours (`server.request.header.forwarded.strategy=web-server`, Tomcat's `internal-proxies`; HLD §9.2, TM-S6). The full stack sets Caddy's fixed address, `10.231.88.10/32`. Empty trusts nobody, so the headers sent straight to the app port change nothing (`ForwardedHeadersIT`) | no (empty) |
 | `WF_PROBLEM_TYPE_BASE_URI` | Base of Problem `type` URIs (PROBLEM_TYPES §1; the domain waits on Q-01) | no (`https://weddingflow.invalid/problems/`) |
 | `WF_MAIL_FROM` | Sender address of the email worker (`notification`) | no (`WeddingFlow <no-reply@weddingflow.invalid>`) |
 | `WF_MAIL_DAILY_QUOTA` | Emails the worker sends per UTC day; the rest stays queued (ADR-006: Resend's free tier allows 100) | no (`100`) |

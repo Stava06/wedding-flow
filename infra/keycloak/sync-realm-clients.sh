@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Adds the clients of infra/keycloak/import/weddingflow-realm.json that are missing from the running
+# local realm. Keycloak imports the realm file only on its first start, so a Keycloak volume created
+# before a client was added (for example `weddingflow-bff-stack`, the full stack's client) never gets
+# it. This script:
+#   - creates missing clients only (Keycloak partial import, ifResourceExists=SKIP): an existing
+#     client, the realm's settings and every user are left exactly as they are;
+#   - fills the file's ${WF_OIDC_CLIENT_SECRET} and ${WF_STACK_ORIGIN} placeholders from the
+#     Keycloak container's environment, as the startup import does;
+#   - never deletes anything and never touches a Docker volume.
+# Safe to run any number of times. Needs docker compose and jq; run from anywhere:
+#   infra/keycloak/sync-realm-clients.sh
+# A second copy of the stack: set COMPOSE_PROJECT_NAME (and the WF_*_PORT variables) as for `up`.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+command -v jq >/dev/null || { echo "jq is required (macOS 15+ ships it; else brew install jq)" >&2; exit 1; }
+
+jq '{ifResourceExists: "SKIP", clients: .clients}' infra/keycloak/import/weddingflow-realm.json |
+docker compose exec -T keycloak bash -c '
+  set -euo pipefail
+  K=/opt/keycloak/bin/kcadm.sh
+  CFG=$(mktemp)
+  trap "rm -f \"$CFG\"" EXIT
+  json=$(cat)
+  json=${json//"\${WF_OIDC_CLIENT_SECRET}"/"$WF_OIDC_CLIENT_SECRET"}
+  json=${json//"\${WF_STACK_ORIGIN}"/"$WF_STACK_ORIGIN"}
+  $K config credentials --config "$CFG" --server http://localhost:8180 --realm master \
+    --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
+  printf "%s" "$json" | $K create partialImport --config "$CFG" -r weddingflow -o -f -
+' | jq -r '.results[] | "client \(.resourceName): \(if .action == "ADDED" then "added" else "already there, unchanged" end)"'

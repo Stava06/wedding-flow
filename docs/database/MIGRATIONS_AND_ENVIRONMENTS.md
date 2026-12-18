@@ -221,6 +221,11 @@ volumes: { pgdata: {} }
 - Postgres isn't reachable from the internet: no published port on the public interface; `127.0.0.1:5432` only, reached by the operator through an SSH tunnel ([OPERATIONS §4](OPERATIONS.md#4-dbeaver-and-ad-hoc-access)).
 - Deploy order: pull images → `docker compose run --rm migrate` → `docker compose up -d app`. If the migration fails, the old app keeps running on the old schema (rule 4 makes that safe).
 
+**As built (local full stack, `compose.yaml` profile `stack`; the demo VM reuses it in Phase 10):**
+- **`migrate`** runs the app image (`backend/Dockerfile`) with the command `migrate` instead of a `migrate` profile in the full application: `WeddingFlowApplication.main` hands over to `MigrationCommand`, a Spring Boot context with **only** Flyway's auto-configuration, the `spring.flyway.*` settings of `application.yml` and the `migrate` profile. No web server, no runtime pool, no jobs, and none of the runtime secrets (`WF_APP_PASSWORD`, the OIDC client secret, `WF_TOKEN_KEYS`), which the full application would have needed just to start. Its environment is `WF_DB_HOST` and `WF_OWNER_PASSWORD` only. A failed migration exits non-zero. `MigrationCommandIT` migrates an empty database with it, runs it again (no-op, exit 0) and checks that a wrong owner password fails.
+- **`app`** depends on `migrate` with `condition: service_completed_successfully`, runs with `SPRING_FLYWAY_ENABLED=false` and has no `WF_OWNER_PASSWORD` in its environment. Every `docker compose --profile stack up` re-runs `migrate` first (a no-op when the schema is current).
+- Locally and in tests, Flyway at application start-up is unchanged (`./mvnw spring-boot:run -Dspring-boot.run.profiles=local`, the Testcontainers ITs).
+
 ### 5.4 Connection strings by role
 | Role | Used by | LOCAL | DEMO (inside the Compose network) |
 |---|---|---|---|

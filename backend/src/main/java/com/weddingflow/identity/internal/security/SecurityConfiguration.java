@@ -86,12 +86,11 @@ class SecurityConfiguration {
             throws Exception {
         OidcClientInitiatedLogoutSuccessHandler rpLogout =
                 new OidcClientInitiatedLogoutSuccessHandler(clientRegistrations);
-        // {baseUrl} is resolved from the request's scheme and host (and, once trusted, forwarded
-        // headers); no client-supplied redirect parameter is used (AT-16). Keycloak's exact
+        // {baseUrl} is resolved from the request's scheme and host, and from X-Forwarded-* only when
+        // the TCP peer is a trusted proxy (server.tomcat.remoteip.internal-proxies = WF_TRUSTED_PROXIES:
+        // Caddy's fixed address in the Compose stack, nobody by default; ForwardedHeadersIT). No
+        // client-supplied redirect parameter is used (AT-16). Keycloak's exact
         // post.logout.redirect.uris list is the real guard against a forged host.
-        // TODO(deploy slice): behind Caddy set server.request.header.forwarded.strategy=web-server
-        // and server.tomcat.remoteip.internal-proxies (HLD §9.2, API.md §A8), or {baseUrl} comes
-        // out as http:// and Keycloak rejects both this URI and the login redirect_uri.
         // D-68: sign-out lands on the SPA's fixed signed-out confirmation (UX.md §2.2 `/signed-out`).
         rpLogout.setPostLogoutRedirectUri("{baseUrl}/signed-out");
 
