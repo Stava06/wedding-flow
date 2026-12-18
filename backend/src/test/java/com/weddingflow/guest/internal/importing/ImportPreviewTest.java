@@ -86,6 +86,37 @@ class ImportPreviewTest {
         assertThat(over.rows().getFirst().errors()).containsExactly(new CellError("tags", "LIMIT_REACHED"));
     }
 
+    /** D-74: first non-empty value wins; each later row with a different value gets a warning naming it. */
+    @Test
+    void conflictingHouseholdValuesWarnOnTheLaterRows() {
+        ImportPreview preview = ImportPreview.of(rows(
+                "The Levis,Dana,,,,,,,,,,",
+                "The Levis,Tom,,,,,,,levis@example.test,+972501234567,2,",
+                "The Levis,Ari,,,,,,,LEVIS@example.test,+972509999999,3,",
+                "The Cohens,Noa,,,,,,,other@example.test,,1,",
+                "The Levis,Avi,,,,,,,,,2,"), List.of(), Set.of());
+
+        assertThat(preview.rows().get(0).warnings()).isEmpty();
+        assertThat(preview.rows().get(1).warnings()).isEmpty();
+        assertThat(preview.rows().get(2).warnings()).containsExactly(
+                new ImportPreview.Warning("household_phone", "HOUSEHOLD_VALUE_CONFLICT", "+972501234567", 2),
+                new ImportPreview.Warning("plus_one_allowance", "HOUSEHOLD_VALUE_CONFLICT", "2", 2));
+        assertThat(preview.rows().get(3).warnings()).as("another household").isEmpty();
+        assertThat(preview.rows().get(4).warnings()).as("same value").isEmpty();
+
+        ImportPlan.PlannedHousehold levis = ImportPlan.of(preview, Set.of()).households().getFirst();
+        assertThat(levis.fields().contactPhone()).isEqualTo("+972501234567");
+        assertThat(levis.fields().plusOneAllowance()).isEqualTo(2);
+    }
+
+    @Test
+    void tagNamesFollowTheCreateTagRules() {
+        assertThat(ImportRowValidator.validate(row("H,Dana,,,,,,ok;bad\u0007tag,,,,")).errors())
+                .containsExactly(new CellError("tags", "INVALID_CHARACTERS"));
+        assertThat(ImportRowValidator.validate(row("H,Dana,,,,,,a; ;b;,,,,")).guest().tags())
+                .containsExactly("a", "b");
+    }
+
     @Test
     void thePlanGroupsRowsIntoNewHouseholdsAndSkipsExcludedAndErrorRows() {
         ImportPreview preview = ImportPreview.of(rows(

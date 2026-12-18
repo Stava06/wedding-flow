@@ -118,6 +118,7 @@ class ImportEndpointIT extends AbstractPostgresIT {
         assertThat(dup.get("matchedGuestId").asString()).isEqualTo(existing.toString());
         assertThat(dup.get("matchedGuestName").get("firstName").asString()).isEqualTo("Dana");
         assertThat(all.get("items").get(1).get("duplicates")).isEmpty();
+        assertThat(first.get("warnings")).isEmpty();
 
         assertThat(errors(all.get("items").get(2))).containsExactlyInAnyOrder("email:INVALID_EMAIL",
                 "phone:INVALID_PHONE", "plus_one_allowance:OUT_OF_RANGE", "needs_seat:NEEDS_SEAT_REQUIRED");
@@ -141,6 +142,25 @@ class ImportEndpointIT extends AbstractPostgresIT {
 
         assertThat(api.get(editor, path + "/imports/" + created.id()).body().get("validCount").asInt())
                 .isEqualTo(3);
+    }
+
+    /** D-74: a later row's conflicting household value is reported with the value kept. */
+    @Test
+    void conflictingHouseholdValuesAreWarnings() throws Exception {
+        UUID batch = upload("The Levis,Dana,,,,,,,levis@example.test,,1,\nThe Levis,Tom,,,,,,,tom@example.test,,1,\n",
+                HEADER);
+        JsonNode rows = api.get(editor, path + "/imports/" + batch + "/rows").body().get("items");
+        assertThat(rows.get(0).get("warnings")).isEmpty();
+        JsonNode warning = rows.get(1).get("warnings").get(0);
+        assertThat(warning.get("column").asString()).isEqualTo("household_email");
+        assertThat(warning.get("code").asString()).isEqualTo("HOUSEHOLD_VALUE_CONFLICT");
+        assertThat(warning.get("keptValue").asString()).isEqualTo("levis@example.test");
+        assertThat(warning.get("keptRowNo").asInt()).isEqualTo(1);
+        assertThat(rows.get(1).get("status").asString()).isEqualTo("VALID");
+
+        assertThat(commit(editor, batch, 0, List.of(), "warn").status()).isEqualTo(200);
+        assertThat(rows("SELECT contact_email FROM guest.household WHERE wedding_id = ?", wedding))
+                .containsExactly(Map.of("contact_email", "levis@example.test"));
     }
 
     @Test
@@ -224,6 +244,7 @@ class ImportEndpointIT extends AbstractPostgresIT {
                         "contact_phone", "+972501234567", "a", "1"));
         assertThat(count("SELECT count(*) FROM guest.guest WHERE wedding_id = ? AND origin = 'IMPORT'", wedding))
                 .isEqualTo(3);
+        assertThat(created.body().get("validCount").asInt()).isEqualTo(4);
         assertThat(rows("SELECT t.name FROM guest.tag t WHERE t.wedding_id = ? ORDER BY t.name", wedding))
                 .extracting(r -> r.get("name")).containsExactly("Family", "Friends");
         assertThat(rows("""
