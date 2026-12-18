@@ -121,7 +121,7 @@ class GuestConcurrencyIT extends AbstractPostgresIT {
 
     /**
      * GST-9: a guest created in a household that is being deleted waits on the household's lock
-     * (its FK check) and then fails with 404; no guest is left without a household.
+     * (L3, D-78) and then finds no household: 404; no guest is left without a household.
      */
     @Test
     void aGuestCantBeAddedToAHouseholdBeingDeleted() throws Exception {
@@ -137,6 +137,54 @@ class GuestConcurrencyIT extends AbstractPostgresIT {
         assertThat(results.get(1).status()).isEqualTo(404);
         assertThat(count("SELECT count(*) FROM guest.guest WHERE wedding_id = ?", wedding)).isZero();
         assertThat(count("SELECT count(*) FROM invitation.invitation WHERE wedding_id = ?", wedding)).isZero();
+    }
+
+    /**
+     * D-78 (#39 review): an erasure of the last member and an add to the same household serialize
+     * on L3. Erasure first: the household is anonymized and its link revoked, and the add then
+     * finds it anonymized (409 {@code ANONYMIZED}).
+     */
+    @Test
+    void anAddQueuedBehindTheLastErasureIsRefused() throws Exception {
+        UUID id = household("Levis");
+        UUID last = guest(id, "Dana");
+
+        List<Response> results = whileRowIsHeld("guest.household", id, "FOR UPDATE", holder -> {
+                },
+                () -> api.postJson(alice, path + "/guests/" + last + "/erasure", Map.of()),
+                () -> api.postJson(bob, path + "/guests", Map.of("householdId", id, "firstName", "Late")));
+
+        assertThat(results.get(0).status()).isEqualTo(200);
+        assertThat(results.get(1).status()).isEqualTo(409);
+        assertThat(results.get(1).code()).isEqualTo("ANONYMIZED");
+        assertThat(count("SELECT count(*) FROM guest.household WHERE id = ? AND anonymized_at IS NOT NULL", id))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM guest.guest WHERE household_id = ?", id)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM invitation.invitation WHERE household_id = ? AND token_hash IS NULL",
+                id)).isEqualTo(1);
+    }
+
+    /**
+     * D-78 (#39 review): add first. The erasure waits for it, then counts the new member, so the
+     * household stays as it is and its link keeps working.
+     */
+    @Test
+    void anErasureQueuedBehindAnAddLeavesTheHouseholdOpen() throws Exception {
+        UUID id = household("Levis");
+        UUID last = guest(id, "Dana");
+
+        List<Response> results = whileRowIsHeld("guest.household", id, "FOR UPDATE", holder -> {
+                },
+                () -> api.postJson(bob, path + "/guests", Map.of("householdId", id, "firstName", "Early")),
+                () -> api.postJson(alice, path + "/guests/" + last + "/erasure", Map.of()));
+
+        assertThat(results.get(0).status()).isEqualTo(201);
+        assertThat(results.get(1).status()).isEqualTo(200);
+        assertThat(results.get(1).body().get("anonymized").asBoolean()).isTrue();
+        assertThat(count("SELECT count(*) FROM guest.household WHERE id = ? AND anonymized_at IS NULL", id))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM invitation.invitation WHERE household_id = ? AND token_hash IS NOT NULL "
+                + "AND anonymized_at IS NULL AND revoked_at IS NULL", id)).isEqualTo(1);
     }
 
     /** D-27: two moves of the same guest from the same version: one wins, the other is stale; no deadlock. */

@@ -550,6 +550,30 @@ class GuestEndpointIT extends AbstractPostgresIT {
         assertThat(resolves(hash)).as("the old link no longer resolves").isFalse();
     }
 
+    /** API.md §B4 (D-78, #39 review): an anonymized household takes no new members, by add or by move. */
+    @Test
+    void anAnonymizedHouseholdTakesNoNewMembers() throws Exception {
+        UUID gone = household("Levis");
+        UUID last = guest(gone, "Dana", Map.of());
+        assertThat(api.postJson(editor, path + "/guests/" + last + "/erasure", Map.of()).status()).isEqualTo(200);
+
+        Response added = api.postJson(editor, path + "/guests", Map.of("householdId", gone, "firstName", "Late"));
+        assertThat(added.status()).isEqualTo(409);
+        assertThat(added.problem()).isEqualTo("conflict");
+        assertThat(added.code()).isEqualTo("ANONYMIZED");
+
+        UUID other = household("Cohens");
+        UUID ori = guest(other, "Ori", Map.of());
+        Response moved = api.postJson(editor, path + "/guests/move", Map.of("targetHouseholdId", gone, "guests",
+                List.of(Map.of("id", ori, "version", 0, "fromHouseholdId", other))));
+        assertThat(moved.status()).isEqualTo(409);
+        assertThat(moved.code()).isEqualTo("ANONYMIZED");
+
+        assertThat(count("SELECT count(*) FROM guest.guest WHERE household_id = ?", gone)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM guest.guest WHERE id = ? AND household_id = ? AND version = 0",
+                ori, other)).isEqualTo(1);
+    }
+
     // ---- review follow-ups: null and oversized tag lists, expanding names, ';' in tags ------------
 
     @Test
