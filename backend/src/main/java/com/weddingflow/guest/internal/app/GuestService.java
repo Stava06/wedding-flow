@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.audit.AuditAction;
 import com.weddingflow.guest.GuestDeleted;
+import com.weddingflow.guest.GuestDeletionStarting;
 import com.weddingflow.guest.GuestHouseholdChanged;
 import com.weddingflow.guest.GuestOrigin;
 import com.weddingflow.guest.GuestSeatRequirementChanged;
@@ -57,16 +58,19 @@ public class GuestService {
     private final GuestSql sql;
     private final GuestRepository guests;
     private final GuestTagging tagging;
+    private final HouseholdAnonymization anonymization;
     private final ApplicationEventPublisher events;
     private final GuestAudit audit;
     private final Clock clock;
 
     GuestService(WeddingAccess access, GuestSql sql, GuestRepository guests, GuestTagging tagging,
-                 ApplicationEventPublisher events, GuestAudit audit, Clock clock) {
+                 HouseholdAnonymization anonymization, ApplicationEventPublisher events, GuestAudit audit,
+                 Clock clock) {
         this.access = access;
         this.sql = sql;
         this.guests = guests;
         this.tagging = tagging;
+        this.anonymization = anonymization;
         this.events = events;
         this.audit = audit;
         this.clock = clock;
@@ -146,20 +150,27 @@ public class GuestService {
     /**
      * {@code deleteGuest} (CONCURRENCY §7): the household read unlocked, L3, then L4
      * {@code FOR UPDATE} re-checking that household. 0 rows → the guest moved or was deleted in
-     * between: {@link ConcurrentMoveDetected}, and the retry finds the new state (or 404).
+     * between: {@link ConcurrentMoveDetected}, and the retry finds the new state (or 404). D-80:
+     * a household left with erased members only is anonymized and its link revoked, as after an
+     * erasure ({@link #lockHouseholdsToAnonymize}).
      */
     @RetryOnTransientDbError
     @Transactional
     public void delete(WeddingId wedding, GuestId id) {
         WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
         UUID household = sql.householdOf(wedding.value(), id.value()).orElseThrow(GuestProblems::notFound);
+        Instant now = clock.instant();
+        Set<UUID> households = Set.of(household);
+        Set<UUID> deleted = Set.of(id.value());
+        Set<UUID> preLocked = lockHouseholdsToAnonymize(wedding, households, deleted, now);       // L2
         if (!sql.lockHousehold(wedding.value(), household)                                   // L3
                 || !sql.lockGuestForDeletion(wedding.value(), id.value(), household)) {      // L4
             throw new ConcurrentMoveDetected();
         }
-        Instant now = clock.instant();
+        List<UUID> toAnonymize = householdsToAnonymize(wedding, households, deleted, preLocked);
         events.publishEvent(new GuestDeleted(wedding, HouseholdId.of(household), id, GuestDeleted.Reason.COUPLE, now));
-        sql.deleteGuests(wedding.value(), List.of(id.value()));
+        sql.deleteGuests(wedding.value(), deleted);
+        anonymize(wedding, toAnonymize, now);
         audit.record(wedding, ctx.userId(), AuditAction.GUEST_DELETED, GuestAudit.GUEST, id.value(),
                 Map.of("householdId", household), Map.of());
     }
@@ -167,7 +178,7 @@ public class GuestService {
     /**
      * {@code bulkDeleteGuests}: all or nothing; any unknown id → 404. Households L3 ascending,
      * then guests L4 ascending with their household re-checked (CONCURRENCY §7). One audit entry
-     * per guest (PRV-5).
+     * per guest (PRV-5). D-80 as for {@link #delete}.
      */
     @RetryOnTransientDbError
     @Transactional
@@ -179,21 +190,61 @@ public class GuestService {
             throw GuestProblems.notFound();
         }
         Set<UUID> householdIds = new TreeSet<>(householdOf.values());
+        Instant now = clock.instant();
+        Set<UUID> preLocked = lockHouseholdsToAnonymize(wedding, householdIds, ids, now);           // L2
         if (sql.lockHouseholds(wedding.value(), householdIds).size() != householdIds.size()          // L3
                 || sql.lockGuestsForDeletion(wedding.value(), householdOf).size() != ids.size()) {  // L4
             throw new ConcurrentMoveDetected();
         }
-        Instant now = clock.instant();
+        List<UUID> toAnonymize = householdsToAnonymize(wedding, householdIds, ids, preLocked);
         for (UUID id : new TreeSet<>(ids)) {
             events.publishEvent(new GuestDeleted(wedding, HouseholdId.of(householdOf.get(id)), GuestId.of(id),
                     GuestDeleted.Reason.COUPLE, now));
         }
         sql.deleteGuests(wedding.value(), ids);
+        anonymize(wedding, toAnonymize, now);
         for (UUID id : new TreeSet<>(ids)) {
             audit.record(wedding, ctx.userId(), AuditAction.GUEST_DELETED, GuestAudit.GUEST, id,
                     Map.of("householdId", householdOf.get(id)), Map.of());
         }
         return ids.size();
+    }
+
+    /**
+     * D-80, first step (D-35 rule): read unlocked which households the deletion may leave with
+     * erased members only, and have {@code invitation} lock their invitations (L2, ascending)
+     * through {@link GuestDeletionStarting} before any L3. Returns the households pre-locked.
+     */
+    private Set<UUID> lockHouseholdsToAnonymize(WeddingId wedding, Set<UUID> households, Set<UUID> deleted,
+                                                Instant now) {
+        List<UUID> candidates = sql.householdsLeftWithOnlyErasedMembers(wedding.value(), households, deleted);
+        if (!candidates.isEmpty()) {
+            events.publishEvent(new GuestDeletionStarting(wedding,
+                    candidates.stream().map(HouseholdId::of).toList(), now));
+        }
+        return Set.copyOf(candidates);
+    }
+
+    /**
+     * D-80, under L3: the decision, re-read now that no member can be erased, added or moved in.
+     * A household that qualifies only now (a member erased or moved out after the unlocked read)
+     * has no L2 yet, and taking it now would go back up the lock order: {@link ConcurrentMoveDetected},
+     * and the retry pre-locks it.
+     */
+    private List<UUID> householdsToAnonymize(WeddingId wedding, Set<UUID> households, Set<UUID> deleted,
+                                             Set<UUID> preLocked) {
+        List<UUID> qualifying = sql.householdsLeftWithOnlyErasedMembers(wedding.value(), households, deleted);
+        if (!preLocked.containsAll(qualifying)) {
+            throw new ConcurrentMoveDetected();
+        }
+        return qualifying;
+    }
+
+    /** D-80: after the delete, the same anonymization and link revocation as an erasure (D-77, D-78). */
+    private void anonymize(WeddingId wedding, List<UUID> households, Instant now) {
+        for (UUID household : households) {
+            anonymization.anonymizeIfNoUnerasedMember(wedding, household, now);
+        }
     }
 
     /**
