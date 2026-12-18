@@ -70,7 +70,7 @@ flowchart LR
 | Boundary | Crossing | Main controls |
 |---|---|---|
 | TB1 Internet → edge | All browser traffic | TLS (ACME), HSTS, CSP and headers (API.md §A12), `request_body max_size`; only 80/443 exposed (ADR-006) |
-| TB2 Edge → app chains | Proxied requests | App trusts `X-Forwarded-For` only from Caddy's subnet (API.md §A8); two filter chains with disjoint credentials (LLD §9.1) |
+| TB2 Edge → app chains | Proxied requests | App trusts `X-Forwarded-For` only from Caddy's fixed address (a `/32`, API.md §A8); two filter chains with disjoint credentials (LLD §9.1) |
 | TB3 App → DB | SQL | Non-owner `wf_app` without `BYPASSRLS` (D-21), composite FKs, RLS from slice 7.6 (D-10), definer functions only for cross-wedding lookups (TEN §4) |
 | TB4 App ↔ Keycloak | OIDC back channel | Confidential client + PKCE, ID-token validation, signed logout tokens, admin client limited to `manage-users` (ADR-004) |
 | TB5 App → third parties | Login federation, email, backups | Tokens rendered into emails only at send time (HLD §6.3); provider idempotency key; backups encrypted |
@@ -86,7 +86,7 @@ flowchart LR
 | TM-S3 | Credential stuffing / brute force on the login form | Keycloak brute-force detection, password policy (§6); app limits on login start/callback (L1/L2) | ADR-004; API.md §A8; D-43 |
 | TM-S4 | Guessing or enumerating invitation tokens | 256-bit random token; lookup by SHA-256 hash via a definer function; generic 404 for every cause; failed-lookup bucket P2 | INV-2, D-14, D-22, RSVP-7, US-04; T7, AT-03, AT-04 |
 | TM-S5 | Leaked/forwarded co-owner invite grants OWNER | Accept only with the invited, verified email (case-insensitive); single use; 7-day expiry; owner-only creation and revocation; not acceptable on a read-only wedding, and pending invites are revoked when the wedding is cancelled or archived; generic `invalid-invite`; U2 bucket | IAM-6, D-26, LLD §5.4; T7, AT-09 |
-| TM-S6 | Spoofed `X-Forwarded-For` to dodge per-IP limits or poison logs | Caddy ignores incoming `X-Forwarded-*` (no `trusted_proxies`); app trusts the header only from Caddy's pinned subnet | HLD §9.2, API.md §A8; AT-11 |
+| TM-S6 | Spoofed `X-Forwarded-For` to dodge per-IP limits or poison logs | Caddy ignores incoming `X-Forwarded-*` (no `trusted_proxies`); app trusts the header only from Caddy's fixed address (`WF_TRUSTED_PROXIES`, a `/32` on the private `edge` network; amended 2026-12-18, PR #40) | HLD §9.2, API.md §A8; AT-11 |
 | TM-S7 | Forged back-channel logout token (mass logout) | Spring Security validates signature, issuer, `aud` of logout tokens against Keycloak's JWKS | D-24, LLD §9.2; S7 |
 
 ### Tampering
