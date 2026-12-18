@@ -4110,6 +4110,7 @@ components:
           - PREVIEWED
           - COMMITTED
           - CANCELLED
+          - EXPIRED
         validCount:
           type: integer
           format: int32
