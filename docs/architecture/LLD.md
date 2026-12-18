@@ -757,6 +757,26 @@ sequenceDiagram
 ```
 Any failure rolls back everything (all-or-nothing, CONC §9). The CSV parser is FastCSV (D-49, answer to Q-L6).
 
+**As built in slice 7.3 (import):**
+- **Order in `commitImport`.** The steps run in this order:
+  1. `excludedRows` is validated (1–2,000; `/excludedRows/<i>` `OUT_OF_RANGE`).
+  2. `SET LOCAL statement_timeout = '60s'`.
+  3. `require(EDITOR, WRITE)`.
+  4. The `Idempotency-Key` placeholder (`platform.idempotency`, a named interface).
+  5. The batch `FOR UPDATE`.
+  6. The wedding row (L1 via `requireUnderWeddingLock`), taken only when the committed rows carry tags, so the 200-tag cap is counted under the same lock as `createTag`.
+
+  The fingerprint covers the import id, `version` and the sorted, de-duplicated `excludedRows`.
+- **Committed and expired batches.** A batch that is already `COMMITTED` returns its stored `result` under any key, without checking `version` or `excludedRows`. Expiry is decided by the database clock (`expires_at <= now()`), like the purge function. The `import-not-committable` Problem's `importStatus` is `CANCELLED`, `COMMITTED` or `EXPIRED`.
+- **Households.** Rows with the same normalized `household` value form one new household, in first-appearance order. Its `household_email`, `household_phone` and `plus_one_allowance` are the first non-empty values among its included rows.
+- **Duplicate warnings.** They are computed for valid rows only, against the wedding's non-anonymized guests and the earlier valid rows. A row can list both kinds of match for the same key (`matchedGuestId`, then `matchedRowNo`).
+- **Tag cap.** In the preview, rows whose new tags would pass 200 tags are errors (`tags`, `LIMIT_REACHED`). At commit, the cap is checked again; passing it there is a 400 with `LIMIT_REACHED` at pointer `""`, and everything rolls back.
+- **Header.** The header may contain the export's read-only columns, which are ignored. A trailing empty header cell is ignored too.
+- **Formula guard.** A leading `'` before `= + - @ TAB CR` is removed, which undoes the export's guard. An exported file therefore imports back unchanged, including E.164 phone numbers.
+- **Malformed CSV.** A file FastCSV can't parse (an unclosed quote) is 400 with `MALFORMED_BODY` at `/file`.
+- **Purge jobs.** Previews are purged hourly at minute 23 (`weddingflow.guest.import-purge-cron`) and idempotency keys hourly at minute 13 (`weddingflow.idempotency.purge-cron`).
+- **Rate limit.** W3 is not enforced yet.
+
 ### 6.3 Invitation send with a required Idempotency-Key (INV-4, D-33)
 
 ```mermaid
