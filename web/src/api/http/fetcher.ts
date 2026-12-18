@@ -13,6 +13,9 @@ export type ErrorType<_SpecError> = ApiProblemError | ApiNetworkError;
 export const CSRF_COOKIE = '__Host-XSRF-TOKEN';
 export const CSRF_HEADER = 'X-XSRF-TOKEN';
 
+/** `getMe`: its response sets the `__Host-XSRF-TOKEN` cookie (API.md §A10). */
+const ME_PATH = '/api/v1/users/me';
+
 /** RFC 9110 §9.2.1 safe methods; everything else carries the CSRF header. */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
@@ -134,11 +137,13 @@ function buildHeaders(method: string, url: string, initHeaders: HeadersInit | un
  * - 503 with `Retry-After` ≤ 10 s is retried once after the delay (D-36): the server rolled the
  *   transaction back on a lock timeout, so repeating the request is safe for every method.
  *   Longer retry policies (the Idempotency-Key endpoints, TanStack Query's read retries) sit above.
+ * - 403 `CSRF` on an unsafe method: one `getMe` (which sets a fresh cookie), then one retry with
+ *   the new token (UX.md §7). A second failure rejects.
  * - 401 calls the registered unauthenticated handler before rejecting.
  */
 export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
-  const request: RequestInit = {
+  let request: RequestInit = {
     ...init,
     method,
     credentials: 'same-origin',
@@ -146,6 +151,7 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
   };
 
   let retried = false;
+  let csrfRetried = false;
   for (;;) {
     let response: Response;
     try {
@@ -168,6 +174,18 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
     }
 
     const error = new ApiProblemError(toProblemDetails(await readBody(response), response.status), retryAfter);
+    if (response.status === 403 && error.code === 'CSRF' && !SAFE_METHODS.has(method) && !csrfRetried) {
+      // UX.md §7: a missing or rotated token is silent. One getMe sets a fresh cookie (API.md §A10),
+      // then the request is repeated once with it. A second CSRF failure is thrown to the caller.
+      csrfRetried = true;
+      try {
+        await apiFetch<unknown>(ME_PATH, { signal: init.signal ?? null });
+      } catch {
+        throw error;
+      }
+      request = { ...request, headers: buildHeaders(method, url, init.headers) };
+      continue;
+    }
     if (response.status === 401) unauthenticatedHandler?.({ method, url });
     throw error;
   }

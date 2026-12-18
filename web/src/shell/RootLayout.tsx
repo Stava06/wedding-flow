@@ -4,6 +4,7 @@ import { Outlet, useHref, useLocation, useNavigate, type NavigateOptions } from 
 import { LiveRegionProvider } from './LiveRegions';
 import { InitialLocationContext } from './navigation';
 import { SessionExpiredDialog, useSessionExpiry } from './SessionExpiry';
+import { ToastProvider } from './Toasts';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -30,8 +31,10 @@ export function RootLayout() {
     >
       <InitialLocationContext value={location.key === initialKey}>
         <LiveRegionProvider>
-          <Outlet />
-          <SessionExpiry />
+          <ToastProvider>
+            <Outlet />
+            <SessionExpiry />
+          </ToastProvider>
         </LiveRegionProvider>
       </InitialLocationContext>
     </RouterProvider>

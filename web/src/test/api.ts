@@ -2,7 +2,7 @@
 // `document.cookie` by a jar the handlers can write to (jsdom rejects `__Host-` cookies on http).
 // Installed for every test by setup.ts; tests change `api.routes` before rendering.
 import { vi, type Mock } from 'vitest';
-import type { Me } from '../api/generated/model';
+import type { Me, Wedding } from '../api/generated/model';
 import { CSRF_COOKIE } from '../api/http/fetcher';
 
 export const ME_PATH = 'GET /api/v1/users/me';
@@ -28,6 +28,37 @@ export function me(overrides: Partial<Me> = {}): Me {
 
 export function wedding(id: string, displayName: string): Me['weddings'][number] {
   return { id, displayName, eventDate: '2027-06-20', status: 'PLANNING', role: 'OWNER', inMyWorkspace: true };
+}
+
+export const WEDDING_PATH = `GET /api/v1/weddings/${WEDDING_ID}`;
+
+/** A `Wedding` (getWedding) with the caller as OWNER, in planning. Synthetic data only. */
+export function weddingDetail(overrides: Partial<Wedding> = {}): Wedding {
+  return {
+    id: WEDDING_ID,
+    displayName: 'Dana & Noa',
+    partner1Name: 'Dana',
+    partner2Name: 'Noa',
+    eventDate: '2027-06-20',
+    startTime: '18:00',
+    timeZone: 'Europe/Lisbon',
+    venueName: 'Quinta do Mar',
+    venueAddress: null,
+    currency: 'EUR',
+    rsvpDeadline: '2027-05-30',
+    expectedGuestCount: 120,
+    locale: 'en',
+    invitationMessage: null,
+    status: 'PLANNING',
+    completedAt: null,
+    archivedAt: null,
+    cancelledAt: null,
+    myRole: 'OWNER',
+    version: 3,
+    createdAt: '2026-12-01T10:00:00Z',
+    updatedAt: '2026-12-01T10:00:00Z',
+    ...overrides,
+  };
 }
 
 export function json(body: unknown, status = 200): Response {
@@ -79,6 +110,22 @@ export function installMockApi(): void {
         api.setCsrfCookie();
         return json(me());
       },
+    ],
+    [WEDDING_PATH, () => json(weddingDetail())],
+    // The read-only banner lists members (ownerless line); by default the caller is the owner.
+    [
+      `GET /api/v1/weddings/${WEDDING_ID}/members`,
+      () =>
+        json([
+          {
+            userId: '0190a1b2-0000-7000-8000-0000000000aa',
+            displayName: 'Dana Levi',
+            email: 'dana@example.test',
+            role: 'OWNER',
+            joinedAt: '2026-12-01T10:00:00Z',
+            version: 1,
+          },
+        ]),
     ],
   ]);
   api.cookies = new Map();

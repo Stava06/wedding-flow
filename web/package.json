@@ -12,12 +12,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint --max-warnings 0 .",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p e2e/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "api:generate": "node scripts/generate-api.mjs",
     "check:csp": "node scripts/check-csp.mjs",
-    "check:csp:browser": "node scripts/check-csp-browser.mjs"
+    "check:csp:browser": "node scripts/check-csp-browser.mjs",
+    "test:e2e": "playwright test -c e2e/playwright.config.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",
@@ -28,7 +29,9 @@
     "react-router": "8.5.5"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
