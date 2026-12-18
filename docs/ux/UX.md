@@ -609,10 +609,12 @@ flowchart TD
     K -- "200 weddingId, role" --> L["Delete stored token, open wedding dashboard, toast with role"]
     K -- "404 invalid-invite" --> M["Delete stored token, explain, show signed-in email, offer sign out"]
     K -- "429" --> N["Delete stored token, try again later"]
+    K -- "5xx or network error (D-71)" --> P["Keep stored token, something went wrong, Try again"]
+    P --> K
     M --> O["Sign out and use another account"]
     O --> A
 ```
-The stored invite entry is also deleted on logout (including "Sign out and use another account"), before the `/logout` form post (API.md §B2 step 4).
+The stored invite entry is also deleted on logout (including "Sign out and use another account"), before the `/logout` form post (API.md §B2 step 4). A 5xx or network error on the accept keeps it (still at most 1 h) and offers "Try again" (D-71); a 401 keeps it for the sign-in round trip.
 
 ### 10.7 Account deletion with the preview hash (PRV-4, D-17, D-39, D-47)
 ```mermaid

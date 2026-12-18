@@ -226,7 +226,7 @@ type DeleteAccountRequest = { confirmation: 'DELETE'; previewHash: string };
 1. On load of `/invite`, read the fragment and remove it at once with `history.replaceState` (`no-referrer` covers the instant before).
 2. Store `{ token, expiresAt: now + 1 h }` in `sessionStorage` (tab-scoped, same-origin), because the fragment doesn't survive the OIDC round trip; ignore and delete an entry past `expiresAt`.
 3. Sign in if needed, then post the token once.
-4. **Delete the entry on every terminal outcome** (200, 404, 429, any other error) and on logout.
+4. **Delete the entry on every terminal outcome** (200, 404, 429, any other non-retryable 4xx) and on logout. A 5xx or network error (after the D-36 retry) is **not** terminal: the entry is kept, still bounded by `expiresAt`, so the page's "Try again" can post it again (D-71). A 401 isn't terminal either: the entry stays for the sign-in round trip (step 3).
 5. A brand-new partner who verifies their email in a new tab (Keycloak's verification link) has no `sessionStorage` there: the SPA shows "open your invite link again" (the invite is still unused, so the link still works).
 
 Exposure versus the RSVP token: the only extra place is `sessionStorage` for ≤ 1 h, reachable only by script on our origin (XSS, TM-I6), which could act as the user anyway; and the token is useless without the invited, verified email (D-26).

@@ -1,6 +1,7 @@
 package com.weddingflow.platform.crypto;
 
 import java.util.Base64;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -62,6 +63,11 @@ public final class TokenKeyRing {
 
     Optional<Key> byId(String kid) {
         return Optional.ofNullable(kid == null ? null : byId.get(kid));
+    }
+
+    /** Every key, active or decrypt-only (for {@link ThrowawayKeyGuard}). */
+    Collection<Key> keys() {
+        return byId.values();
     }
 
     @Override

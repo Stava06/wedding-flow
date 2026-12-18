@@ -1,0 +1,178 @@
+// axe-core on every slice 7.2 route, in the light and the dark theme (D-70), in a real browser so
+// colour contrast is checked too (jsdom can't compute it; src/test/weddings.a11y.test.tsx covers
+// the rest without contrast).
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
+import type { FakeBff } from './fakeBff';
+import { WEDDING_ID } from './fakeBff';
+
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+interface Screen {
+  name: string;
+  path: string;
+  setup?: (bff: FakeBff) => void;
+  /** Brings the screen to the state under test and waits for it, so axe checks real content. */
+  ready: (page: Page, bff: FakeBff) => Promise<void>;
+}
+
+const SCREENS: Screen[] = [
+  {
+    name: 'wedding list (empty)',
+    path: '/weddings',
+    ready: (page) => expect(page.getByText("You don't have a wedding yet")).toBeVisible(),
+  },
+  {
+    name: 'wedding list',
+    path: '/weddings',
+    setup: (bff) => bff.addWedding(),
+    ready: (page) => expect(page.getByRole('link', { name: /Dana & Noa/ }).first()).toBeVisible(),
+  },
+  {
+    name: 'create wedding',
+    path: '/weddings/new',
+    ready: (page) => expect(page.getByRole('heading', { level: 2, name: 'The basics' })).toBeVisible(),
+  },
+  {
+    name: 'settings: details',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => bff.addWedding(),
+    ready: (page) => expect(page.getByRole('textbox', { name: /^Venue name/ })).toHaveValue('Quinta do Mar'),
+  },
+  {
+    name: 'settings: meal options',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => {
+      bff.addWedding();
+      bff.meals.set(WEDDING_ID, [
+        { id: '0190a1b2-0000-7000-8000-0000000000m1', name: 'Fish', sortOrder: 10, retired: false, version: 1 },
+        { id: '0190a1b2-0000-7000-8000-0000000000m2', name: 'Vegan', sortOrder: 20, retired: false, version: 1 },
+        { id: '0190a1b2-0000-7000-8000-0000000000m3', name: 'Beef', sortOrder: 30, retired: true, version: 2 },
+      ]);
+    },
+    ready: async (page) => {
+      await page.getByRole('tab', { name: 'Meal options' }).click();
+      await expect(page.getByText('Vegan')).toBeVisible();
+    },
+  },
+  {
+    name: 'settings: details (viewer, cancelled)',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => bff.addWedding({ myRole: 'VIEWER', status: 'CANCELLED', cancelledAt: '2026-12-10T10:00:00Z' }),
+    ready: (page) => expect(page.getByText('Quinta do Mar')).toBeVisible(),
+  },
+  {
+    name: 'members (owner, with a pending invite)',
+    path: `/weddings/${WEDDING_ID}/settings/members`,
+    setup: (bff) => {
+      bff.addWedding();
+      bff.invites.set(WEDDING_ID, [
+        {
+          id: '0190a1b2-0000-7000-8000-0000000000i1',
+          email: 'jo@example.test',
+          role: 'EDITOR',
+          status: 'PENDING',
+          expiresAt: '2026-12-23T10:00:00Z',
+          createdAt: '2026-12-16T10:00:00Z',
+          invitedByUserId: '0190a1b2-0000-7000-8000-0000000000aa',
+        },
+      ]);
+    },
+    ready: (page) => expect(page.getByText('jo@example.test')).toBeVisible(),
+  },
+  {
+    name: 'members (editor)',
+    path: `/weddings/${WEDDING_ID}/settings/members`,
+    setup: (bff) => bff.addWedding({ myRole: 'EDITOR' }),
+    ready: (page) => expect(page.getByRole('button', { name: 'Leave…' })).toBeVisible(),
+  },
+  {
+    name: 'cancel or delete',
+    path: `/weddings/${WEDDING_ID}/settings/danger`,
+    setup: (bff) => bff.addWedding(),
+    ready: (page) => expect(page.getByRole('button', { name: 'Delete wedding' })).toBeVisible(),
+  },
+  {
+    name: 'create wedding, step 2',
+    path: '/weddings/new',
+    ready: async (page) => {
+      await page.getByRole('textbox', { name: /^Partner 1 name/ }).fill('Dana');
+      await page.getByLabel(/^Wedding date/).fill('2027-06-20');
+      await page.getByRole('button', { name: 'Next' }).click();
+      await expect(page.getByRole('heading', { level: 2, name: 'Details for guests' })).toBeVisible();
+    },
+  },
+  {
+    name: 'settings: 409 conflict',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => bff.addWedding(),
+    ready: async (page, bff) => {
+      const venue = page.getByRole('textbox', { name: /^Venue name/ });
+      await expect(venue).toHaveValue('Quinta do Mar');
+      await venue.fill('Casa Azul');
+      bff.editAsPartner(WEDDING_ID, { venueName: 'Quinta Velha' }); // a co-owner saves meanwhile
+      await page.getByRole('button', { name: 'Save changes' }).click();
+      await expect(page.getByRole('button', { name: 'Keep mine' })).toBeVisible();
+    },
+  },
+  {
+    name: 'members: open confirmation dialog',
+    path: `/weddings/${WEDDING_ID}/settings/members`,
+    setup: (bff) => bff.addWedding(),
+    ready: async (page) => {
+      await page.getByRole('button', { name: /Remove .*Alex Cohen/ }).click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  },
+  {
+    name: 'archived wedding banner',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => bff.addWedding({ status: 'ARCHIVED', archivedAt: '2027-07-21T00:00:00Z', myRole: 'EDITOR' }),
+    ready: (page) => expect(page.getByText(/This wedding was archived on .* and is read-only\./).first()).toBeVisible(),
+  },
+  {
+    name: 'ownerless read-only wedding',
+    path: `/weddings/${WEDDING_ID}/settings/members`,
+    // Both remaining members are editors: the last owner has left (D-47).
+    setup: (bff) => bff.addWedding({ status: 'CANCELLED', cancelledAt: '2026-12-10T10:00:00Z', myRole: 'EDITOR' }),
+    ready: (page) => expect(page.getByText(/This wedding has no owner\./).first()).toBeVisible(),
+  },
+  {
+    name: 'invite (signed out)',
+    path: '/invite#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    setup: (bff) => {
+      bff.signedIn = false;
+    },
+    ready: (page) => expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible(),
+  },
+  {
+    name: 'invite (not valid)',
+    path: '/invite#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    ready: (page) => expect(page.getByText(/This invite can't be used with this account/)).toBeVisible(),
+  },
+];
+
+for (const theme of ['light', 'dark'] as const) {
+  test.describe(`axe, ${theme} theme`, () => {
+    for (const screen of SCREENS) {
+      test(screen.name, async ({ page, bff }) => {
+        screen.setup?.(bff);
+        await page.addInitScript((value) => {
+          localStorage.setItem('wf.theme', value);
+        }, theme);
+        await page.goto(screen.path);
+        await screen.ready(page, bff);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+
+        const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+        const violations = results.violations.map((v) => ({
+          id: v.id,
+          impact: v.impact,
+          nodes: v.nodes.map((n) => `${n.target.join(' ')}: ${n.failureSummary ?? ''}`),
+        }));
+        expect(violations).toEqual([]);
+      });
+    }
+  });
+}

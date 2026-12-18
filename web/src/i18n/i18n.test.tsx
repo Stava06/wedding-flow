@@ -83,6 +83,21 @@ const SAMPLE_VALUES = {
   capacity: 10,
   name: 'Dana Levi',
   traceId: '4bf92f3577b34da6',
+  text: 'Invite sent.',
+  max: 200,
+  min: 0,
+  seconds: 30,
+  role: 'Owner',
+  date: '23 Dec 2026',
+  zone: 'Europe/Lisbon',
+  value: 'Cohen family',
+  email: 'jo@example.test',
+  wedding: 'Dana & Alex',
+  step: 1,
+  total: 2,
+  time: '14:02',
+  field: 'Wedding name',
+  message: 'Enter a value.',
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */
