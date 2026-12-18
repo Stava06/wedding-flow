@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -168,12 +169,7 @@ public class GuestImportSql {
                 """)
                 .param("wedding", wedding)
                 .param("names", names.toArray(String[]::new))
-                .query((ResultSet rs) -> {
-                    while (rs.next()) {
-                        out.put(rs.getString(1), rs.getObject(2, UUID.class));
-                    }
-                    return null;
-                });
+                .query((RowCallbackHandler) rs -> out.put(rs.getString(1), rs.getObject(2, UUID.class)));
         return out;
     }
 
@@ -201,12 +197,8 @@ public class GuestImportSql {
         jdbc.sql("SELECT id, first_name, last_name FROM guest.guest WHERE wedding_id = :wedding AND id = ANY (:ids)")
                 .param("wedding", wedding)
                 .param("ids", guests.stream().sorted().toArray(UUID[]::new))
-                .query((ResultSet rs) -> {
-                    while (rs.next()) {
-                        out.put(rs.getObject(1, UUID.class), new Name(rs.getString(2), rs.getString(3)));
-                    }
-                    return null;
-                });
+                .query((RowCallbackHandler) rs -> out.put(rs.getObject(1, UUID.class),
+                        new Name(rs.getString(2), rs.getString(3))));
         return out;
     }
 

@@ -16,6 +16,7 @@ import java.util.Set;
 import de.siegmar.fastcsv.reader.CsvParseException;
 import de.siegmar.fastcsv.reader.CsvReader;
 import de.siegmar.fastcsv.reader.CsvRecord;
+import de.siegmar.fastcsv.reader.FieldMismatchStrategy;
 
 import com.weddingflow.shared.DomainProblem;
 import com.weddingflow.shared.FieldErrorCode;
@@ -69,8 +70,9 @@ public final class ImportCsv {
         }
         CsvReader<CsvRecord> reader = CsvReader.builder()
                 .skipEmptyLines(true)
-                .allowExtraFields(true)
-                .allowMissingFields(true)
+                .extraFieldStrategy(FieldMismatchStrategy.IGNORE)
+                .missingFieldStrategy(FieldMismatchStrategy.IGNORE)
+                .allowUnclosedQuote(false)   // FastCSV 4 accepts one at the end of input by default
                 .ofCsvRecord(text);
         try (reader) {
             Map<Integer, String> columns = null;
