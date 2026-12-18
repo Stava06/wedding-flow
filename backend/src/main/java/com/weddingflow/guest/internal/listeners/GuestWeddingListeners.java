@@ -4,11 +4,11 @@ import java.time.Clock;
 import java.time.Instant;
 
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 
 import com.weddingflow.guest.internal.persistence.GuestSql;
-import com.weddingflow.platform.tx.EndOfTransaction;
 import com.weddingflow.shared.TenantContext;
 import com.weddingflow.wedding.WeddingDeleted;
 import com.weddingflow.wedding.WeddingRetentionDue;
@@ -18,29 +18,33 @@ import com.weddingflow.wedding.WeddingRetentionDue;
 class GuestWeddingListeners {
 
     /**
-     * End-of-transaction order of the guest rows' deletion: after {@code invitation} (1), whose
-     * rows reference households, together with {@code seating} (2), before {@code wedding} (3).
-     * Both cross-module FKs are deferred, so the order only keeps the lock order: L2 (taken by
-     * {@code invitation} when the event arrives) before L3 and L4 here.
+     * Position among the {@code WeddingDeleted} listeners (LLD §4.2): after {@code invitation}
+     * (1), which takes L2 on every invitation, before {@code seating} (3).
      */
-    static final int GUEST_END_PHASE_ORDER = 2;
+    static final int WEDDING_DELETED_LISTENER_ORDER = 2;
 
     private final GuestSql sql;
-    private final EndOfTransaction endOfTransaction;
     private final TenantContext tenant;
     private final Clock clock;
 
-    GuestWeddingListeners(GuestSql sql, EndOfTransaction endOfTransaction, TenantContext tenant, Clock clock) {
+    GuestWeddingListeners(GuestSql sql, TenantContext tenant, Clock clock) {
         this.sql = sql;
-        this.endOfTransaction = endOfTransaction;
         this.tenant = tenant;
         this.clock = clock;
     }
 
-    /** WED-6 (LLD §6.7): every household, guest, tag link, tag and import batch of the wedding. */
+    /**
+     * WED-6 (LLD §4.2, §6.7): L3 then L4 immediately, then every household, guest, tag link, tag
+     * and import batch of the wedding. Immediately, not in the end phase: the end-phase actions
+     * of {@code invitation} (answers and history, L5, from slice 7.5) and {@code seating} (L6,
+     * L7) lock levels below this one, so running them first would invert the hierarchy (D-35).
+     * The cross-module FKs to the deleted rows are deferred (D-20), so the order of the deletes
+     * themselves doesn't matter.
+     */
     @EventListener
+    @Order(WEDDING_DELETED_LISTENER_ORDER)
     void on(WeddingDeleted event) {
-        endOfTransaction.run(GUEST_END_PHASE_ORDER, () -> sql.deleteWeddingRows(event.weddingId().value()));
+        sql.deleteWeddingRows(event.weddingId().value());
     }
 
     /**

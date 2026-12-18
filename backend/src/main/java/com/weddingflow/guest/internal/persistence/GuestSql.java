@@ -626,7 +626,12 @@ public class GuestSql {
 
     // ---- wedding deletion (LLD §4.2, §6.7) --------------------------------------------------------
 
-    /** L3 then L4, each ascending id, {@code FOR UPDATE}; then every row of the wedding in this schema. */
+    /**
+     * Wedding deletion (LLD §4.2, §6.7): L3 then L4, each ascending id, {@code FOR UPDATE}, then
+     * every row of the wedding in this schema. Runs when {@code WeddingDeleted} arrives, after
+     * {@code invitation}'s L2 and before any end-phase action, so the deletion keeps the lock
+     * hierarchy L1 → L2 → L3 → L4 → L5….
+     */
     public void deleteWeddingRows(UUID wedding) {
         jdbc.sql("SELECT id FROM guest.household WHERE wedding_id = :wedding ORDER BY id FOR UPDATE")
                 .param("wedding", wedding).query(UUID.class).list();

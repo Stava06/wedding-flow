@@ -160,6 +160,42 @@ class GuestConcurrencyIT extends AbstractPostgresIT {
         assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
     }
 
+    /**
+     * WED-6 (LLD §4.2, §6.7): the wedding deletion takes invitation's L2 first (listener order 1),
+     * then guest's L3 and L4 immediately (order 2), and only then runs the end-phase deletes. While
+     * it waits for a guest row (L4), it must hold the invitations' row locks (RowShareLock on the
+     * table) and the households', but must not have deleted any invitation yet (no
+     * RowExclusiveLock): in slice 7.5 that end-phase delete also takes L5.
+     */
+    @Test
+    void weddingDeletionLocksGuestRowsBeforeTheEndPhase() throws Exception {
+        UUID id = household("Levis");
+        UUID guest = guest(id, "Dana");
+        List<List<String>> seen = new ArrayList<>();
+
+        List<Response> results = whileRowIsHeld("guest.guest", guest, "FOR UPDATE", holder -> {
+            seen.add(tableLocks("invitation.invitation"));
+            seen.add(tableLocks("guest.household"));
+        }, () -> api.postJson(alice, path + "/deletion", Map.of("confirmName", "Dana & Noa")));
+
+        assertThat(results.getFirst().status()).isEqualTo(204);
+        assertThat(seen.get(0)).as("invitation: L2 held, nothing deleted yet").contains("RowShareLock")
+                .doesNotContain("RowExclusiveLock");
+        assertThat(seen.get(1)).as("guest: L3 held before L4").contains("RowShareLock");
+        assertThat(count("SELECT count(*) FROM guest.household WHERE wedding_id = ?", wedding)).isZero();
+        assertThat(count("SELECT count(*) FROM invitation.invitation WHERE wedding_id = ?", wedding)).isZero();
+    }
+
+    /** Table-level locks granted to the waiting app transaction on {@code table}. */
+    private static List<String> tableLocks(String table) throws Exception {
+        return rows("""
+                SELECT l.mode FROM pg_catalog.pg_locks l
+                  JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid
+                 WHERE a.application_name = 'wf-app' AND a.wait_event_type = 'Lock'
+                   AND l.locktype = 'relation' AND l.relation = ?::regclass AND l.granted
+                """, table).stream().map(r -> r.get("mode")).toList();
+    }
+
     // ---- helpers ---------------------------------------------------------------------------------
 
     private UUID household(String name) throws Exception {
