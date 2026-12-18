@@ -94,6 +94,32 @@ server:
         same-site: lax
         path: /
 
+# Actuator on a separate management port (D-65): health only, for Compose, Caddy and deploy
+# checks; never on the application port (the BFF chain denies /actuator/** there). Status only:
+# no details, no components, no discovery page, every other endpoint off. The management
+# server's filter chain is identity's ManagementSecurityConfiguration. ManagementPortIT pins it.
+management:
+  server:
+    port: ${WF_MANAGEMENT_PORT:8081}
+  endpoints:
+    access:
+      default: none                     # every endpoint off unless listed below
+    web:
+      exposure:
+        include: health
+      discovery:
+        enabled: false                  # no /actuator links page
+  endpoint:
+    health:
+      access: read-only
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true                   # /actuator/health/liveness and /readiness
+  health:
+    mail:
+      enabled: false                    # don't connect to the SMTP provider on every probe
+
 # Code-first OpenAPI (D-12, API.md §C1). The document is served only where a profile enables it
 # (local, test: contract generation); off by default, so the demo never exposes it. Keys are
 # sorted so the committed contracts/openapi.yaml is stable.

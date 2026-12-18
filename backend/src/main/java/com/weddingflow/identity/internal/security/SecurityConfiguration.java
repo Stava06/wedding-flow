@@ -157,7 +157,7 @@ class SecurityConfiguration {
      * Spring's defaults keep nosniff, {@code X-Frame-Options: DENY} and the no-store cache
      * headers. HSTS is Caddy's (it sees TLS), so the app's writer is off.
      */
-    private static void apiHeaders(HeadersConfigurer<HttpSecurity> headers) {
+    static void apiHeaders(HeadersConfigurer<HttpSecurity> headers) {
         headers.httpStrictTransportSecurity(h -> h.disable())
                 .contentSecurityPolicy(csp -> csp.policyDirectives(API_CSP))
                 .referrerPolicy(r -> r.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))

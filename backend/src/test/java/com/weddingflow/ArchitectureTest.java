@@ -45,9 +45,10 @@ import org.springframework.transaction.annotation.Transactional;
 import com.weddingflow.shared.AccessIntent;
 
 /**
- * ArchUnit baseline for LLD §11.2. Rules whose subject classes exist since slice 7.1 no longer
- * allow an empty match, so a rename can't make them pass vacuously; the rest keep
- * {@code allowEmptyShould} until their first class lands.
+ * ArchUnit baseline for LLD §11.2. Every rule has subject classes since slice 7.2, so none allows
+ * an empty match (ArchUnit's default {@code failOnEmptyShould}): a rename can't make a rule pass
+ * vacuously. A rule added before its first class lands uses {@code allowEmptyShould(true)} with a
+ * comment, and drops it with that class.
  *
  * <p>Implemented here: no cycles between top-level packages (complements R1), R3, R4 (both
  * parts), R6 (location part), R8, LLD §2.1 (the shared kernel has no Spring or JPA types), and
@@ -134,8 +135,7 @@ class ArchitectureTest {
             .that().areAnnotatedWith(Transactional.class)
             .or().areMetaAnnotatedWith(Transactional.class)
             .should().resideInAnyPackage(
-                    "..internal..app..", "..internal..listeners..", "com.weddingflow.platform.idempotency..")
-            .allowEmptyShould(true);
+                    "..internal..app..", "..internal..listeners..", "com.weddingflow.platform.idempotency..");
 
     /** LLD §2.1: the shared kernel holds value types only, no Spring beans and no JPA types. */
     @ArchTest
@@ -159,8 +159,7 @@ class ArchitectureTest {
                         events.add(SimpleConditionEvent.violated(type, type.getName() + " has no long version"));
                     }
                 }
-            })
-            .allowEmptyShould(true);
+            });
 
     /**
      * R10 (LLD §4.3, §11.2): event records (records with an {@code occurredAt}) carry only ids, enums,
@@ -183,8 +182,7 @@ class ArchitectureTest {
                             .forEach(f -> events.add(SimpleConditionEvent.violated(type,
                                     type.getName() + "." + f.getName() + " has type " + f.getType().getName())));
                 }
-            })
-            .allowEmptyShould(true);
+            });
 
     /**
      * LLD §11.2 R10's explicit allow-list of strings in events: the opaque provider id.
@@ -200,8 +198,7 @@ class ArchitectureTest {
             .that().areMetaAnnotatedWith(Retryable.class).or().areAnnotatedWith(Retryable.class)
             .should().bePublic()
             .andShould().beAnnotatedWith(Transactional.class)
-            .andShould().beDeclaredInClassesThat().resideInAPackage("..internal..app..")
-            .allowEmptyShould(true);
+            .andShould().beDeclaredInClassesThat().resideInAPackage("..internal..app..");
 
     /** R14 (HLD §9.1): token holders override {@code toString}, so a log line never prints a token. */
     @ArchTest
@@ -222,8 +219,7 @@ class ArchitectureTest {
                         events.add(SimpleConditionEvent.violated(type, type.getName() + " doesn't redact toString"));
                     }
                 }
-            })
-            .allowEmptyShould(true);
+            });
 
     /** R15 (D-37, D-47): the intents that pass read-only weddings are used only where designed. */
     @ArchTest
