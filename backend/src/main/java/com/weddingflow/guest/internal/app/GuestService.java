@@ -72,7 +72,11 @@ public class GuestService {
         this.clock = clock;
     }
 
-    /** {@code createGuest}: origin {@code MANUAL}; an unknown household or tag → 404. */
+    /**
+     * {@code createGuest}: origin {@code MANUAL}; an unknown household or tag → 404; an anonymized
+     * household → 409 {@code ANONYMIZED}. L3 on the household first, so an erasure that would
+     * anonymize it (D-78) and this add serialize.
+     */
     @RetryOnTransientDbError
     @Transactional
     public GuestView create(WeddingId wedding, HouseholdId household, GuestInput input) {
@@ -80,13 +84,11 @@ public class GuestService {
         FieldErrors errors = new FieldErrors();
         GuestFields fields = fields(input, "", errors);
         errors.throwIfAny();
-        if (!sql.householdExists(wedding.value(), household.value())) {
-            throw GuestProblems.notFound();
-        }
+        requireOpenHousehold(wedding, household.value());                                    // L3
         Set<UUID> tags = tagging.requireTags(wedding, input.tagIds() == null ? List.of() : input.tagIds());
         UUID id = Ids.newId();
-        // The FK check takes FOR KEY SHARE on the household: a concurrent deletion (FOR UPDATE)
-        // makes this wait, then fail with 23503 → 404.
+        // L3 is held: a concurrent household deletion (FOR UPDATE) made requireOpenHousehold wait
+        // and then find nothing (404); the FK check can't fail any more.
         guests.saveAndFlush(Guest.create(id, wedding.value(), household.value(), fields, GuestOrigin.MANUAL,
                 clock.instant()));
         sql.addTags(wedding.value(), List.of(id), tags);
@@ -267,6 +269,7 @@ public class GuestService {
                 .map(i -> new GuestHouseholdChanged.Move(GuestId.of(i.guestId()), HouseholdId.of(i.fromHouseholdId())))
                 .toList();
         events.publishEvent(new GuestHouseholdChanged(wedding, target, moves, now));       // L2 in invitation
+        requireOpenHousehold(wedding, target.value());                                      // L3 target
         List<MoveCandidate> locked = sql.lockGuestsForMove(wedding.value(), byGuest.keySet()); // L4 ascending
         if (locked.size() != byGuest.size()) {
             throw GuestProblems.notFound();
@@ -288,6 +291,18 @@ public class GuestService {
         audit.record(wedding, ctx.userId(), AuditAction.GUESTS_MOVED, GuestAudit.HOUSEHOLD, target.value(),
                 Map.of(), Map.of("guests", byGuest.size()));
         return views(wedding, byGuest.keySet());
+    }
+
+    /**
+     * L3 on a household receiving a guest, then API.md §B4: an anonymized household is read-only
+     * except for deletion (409 {@code conflict}, {@code ANONYMIZED}). Unknown → 404.
+     */
+    private void requireOpenHousehold(WeddingId wedding, UUID household) {
+        boolean anonymized = sql.lockHouseholdForNewMember(wedding.value(), household)
+                .orElseThrow(GuestProblems::notFound);
+        if (anonymized) {
+            throw GuestProblems.anonymized();
+        }
     }
 
     GuestView view(WeddingId wedding, UUID id) {

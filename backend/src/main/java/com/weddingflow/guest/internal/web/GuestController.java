@@ -121,10 +121,11 @@ class GuestController {
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)   // documents 201; the ResponseEntity adds Location
-    @Operation(operationId = "createGuest", summary = "Add a guest to a household (origin MANUAL)")
+    @Operation(operationId = "createGuest", summary = "Add a guest to a household (origin MANUAL)",
+            description = "An anonymized household → 409 conflict, code ANONYMIZED.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.CONFLICT, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     ResponseEntity<GuestResponse> createGuest(@PathVariable UUID weddingId, @RequestBody CreateGuestRequest request) {
         UUID household = WebParams.required(request.householdId(), "/householdId");
         GuestResponse created = GuestResponse.of(guests.create(WeddingId.of(weddingId), HouseholdId.of(household),
@@ -222,7 +223,8 @@ class GuestController {
     @Operation(operationId = "moveGuests", summary = "Move guests to another household",
             description = "Each item carries the version and household the client saw; any mismatch → 409 "
                     + "stale-version with staleIds. Moved plus-ones become MANUAL (D-38); the households' open "
-                    + "RSVP forms become stale (D-27).")
+                    + "RSVP forms become stale (D-27). An anonymized target household or guest → 409 conflict, "
+                    + "code ANONYMIZED.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.STALE_VERSION,
             ProblemType.WEDDING_ARCHIVED, ProblemType.CONFLICT, ProblemType.TEMPORARILY_UNAVAILABLE,

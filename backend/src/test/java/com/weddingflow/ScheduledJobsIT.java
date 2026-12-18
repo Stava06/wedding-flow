@@ -51,7 +51,8 @@ class ScheduledJobsIT extends AbstractPostgresIT {
 
         assertThat(tasks).containsOnlyKeys(List.of(
                 "EmailJobs.dispatch", "EmailJobs.purge", "AuditPurgeJob.purge",
-                "WeddingJobs.runLifecycle", "WeddingJobs.runRetention", "WeddingJobs.purgeInvites"));
+                "WeddingJobs.runLifecycle", "WeddingJobs.runRetention", "WeddingJobs.purgeInvites",
+                "IdempotencyPurgeJob.purge", "ImportPurgeJob.purge"));
 
         assertThat(tasks.get("EmailJobs.dispatch")).isInstanceOfSatisfying(FixedDelayTask.class, task -> {
             assertThat(task.getIntervalDuration()).isEqualTo(Duration.ofHours(1));
@@ -67,6 +68,10 @@ class ScheduledJobsIT extends AbstractPostgresIT {
                 task -> assertThat(task.getExpression()).isEqualTo("0 37 2 * * *"));
         assertThat(tasks.get("WeddingJobs.purgeInvites")).isInstanceOfSatisfying(CronTask.class,
                 task -> assertThat(task.getExpression()).isEqualTo("0 47 3 * * *"));
+        assertThat(tasks.get("IdempotencyPurgeJob.purge")).isInstanceOfSatisfying(CronTask.class,
+                task -> assertThat(task.getExpression()).isEqualTo("0 13 * * * *"));
+        assertThat(tasks.get("ImportPurgeJob.purge")).isInstanceOfSatisfying(CronTask.class,
+                task -> assertThat(task.getExpression()).isEqualTo("0 23 * * * *"));
     }
 
     private static String methodName(Task task) {

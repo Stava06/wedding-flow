@@ -58,7 +58,7 @@ Headers on every Problem: `Content-Type: application/problem+json`, `Cache-Contr
 | `guest-not-attending` | Guest is not attending | Assign or move of a guest without an "attending" answer (SEAT-7, D-15) | `guestId` | Refetch plan | SEAT-7 |
 | `seat-changed` | Seat was changed by someone else | Move whose `fromTableId` no longer holds the guest (CONC §4) | `guestId` | Refetch plan | US-06 |
 | `last-owner` | A wedding needs an owner | Demoting the last `OWNER` (every status); removing/leaving as the last `OWNER` of a `PLANNING`/`COMPLETED` wedding (CONC §12); account deletion while the user is the last `OWNER` of a `PLANNING`/`COMPLETED` wedding in another workspace (D-39). On `ARCHIVED`/`CANCELLED` weddings the last `OWNER` may leave (D-47) | `weddingId`, `weddingName` (the caller's own wedding) | Explain; link to members page | IAM-6, D-39 |
-| `import-not-committable` | Import can no longer be committed | Commit or row listing of a `CANCELLED` or expired (> 24 h) batch; cancel of a `COMMITTED` batch (LLD §5.5) | `importStatus` | Start a new import | GST-5 |
+| `import-not-committable` | Import can no longer be committed | Commit or row listing of a `CANCELLED` or expired (> 24 h) batch; row listing of a `COMMITTED` batch (its preview is gone); cancel of a `COMMITTED` batch; commit of a preview whose stored rows no longer validate (rules changed since the upload) (LLD §5.5) | `importStatus`: `CANCELLED` \| `COMMITTED` \| `EXPIRED` (a `PREVIEWED` batch past `expiresAt`, not yet purged; `getImport` reports the same status) \| `OUTDATED` (re-upload the file) | Start a new import | GST-5 |
 | `name-taken` | Name already in use | 23505 on the case-insensitive name indexes: meal option (active), tag, seating table per plan (D-46, planned V11) | `field` | Field error | WED-5, GST-4, SEAT-2 |
 | `invite-pending` | An invite is already pending | 23505 on the one-pending-invite-per-address index (a concurrent `createMemberInvite`) | — | Refetch invites | IAM-6 |
 | `invitation-revoked` | Link was revoked | `revealInvitationLink` on a revoked invitation | `invitationId` | Offer "regenerate" | INV-5, INV-6 |
@@ -118,7 +118,7 @@ X-Content-Type-Options: nosniff
 | `INVALID_CHARACTERS` | Contains C0/C1 control characters other than `\n` where allowed (API.md §A4), or a `;` in a tag name (D-73: `;` separates tags in the CSV) | any string field; any CSV cell; `/name` in `createTag`/`updateTag` | 7.2, 7.3 |
 | `UNKNOWN_VALUE` | Not one of the allowed values | an enum (`ageGroup`, `role`, `shape`, filter values); a `sort` field outside the endpoint's whitelist (`#/query/sort`); CSV `age_group` | 7.2 |
 | `UNKNOWN_PROPERTY` | The body has a property the DTO doesn't declare (API.md §A2) | pointer to that property | 7.2 |
-| `MALFORMED_BODY` | The body isn't readable JSON | pointer `""` | 7.2 |
+| `MALFORMED_BODY` | The body isn't readable JSON; or the uploaded CSV can't be parsed (an unclosed quote, characters after a closing quote, a row with more than 16,384 fields) | pointer `""`; `/file` for the CSV | 7.2, 7.3 |
 | `DUPLICATE_VALUE` | A list that must be distinct repeats a value, or two lists that must not overlap do | `guestIds`, `invitationIds` (distinct); `addTagIds ∩ removeTagIds` (pointer to the second list) | 7.3 |
 | `DATE_IN_PAST` | The date is before today in the wedding's time zone | `eventDate` on create | 7.2 |
 | `DEADLINE_AFTER_EVENT` | `rsvpDeadline` is after `eventDate` | `rsvpDeadline` | 7.2 |
@@ -132,12 +132,12 @@ X-Content-Type-Options: nosniff
 | `IDEMPOTENCY_KEY_REQUIRED` | `Idempotency-Key` missing on `sendInvitations` or `commitImport` (D-33); programming error | `#/header/Idempotency-Key` | 7.3 |
 | `CONFIRMATION_MISMATCH` | The typed confirmation doesn't match (`confirmName`, `confirmation`) | `/confirmName`, `/confirmation` | 7.2 (wedding), account deletion's slice |
 | `ALREADY_MEMBER` | The invited address belongs to a current member | `/email` in `createMemberInvite` | 7.2 |
-| `CSV_ENCODING` | The file isn't valid UTF-8 | `/file` (the multipart part) | 7.3 |
+| `CSV_ENCODING` | The file isn't valid UTF-8, or contains a NUL (U+0000) character | `/file` (the multipart part) | 7.3 |
 | `CSV_HEADER` | A required column is missing, a column is unknown, or a name repeats | `/file` | 7.3 |
 | `CSV_TOO_MANY_ROWS` | More than 2,000 data rows | `/file` | 7.3 |
 | `CHECK_VIOLATION` | A database CHECK (23514) that validation should have caught; logged as a bug | pointer `""` | any |
 
-`ImportRow.errors[]` uses the codes whose sources list a CSV column; its `column` is the template column name (API.md §B5).
+`ImportRow.errors[]` uses the codes whose sources list a CSV column; its `column` is the template column name (API.md §B5). `ImportRow.warnings[].code` has its own closed list, so far one code: `HOUSEHOLD_VALUE_CONFLICT` (D-74, a household value that differs from an earlier row's; the earlier one is kept). A warning doesn't make the row an error.
 
 ## 6. Invitation delivery failure codes (G-2)
 

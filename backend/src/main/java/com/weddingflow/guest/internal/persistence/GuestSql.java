@@ -135,6 +135,24 @@ public class GuestSql {
     }
 
     /**
+     * L3 {@code FOR NO KEY UPDATE} on a household that is about to receive a guest
+     * ({@code createGuest}, the target of {@code moveGuests}): empty when it doesn't exist,
+     * otherwise whether it is anonymized. The lock serializes the add with an erasure that may
+     * anonymize the household once no un-erased member is left (D-78): the FK check's
+     * {@code FOR KEY SHARE} alone wouldn't conflict with the erasure's lock.
+     */
+    public Optional<Boolean> lockHouseholdForNewMember(UUID wedding, UUID household) {
+        return jdbc.sql("""
+                SELECT anonymized_at IS NOT NULL FROM guest.household
+                 WHERE wedding_id = :wedding AND id = :household FOR NO KEY UPDATE
+                """)
+                .param("wedding", wedding)
+                .param("household", household)
+                .query(Boolean.class)
+                .optional();
+    }
+
+    /**
      * L3 {@code FOR UPDATE}: household deletion. Taken at the strength the {@code DELETE} needs, so
      * the lock is never upgraded later (an upgrade could deadlock with a concurrent guest insert's
      * {@code FOR KEY SHARE} from its FK check).
@@ -173,6 +191,18 @@ public class GuestSql {
 
     public int countMembers(UUID wedding, UUID household) {
         return jdbc.sql("SELECT count(*) FROM guest.guest WHERE wedding_id = :wedding AND household_id = :household")
+                .param("wedding", wedding)
+                .param("household", household)
+                .query(Integer.class)
+                .single();
+    }
+
+    /** Members not yet erased or anonymized (D-78: the household is anonymized once this is 0). */
+    public int countUnerasedMembers(UUID wedding, UUID household) {
+        return jdbc.sql("""
+                SELECT count(*) FROM guest.guest
+                 WHERE wedding_id = :wedding AND household_id = :household AND anonymized_at IS NULL
+                """)
                 .param("wedding", wedding)
                 .param("household", household)
                 .query(Integer.class)

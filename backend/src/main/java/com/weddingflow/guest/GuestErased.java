@@ -8,9 +8,10 @@ import com.weddingflow.shared.WeddingId;
 
 /**
  * In-transaction event (LLD §4.2; PRV-3): a guest's personal data was replaced by placeholders,
- * after {@link GuestErasureStarting}. {@code householdAnonymized} is true when the guest was the
- * household's only member, so the household was anonymized too: {@code invitation} then revokes
- * the household's link for good (D-77; the token columns nulled as retention does). From slice
+ * after {@link GuestErasureStarting}. {@code householdAnonymized} is true when no un-erased
+ * member is left, so the household was anonymized too (D-77, D-78): {@code invitation} then
+ * revokes the household's link for good (the token columns nulled as retention does) and cancels
+ * its queued invitation email in the end phase. From slice
  * 7.5 {@code invitation} also nulls the guest's dietary notes and scrubs the household's RSVP
  * history; {@code seating} holds no guest PII.
  */

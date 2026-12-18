@@ -24,6 +24,11 @@ public final class FieldErrors {
         return errors.isEmpty();
     }
 
+    /** The collected {@code {pointer, code, detail}} items, in order (the CSV import reports them per row). */
+    public List<Map<String, Object>> items() {
+        return List.copyOf(errors);
+    }
+
     public void throwIfAny() {
         if (!errors.isEmpty()) {
             throw new DomainProblem(ProblemType.VALIDATION_FAILED, DETAIL, Map.of("errors", List.copyOf(errors)));
