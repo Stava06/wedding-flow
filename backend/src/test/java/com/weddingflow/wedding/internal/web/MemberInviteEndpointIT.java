@@ -1,10 +1,10 @@
 package com.weddingflow.wedding.internal.web;
 
-import static com.weddingflow.wedding.internal.web.WeddingApi.addMember;
-import static com.weddingflow.wedding.internal.web.WeddingApi.auditActions;
-import static com.weddingflow.wedding.internal.web.WeddingApi.count;
-import static com.weddingflow.wedding.internal.web.WeddingApi.forceStatus;
-import static com.weddingflow.wedding.internal.web.WeddingApi.rows;
+import static com.weddingflow.support.WeddingApi.addMember;
+import static com.weddingflow.support.WeddingApi.auditActions;
+import static com.weddingflow.support.WeddingApi.count;
+import static com.weddingflow.support.WeddingApi.forceStatus;
+import static com.weddingflow.support.WeddingApi.rows;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
@@ -36,8 +36,9 @@ import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.MutableClock;
-import com.weddingflow.wedding.internal.web.WeddingApi.Response;
-import com.weddingflow.wedding.internal.web.WeddingApi.User;
+import com.weddingflow.support.WeddingApi;
+import com.weddingflow.support.WeddingApi.Response;
+import com.weddingflow.support.WeddingApi.User;
 
 /**
  * Co-owner invites (API.md §B2; IAM-6, D-26, D-14) over HTTP with the real {@code OutboundEmails}

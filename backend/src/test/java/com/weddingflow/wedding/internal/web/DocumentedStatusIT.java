@@ -1,6 +1,6 @@
 package com.weddingflow.wedding.internal.web;
 
-import static com.weddingflow.wedding.internal.web.WeddingApi.addMember;
+import static com.weddingflow.support.WeddingApi.addMember;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.LinkedHashMap;
@@ -29,8 +29,9 @@ import com.weddingflow.notification.RenderRequest;
 import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.support.AbstractPostgresIT;
-import com.weddingflow.wedding.internal.web.WeddingApi.Response;
-import com.weddingflow.wedding.internal.web.WeddingApi.User;
+import com.weddingflow.support.WeddingApi;
+import com.weddingflow.support.WeddingApi.Response;
+import com.weddingflow.support.WeddingApi.User;
 
 /**
  * The contract's success statuses are the real ones (API.md §B): every operation in the generated
