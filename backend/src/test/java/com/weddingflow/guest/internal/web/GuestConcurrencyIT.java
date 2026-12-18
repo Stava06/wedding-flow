@@ -1,0 +1,248 @@
+package com.weddingflow.guest.internal.web;
+
+import static com.weddingflow.support.WeddingApi.addMember;
+import static com.weddingflow.support.WeddingApi.count;
+import static com.weddingflow.support.WeddingApi.rows;
+import static com.weddingflow.support.WeddingApi.update;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.test.web.servlet.MockMvc;
+
+import tools.jackson.databind.json.JsonMapper;
+
+import com.weddingflow.support.AbstractPostgresIT;
+import com.weddingflow.support.PostgresTestContainer;
+import com.weddingflow.support.WeddingApi;
+import com.weddingflow.support.WeddingApi.Response;
+import com.weddingflow.support.WeddingApi.User;
+
+/**
+ * Concurrency of slice 7.3 (CONCURRENCY §0.2, §7, §10; LLD §6.6). Where two requests must
+ * overlap, a superuser connection holds the contended row lock until the requests are seen
+ * waiting on it in {@code pg_stat_activity}, as in {@code WeddingConcurrencyIT}.
+ */
+@ExtendWith(OutputCaptureExtension.class)
+class GuestConcurrencyIT extends AbstractPostgresIT {
+
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    JsonMapper json;
+
+    WeddingApi api;
+    User alice;
+    User bob;
+    UUID wedding;
+    String path;
+    ExecutorService pool;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        api = new WeddingApi(mvc, json);
+        alice = api.signIn("alice");
+        bob = api.signIn("bob");
+        wedding = api.createWedding(alice).id();
+        addMember(wedding, bob, "EDITOR");
+        path = "/api/v1/weddings/" + wedding;
+        pool = Executors.newFixedThreadPool(4);
+    }
+
+    @AfterEach
+    void tearDown() {
+        pool.shutdownNow();
+    }
+
+    /** GST-4: two creations at 199 tags both wait on L1; the second counts 200 and is refused. */
+    @Test
+    void theTagCapHoldsUnderConcurrentCreation() throws Exception {
+        update("INSERT INTO guest.tag (wedding_id, name) SELECT ?, 'tag ' || g FROM generate_series(1, 199) AS g",
+                wedding);
+
+        List<Response> results = whileRowIsHeld("wedding.wedding", wedding, "FOR NO KEY UPDATE", holder -> {
+                },
+                () -> api.postJson(alice, path + "/tags", Map.of("name", "first")),
+                () -> api.postJson(bob, path + "/tags", Map.of("name", "second")));
+
+        assertThat(results.get(0).status()).isEqualTo(201);
+        assertThat(results.get(1).status()).isEqualTo(400);
+        assertThat(results.get(1).fieldErrors()).containsExactly(Map.entry("", "LIMIT_REACHED"));
+        assertThat(count("SELECT count(*) FROM guest.tag WHERE wedding_id = ?", wedding)).isEqualTo(200);
+    }
+
+    /**
+     * CONCURRENCY §7: deleteGuest reads the household unlocked, then waits for L3. The guest moves
+     * to another household meanwhile; the re-checked L4 matches 0 rows, ConcurrentMoveDetected
+     * re-runs the transaction, which finds the new household and deletes the guest there.
+     */
+    @Test
+    void deleteGuestRetriesWhenTheGuestMovesWhileItWaits() throws Exception {
+        UUID from = household("Levis");
+        UUID to = household("Cohens");
+        UUID guest = guest(from, "Dana");
+
+        List<Response> results = whileRowIsHeld("guest.household", from, "FOR UPDATE", holder -> {
+            try (PreparedStatement move = holder.prepareStatement(
+                    "UPDATE guest.guest SET household_id = ?, version = version + 1 WHERE id = ?")) {
+                move.setObject(1, to);
+                move.setObject(2, guest);
+                assertThat(move.executeUpdate()).isEqualTo(1);
+            }
+        }, () -> api.delete(alice, path + "/guests/" + guest));
+
+        assertThat(results.getFirst().status()).isEqualTo(204);
+        assertThat(count("SELECT count(*) FROM guest.guest WHERE id = ?", guest)).isZero();
+        assertThat(rows("SELECT details->'ids'->>'householdId' AS h FROM audit.audit_entry "
+                + "WHERE wedding_id = ? AND action = 'GUEST_DELETED'", wedding))
+                .containsExactly(Map.of("h", to.toString()));
+    }
+
+    /**
+     * GST-9: a guest created in a household that is being deleted waits on the household's lock
+     * (its FK check) and then fails with 404; no guest is left without a household.
+     */
+    @Test
+    void aGuestCantBeAddedToAHouseholdBeingDeleted() throws Exception {
+        UUID id = household("Levis");
+        guest(id, "Dana");
+
+        List<Response> results = whileRowIsHeld("guest.household", id, "FOR UPDATE", holder -> {
+                },
+                () -> api.delete(alice, path + "/households/" + id),
+                () -> api.postJson(bob, path + "/guests", Map.of("householdId", id, "firstName", "Late")));
+
+        assertThat(results.get(0).status()).isEqualTo(204);
+        assertThat(results.get(1).status()).isEqualTo(404);
+        assertThat(count("SELECT count(*) FROM guest.guest WHERE wedding_id = ?", wedding)).isZero();
+        assertThat(count("SELECT count(*) FROM invitation.invitation WHERE wedding_id = ?", wedding)).isZero();
+    }
+
+    /** D-27: two moves of the same guest from the same version: one wins, the other is stale; no deadlock. */
+    @Test
+    void concurrentMovesOfOneGuestLetOneWin(CapturedOutput output) throws Exception {
+        UUID from = household("Levis");
+        UUID a = household("Cohens");
+        UUID b = household("Abadis");
+        UUID guest = guest(from, "Dana");
+
+        List<Response> results = together(
+                () -> api.postJson(alice, path + "/guests/move", Map.of("targetHouseholdId", a, "guests",
+                        List.of(Map.of("id", guest, "version", 0, "fromHouseholdId", from)))),
+                () -> api.postJson(bob, path + "/guests/move", Map.of("targetHouseholdId", b, "guests",
+                        List.of(Map.of("id", guest, "version", 0, "fromHouseholdId", from)))));
+
+        assertThat(results).extracting(Response::status).containsExactlyInAnyOrder(200, 409);
+        assertThat(results.stream().filter(r -> r.status() == 409).findFirst().orElseThrow().problem())
+                .isEqualTo("stale-version");
+        assertThat(count("SELECT count(*) FROM guest.guest WHERE id = ? AND version = 1", guest)).isEqualTo(1);
+        assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
+    // ---- helpers ---------------------------------------------------------------------------------
+
+    private UUID household(String name) throws Exception {
+        Response created = api.postJson(alice, path + "/households", Map.of("displayName", name));
+        assertThat(created.status()).isEqualTo(201);
+        return created.id();
+    }
+
+    private UUID guest(UUID household, String name) throws Exception {
+        Response created = api.postJson(alice, path + "/guests", Map.of("householdId", household, "firstName", name));
+        assertThat(created.status()).isEqualTo(201);
+        return created.id();
+    }
+
+    @SafeVarargs
+    private List<Response> together(Callable<Response>... calls) throws Exception {
+        CyclicBarrier barrier = new CyclicBarrier(calls.length);
+        List<Future<Response>> futures = new ArrayList<>();
+        for (Callable<Response> call : calls) {
+            futures.add(pool.submit(() -> {
+                barrier.await(10, TimeUnit.SECONDS);
+                return call.call();
+            }));
+        }
+        List<Response> results = new ArrayList<>();
+        for (Future<Response> future : futures) {
+            results.add(future.get(30, TimeUnit.SECONDS));
+        }
+        return results;
+    }
+
+    @FunctionalInterface
+    private interface HolderStep {
+        void run(Connection holder) throws Exception;
+    }
+
+    /**
+     * Locks one row of {@code table} as the superuser and submits the calls one at a time, each
+     * once the previous one is seen waiting on a row lock of that table (so they queue in the
+     * given order), then runs {@code beforeRelease} in the holder's transaction and commits. All
+     * within wf_app's 5 s {@code lock_timeout} (see {@code WeddingConcurrencyIT}).
+     */
+    @SafeVarargs
+    private List<Response> whileRowIsHeld(String table, UUID id, String lockClause, HolderStep beforeRelease,
+                                          Callable<Response>... calls) throws Exception {
+        try (Connection holder = PostgresTestContainer.connectAsSuperuser()) {
+            holder.setAutoCommit(false);
+            try (PreparedStatement lock = holder.prepareStatement(
+                    "SELECT 1 FROM " + table + " WHERE id = ? " + lockClause)) {
+                lock.setObject(1, id);
+                lock.executeQuery().close();
+            }
+            List<Future<Response>> futures = new ArrayList<>();
+            Instant deadline = Instant.now().plus(Duration.ofSeconds(4));
+            for (Callable<Response> call : calls) {
+                futures.add(pool.submit(call));
+                awaitWaiters(table, futures.size(), deadline);
+            }
+            beforeRelease.run(holder);
+            holder.commit();
+            List<Response> results = new ArrayList<>();
+            for (Future<Response> future : futures) {
+                results.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return results;
+        }
+    }
+
+    private static void awaitWaiters(String table, int waiters, Instant deadline) throws Exception {
+        while (count("""
+                SELECT count(DISTINCT a.pid)
+                  FROM pg_catalog.pg_stat_activity a
+                  JOIN pg_catalog.pg_locks l ON l.pid = a.pid
+                 WHERE a.application_name = 'wf-app'
+                   AND a.wait_event_type = 'Lock'
+                   AND ((l.locktype = 'tuple' AND l.relation = ?::regclass) OR l.locktype = 'transactionid')
+                """, table) < waiters) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("requests not waiting on " + table + ": " + rows("""
+                        SELECT a.pid::text AS pid, a.state, a.wait_event_type, a.wait_event, left(a.query, 120) AS q
+                          FROM pg_catalog.pg_stat_activity a WHERE a.application_name = 'wf-app'"""));
+            }
+            Thread.sleep(20);
+        }
+    }
+}

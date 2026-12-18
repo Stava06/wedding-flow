@@ -137,7 +137,10 @@ public final class WeddingApi {
         }
         MockHttpServletResponse response = mvc.perform(request).andReturn().getResponse();
         String content = response.getContentAsString();
-        return new Response(response.getStatus(), content.isEmpty() ? null : json.readTree(content), response);
+        String type = response.getContentType();
+        boolean isJson = type == null || type.contains("json");   // a CSV download is read from raw()
+        return new Response(response.getStatus(), content.isEmpty() || !isJson ? null : json.readTree(content),
+                response);
     }
 
     /** Adds the CSRF cookie and header to an unsafe request. */
