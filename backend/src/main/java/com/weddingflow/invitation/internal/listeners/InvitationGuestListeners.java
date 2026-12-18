@@ -42,6 +42,13 @@ class InvitationGuestListeners {
      */
     static final int FIRST = 1;
 
+    /**
+     * End-of-transaction order of the queued invitation email's cancellation after an erasure
+     * (D-78). The same position as household deletion's end-phase action (1): after this module's
+     * own answer and history work in the immediate phase, before {@code wedding}'s actions.
+     */
+    static final int ERASURE_END_PHASE_ORDER = 1;
+
     private final InvitationSql sql;
     private final TokenCodec tokens;
     private final OutboundEmails emails;
@@ -116,7 +123,7 @@ class InvitationGuestListeners {
     void on(GuestErased event) {
         if (event.householdAnonymized()) {
             sql.anonymize(event.weddingId().value(), event.householdId().value(), event.occurredAt())
-                    .ifPresent(id -> endOfTransaction.run(HouseholdDeleted.INVITATION_END_PHASE_ORDER,
+                    .ifPresent(id -> endOfTransaction.run(ERASURE_END_PHASE_ORDER,
                             () -> emails.cancel(event.weddingId(), EmailKind.INVITATION, id)));       // L8
         }
     }
