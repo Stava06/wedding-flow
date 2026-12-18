@@ -163,6 +163,15 @@ class ImportEndpointIT extends AbstractPostgresIT {
                 .containsExactly(Map.of("contact_email", "levis@example.test"));
     }
 
+    /** A control character other than NUL is a cell error, not a file error (#39 review). */
+    @Test
+    void aControlCharacterInACellIsARowError() throws Exception {
+        UUID batch = upload("The Levis,Dana,,,,,,,,,,bad\u0001note\n", HEADER);
+        JsonNode row = api.get(editor, path + "/imports/" + batch + "/rows").body().get("items").get(0);
+        assertThat(row.get("status").asString()).isEqualTo("ERROR");
+        assertThat(errors(row)).containsExactly("notes:INVALID_CHARACTERS");
+    }
+
     @Test
     void fileLevelProblemsAreRejected() throws Exception {
         assertFileProblem(new byte[] {'h', 'o', 'u', (byte) 0xC3, (byte) 0x28, '\n'}, "CSV_ENCODING");
