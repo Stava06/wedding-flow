@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 
@@ -157,7 +158,7 @@ final class GuestDtos {
             @Schema(types = {"string", "null"}, maxLength = 320) String email,
             @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String phone,
             @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
-            List<UUID> tagIds) {
+            @ArraySchema(maxItems = 200) List<UUID> tagIds) {
 
         GuestInput toInput() {
             return new GuestInput(firstName, lastName, ageGroup, needsSeat, email, phone, notes,
@@ -274,7 +275,7 @@ final class GuestDtos {
             @Schema(types = {"string", "null"}, maxLength = 320) String email,
             @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String phone,
             @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
-            List<UUID> tagIds) {
+            @ArraySchema(maxItems = 200) List<UUID> tagIds) {
 
         GuestInput toInput() {
             return new GuestInput(firstName, lastName, ageGroup, needsSeat, email, phone, notes,
@@ -300,8 +301,8 @@ final class GuestDtos {
     @Schema(name = "BulkTagRequest")
     record BulkTagRequest(
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–1,000 ids") List<UUID> guestIds,
-            List<UUID> addTagIds,
-            List<UUID> removeTagIds) {
+            @ArraySchema(maxItems = 200) List<UUID> addTagIds,
+            @ArraySchema(maxItems = 200) List<UUID> removeTagIds) {
     }
 
     @Schema(name = "BulkTagResponse")

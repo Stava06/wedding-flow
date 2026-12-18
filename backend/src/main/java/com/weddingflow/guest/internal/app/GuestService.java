@@ -203,6 +203,10 @@ public class GuestService {
     public int bulkTag(WeddingId wedding, List<UUID> guestIds, List<UUID> addTagIds, List<UUID> removeTagIds) {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
         Set<UUID> ids = idList(guestIds, "/guestIds", MAX_BULK, false);
+        FieldErrors errors = new FieldErrors();
+        GuestTagging.checkIds(addTagIds, "/addTagIds", errors);
+        GuestTagging.checkIds(removeTagIds, "/removeTagIds", errors);
+        errors.throwIfAny();
         Set<UUID> add = new HashSet<>(addTagIds == null ? List.of() : addTagIds);
         Set<UUID> remove = new HashSet<>(removeTagIds == null ? List.of() : removeTagIds);
         if (add.stream().anyMatch(remove::contains)) {
@@ -242,14 +246,16 @@ public class GuestService {
         }
         Map<UUID, MoveItem> byGuest = new LinkedHashMap<>();
         FieldErrors errors = new FieldErrors();
+        boolean targetIsSource = false;
         for (int i = 0; i < items.size(); i++) {
             MoveItem item = items.get(i);
             if (byGuest.putIfAbsent(item.guestId(), item) != null) {
                 errors.add("/guests/" + i + "/id", FieldErrorCode.DUPLICATE_VALUE);
             }
-            if (item.fromHouseholdId().equals(target.value())) {
-                errors.add("/guests/" + i + "/fromHouseholdId", FieldErrorCode.MOVE_TARGET_IS_SOURCE);
-            }
+            targetIsSource |= item.fromHouseholdId().equals(target.value());
+        }
+        if (targetIsSource) {   // PROBLEM_TYPES §5: reported once, on the target
+            errors.add("/targetHouseholdId", FieldErrorCode.MOVE_TARGET_IS_SOURCE);
         }
         errors.throwIfAny();
         if (!sql.householdExists(wedding.value(), target.value())) {
@@ -299,6 +305,7 @@ public class GuestService {
     }
 
     static GuestFields fields(GuestInput input, String prefix, FieldErrors errors) {
+        GuestTagging.checkIds(input.tagIds(), prefix + "/tagIds", errors);
         return GuestFields.of(input.firstName(), input.lastName(), input.ageGroup(), input.needsSeat(), input.email(),
                 input.phone(), input.notes(), prefix, errors);
     }
