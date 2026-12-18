@@ -263,11 +263,12 @@ class ArchitectureTest {
     }
 
     /**
-     * A record nested in an event (such as {@code GuestHouseholdChanged.Move}) is allowed when its
-     * own components are, so a batch event can carry a list of id pairs.
+     * A record nested in an event record (such as {@code GuestHouseholdChanged.Move}) is allowed
+     * when its own components are, so a batch event can carry a list of id pairs. A record nested
+     * in any other class isn't: an event can't borrow another class's value types.
      */
     private static boolean isAllowedNestedRecord(JavaClass type) {
-        return type.isRecord() && type.getEnclosingClass().isPresent()
+        return type.isRecord() && type.getEnclosingClass().filter(JavaClass::isRecord).isPresent()
                 && type.getFields().stream().filter(f -> !f.getModifiers().contains(JavaModifier.STATIC))
                         .allMatch(f -> allowedInEvents(f.getType()));
     }

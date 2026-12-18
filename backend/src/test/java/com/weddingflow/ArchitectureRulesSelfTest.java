@@ -43,6 +43,16 @@ class ArchitectureRulesSelfTest {
         }
     }
 
+    /** A record nested in a class that isn't an event record. */
+    static final class Holder {
+
+        record Item(UUID id) {
+        }
+    }
+
+    record ForeignItemEvent(UUID weddingId, List<Holder.Item> items, Instant occurredAt) {
+    }
+
     /** Not an event (no occurredAt): strings are fine. */
     record NotAnEvent(String name) {
     }
@@ -58,6 +68,9 @@ class ArchitectureRulesSelfTest {
         // A nested record is checked component by component: a name in it fails the event.
         assertThat(violations(BatchWithNamesEvent.class)).singleElement().asString()
                 .contains("BatchWithNamesEvent.items");
+        // Only records nested in an event record count as part of the event.
+        assertThat(violations(ForeignItemEvent.class, Holder.Item.class)).singleElement().asString()
+                .contains("ForeignItemEvent.items");
     }
 
     @Test
@@ -68,8 +81,9 @@ class ArchitectureRulesSelfTest {
         assertThat(violations(BatchEvent.class)).isEmpty();
     }
 
-    private static List<String> violations(Class<?> fixture) {
+    private static List<String> violations(Class<?> fixture, Class<?>... extra) {
         List<Class<?>> types = new java.util.ArrayList<>(List.of(fixture.getDeclaredClasses()));
+        types.addAll(List.of(extra));
         types.add(fixture);
         JavaClasses classes = new ClassFileImporter().importClasses(types);
         EvaluationResult result = ArchitectureTest.event_records_carry_no_free_text.evaluate(classes);
