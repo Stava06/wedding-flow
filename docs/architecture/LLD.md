@@ -252,7 +252,7 @@ public interface GuestQueries {
     Optional<HouseholdContact> contactOf(WeddingId w, HouseholdId h);       // display name, email, locale
     Map<GuestId, AgeGroup> ageGroups(WeddingId w, Set<GuestId> ids);       // DSH-1
     long guestCount(WeddingId w);
-    Stream<GuestExportRow> exportRows(WeddingId w);   // GST-7; must be consumed inside the caller's tx
+    List<GuestExportRow> exportRows(WeddingId w);     // GST-7; a List as built in slice 7.3 (§3.8)
     Map<GuestId, PersonName> names(WeddingId w, Set<GuestId> ids);              // G-8: seating's attention list
     Map<HouseholdId, Integer> memberCounts(WeddingId w, Set<HouseholdId> hs);   // G-5: invitation list page
 }
@@ -486,6 +486,8 @@ Storage (V3, slice 7.2): `Actor.User` fills `actor_user_id`; a `GuestLink`'s inv
 No tables, no events, no public API. Two internal read services:
 - `DashboardService.dashboard(ctx)`: read-only transaction; calls `RsvpQueries.totals`, `RsvpQueries.attendingGuestIds`, `GuestQueries.ageGroups(attending)`, `SeatingQueries.progress(attending)`, `InvitationQueries.counts`, `WeddingQueries.rsvpWindow`. About six indexed queries at ≤ 1,000 guests (HLD §4.2 budget).
 - `GuestExportService.export(ctx, OutputStream)`: read-write transaction (audit `GUESTS_EXPORTED` first, HLD §4.2), streams `GuestQueries.exportRows` joined in memory with `answersForExport`, and escapes every cell that starts with `=`, `+`, `-`, `@`, TAB or CR by prefixing `'` (GST-7).
+
+**As built in slice 7.3:** `GuestQueries.exportRows` returns a `List` (not a `Stream`), and `GuestExportService.export(weddingId)` builds the whole file in memory and returns it, instead of writing to an `OutputStream`. At ≤ 1,000 guests (A-03) the file is well under 1 MB, and the transaction (with the audit entry) has committed before the first byte is sent, so a failure can't leave a half-written download or an export without its audit entry. The file is UTF-8 **with a byte-order mark** so spreadsheet programs read Hebrew correctly (the import strips it, API.md §B5). `needs_seat` is written only for infants (the import accepts it only for them), and `rsvp_status`/`meal`/`dietary_notes`/`table` are `NO_ANSWER` and empty until slices 7.5 and 7.8 provide them. The W4 rate limit (API.md §A8) is not enforced yet: no limiter exists in the app so far.
 
 ---
 

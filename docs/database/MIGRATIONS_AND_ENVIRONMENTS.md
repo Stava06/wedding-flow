@@ -116,8 +116,8 @@ GRANT SELECT ON platform.flyway_schema_history TO wf_readonly;
 | V4 | **7.2** wedding (see note) | `notification.email_message`, `email_attempt`; `claim_due_emails`, `reap_dead_emails` (returns `kind, content_ref, request_ref` too, D-40 Δ1), `sent_count_today` (counts `SENT` attempts only, as redefined by V5), `purge_finished_emails` | (V10) |
 | V5 | 7.2 (#30 review follow-up, PR #33) | Forward fix of `notification.sent_count_today()`: the daily quota counts only attempts the provider accepted (`SENT`), not failures that never reached it; same owner, grants and contract | (V10) |
 | V6 | 7.2 wedding | `wedding.wedding`, `meal_option`, `wedding_member`, `member_invite`; `resolve_member_invite_token`, `lifecycle_due`, `retention_due`, `purge_closed_member_invites`, `weddings_in_my_personal_workspace`, `co_owner_personal_workspace_id` (D-40 Δ3; both read `identity.workspace` from V2, TENANCY §4.3) | (V10) |
-| V7 | 7.3 guests & households + CSV | `guest.household`, `guest` (incl. `uq_guest_wedding_household_id`, D-32), `tag`, `guest_tag`, `import_batch`; `purge_expired_import_batches` | (V10) |
-| V8 | 7.3 (see note, Q-23) | `invitation.invitation` (token and delivery columns) + `resolve_invitation_token` | (V10) |
+| V7 | 7.3 guests & households + CSV (assigned; `V7__guest_households_guests_tags_import.sql`) | `guest.household`, `guest` (incl. `uq_guest_wedding_household_id`, D-32), `tag`, `guest_tag`, `import_batch`; `purge_expired_import_batches`. `import_batch` is granted `DELETE` too (TENANCY §5.3) | (V10) |
+| V8 | 7.3 (see note, Q-23; assigned, `V8__invitation_core.sql`) | `invitation.invitation` (token and delivery columns) + `resolve_invitation_token` | (V10) |
 | — | 7.4 invitations | No new tables: sending, reveal and regenerate use V4 and V8 | |
 | V9 | 7.5 public RSVP | `invitation.rsvp_response` (incl. the D-32 household FK), `rsvp_submission` | (V10) |
 | V10 | **7.6 RLS switched on** | `ENABLE` + `FORCE ROW LEVEL SECURITY` and policies on every table from V2–V9 (TENANCY §3) | ✓ |

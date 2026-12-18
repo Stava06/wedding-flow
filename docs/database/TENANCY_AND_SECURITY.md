@@ -332,7 +332,7 @@ No `CREATE` on any schema for `wf_app` or `wf_readonly`. No `ALTER DEFAULT PRIVI
 | `wedding.member_invite` | S I U | S | deleted only by the purge function |
 | `guest.household`, `guest.guest`, `guest.tag` | S I U D | S | |
 | `guest.guest_tag` | S I D | S | link rows are never updated |
-| `guest.import_batch` | S I U | S | purge by function |
+| `guest.import_batch` | S I U **D** | S | D: a wedding's batches with the wedding (WED-6) and at retention (PRV-2), in the guest module's own transaction (the wedding FK is `NO ACTION`); the cross-wedding expiry purge stays a function. *Amended in slice 7.3 (V7); the design listed S I U* |
 | `invitation.invitation` | S I U D | S | |
 | `invitation.rsvp_response` | S I U D | S | |
 | `invitation.rsvp_submission` | S I U D | S | U: scrub (PRV-3); D: retention |
