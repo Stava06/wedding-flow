@@ -109,11 +109,19 @@ jobs:
           head_sha="$(jq -r .headRefOid <<<"$info")"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
 
-          # Automatic runs skip docs-only PRs: every changed path is docs/**/*.md or a root *.md.
-          # A label or a manual run always reviews.
+          files="$(gh api --paginate "repos/$GH_REPO/pulls/$pr/files" --jq '.[].filename')"
+
+          # The action's OIDC token exchange refuses PRs that change this workflow (it must match
+          # main), so such PRs are skipped with a notice and reviewed by the local pr-reviewer agent.
+          if grep -qx '.github/workflows/claude-review.yml' <<<"$files"; then
+            skip "PR #$pr changes claude-review.yml, which the Claude GitHub App refuses to run from a PR. Review it with the local pr-reviewer agent; it is owner-merged."
+          fi
+
+          # Automatic runs skip docs-only PRs: every changed path is docs/**/*.md or a root *.md,
+          # except CLAUDE.md (agent rules always get a review). A label or a manual run always reviews.
           if [[ "$EVENT_NAME" == "pull_request" && "$EVENT_ACTION" != "labeled" ]]; then
-            other="$(gh api --paginate "repos/$GH_REPO/pulls/$pr/files" --jq '.[].filename' \
-              | grep -Ev '^(docs/.*\.md|[^/]+\.md)$' || true)"
+            other="$(grep -Ev '^(docs/.*\.md|[^/]+\.md)$' <<<"$files" || true)"
+            grep -qx 'CLAUDE.md' <<<"$files" && other="${other:-CLAUDE.md}"
             [[ -n "$other" ]] || skip "PR #$pr changes only Markdown docs. Add the \`$REVIEW_LABEL\` label to review it anyway."
           fi
 
@@ -147,6 +155,9 @@ jobs:
         id: claude
         if: steps.pr.outputs.skip == 'false'
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          # Strip secrets (OAuth token, GH_TOKEN) from the environment of Claude's tool subprocesses.
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Narrow the Claude GitHub App token (default: contents/issues/pull_requests write).
@@ -185,8 +196,8 @@ jobs:
             --max-turns ${{ env.CLAUDE_MAX_TURNS }}
             --permission-mode default
             --add-dir pr-head
-            --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment *)"
-            --disallowedTools "NotebookEdit,WebFetch,WebSearch,Bash(git *),Bash(gh pr review * --approve*),Bash(gh pr review * -a*),Bash(gh pr review * --request-changes*),Bash(gh pr review * -r*),Bash(gh pr merge *),Bash(gh api *)"
+            --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md)"
+            --disallowedTools "NotebookEdit,WebFetch,WebSearch,Bash(git *),Bash(gh pr review * --approve*),Bash(gh pr review * -a*),Bash(gh pr review * --request-changes*),Bash(gh pr review * -r*),Bash(gh pr merge *),Bash(gh api *),Read(//proc/**),Read(//sys/**),Read(//etc/**),Read(~/**),Read(//home/**),Read(//tmp/**)"
 
       - name: Check the posted review and write the job summary
         if: steps.pr.outputs.skip == 'false'
