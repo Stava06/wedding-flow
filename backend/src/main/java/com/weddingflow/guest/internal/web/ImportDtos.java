@@ -88,6 +88,17 @@ final class ImportDtos {
         }
     }
 
+    @Schema(name = "ImportWarning", description = "D-74: a household value that differs from an earlier row's; "
+            + "the earlier one is kept")
+    record Warning(@Schema(requiredMode = RequiredMode.REQUIRED, description = "Template column name") String column,
+                   @Schema(requiredMode = RequiredMode.REQUIRED, allowableValues = "HOUSEHOLD_VALUE_CONFLICT")
+                   String code,
+                   @Schema(requiredMode = RequiredMode.REQUIRED, description = "The value the household keeps")
+                   String keptValue,
+                   @Schema(requiredMode = RequiredMode.REQUIRED, description = "The row it comes from")
+                   int keptRowNo) {
+    }
+
     @Schema(name = "ImportRow")
     record ImportRowResponse(@Schema(requiredMode = RequiredMode.REQUIRED, description = "1-based data row")
                              int rowNo,
@@ -96,12 +107,15 @@ final class ImportDtos {
                                      description = "The template columns' values as uploaded (null when empty)")
                              Map<String, String> values,
                              @Schema(requiredMode = RequiredMode.REQUIRED) List<CellError> errors,
-                             @Schema(requiredMode = RequiredMode.REQUIRED) List<Duplicate> duplicates) {
+                             @Schema(requiredMode = RequiredMode.REQUIRED) List<Duplicate> duplicates,
+                             @Schema(requiredMode = RequiredMode.REQUIRED) List<Warning> warnings) {
 
         static ImportRowResponse of(RowView r) {
             return new ImportRowResponse(r.rowNo(), ImportRowStatus.valueOf(r.status().name()), r.values(),
                     r.errors().stream().map(e -> new CellError(e.column(), e.code())).toList(),
-                    r.duplicates().stream().map(Duplicate::of).toList());
+                    r.duplicates().stream().map(Duplicate::of).toList(),
+                    r.warnings().stream().map(w -> new Warning(w.column(), w.code(), w.keptValue(), w.keptRowNo()))
+                            .toList());
         }
     }
 

@@ -85,7 +85,8 @@ public class ImportService {
     }
 
     public record RowView(int rowNo, ImportPreview.Status status, Map<String, String> values,
-                          List<ImportRowValidator.CellError> errors, List<DuplicateView> duplicates) {
+                          List<ImportRowValidator.CellError> errors, List<DuplicateView> duplicates,
+                          List<ImportPreview.Warning> warnings) {
     }
 
     private final WeddingAccess access;
@@ -163,7 +164,8 @@ public class ImportService {
         Map<UUID, Name> names = sql.guestNames(wedding.value(), matched);
         List<RowView> items = slice.stream().map(r -> new RowView(r.rowNo(), r.status(), r.values(), r.errors(),
                 r.duplicates().stream().map(d -> new DuplicateView(d.on(), d.matchedGuestId(), d.matchedRowNo(),
-                        d.matchedGuestId() == null ? null : names.get(d.matchedGuestId()))).toList())).toList();
+                        d.matchedGuestId() == null ? null : names.get(d.matchedGuestId()))).toList(),
+                r.warnings())).toList();
         return new Page<>(items, page.page(), page.size(), matching.size());
     }
 

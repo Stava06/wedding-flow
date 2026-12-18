@@ -109,15 +109,23 @@ public final class ImportRowValidator {
         return null;
     }
 
-    /** {@code ;}-separated, blanks dropped, de-duplicated case-insensitively (the first spelling wins). */
+    /**
+     * {@code ;}-separated, blanks dropped, de-duplicated case-insensitively (the first spelling
+     * wins). Each name follows the tag-name rules of {@code createTag} ({@link Fields#tagName}: at
+     * most 50 characters, no control characters, no {@code ;}, D-73); splitting on {@code ;}
+     * already guarantees the last.
+     */
     static List<String> tags(String raw, FieldErrors errors) {
         if (raw == null) {
             return List.of();
         }
         Map<String, String> byKey = new LinkedHashMap<>();
-        for (String part : raw.split(";", -1)) {
+        for (String part : raw.split(String.valueOf(Fields.TAG_SEPARATOR), -1)) {
             FieldErrors partErrors = new FieldErrors();
-            String name = Fields.optional(part, "tags", Fields.TAG_NAME_MAX, false, partErrors);
+            if (part.isBlank()) {
+                continue;
+            }
+            String name = Fields.tagName(part, "tags", partErrors);
             if (!partErrors.isEmpty()) {
                 partErrors.items().forEach(item -> errors.add("tags", FieldErrorCode.valueOf((String) item.get("code"))));
                 continue;
