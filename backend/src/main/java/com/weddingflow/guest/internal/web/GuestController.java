@@ -75,7 +75,8 @@ class GuestController {
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(operationId = "listGuests", summary = "Guests, one page, filtered",
             description = "Repeated parameters mean any of; different parameters combine with AND. sort: lastName "
-                    + "(default), firstName, householdName, createdAt; id is the tie-breaker.")
+                    + "(default), firstName, householdName, createdAt; id is the tie-breaker. mealOptionId: "
+                    + "attending guests whose answer has that meal (matches nobody until RSVP answers exist).")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.NOT_FOUND,
             ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     GuestListPage listGuests(@PathVariable UUID weddingId,
@@ -85,11 +86,12 @@ class GuestController {
                              @RequestParam(required = false) List<RsvpStatusFilter> rsvpStatus,
                              @RequestParam(required = false) List<SeatingFilter> seating,
                              @RequestParam(required = false) List<GuestOrigin> origin,
+                             @RequestParam(required = false) List<UUID> mealOptionId,
                              @RequestParam(required = false) Integer page,
                              @RequestParam(required = false) Integer size,
                              @RequestParam(required = false) String sort) {
         return GuestListPage.of(list.list(WeddingId.of(weddingId), query(householdId, tagId, ageGroup, rsvpStatus,
-                seating, origin, Optional.empty(), page, size, sort)));
+                seating, origin, mealOptionId, Optional.empty(), page, size, sort)));
     }
 
     @PostMapping(path = "/search", consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -108,12 +110,13 @@ class GuestController {
                                @RequestParam(required = false) List<RsvpStatusFilter> rsvpStatus,
                                @RequestParam(required = false) List<SeatingFilter> seating,
                                @RequestParam(required = false) List<GuestOrigin> origin,
+                               @RequestParam(required = false) List<UUID> mealOptionId,
                                @RequestParam(required = false) Integer page,
                                @RequestParam(required = false) Integer size,
                                @RequestParam(required = false) String sort,
                                @RequestBody SearchRequest request) {
         return GuestListPage.of(list.list(WeddingId.of(weddingId), query(householdId, tagId, ageGroup, rsvpStatus,
-                seating, origin, Optional.of(SearchTerm.of(request.q())), page, size, sort)));
+                seating, origin, mealOptionId, Optional.of(SearchTerm.of(request.q())), page, size, sort)));
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
@@ -240,10 +243,12 @@ class GuestController {
 
     private static GuestListQuery query(List<UUID> householdId, List<UUID> tagId, List<AgeGroup> ageGroup,
                                         List<RsvpStatusFilter> rsvpStatus, List<SeatingFilter> seating,
-                                        List<GuestOrigin> origin, Optional<SearchTerm> term, Integer page,
+                                        List<GuestOrigin> origin, List<UUID> mealOptionId,
+                                        Optional<SearchTerm> term, Integer page,
                                         Integer size, String sort) {
         return new GuestListQuery(WebParams.set(householdId), WebParams.set(tagId), WebParams.set(ageGroup),
-                WebParams.set(origin), WebParams.names(rsvpStatus), WebParams.names(seating), term,
+                WebParams.set(origin), WebParams.names(rsvpStatus), WebParams.names(seating),
+                WebParams.set(mealOptionId), term,
                 WebParams.guestSort(sort), WebParams.page(page, size));
     }
 }

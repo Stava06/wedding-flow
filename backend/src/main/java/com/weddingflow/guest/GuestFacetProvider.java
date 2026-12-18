@@ -10,7 +10,7 @@ import com.weddingflow.shared.WeddingId;
 
 /**
  * SPI (LLD §3.3, dependency inversion 1 of HLD §5.1): facets of the guest list that other modules
- * own. {@code invitation} provides {@link Facet#RSVP_STATUS} (slice 7.5) and {@code seating}
+ * own. {@code invitation} provides {@link Facet#RSVP_STATUS} and {@link Facet#MEAL} (slice 7.5) and {@code seating}
  * {@link Facet#SEATING} (slice 7.8). With no provider registered, the guest list treats every
  * guest as {@code NO_ANSWER} and {@code UNSEATED}. Implementations join the caller's read
  * transaction and are scoped to {@code wedding}.
@@ -25,7 +25,12 @@ public interface GuestFacetProvider {
     /** The facet value of each listed guest; guests without an entry get the facet's default. */
     Map<GuestId, FacetBadge> badges(WeddingId wedding, Set<GuestId> pageIds);
 
-    enum Facet { RSVP_STATUS, SEATING }
+    /**
+     * {@code MEAL} (G-1, slice 7.5): {@code match} with a meal option id = the attending guests
+     * whose answer has it; its badges are not used ({@code mealOptionId} comes with the
+     * {@code RSVP_STATUS} badge).
+     */
+    enum Facet { RSVP_STATUS, MEAL, SEATING }
 
     /**
      * {@code Include}: exactly these guests have the value. {@code Exclude}: every guest except

@@ -55,8 +55,11 @@ public class GuestListService {
         access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
         Optional<GuestFacetProvider> rsvp = provider(Facet.RSVP_STATUS);
         Optional<GuestFacetProvider> seating = provider(Facet.SEATING);
+        Optional<GuestFacetProvider> meal = provider(Facet.MEAL);
         FacetSelection selection = facet(wedding, rsvp, query.rsvpStatuses(), NO_ANSWER)
-                .and(facet(wedding, seating, query.seatings(), UNSEATED));
+                .and(facet(wedding, seating, query.seatings(), UNSEATED))
+                .and(facet(wedding, meal, query.mealOptionIds().stream().map(UUID::toString)
+                        .collect(Collectors.toSet()), null));
         GuestFilter filter = new GuestFilter(query.householdIds(), query.tagIds(), query.ageGroups(), query.origins(),
                 query.term().map(t -> t.key()).orElse(""), selection.include(),
                 selection.include() ? selection.ids() : Set.of(), selection.include() ? Set.of() : selection.ids());
@@ -83,12 +86,15 @@ public class GuestListService {
         return providers.orderedStream().filter(p -> p.facet() == facet).findFirst();
     }
 
-    /** OR over the requested values; with no provider only the default value matches (everyone). */
+    /**
+     * OR over the requested values; with no provider only the default value matches (everyone),
+     * and for a facet without a default ({@code MEAL}) nobody does.
+     */
     private static FacetSelection facet(WeddingId wedding, Optional<GuestFacetProvider> provider, Set<String> values,
                                         String defaultValue) {
         return FacetSelection.anyOf(values.stream().sorted().map(value -> {
             if (provider.isEmpty()) {
-                return value.equals(defaultValue) ? FacetSelection.ALL : FacetSelection.NONE;
+                return value.equals(defaultValue) ? FacetSelection.ALL : FacetSelection.NONE;   // null-safe
             }
             return switch (provider.get().match(wedding, value)) {
                 case FacetMatch.Include include -> FacetSelection.only(ids(include.ids()));

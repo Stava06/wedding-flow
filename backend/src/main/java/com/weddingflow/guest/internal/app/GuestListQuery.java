@@ -12,10 +12,12 @@ import com.weddingflow.guest.internal.persistence.GuestSql.GuestSort;
 /**
  * The filters of {@code listGuests} / {@code searchGuests} (API.md §B4). Repeated values of one
  * parameter mean "any of"; different parameters combine with AND (§A3). Empty = no filter.
- * {@code rsvpStatuses} and {@code seatings} are facet values answered by {@code GuestFacetProvider}s.
+ * {@code rsvpStatuses}, {@code seatings} and {@code mealOptionIds} are facet values answered by
+ * {@code GuestFacetProvider}s.
  */
 public record GuestListQuery(Set<UUID> householdIds, Set<UUID> tagIds, Set<AgeGroup> ageGroups,
                              Set<GuestOrigin> origins, Set<String> rsvpStatuses, Set<String> seatings,
+                             Set<UUID> mealOptionIds,
                              Optional<SearchTerm> term, GuestSort sort, PageRequest page) {
 
     public GuestListQuery {
@@ -25,5 +27,6 @@ public record GuestListQuery(Set<UUID> householdIds, Set<UUID> tagIds, Set<AgeGr
         origins = Set.copyOf(origins);
         rsvpStatuses = Set.copyOf(rsvpStatuses);
         seatings = Set.copyOf(seatings);
+        mealOptionIds = Set.copyOf(mealOptionIds);
     }
 }
