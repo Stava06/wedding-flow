@@ -246,3 +246,48 @@ describe('apiFetch: 401', () => {
     expect(handler).toHaveBeenCalledWith({ method: 'GET', url: '/api/v1/users/me' });
   });
 });
+
+describe('apiFetch: 403 CSRF (UX.md §7)', () => {
+  const csrfProblem = () =>
+    problem({ type: 'https://weddingflow.example/problems/forbidden', status: 403, code: 'CSRF' }, 403);
+
+  it('refetches getMe once and repeats the write with the fresh cookie', async () => {
+    const cookie = vi.spyOn(document, 'cookie', 'get');
+    cookie.mockReturnValue('__Host-XSRF-TOKEN=old');
+    fetchMock
+      .mockResolvedValueOnce(csrfProblem())
+      .mockImplementationOnce(() => {
+        cookie.mockReturnValue('__Host-XSRF-TOKEN=fresh');
+        return Promise.resolve(json({ user: {} }));
+      })
+      .mockResolvedValueOnce(json({ id: 'w1' }, 201));
+
+    await expect(apiFetch('/api/v1/weddings', { method: 'POST', body: '{}' })).resolves.toEqual({ id: 'w1' });
+
+    expect(fetchMock.mock.calls.map(([url, init]) => `${init?.method ?? ''} ${url as string}`)).toEqual([
+      'POST /api/v1/weddings',
+      'GET /api/v1/users/me',
+      'POST /api/v1/weddings',
+    ]);
+    expect(sentHeaders(0).get(CSRF_HEADER)).toBe('old');
+    expect(sentHeaders(2).get(CSRF_HEADER)).toBe('fresh');
+  });
+
+  it('throws a second CSRF failure instead of looping', async () => {
+    fetchMock.mockResolvedValueOnce(csrfProblem()).mockResolvedValueOnce(json({})).mockResolvedValueOnce(csrfProblem());
+
+    const error = (await apiFetch('/api/v1/x', { method: 'DELETE' }).catch((e: unknown) => e)) as ApiProblemError;
+
+    expect(error.code).toBe('CSRF');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not retry a 403 ROLE', async () => {
+    fetchMock.mockResolvedValueOnce(
+      problem({ type: 'https://weddingflow.example/problems/forbidden', status: 403, code: 'ROLE' }, 403),
+    );
+    const error = (await apiFetch('/api/v1/x', { method: 'POST' }).catch((e: unknown) => e)) as ApiProblemError;
+    expect(error.code).toBe('ROLE');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

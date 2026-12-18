@@ -9,8 +9,9 @@
 // Why a real browser: React Aria skips these injections under NODE_ENV=test, so jsdom can't see
 // them. No dependency: Chrome DevTools Protocol over Node's built-in WebSocket (and Node's native
 // TypeScript support to read csp.ts). Chrome: $CHROME_PATH, else the platform's default install.
-// There is no backend here: `GET /api/v1/users/me` is answered by DevTools (Fetch domain) with a
-// synthetic user, so the signed-in shell renders. Run after `pnpm build`.
+// There is no backend here: `GET /api/v1/users/me` and `GET /api/v1/weddings/{id}` are answered by
+// DevTools (Fetch domain) with synthetic data, so the signed-in wedding shell renders. Run after
+// `pnpm build`.
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,15 +23,42 @@ import { REACT_ARIA_STYLE_HASHES } from '../csp.ts';
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PREVIEW = 'http://localhost:4173';
 const DEBUG_PORT = 9333;
-const ROUTE = '/weddings/0190a1b2-0000-7000-8000-000000000001/guests';
+const WEDDING_ID = '0190a1b2-0000-7000-8000-000000000001';
+const ROUTE = `/weddings/${WEDDING_ID}/guests`;
 const ALLOWED_STYLE_HASHES = new Set(Object.values(REACT_ARIA_STYLE_HASHES));
 const DISPLAY_NAME = 'Dana Levi';
 // Synthetic `Me` (contracts/openapi.yaml), answered in place of the BFF.
 const ME = {
   user: { id: '0190a1b2-0000-7000-8000-0000000000aa', displayName: DISPLAY_NAME, email: 'dana@example.test', emailVerified: true, locale: 'en' },
   workspaces: [{ id: '0190a1b2-0000-7000-8000-0000000000bb', name: DISPLAY_NAME, kind: 'PERSONAL', role: 'OWNER' }],
-  weddings: [],
+  weddings: [{ id: WEDDING_ID, displayName: 'Dana & Noa', eventDate: '2027-06-20', status: 'PLANNING', role: 'OWNER', inMyWorkspace: true }],
 };
+// Synthetic `Wedding` for the wedding layout's getWedding.
+const WEDDING = {
+  id: WEDDING_ID,
+  displayName: 'Dana & Noa',
+  partner1Name: 'Dana',
+  partner2Name: 'Noa',
+  eventDate: '2027-06-20',
+  startTime: '18:00',
+  timeZone: 'Europe/Lisbon',
+  venueName: 'Quinta do Mar',
+  venueAddress: null,
+  currency: 'EUR',
+  rsvpDeadline: '2027-05-30',
+  expectedGuestCount: 120,
+  locale: 'en',
+  invitationMessage: null,
+  status: 'PLANNING',
+  completedAt: null,
+  archivedAt: null,
+  cancelledAt: null,
+  myRole: 'OWNER',
+  version: 1,
+  createdAt: '2026-12-01T10:00:00Z',
+  updatedAt: '2026-12-01T10:00:00Z',
+};
+const answerFor = (url) => (new URL(url).pathname === `/api/v1/weddings/${WEDDING_ID}` ? WEDDING : ME);
 
 const PASSES = [
   {
@@ -128,7 +156,7 @@ async function main() {
           { name: 'Content-Type', value: 'application/json' },
           { name: 'Cache-Control', value: 'no-store' },
         ],
-        body: Buffer.from(JSON.stringify(ME)).toString('base64'),
+        body: Buffer.from(JSON.stringify(answerFor(message.params.request.url))).toString('base64'),
       });
     } else if (message.method === 'Runtime.exceptionThrown') {
       failures.push(`exception: ${message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text}`);
@@ -154,7 +182,12 @@ async function main() {
   await send('Log.enable');
   await send('Runtime.enable');
   await send('Page.enable');
-  await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/users/me', requestStage: 'Request' }] });
+  await send('Fetch.enable', {
+    patterns: [
+      { urlPattern: '*/api/v1/users/me', requestStage: 'Request' },
+      { urlPattern: `*/api/v1/weddings/${WEDDING_ID}`, requestStage: 'Request' },
+    ],
+  });
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source:
       "window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push(e.violatedDirective+' '+(e.blockedURI||'')+' '+(e.sample||'')));",

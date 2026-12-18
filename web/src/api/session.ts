@@ -106,3 +106,5 @@ export function prepareSignOut(): void {
 }
 
 export const SIGNED_OUT_STORAGE_KEY = SIGNED_OUT_KEY;
+/** The co-owner invite token of this tab (api/invite.ts). */
+export const INVITE_STORAGE_KEY = INVITE_KEY;
