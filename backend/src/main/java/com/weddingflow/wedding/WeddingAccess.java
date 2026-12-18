@@ -21,4 +21,13 @@ import com.weddingflow.shared.WeddingRole;
 public interface WeddingAccess {
 
     WeddingContext require(WeddingId wedding, WeddingRole minRole, AccessIntent intent);
+
+    /**
+     * {@link #require}, then L1 {@code FOR NO KEY UPDATE} on the wedding row, and for
+     * {@link AccessIntent#WRITE} the status re-checked under the lock (a cancel or archive that
+     * committed while waiting → 409 {@code wedding-archived}). For per-wedding caps counted by
+     * another module (tags, GST-4): concurrent creations serialize on L1, the way meal options do
+     * inside {@code wedding} (CONCURRENCY §0.2). Taking L1 first keeps the lock order.
+     */
+    WeddingContext requireUnderWeddingLock(WeddingId wedding, WeddingRole minRole, AccessIntent intent);
 }

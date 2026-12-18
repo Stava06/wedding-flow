@@ -44,4 +44,16 @@ class WeddingAccessService implements WeddingAccess {
         tenant.bindWedding(wedding);
         return new WeddingContext(wedding, user, row.role().orElseThrow(), row.status(), row.zone());
     }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public WeddingContext requireUnderWeddingLock(WeddingId wedding, WeddingRole minRole, AccessIntent intent) {
+        WeddingContext ctx = require(wedding, minRole, intent);
+        WeddingSql.LockedWedding locked = sql.lockForUpdate(wedding.value())
+                .orElseThrow(AccessPolicy::notFound);                                      // L1
+        if (intent == AccessIntent.WRITE && locked.status().isReadOnly()) {
+            throw AccessPolicy.readOnly(locked.status());
+        }
+        return ctx;
+    }
 }
