@@ -85,6 +85,18 @@ spring:
 
 # Session cookie (ADR-004 §3, LLD §9.1): __Host- prefix, so Secure, Path=/ and no Domain.
 server:
+  # Forwarded headers (HLD §9.2, API.md §A8, THREAT_MODEL TM-S6): the servlet container's handling
+  # (Tomcat's RemoteIpValve), and X-Forwarded-For/-Proto/-Host/-Port are honoured only when the TCP
+  # peer is a trusted proxy. WF_TRUSTED_PROXIES is a comma-separated CIDR list: Caddy's fixed address
+  # in the Compose stack (compose.yaml); empty by default, so nobody is trusted (Boot's default
+  # would trust every private address). ForwardedHeadersIT pins both cases.
+  request:
+    header:
+      forwarded:
+        strategy: web-server
+  tomcat:
+    remoteip:
+      internal-proxies: ${WF_TRUSTED_PROXIES:}
   servlet:
     session:
       cookie:
@@ -134,7 +146,10 @@ weddingflow:
   # OIDC client of the BFF (ADR-004 §1). The secret comes from the environment only.
   auth:
     issuer-uri: ${WF_OIDC_ISSUER_URI:http://localhost:8180/realms/weddingflow}
-    client-id: weddingflow-bff
+    # Token and JWKS endpoints the app calls itself; the issuer unless the app reaches Keycloak by
+    # another address than the browser (the Compose stack: http://keycloak:8180/...).
+    backchannel-uri: ${WF_OIDC_BACKCHANNEL_URI:${weddingflow.auth.issuer-uri}}
+    client-id: ${WF_OIDC_CLIENT_ID:weddingflow-bff}
     client-secret: ${WF_OIDC_CLIENT_SECRET}
     absolute-session-lifetime: 7d        # D-24
   # Base of every Problem type URI (PROBLEM_TYPES §1); the real domain waits on Q-01.
