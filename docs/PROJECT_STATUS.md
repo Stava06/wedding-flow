@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-17_
+_Last updated: 2026-12-18_
 
 ## Current phase
 **Phase 6 (Foundation) in progress; Phase 5 (UX) done.** The owner approved starting Phase 6 on 2026-12-16 ("yes, start Phase 6 in parallel"), answered the dependency-gate questions (D-48…D-51) and approved installing JDK Temurin 25 ("Yes, install Temurin 25 (Recommended)"). The Phase 5 UX design merged in PR #14; its open questions were answered as D-52…D-58, and the UI component approach as D-59 ("React Aria + Tailwind (Recommended)"). The PR #24 review and slice 7.1 raised D-60…D-65 (2026-12-16/17). Phases 0–4 are approved (the combined Phase 3+4 gate on 2026-12-16).
@@ -29,6 +29,7 @@ _Last updated: 2026-12-17_
 - Drafted [PRD](product/PRD.md), [ASSUMPTIONS](ASSUMPTIONS.md), [OPEN_QUESTIONS](OPEN_QUESTIONS.md) and [ROADMAP](ROADMAP.md).
 
 ## In progress
+- Automatic Claude PR review (D-82): `.github/workflows/claude-review.yml` (claude-code-action v1.0.298, Opus 5.5 on the owner's subscription, posts as `claude[bot]`, runs on opened/reopened/ready-for-review and on the `claude-review` label or by hand), with the CLAUDE.md review and merge-rule changes. Owner-merged; needs the owner's one-time setup (README, "How this repo is built").
 - Phase 6, slice 7.2 (wedding). Merge order must equal version order (`outOfOrder=false`): audit V3 (PR #26), notification V4 (PR #30) and the V4 review follow-ups V5 (PR #33) are merged. **Wedding is PR #31** (`feat/slice-7.2-wedding`, ready for review, not a draft), migration **V6**. The branch is pushed and merged with `main` (head `30cca3e`, CI 4/4 green). The first `pr-reviewer` review (on `30cca3e`) is **CHANGES REQUESTED**: one blocking stale-authorization race in membership changes (`MembershipService.remove`/`updateRole` check the caller's role before L1 and don't re-read it under the lock, and the read-only last-owner exemption isn't limited to self-leave; reproduced as a mutual removal on an ARCHIVED wedding that left no members). The author is fixing it on the same branch, with the review's non-blocking items. Then re-review and owner merge. Owner answers for #31 (2026-12-17, verbatim): account deletion "Own slice (Recommended)"; invite/accept rate limits "Defer, track it (Recommended)"; invite link "/invite#<token> (Recommended)"; invite email language "Wedding's language (Recommended)". The review asked whether, on a read-only wedding, an OWNER may remove the last other OWNER; D-47 and CONCURRENCY §12 already answer it (only the last OWNER leaving themselves), so the fix implements that and no new decision is needed.
 - Slice 7.2 frontend: starting now.
 

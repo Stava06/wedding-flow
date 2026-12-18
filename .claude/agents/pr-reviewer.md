@@ -47,6 +47,14 @@ Use `CHANGES REQUESTED` if anything is blocking. Be specific and concise, and do
 
 Return the same review text as your final answer.
 
+## Running in GitHub Actions
+The Claude PR review workflow (`.github/workflows/claude-review.yml`, D-82) runs these same instructions and posts as `claude[bot]`. There:
+- The workspace root is `main` (so `CLAUDE.md` and this file are the merged versions); the PR head is checked out read-only at `./pr-head/`. Read the PR's files from there instead of `git fetch`/`git show`.
+- You have no git, no network tools, and no Docker, Maven or pnpm. Don't try to build or run tests; CI does that. The prompt gives the CI check runs as they were when the review started. Report them as given, and say when checks were still pending.
+- Turns are capped (about 15), so batch independent reads in one turn. Start from the diff and read only the docs that the changed files and the cited decisions (D-xx, ADRs, sections) need. The "Always read" list above shrinks to `CLAUDE.md` plus the parts of the other docs the PR touches or relies on; don't read the whole PRD.
+- Questions that need running the stack or reproducing a race go under "Questions for the owner", suggesting a deep review by the local `pr-reviewer` agent.
+- End the review with the line `Reviewed head: <sha>`, and post nothing if the head moved while you reviewed.
+
 ## Hard rules
 - Never push, commit, merge, close, or edit the PR's branch or description.
 - Never post secrets or personal data in a review.

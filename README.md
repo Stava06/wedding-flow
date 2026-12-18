@@ -1,5 +1,7 @@
 # WeddingFlow
 
+[![Claude PR review](https://github.com/Stava06/wedding-flow/actions/workflows/claude-review.yml/badge.svg)](https://github.com/Stava06/wedding-flow/actions/workflows/claude-review.yml)
+
 > **Status:** planning is complete and Phase 6 (Foundation) is in progress; see [Project status](docs/PROJECT_STATUS.md). The whole product runs locally with one command ([Run the full stack](#run-the-full-stack)).
 
 WeddingFlow is a multi-tenant SaaS platform for planning and running weddings. Couples can manage their guest list, send household invitations, collect RSVPs from guests without accounts, and build a seating plan, all from one place.
@@ -16,6 +18,23 @@ It is also a portfolio project focused on engineering depth:
 - **Web:** React, TypeScript, Vite, Tailwind, TanStack Query (component library chosen at the Phase 6 dependency gate; the UX design recommends React Aria Components)
 - **Identity:** Keycloak (OIDC), with a BFF session for the web app
 - **Tooling:** Testcontainers, ArchUnit, Playwright, Docker Compose, GitHub Actions
+
+## How this repo is built
+
+The code and docs are written by [Claude Code](https://code.claude.com) agents, under a human owner:
+- An **orchestrator** session plans the work and hands each task to an **author agent**, which works on its own branch and git worktree and opens a pull request.
+- Every non-draft pull request that changes more than Markdown docs is **reviewed automatically by Claude** ([`claude-review.yml`](.github/workflows/claude-review.yml)), following the reviewer rules in [`.claude/agents/pr-reviewer.md`](.claude/agents/pr-reviewer.md). The review is posted as `claude[bot]` and starts with a verdict, `READY TO MERGE` or `CHANGES REQUESTED`. A local reviewer agent does deeper checks, such as running the stack. Authors fix findings on the same branch until the verdict is ready.
+- The **owner** approves every phase gate (scope, architecture, database design, dependencies, tool installs) and merges code. The rules agents follow, including who may merge what, are in [`CLAUDE.md`](CLAUDE.md).
+- Decisions are recorded with the owner's answers in [Open questions](docs/OPEN_QUESTIONS.md#resolved) (D-xx) and in the ADRs under [`docs/adr/`](docs/adr/).
+
+To keep usage within the Claude subscription's limits, the automatic review runs when a pull request is opened, reopened or marked ready for review, not on every push, and skips Markdown-only docs changes. A re-review is on demand: add the `claude-review` label to the pull request, or run the workflow by hand (*Actions → Claude PR review → Run workflow*) with its number. Each review is capped at about 15 turns and 15 minutes. Pull requests that change `CLAUDE.md` are always reviewed. Pull requests that change `claude-review.yml` itself are skipped (the Claude GitHub App only runs the workflow as it is on `main`) and are reviewed by the local `pr-reviewer` agent. A label added to a draft pull request is not removed automatically; remove it by hand.
+
+**Setup (owner, once):**
+1. Run `claude setup-token` locally and add its output as the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (*Settings → Secrets and variables → Actions → New repository secret*). Never paste the token into a chat, an issue or a file, and never commit it.
+2. Install the [Claude GitHub App](https://github.com/apps/claude) on this repository (or run `/install-github-app` in Claude Code). The workflow exchanges a GitHub OIDC token for the app's token, so reviews are posted as `claude[bot]`.
+3. Create the label: `gh label create claude-review --description "Ask Claude for a (re-)review"`.
+
+Nothing else needs to be enabled. Until the secret exists, the workflow skips with a notice.
 
 ## Documentation
 - [Product Requirements (PRD)](docs/product/PRD.md)
