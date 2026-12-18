@@ -8,7 +8,7 @@
 #
 # Synthetic data only (CLAUDE.md): the address must be on a reserved domain (.test, .example,
 # .invalid, .localhost, or example.com/.net/.org). The password defaults to a documented
-# throwaway one; it reaches kcadm on stdin, never on a command line. An existing user keeps
+# throwaway one; it reaches the container on stdin, never on the host's command line. An existing user keeps
 # its name and gets the password set again. The app's identity.app_user row appears on the
 # user's first sign-in (Keycloak owns accounts; the app stores no passwords).
 # Another copy of the stack: COMPOSE_PROJECT_NAME as for `up`.
@@ -46,14 +46,14 @@ printf '%s\n' "$password" | docker compose exec -T \
     --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
   id=$($K get users --config "$CFG" -r weddingflow -q "email=$WF_U_EMAIL" -q exact=true --fields id --format csv --noquotes)
   if [ -z "$id" ]; then
-    $K create users --config "$CFG" -r weddingflow -s "username=$WF_U_EMAIL" -s "email=$WF_U_EMAIL" \
-      -s "firstName=$WF_U_FIRST" -s "lastName=$WF_U_LAST" -s enabled=true -s emailVerified=true -i >/dev/null
+    id=$($K create users --config "$CFG" -r weddingflow -s "username=$WF_U_EMAIL" -s "email=$WF_U_EMAIL" \
+      -s "firstName=$WF_U_FIRST" -s "lastName=$WF_U_LAST" -s enabled=true -s emailVerified=true -i)
     echo "create-user: $WF_U_EMAIL created (email verified)"
   else
     $K update "users/$id" --config "$CFG" -r weddingflow -s enabled=true -s emailVerified=true >/dev/null
     echo "create-user: $WF_U_EMAIL exists; enabled, verified, password set again"
   fi
-  $K set-password --config "$CFG" -r weddingflow --username "$WF_U_EMAIL" --new-password "$password" >/dev/null
+  $K set-password --config "$CFG" -r weddingflow --userid "$id" --new-password "$password" >/dev/null
 '
 if [[ -z "${WF_TEST_PASSWORD:-}" ]]; then
   echo "create-user: password: $password (the documented local-only default)"

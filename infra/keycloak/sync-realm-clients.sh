@@ -37,6 +37,7 @@ docker compose exec -T keycloak bash -c '
 smtp_args=()
 while IFS= read -r kv; do smtp_args+=(-s "smtpServer.$kv"); done \
   < <(jq -r '.smtpServer | to_entries[] | "\(.key)=\(.value)"' infra/keycloak/import/weddingflow-realm.json)
+(( ${#smtp_args[@]} )) || { echo "no smtpServer in infra/keycloak/import/weddingflow-realm.json" >&2; exit 1; }
 docker compose exec -T keycloak bash -c '
   set -euo pipefail
   K=/opt/keycloak/bin/kcadm.sh
@@ -44,7 +45,7 @@ docker compose exec -T keycloak bash -c '
   trap "rm -f \"$CFG\"" EXIT
   $K config credentials --config "$CFG" --server http://localhost:8180 --realm master \
     --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1
-  if $K get realms/weddingflow --config "$CFG" | grep -q "\"host\" *: *\""; then
+  if $K get realms/weddingflow --config "$CFG" --fields "smtpServer(host)" | grep -q "\"host\" *: *\"[^\"]"; then
     echo "realm mail server: already set, unchanged"
   else
     $K update realms/weddingflow --config "$CFG" "$@"
