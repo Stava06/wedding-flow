@@ -6,6 +6,7 @@ _Last updated: 2026-12-20_
 **Phase 6 (Foundation) in progress; Phase 5 (UX) done.** The owner approved starting Phase 6 on 2026-12-16 ("yes, start Phase 6 in parallel"), answered the dependency-gate questions (D-48…D-51) and approved installing JDK Temurin 25 ("Yes, install Temurin 25 (Recommended)"). The Phase 5 UX design merged in PR #14; its open questions were answered as D-52…D-58, and the UI component approach as D-59 ("React Aria + Tailwind (Recommended)"). The PR #24 review and slice 7.1 raised D-60…D-65 (2026-12-16/17). Phases 0–4 are approved (the combined Phase 3+4 gate on 2026-12-16).
 
 ## Done
+- D-83 (a move that leaves a source household with erased members only anonymizes it and revokes its link; the move locks the sources' L3) merged in PR #46 (owner-merged, 2026-12-20).
 - Post-stack follow-ups merged in PR #44: D-80 (a guest deletion that leaves a household with erased members only anonymizes it and revokes its link, through the erasure's code path); the `edge` subnet and Caddy's address configurable (`WF_EDGE_SUBNET`, `WF_EDGE_IP_RANGE`, `WF_CADDY_IP`; `WF_TRUSTED_PROXIES` derived as `${WF_CADDY_IP}/32`); ADR-008 amendment (`migrate` command, not a profile); forwarded headers trusted only from Caddy's fixed address in API.md §A8, HLD §9.2 and TM-S6; D-80 and D-81 recorded.
 - `infra/seed/create-user.sh` (local test users without the email step) merged in PR #42, with the sign-in fix in PR #43 (both owner-merged, 2026-12-18).
 - Automatic Claude PR review (D-82) merged in PR #41 (owner-merged, 2026-12-18): `.github/workflows/claude-review.yml` (claude-code-action, Opus 5.5 on the owner's subscription, posts as `claude[bot]`; runs on opened/reopened/ready-for-review, re-reviews on the `claude-review` label or by hand). Needs the owner's one-time setup (README, "How this repo is built").
@@ -36,7 +37,7 @@ _Last updated: 2026-12-20_
 - Drafted [PRD](product/PRD.md), [ASSUMPTIONS](ASSUMPTIONS.md), [OPEN_QUESTIONS](OPEN_QUESTIONS.md) and [ROADMAP](ROADMAP.md).
 
 ## In progress
-- D-83 (this PR, `feat/d83-move-out-anonymization`): a move that leaves a source household with erased members only anonymizes it and revokes its link; `moveGuests` now locks the source households' L3 too, which also closes the move-vs-deletion race from the PR #44 review. Adds the missing D-80 retry test. Awaiting review and owner merge.
+- Slice 7.4 backend, invitations (this PR, `feat/invitations-7-4`): the §B6 endpoints except `listRsvpSubmissions` (slice 7.5): list, search and get with the INV-3 display state; `sendInvitations` through the email queue with the required `Idempotency-Key` (INV-4, CONCURRENCY §8); copy link, decrypted on demand for `EDITOR`+ and audited (INV-5); revoke and regenerate (INV-6, CONCURRENCY §16); `SENT`/`FAILED` from the email outcome and `SENDING → NOT_SENT` plus cancelled emails when the wedding leaves `PLANNING` (INV-7); the `INVITATION` email renderer (INV-8, link `/rsvp#<token>`, D-22). No migration (V8 already has every column). New module APIs: `WeddingQueries.publicDetails`, `GuestQueries.householdSummaries`/`contactsOf`. Also the PR #46 review follow-ups (the `GuestService.move` comment and the mirrored D-83 race test). Awaiting review and owner merge.
 
 ## Waiting on
 - Accepted residual risk (D-47, accepted with Q-A7's option; THREAT_MODEL §9): a read-only wedding can end with no `OWNER` and stays until retention or the workspace owner's account deletion.
@@ -50,6 +51,7 @@ None for the current work. **Before any public deployment** (Phase 10), these mu
 - a rate limit on the login start and callback (API.md §A8 L1/L2), in place and tested;
 - rate limits on co-owner invite create and accept, deferred and tracked (owner, 2026-12-17: "Defer, track it (Recommended)"; recorded in PR #31 and its API.md §A8);
 - a real breached/common-password blocklist in the hosted Keycloak realm (D-43, THREAT_MODEL §6);
+- rate limits W2 (`sendInvitations`) and W5 (`revealInvitationLink`), deferred with the others because no limiter exists yet (API.md §A8, slice 7.4 status);
 
 Done since: forwarded headers trusted only from Caddy's fixed address (PR #40); the Actuator management port (D-65, PR #37).
 
@@ -78,7 +80,7 @@ Other follow-ups (non-blocking, tracked):
 - Slice 7.5's `VIEWER` history test must include a scrubbed submission.
 
 ## Next recommended action
-(1) The slice 7.3 frontend (households, guests, tags, CSV import); (2) an i18n PR adding `he.json` before slice 7.5; (3) slice 7.4 (invitations). Answer the open pre-deploy question on readiness and the DB. Local test runs with Colima need `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock` and `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`.
+(1) The slice 7.3 frontend (households, guests, tags, CSV import); (2) an i18n PR adding `he.json` before slice 7.5; (3) review and merge slice 7.4 (invitations backend), then its frontend and slice 7.5 (public RSVP). Answer the open pre-deploy question on readiness and the DB. Local test runs with Colima need `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock` and `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`.
 
 ## Git
 GitHub: `Stava06/wedding-flow` (private). All work goes through branches and PRs, reviewed by the `pr-reviewer` agent. The orchestrator squash-merges reviewed docs-only planning PRs; the owner merges everything else (code, config, agent rules). Merged by the orchestrator so far: PR #4 (on the owner's explicit instruction), PR #7, PR #8, PR #9, PR #10, PR #11, PR #12, PR #14, PR #22 (CI), PR #28, PR #32. Owner-merged: everything else, including PR #13 (CLAUDE.md). See `CLAUDE.md` → Git and PR workflow.
