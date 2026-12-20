@@ -1,0 +1,275 @@
+package com.weddingflow.invitation.internal.persistence;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/**
+ * Statements of the RSVP tables (V9, DATABASE_DESIGN §4.4): {@code rsvp_response} (one row per
+ * guest who answered) and {@code rsvp_submission} (the history, RSVP-9). Writes run under the
+ * invitation's L2 (CONCURRENCY §5, L5). Constant SQL, scoped by {@code wedding_id}. Dietary notes
+ * are selected only when the caller asks for them (D-57).
+ */
+@Repository
+public class RsvpSql {
+
+    private final JdbcClient jdbc;
+
+    RsvpSql(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** One stored answer. {@code dietaryNotes} is {@code null} when not selected. */
+    public record ResponseRow(UUID guestId, UUID householdId, boolean attending, UUID mealOptionId,
+                              String dietaryNotes, Instant answeredAt) {
+
+        @Override
+        public String toString() {
+            return "ResponseRow[guestId=" + guestId + ", attending=" + attending + "]";
+        }
+    }
+
+    public List<ResponseRow> householdResponses(UUID wedding, UUID household) {
+        return jdbc.sql("""
+                SELECT guest_id, household_id, attending, meal_option_id, dietary_notes, answered_at
+                  FROM invitation.rsvp_response WHERE wedding_id = :wedding AND household_id = :household
+                """)
+                .param("wedding", wedding)
+                .param("household", household)
+                .query((rs, n) -> response(rs, true))
+                .list();
+    }
+
+    /** The answers of the given guests (G-1); notes only for {@code EDITOR}+ (D-57). */
+    public List<ResponseRow> responses(UUID wedding, Collection<UUID> guests, boolean includeNotes) {
+        return jdbc.sql(includeNotes ? """
+                        SELECT guest_id, household_id, attending, meal_option_id, dietary_notes, answered_at
+                          FROM invitation.rsvp_response WHERE wedding_id = :wedding AND guest_id = ANY (:guests)
+                        """ : """
+                        SELECT guest_id, household_id, attending, meal_option_id, NULL AS dietary_notes, answered_at
+                          FROM invitation.rsvp_response WHERE wedding_id = :wedding AND guest_id = ANY (:guests)
+                        """)
+                .param("wedding", wedding)
+                .param("guests", guests.toArray(UUID[]::new))
+                .query((rs, n) -> response(rs, includeNotes))
+                .list();
+    }
+
+    /** CONCURRENCY §5 step 7: insert or replace one guest's answer (L5). */
+    public void upsert(UUID wedding, UUID household, UUID guest, boolean attending, UUID mealOptionId,
+                       String dietaryNotes, UUID submission, Instant now) {
+        jdbc.sql("""
+                INSERT INTO invitation.rsvp_response
+                       (wedding_id, guest_id, household_id, attending, meal_option_id, dietary_notes, answered_at,
+                        submission_id, created_at, updated_at)
+                VALUES (:wedding, :guest, :household, :attending, :meal, :notes, :now, :submission, :now, :now)
+                ON CONFLICT (wedding_id, guest_id) DO UPDATE
+                   SET household_id = EXCLUDED.household_id, attending = EXCLUDED.attending,
+                       meal_option_id = EXCLUDED.meal_option_id, dietary_notes = EXCLUDED.dietary_notes,
+                       answered_at = EXCLUDED.answered_at, submission_id = EXCLUDED.submission_id,
+                       updated_at = EXCLUDED.updated_at
+                """)
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .param("household", household)
+                .param("attending", attending)
+                .param("meal", mealOptionId)
+                .param("notes", dietaryNotes)
+                .param("now", utc(now))
+                .param("submission", submission)
+                .update();
+    }
+
+    /** GST-9, CONCURRENCY §7: a deleted guest leaves no answer behind. */
+    public int deleteResponse(UUID wedding, UUID guest) {
+        return jdbc.sql("DELETE FROM invitation.rsvp_response WHERE wedding_id = :wedding AND guest_id = :guest")
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .update();
+    }
+
+    /** D-27: the answers of guests who moved to another household (the D-32 FK would fail at commit). */
+    public int deleteResponses(UUID wedding, Collection<UUID> guests) {
+        return jdbc.sql("DELETE FROM invitation.rsvp_response WHERE wedding_id = :wedding AND guest_id = ANY (:guests)")
+                .param("wedding", wedding)
+                .param("guests", guests.toArray(UUID[]::new))
+                .update();
+    }
+
+    /** RSVP-9: one history row per accepted submission; {@code changes} is a JSON array. */
+    public void insertSubmission(UUID id, UUID wedding, UUID invitation, Instant now, int tokenGeneration,
+                                 long rsvpVersionAfter, String changesJson) {
+        jdbc.sql("""
+                INSERT INTO invitation.rsvp_submission
+                       (id, wedding_id, invitation_id, submitted_at, token_generation, rsvp_version_after, changes)
+                VALUES (:id, :wedding, :invitation, :now, :generation, :version, CAST(:changes AS jsonb))
+                """)
+                .param("id", id)
+                .param("wedding", wedding)
+                .param("invitation", invitation)
+                .param("now", utc(now))
+                .param("generation", tokenGeneration)
+                .param("version", rsvpVersionAfter)
+                .param("changes", changesJson)
+                .update();
+    }
+
+    /** One history entry; {@code changesJson} is {@code null} once scrubbed (API.md §B6). */
+    public record SubmissionRow(UUID id, Instant submittedAt, int tokenGeneration, String changesJson) {
+    }
+
+    /**
+     * {@code listRsvpSubmissions}, newest first. For a {@code VIEWER} the {@code dietaryNotes}
+     * entries are filtered out in SQL, so the note text is never read (D-67, LLD §3.4).
+     */
+    public List<SubmissionRow> submissions(UUID wedding, UUID invitation, boolean includeNotes, int limit,
+                                           long offset) {
+        return jdbc.sql(includeNotes ? """
+                        SELECT id, submitted_at, token_generation,
+                               CASE WHEN scrubbed_at IS NULL THEN changes::text END AS changes
+                          FROM invitation.rsvp_submission WHERE wedding_id = :wedding AND invitation_id = :invitation
+                         ORDER BY submitted_at DESC, id DESC LIMIT :limit OFFSET :offset
+                        """ : """
+                        SELECT id, submitted_at, token_generation,
+                               CASE WHEN scrubbed_at IS NULL
+                                    THEN jsonb_path_query_array(changes, '$[*] ? (@.field != "dietaryNotes")')::text
+                               END AS changes
+                          FROM invitation.rsvp_submission WHERE wedding_id = :wedding AND invitation_id = :invitation
+                         ORDER BY submitted_at DESC, id DESC LIMIT :limit OFFSET :offset
+                        """)
+                .param("wedding", wedding)
+                .param("invitation", invitation)
+                .param("limit", limit)
+                .param("offset", offset)
+                .query((rs, n) -> new SubmissionRow(rs.getObject("id", UUID.class), instant(rs, "submitted_at"),
+                        rs.getInt("token_generation"), rs.getString("changes")))
+                .list();
+    }
+
+    public long countSubmissions(UUID wedding, UUID invitation) {
+        return jdbc.sql("""
+                SELECT count(*) FROM invitation.rsvp_submission WHERE wedding_id = :wedding AND invitation_id = :invitation
+                """)
+                .param("wedding", wedding)
+                .param("invitation", invitation)
+                .query(Long.class)
+                .single();
+    }
+
+    /** G-5: per household, the guests answered attending, leaving out {@code excluded} (erased, D-84). */
+    public Map<UUID, Integer> attendingCounts(UUID wedding, Collection<UUID> excluded) {
+        Map<UUID, Integer> counts = new HashMap<>();
+        jdbc.sql("""
+                SELECT household_id, count(*)::int FROM invitation.rsvp_response
+                 WHERE wedding_id = :wedding AND attending AND guest_id <> ALL (:excluded)
+                 GROUP BY household_id
+                """)
+                .param("wedding", wedding)
+                .param("excluded", excluded.toArray(UUID[]::new))
+                .query((rs, n) -> counts.put(rs.getObject(1, UUID.class), rs.getInt(2)))
+                .list();
+        return counts;
+    }
+
+    /** Every guest with an answer. */
+    public List<UUID> guestsAnswered(UUID wedding) {
+        return jdbc.sql("SELECT guest_id FROM invitation.rsvp_response WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .query(UUID.class)
+                .list();
+    }
+
+    /** The guests who answered this way. */
+    public List<UUID> guestsAnswered(UUID wedding, boolean attending) {
+        return jdbc.sql("SELECT guest_id FROM invitation.rsvp_response WHERE wedding_id = :wedding AND attending = :attending")
+                .param("wedding", wedding)
+                .param("attending", attending)
+                .query(UUID.class)
+                .list();
+    }
+
+    /** G-1 {@code MEAL}: the attending guests whose answer has this meal option. */
+    public List<UUID> guestsWithMeal(UUID wedding, UUID mealOption) {
+        return jdbc.sql("""
+                SELECT guest_id FROM invitation.rsvp_response
+                 WHERE wedding_id = :wedding AND attending AND meal_option_id = :meal
+                """)
+                .param("wedding", wedding)
+                .param("meal", mealOption)
+                .query(UUID.class)
+                .list();
+    }
+
+    // ---- privacy (PRV-1…3) ----------------------------------------------------------------------
+
+    /** PRV-3: an erased guest's dietary notes are removed; attendance and meal stay for the aggregates. */
+    public int clearNotes(UUID wedding, UUID guest) {
+        return jdbc.sql("""
+                UPDATE invitation.rsvp_response SET dietary_notes = NULL, updated_at = now()
+                 WHERE wedding_id = :wedding AND guest_id = :guest AND dietary_notes IS NOT NULL
+                """)
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .update();
+    }
+
+    /**
+     * PRV-3 (DATABASE_DESIGN §6): the household's history loses its free text and names (the
+     * {@code from}/{@code to} of {@code dietaryNotes}, {@code firstName} and {@code lastName}
+     * entries); the field names stay, {@code scrubbed_at} is set. The API then shows
+     * {@code changes: null} for those entries' submissions.
+     */
+    public int scrubHistory(UUID wedding, UUID invitation, Instant now) {
+        return jdbc.sql("""
+                UPDATE invitation.rsvp_submission s
+                   SET changes = (SELECT coalesce(jsonb_agg(CASE WHEN e->>'field' IN ('dietaryNotes', 'firstName', 'lastName')
+                                                               THEN e || '{"from": null, "to": null}'::jsonb
+                                                               ELSE e END ORDER BY o), '[]'::jsonb)
+                                    FROM jsonb_array_elements(s.changes) WITH ORDINALITY AS t(e, o)),
+                       scrubbed_at = :now
+                 WHERE s.wedding_id = :wedding AND s.invitation_id = :invitation AND s.changes IS NOT NULL
+                """)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("invitation", invitation)
+                .update();
+    }
+
+    /** PRV-2 (retention): every dietary note of the wedding removed, the history deleted (HLD §10). */
+    public void retain(UUID wedding) {
+        jdbc.sql("""
+                UPDATE invitation.rsvp_response SET dietary_notes = NULL, updated_at = now()
+                 WHERE wedding_id = :wedding AND dietary_notes IS NOT NULL
+                """)
+                .param("wedding", wedding)
+                .update();
+        jdbc.sql("DELETE FROM invitation.rsvp_submission WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .update();
+    }
+
+    private static ResponseRow response(ResultSet rs, boolean notes) throws SQLException {
+        return new ResponseRow(rs.getObject("guest_id", UUID.class), rs.getObject("household_id", UUID.class),
+                rs.getBoolean("attending"), rs.getObject("meal_option_id", UUID.class),
+                notes ? rs.getString("dietary_notes") : null, instant(rs, "answered_at"));
+    }
+
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
+    }
+
+    private static OffsetDateTime utc(Instant instant) {
+        return instant.atOffset(ZoneOffset.UTC);
+    }
+}
