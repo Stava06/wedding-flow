@@ -225,15 +225,17 @@ jobs:
               printf "\n#### Failed tool calls (first 5)\n\n\`\`\`\`text\n%s\n\`\`\`\`\n" "$errors"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          # Also in the log: step summaries can't be read through the REST API.
-          echo "::group::Claude's final message"; printf '%s\n' "$final"; echo "::endgroup::"
-          if [[ -n "$errors" ]]; then
-            echo "::group::Failed tool calls (first 5)"; printf '%s\n' "$errors"; echo "::endgroup::"
-          fi
+          # Also in the log: step summaries can't be read through the REST API. The text is untrusted
+          # (PR content can steer it), so workflow commands (::add-mask::, ::error:: …) are switched off
+          # around it with a token nobody can guess.
+          stop="$(openssl rand -hex 16)"
+          untrusted() { echo "::group::$1"; echo "::stop-commands::${stop}"; printf '%s\n' "$2"; echo "::${stop}::"; echo "::endgroup::"; }
+          untrusted "Claude's final message" "$final"
+          if [[ -n "$errors" ]]; then untrusted "Failed tool calls (first 5)" "$errors"; fi
           denied="$(jq -r '[.[] | select(.type == "result")] | last | .permission_denials // [] | .[:5][]
                      | "\(.tool_name): \(.tool_input | tostring | .[0:200])"' <<<"$msgs" || true)"
           if [[ -n "$denied" ]]; then
-            echo "::group::Permission denials (first 5)"; printf '%s\n' "$denied"; echo "::endgroup::"
+            untrusted "Permission denials (first 5)" "$denied"
             printf "\n#### Permission denials (first 5)\n\n\`\`\`\`text\n%s\n\`\`\`\`\n" "$denied" >> "$GITHUB_STEP_SUMMARY"
           fi
 
