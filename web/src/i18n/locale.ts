@@ -1,9 +1,9 @@
 // UI locale resolution (ACCESSIBILITY_AND_I18N §3.1, D-55).
+import type { Catalog, MessageKey } from './core';
 import en from './en.json';
 import he from './he.json';
 
-export type MessageKey = keyof typeof en;
-export type Catalog = Record<MessageKey, string>;
+export { applyDocumentLocale, directionOf, type Catalog, type MessageKey } from './core';
 
 /**
  * Locales with a catalog (`pnpm check:i18n` keeps them complete). `en-XB` is the RTL pseudo-locale
@@ -24,19 +24,11 @@ export const LOCALE_LABELS: Record<string, string> = {
   'en-XB': 'English (RTL pseudo-locale)',
 };
 
-const RTL_LANGUAGES = new Set(['ar', 'fa', 'he', 'ur', 'yi']);
-
 /** Browser-local override of the account's locale (D-55). No PII. */
 export const LOCALE_STORAGE_KEY = 'wf.locale';
 
 export function catalogFor(locale: string): Catalog {
   return CATALOGS[locale] ?? en;
-}
-
-export function directionOf(locale: string): 'ltr' | 'rtl' {
-  if (locale === 'en-XB') return 'rtl';
-  const language = locale.split('-')[0]?.toLowerCase() ?? '';
-  return RTL_LANGUAGES.has(language) ? 'rtl' : 'ltr';
 }
 
 function matchSupported(candidate: string | null | undefined): string | undefined {
@@ -70,12 +62,6 @@ export function resolveLocale(accountLocale?: string): string {
     navigator.languages.map(matchSupported).find((locale) => locale !== undefined) ??
     DEFAULT_LOCALE
   );
-}
-
-/** `<html lang dir>` from the active locale, set before first render (§1, §3.1). */
-export function applyDocumentLocale(locale: string): void {
-  document.documentElement.lang = locale;
-  document.documentElement.dir = directionOf(locale);
 }
 
 /** For keys built at run time (`fieldError.${code}`): true if the English catalog has it. */
