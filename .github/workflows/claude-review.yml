@@ -201,7 +201,7 @@ jobs:
             --max-turns ${{ env.CLAUDE_MAX_TURNS }}
             --permission-mode default
             --add-dir pr-head
-            --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md)"
+            --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Write(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md)"
             --disallowedTools "NotebookEdit,WebFetch,WebSearch,Bash(git *),Bash(gh pr review * --approve*),Bash(gh pr review * -a*),Bash(gh pr review * --request-changes*),Bash(gh pr review * -r*),Bash(gh pr merge *),Bash(gh api *),Bash(*$*),Bash(*`*),Read(//proc/**),Read(//sys/**),Read(//etc/**),Read(~/.*),Read(~/.*/**),Read(//home/runner/work/_temp/**),Read(//tmp/**)"
 
       - name: Show Claude's final message in the job summary
