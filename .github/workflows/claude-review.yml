@@ -117,6 +117,16 @@ jobs:
             skip "PR #$pr changes claude-review.yml, which the Claude GitHub App refuses to run from a PR. Review it with the local pr-reviewer agent; it is owner-merged."
           fi
 
+          # The Claude GitHub App runs only when the PR head's copy of this workflow is identical to
+          # main's; otherwise the action skips and no review is posted. Skip here instead, with a
+          # clear notice, when the branch is behind main on this file (it was changed on main since).
+          wf=.github/workflows/claude-review.yml
+          head_wf="$(gh api "repos/$GH_REPO/contents/$wf?ref=$head_sha" --jq .sha 2>/dev/null)" || head_wf=missing
+          main_wf="$(gh api "repos/$GH_REPO/contents/$wf?ref=main" --jq .sha)"
+          if [[ "$head_wf" != "$main_wf" ]]; then
+            skip "PR #$pr's copy of $wf differs from main's: the branch is behind main. Update the branch from main, then add the \`$REVIEW_LABEL\` label."
+          fi
+
           # Automatic runs skip docs-only PRs: every changed path is docs/**/*.md or a root *.md,
           # except CLAUDE.md (agent rules always get a review). A label or a manual run always reviews.
           if [[ "$EVENT_NAME" == "pull_request" && "$EVENT_ACTION" != "labeled" ]]; then
