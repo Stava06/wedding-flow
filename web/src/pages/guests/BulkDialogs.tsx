@@ -1,11 +1,12 @@
 // The guest list's bulk actions (UX.md §6.5, GST-8): tag, move to another household, delete.
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
   bulkDeleteGuests,
   bulkTagGuests,
   createTag,
   getListHouseholdsQueryKey,
+  getListTagsQueryKey,
   listHouseholds,
   moveGuests,
   searchHouseholds,
@@ -54,8 +55,12 @@ export function BulkTagDialog({ mode, tags, ...props }: BulkProps & { mode: 'add
   const { wedding } = useCurrentWedding();
   const refresh = useRefresh();
   const onActionError = useActionError(wedding.id);
+  const queryClient = useQueryClient();
   const [chosen, setChosen] = useState<string[]>([]);
   const [newName, setNewName] = useState('');
+  // A tag this dialog created inline: a retry after a failed bulkTagGuests reuses it instead of
+  // creating it again (which would answer NAME_TAKEN while the `tags` prop is still stale).
+  const [created, setCreated] = useState<Tag>();
   const [nameError, setNameError] = useState<string>();
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -79,13 +84,20 @@ export function BulkTagDialog({ mode, tags, ...props }: BulkProps & { mode: 'add
     }
     setPending(true);
     try {
-      const ids = [...chosen];
+      const ids = new Set(chosen);
       if (creating) {
-        const existing = tags.find((tag) => tag.name.toLowerCase() === newName.trim().toLowerCase());
-        ids.push(existing?.id ?? (await createTag(wedding.id, { name: newName.trim() })).id);
+        const name = newName.trim().toLowerCase();
+        const existing = [...(created === undefined ? [] : [created]), ...tags].find((tag) => tag.name.toLowerCase() === name);
+        if (existing === undefined) {
+          const tag = await createTag(wedding.id, { name: newName.trim() });
+          setCreated(tag);
+          // The tag exists now even if tagging fails below: refetch the list, so a reopened dialog offers it.
+          void queryClient.invalidateQueries({ queryKey: getListTagsQueryKey(wedding.id) });
+          ids.add(tag.id);
+        } else ids.add(existing.id);
       }
       const guestIds = props.guests.map((guest) => guest.id);
-      await bulkTagGuests(wedding.id, mode === 'add' ? { guestIds, addTagIds: ids } : { guestIds, removeTagIds: ids });
+      await bulkTagGuests(wedding.id, mode === 'add' ? { guestIds, addTagIds: [...ids] } : { guestIds, removeTagIds: [...ids] });
       void refresh.wedding(wedding.id);
       props.onDone(t(mode === 'add' ? 'guests.tag.added' : 'guests.tag.removed', { count: guestIds.length }));
     } catch (failure) {
