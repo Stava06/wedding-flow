@@ -628,6 +628,8 @@
   "invitations.send.skipped.NO_CONTACT_EMAIL": "{count, plural, one {# has no email. Add an email or copy their link.} other {# have no email. Add an email or copy their links.}}",
   "invitations.send.skipped.REVOKED": "{count, plural, one {# has a revoked link. Regenerate their link first.} other {# have a revoked link. Regenerate their links first.}}",
   "invitations.send.tooMany": "Send to at most {max, number} households at a time.",
+  "invitations.send.blocked": "Your last send to {count, plural, one {# household} other {# households}} isn't confirmed yet. Check it before sending again, so no household gets the email twice.",
+  "invitations.send.checkLast": "Check the last send",
   "invitations.send.confirm": "{count, plural, =0 {Send emails} one {Send # email} other {Send # emails}}",
   "invitations.send.sending": "Sending…",
   "invitations.send.retrying": "Still working… (attempt {attempt, number} of {attempts, number})",

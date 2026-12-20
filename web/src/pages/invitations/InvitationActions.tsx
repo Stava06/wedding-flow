@@ -17,6 +17,8 @@ import {
   SEND_ATTEMPTS,
   SEND_MAX,
   sendWithRetries,
+  UnconfirmedSendError,
+  type PendingSend,
 } from '../../api/invitations';
 import { actionErrorMessage } from '../../api/problemMessages';
 import { useRefresh, weddingPath } from '../../api/weddings';
@@ -63,14 +65,17 @@ export function failureMessageKey(code: string | null): MessageKey {
 export type InvitationAction =
   | { kind: 'send'; invitations: Invitation[] }
   /** A send left unfinished before a reload (§10.3): re-sent at once with the stored key. */
-  | { kind: 'resume'; ids: string[]; names: Map<string, string> }
+  | { kind: 'resume'; pending: PendingSend; names: Map<string, string> }
   | { kind: 'copy'; invitation: Invitation }
   | { kind: 'regenerate'; invitation: Invitation }
   | { kind: 'regenerated'; invitation: Invitation }
   | { kind: 'revoke'; invitation: Invitation };
 
-/** The open action's dialog, and whether one is open (polling pauses meanwhile, UX.md §4). */
-export function useInvitationActions({ onSent }: { onSent?: () => void } = {}) {
+/**
+ * The open action's dialog, and whether one is open (polling pauses meanwhile, UX.md §4).
+ * `onSendStart` runs when a send request starts; `onSent` after its 202.
+ */
+export function useInvitationActions({ onSent, onSendStart }: { onSent?: () => void; onSendStart?: () => void } = {}) {
   const [action, setAction] = useState<InvitationAction>();
   const element =
     action === undefined ? null : (
@@ -79,6 +84,7 @@ export function useInvitationActions({ onSent }: { onSent?: () => void } = {}) {
         action={action}
         onSwitch={setAction}
         onSent={onSent}
+        onSendStart={onSendStart}
         onClose={() => {
           setAction(undefined);
         }}
@@ -91,18 +97,20 @@ function ActionDialog({
   action,
   onSwitch,
   onSent,
+  onSendStart,
   onClose,
 }: {
   action: InvitationAction;
   onSwitch: (next: InvitationAction) => void;
   onSent: (() => void) | undefined;
+  onSendStart: (() => void) | undefined;
   onClose: () => void;
 }) {
   switch (action.kind) {
     case 'send':
-      return <SendDialog invitations={action.invitations} onSent={onSent} onClose={onClose} onSwitch={onSwitch} />;
+      return <SendDialog invitations={action.invitations} onSent={onSent} onSendStart={onSendStart} onClose={onClose} onSwitch={onSwitch} />;
     case 'resume':
-      return <SendDialog invitations={[]} resume={action} onSent={onSent} onClose={onClose} onSwitch={onSwitch} />;
+      return <SendDialog invitations={[]} resume={action} onSent={onSent} onSendStart={onSendStart} onClose={onClose} onSwitch={onSwitch} />;
     case 'copy':
       return <CopyLinkDialog invitation={action.invitation} onClose={onClose} onSwitch={onSwitch} />;
     case 'regenerate':
@@ -183,12 +191,14 @@ function SendDialog({
   invitations,
   resume,
   onSent,
+  onSendStart,
   onClose,
   onSwitch,
 }: {
   invitations: Invitation[];
-  resume?: { ids: string[]; names: Map<string, string> };
+  resume?: { pending: PendingSend; names: Map<string, string> };
   onSent: (() => void) | undefined;
+  onSendStart: (() => void) | undefined;
   onClose: () => void;
   onSwitch: (next: InvitationAction) => void;
 }) {
@@ -202,9 +212,11 @@ function SendDialog({
   const [attempt, setAttempt] = useState(1);
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<SendInvitationsResponse>();
+  /** An earlier send in this tab is unconfirmed: it is checked first, its key never replaced (D-33). */
+  const [blocked, setBlocked] = useState<PendingSend>();
   const check = preflight(invitations);
   const names = new Map(resume?.names ?? invitations.map((invitation) => [invitation.id, invitation.householdName]));
-  const [ids] = useState(() => resume?.ids);
+  const [ids] = useState(() => resume?.pending.ids);
   const toSend = ids ?? idsToSend(check, resend);
 
   const send = async (sendIds: string[]) => {
@@ -214,6 +226,8 @@ function SendDialog({
     announce(t('invitations.send.sending'));
     try {
       const done = await sendWithRetries(wedding.id, sendIds, {
+        ...(resume === undefined ? {} : { resume: resume.pending }),
+        onStart: onSendStart,
         onAttempt: (next) => {
           setAttempt(next);
           announce(t('invitations.send.retrying', { attempt: next, attempts: SEND_ATTEMPTS }));
@@ -226,7 +240,11 @@ function SendDialog({
       onSent?.();
       void refresh.wedding(wedding.id);
     } catch (failure) {
-      if (failure instanceof ApiProblemError && failure.code === 'WEDDING_NOT_PLANNING') {
+      if (failure instanceof UnconfirmedSendError) {
+        // No request was made: the earlier send must be confirmed first ("Check the last send").
+        setBlocked(failure.pending);
+        setPhase('preflight');
+      } else if (failure instanceof ApiProblemError && failure.code === 'WEDDING_NOT_PLANNING') {
         forgetSend(wedding.id);
         setError(t('invitations.error.notPlanning'));
         setPhase('preflight');
@@ -305,7 +323,7 @@ function SendDialog({
           <Button
             onPress={() => void send(toSend)}
             isPending={sending}
-            isDisabled={count === 0 || count > SEND_MAX}
+            isDisabled={count === 0 || count > SEND_MAX || blocked !== undefined}
             className={primaryButton}
           >
             {sending
@@ -384,6 +402,19 @@ function SendDialog({
         <p role="alert" className="text-danger-fg">
           {error}
         </p>
+      )}
+      {blocked !== undefined && (
+        <div role="alert" className="flex flex-col items-start gap-2 text-warning-fg">
+          <p>{t('invitations.send.blocked', { count: blocked.ids.length })}</p>
+          <Button
+            onPress={() => {
+              onSwitch({ kind: 'resume', pending: blocked, names });
+            }}
+            className={secondaryButton}
+          >
+            {t('invitations.send.checkLast')}
+          </Button>
+        </div>
       )}
     </ActionModal>
   );

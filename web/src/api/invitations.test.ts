@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { api, json, problem, WEDDING_ID } from '../test/api';
 import type { Invitation } from './generated/model';
 import { ApiProblemError } from './http/problem';
-import { forgetSend, idsToSend, PENDING_SEND_MAX_AGE_MS, pendingSend, preflight, sendKeyFor, sendWithRetries } from './invitations';
+import { forgetSend, idsToSend, PENDING_SEND_MAX_AGE_MS, pendingSend, preflight, sendKeyFor, sendWithRetries, UnconfirmedSendError } from './invitations';
 
 const SEND = `POST /api/v1/weddings/${WEDDING_ID}/invitations/send`;
 
@@ -57,11 +57,16 @@ describe('send preflight (UX.md §10.3)', () => {
 });
 
 describe('the send Idempotency-Key in sessionStorage (§10.3, §12)', () => {
-  it('reuses the key for the same ids, in any order, and makes a new one for other ids', () => {
+  it('reuses the key for the same ids, in any order, and never overwrites an unconfirmed key', () => {
     let n = 0;
     const newKey = () => `key-${String(++n)}`;
     expect(sendKeyFor(WEDDING_ID, ['b', 'a'], newKey, 1000)).toBe('key-1');
     expect(sendKeyFor(WEDDING_ID, ['a', 'b'], newKey, 2000)).toBe('key-1');
+    // Another selection while key-1 is unconfirmed: refused, key-1 stays (D-33).
+    expect(() => sendKeyFor(WEDDING_ID, ['a'], newKey, 3000)).toThrow(UnconfirmedSendError);
+    expect(pendingSend(WEDDING_ID, 3000)).toMatchObject({ pending: { key: 'key-1', ids: ['a', 'b'] } });
+    // After a terminal outcome the next send gets a new key.
+    forgetSend(WEDDING_ID);
     expect(sendKeyFor(WEDDING_ID, ['a'], newKey, 3000)).toBe('key-2');
     // Ids and the time only: never names or links.
     expect(JSON.parse(sessionStorage.getItem(`wf.send.${WEDDING_ID}`) ?? '{}')).toEqual({ key: 'key-2', ids: ['a'], createdAt: 3000 });
@@ -77,9 +82,11 @@ describe('the send Idempotency-Key in sessionStorage (§10.3, §12)', () => {
     expect(api.fetch).not.toHaveBeenCalled();
   });
 
-  it('does not reuse a key of 23 h or older for the same ids', () => {
+  it('does not reuse a key of 23 h or older, for the same or other ids', () => {
     sendKeyFor(WEDDING_ID, ['a'], () => 'old', 0);
     expect(sendKeyFor(WEDDING_ID, ['a'], () => 'new', PENDING_SEND_MAX_AGE_MS)).toBe('new');
+    sendKeyFor(WEDDING_ID, ['a'], () => 'x', PENDING_SEND_MAX_AGE_MS * 3);
+    expect(sendKeyFor(WEDDING_ID, ['b'], () => 'other', PENDING_SEND_MAX_AGE_MS * 4)).toBe('other');
   });
 });
 
@@ -104,6 +111,20 @@ describe('sendWithRetries', () => {
     await expect(sendWithRetries(WEDDING_ID, ['a'], { newKey: () => 'k1' })).rejects.toBeInstanceOf(ApiProblemError);
     expect(keysSent()).toEqual(['k1', 'k1', 'k1']);
     expect(pendingSend(WEDDING_ID)).toMatchObject({ pending: { key: 'k1' } });
+  });
+
+  it('replays a resumed send with exactly its stored key, and makes no request when another send is unconfirmed', async () => {
+    api.routes.set(SEND, () => json({ requestId: 'r', queued: ['a'], skipped: [] }, 202));
+    sendKeyFor(WEDDING_ID, ['a'], () => 'stored');
+    await expect(sendWithRetries(WEDDING_ID, ['b'], { newKey: () => 'k2' })).rejects.toBeInstanceOf(UnconfirmedSendError);
+    expect(api.fetch).not.toHaveBeenCalled();
+    let started = 0;
+    await sendWithRetries(WEDDING_ID, ['a'], { resume: { key: 'stored', ids: ['a'], createdAt: Date.now() }, onStart: () => {
+        started += 1;
+      },
+    });
+    expect(keysSent()).toEqual(['stored']);
+    expect(started).toBe(1);
   });
 
   it('does not retry a terminal 4xx', async () => {
