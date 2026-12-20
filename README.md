@@ -28,7 +28,7 @@ As of 2026-12-21, from [`docs/ROADMAP.md`](docs/ROADMAP.md), [`docs/PROJECT_STAT
 | 7.1 Identity, workspace, BFF sign-in and sign-out | Done | #25, #29 |
 | 7.2 Weddings, membership, co-owner invites, audit log, email queue | Done | #26, #30, #31, #33, #36 |
 | 7.3 Guests, households, tags, CSV import and export | Done | #38, #39, #44, #46, #48, #50 |
-| 7.4 Invitations: send, copy link, revoke, regenerate | Done; a frontend follow-up is in review | #52, #54, #55, #56 |
+| 7.4 Invitations: send, copy link, revoke, regenerate | Done | #52, #54, #55, #56, #58 |
 | Hebrew catalog and right-to-left layout | Done | #57 |
 | 7.5 Public RSVP page for guests | Next | — |
 | 7.6 Row-level security switched on · 7.7 dashboard · 7.8 manual seating · 7.9 email notifications | Planned | — |
@@ -51,7 +51,7 @@ flowchart LR
     couple["Couple's browser<br/>(React SPA)"]
     guest["Guest's browser<br/>(RSVP link, no account)"]
 
-    subgraph host["One host (Docker Compose locally, a single VM for the demo)"]
+    subgraph host["One host (Docker Compose locally; a single VM is planned for the demo)"]
         caddy["Caddy<br/>static SPA, CSP and security headers,<br/>proxies /api /oauth2 /login /logout"]
         subgraph app["Spring Boot BFF: modular monolith"]
             mods["identity · wedding · guest · invitation<br/>seating · notification · audit · dashboard"]
@@ -113,7 +113,7 @@ Each module is a package `com.weddingflow.<module>` with a public API and everyt
 
 The code and docs are written by [Claude Code](https://code.claude.com) agents, under a human owner:
 - An **orchestrator** session plans the work and hands each task to an **author agent**, which works on its own branch and git worktree and opens a pull request. Design work used dedicated agents ([`software-architect`](.claude/agents/software-architect.md), [`database-architect`](.claude/agents/database-architect.md)).
-- Every non-draft pull request that changes more than Markdown docs is **reviewed automatically by Claude** ([`claude-review.yml`](.github/workflows/claude-review.yml)), following the reviewer rules in [`.claude/agents/pr-reviewer.md`](.claude/agents/pr-reviewer.md). The review is posted as `claude[bot]` and starts with a verdict, `READY TO MERGE` or `CHANGES REQUESTED`. A local reviewer agent does deeper checks, such as running the stack. Authors fix findings on the same branch until the verdict is ready.
+- Every non-draft pull request that changes more than Markdown docs is **reviewed automatically by Claude** (with the exceptions under *Cost policy* below) ([`claude-review.yml`](.github/workflows/claude-review.yml)), following the reviewer rules in [`.claude/agents/pr-reviewer.md`](.claude/agents/pr-reviewer.md). The review is posted as `claude[bot]` and starts with a verdict, `READY TO MERGE` or `CHANGES REQUESTED`. A local reviewer agent does deeper checks, such as running the stack. Authors fix findings on the same branch until the verdict is ready.
 - The **owner** approves every phase gate (scope, architecture, database design, dependencies, tool installs) and merges code. The rules agents follow, including who may merge what, are in [`CLAUDE.md`](CLAUDE.md).
 - Decisions are recorded with the owner's answers in [Open questions](docs/OPEN_QUESTIONS.md#resolved) (D-xx) and in the ADRs under [`docs/adr/`](docs/adr/).
 
@@ -145,8 +145,8 @@ flowchart TD
 **Gates.** Agents stop and ask the owner before they finalize scope, an architecture or database design, move to implementation, add a major dependency or a paid service, install system tools, make a destructive database change or deploy. Each answer is recorded verbatim as a numbered decision. Merging a pull request never counts as approving a gate.
 
 **In numbers** (as of 2026-12-21, from `gh` and [`docs/OPEN_QUESTIONS.md`](docs/OPEN_QUESTIONS.md)):
-- 57 merged pull requests (#1–#57, 2026-12-15 to 2026-12-20); nobody commits to `main` directly.
-- 84 reviews with a verdict on 52 of them: 30 `CHANGES REQUESTED` and 54 `READY TO MERGE`. Reviews before PR #41 came from the local `pr-reviewer` agent; 6 have come from `claude[bot]` since.
+- 58 merged pull requests (#1–#58, 2026-12-15 to 2026-12-20); nobody commits to `main` directly.
+- 85 reviews with a verdict on 53 of them: 30 `CHANGES REQUESTED` and 55 `READY TO MERGE`. Reviews before PR #41 came from the local `pr-reviewer` agent; 7 have come from `claude[bot]` since.
 - 85 recorded decisions (D-01…D-85), 9 accepted ADRs, 8 Flyway migrations (V1–V8).
 
 **Cost policy.** To keep usage within the Claude subscription's limits, the automatic review runs when a pull request is opened, reopened or marked ready for review, not on every push, and skips Markdown-only docs changes. A re-review is on demand: add the `claude-review` label to the pull request, or run the workflow by hand (*Actions → Claude PR review → Run workflow*) with its number. Each review is capped at about 30 turns and 20 minutes. After a change to `claude-review.yml` merges, update every open pull request from `main` before asking for a review: the Claude GitHub App only runs when the pull request's copy of the workflow matches `main`. Pull requests that change `CLAUDE.md` are always reviewed. Pull requests that change `claude-review.yml` itself are skipped (the Claude GitHub App only runs the workflow as it is on `main`) and are reviewed by the local `pr-reviewer` agent. A label added to a draft pull request is not removed automatically; remove it by hand.
@@ -169,7 +169,7 @@ Every pull request runs:
 - **Stack:** the Compose file validates, both images build, and Caddy's config validates.
 - **Web** ([`web.yml`](.github/workflows/web.yml)): ESLint (including the i18n catalog completeness check and a ban on physical left/right CSS classes), type checking, Vitest unit, component and axe tests, the production build, static and in-browser CSP checks, and Playwright end-to-end and axe tests (light and dark themes, and right-to-left).
 
-Test counts as of 2026-12-20, from the latest pull requests' test runs: backend **242 unit tests and 320 integration tests** (PR #54); web **1,636 Vitest tests** in 29 files and **85 Playwright tests** (PR #57).
+Test counts as of 2026-12-21, from the test runs reported in the latest pull requests that changed each side: backend **242 unit tests and 320 integration tests** (PR #54); web **1,640 Vitest tests** in 29 files and **85 Playwright tests** (PR #58).
 
 ## Documentation
 - [Product Requirements (PRD)](docs/product/PRD.md)
