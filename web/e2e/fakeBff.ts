@@ -21,6 +21,7 @@ import type {
 } from '../src/api/generated/model';
 import { FakeGuests } from './fakeGuests';
 import { FakeInvitations } from './fakeInvitations';
+import { FakeRsvp } from './fakeRsvp';
 
 export const CSRF_TOKEN = 'e2e-csrf-token';
 export const ME_ID = '0190a1b2-0000-7000-8000-0000000000aa';
@@ -158,6 +159,8 @@ export class FakeBff {
   readonly guests = new Map<string, FakeGuests>();
   /** The invitation module of each wedding (slice 7.4), over the households of `guests`. */
   readonly invitations = new Map<string, FakeInvitations>();
+  /** The public RSVP endpoints (slice 7.5): token → household page. */
+  readonly rsvp = new FakeRsvp();
   /** Invite token → the wedding and role it grants. */
   readonly inviteTokens = new Map<string, { weddingId: string; role: 'OWNER' | 'EDITOR' }>();
   readonly requests: RecordedRequest[] = [];
@@ -254,6 +257,8 @@ export class FakeBff {
 
   private route(method: string, url: URL, body: unknown, request: Request): Reply {
     const path = url.pathname;
+    // The public chain (API.md §B7): the invitation token, not the session; no CSRF.
+    if (path === '/api/v1/public/rsvp') return this.rsvp.handle(method, body, request) ?? this.unknown(method, path);
     if (!this.signedIn) return problem(401, 'UNAUTHENTICATED');
     const unsafe = method !== 'GET' && method !== 'HEAD';
     if (unsafe && request.headers()['x-xsrf-token'] !== CSRF_TOKEN) return problem(403, 'CSRF');

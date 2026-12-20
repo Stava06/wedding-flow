@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The guest's token is in the URL fragment (D-22). Caddy sends Referrer-Policy: no-referrer
+         (API.md §A12, RSVP-8); this covers the dev server and any other host. -->
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <title>RSVP</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/rsvp/main.tsx"></script>
+  </body>
+</html>

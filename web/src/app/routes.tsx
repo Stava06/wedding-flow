@@ -27,6 +27,9 @@ const HouseholdPage = lazy(() => import('../pages/guests/HouseholdPage').then((m
 const ImportUploadPage = lazy(() => import('../pages/import/ImportUploadPage').then((m) => ({ default: m.ImportUploadPage })));
 const ImportPreviewPage = lazy(() => import('../pages/import/ImportPreviewPage').then((m) => ({ default: m.ImportPreviewPage })));
 const InvitationsPage = lazy(() => import('../pages/invitations/InvitationsPage').then((m) => ({ default: m.InvitationsPage })));
+const InvitationDetailPage = lazy(() =>
+  import('../pages/invitations/InvitationDetailPage').then((m) => ({ default: m.InvitationDetailPage })),
+);
 const DangerPage = lazy(() => import('../pages/settings/DangerPage').then((m) => ({ default: m.DangerPage })));
 
 /** A lazily loaded page: a Suspense skeleton, and a friendly error if its chunk can't be loaded. */
@@ -42,7 +45,10 @@ function lazyRoute(path: string, Component: ComponentType): RouteObject {
   };
 }
 
-/** The route table of UX.md §2.2. Screens of later slices are placeholders. Paths carry ids only. */
+/**
+ * The route table of UX.md §2.2. Screens of later slices are placeholders. Paths carry ids only.
+ * `/rsvp` isn't here: it is its own entry, rsvp.html (D-63; src/rsvp/).
+ */
 export const routes: RouteObject[] = [
   {
     element: <RootLayout />,
@@ -52,7 +58,6 @@ export const routes: RouteObject[] = [
         element: <PublicLayout />,
         children: [
           { index: true, element: <LandingPage /> },
-          { path: 'rsvp', element: <PlaceholderPage titleKey="rsvp.title" /> },
           { path: 'invite', element: <InvitePage /> },
           { path: 'signed-out', element: <SignedOutPage /> },
           { path: '*', element: <NotFoundPage /> },
@@ -82,7 +87,7 @@ export const routes: RouteObject[] = [
               lazyRoute('import', ImportUploadPage),
               lazyRoute('import/:importId', ImportPreviewPage),
               lazyRoute('invitations', InvitationsPage),
-              { path: 'invitations/:invitationId', element: <PlaceholderPage titleKey="invitation.title" /> },
+              lazyRoute('invitations/:invitationId', InvitationDetailPage),
               { path: 'seating', element: <PlaceholderPage titleKey="seating.title" /> },
               { path: 'seating/print', element: <PlaceholderPage titleKey="seatingPrint.title" /> },
               lazyRoute('settings', SettingsPage),

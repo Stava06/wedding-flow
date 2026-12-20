@@ -66,6 +66,9 @@
 			@noindex path /rsvp /rsvp/* /invite /invite/*
 			header @noindex X-Robots-Tag "noindex, nofollow"
 			header Cache-Control "no-cache"
+			# The public RSVP page is its own entry (D-63, web/rsvp.html), not the SPA's index.html.
+			@rsvp path /rsvp /rsvp/
+			rewrite @rsvp /rsvp.html
 			try_files {path} /index.html
 			file_server
 		}
