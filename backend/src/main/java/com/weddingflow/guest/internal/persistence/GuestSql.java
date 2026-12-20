@@ -52,7 +52,8 @@ public class GuestSql {
             SELECT h.id, h.display_name, h.contact_email, h.contact_phone, h.plus_one_allowance, h.notes,
                    h.anonymized_at, h.version, h.created_at, h.updated_at,
                    (SELECT count(*) FROM guest.guest g
-                     WHERE g.wedding_id = h.wedding_id AND g.household_id = h.id) AS member_count
+                     WHERE g.wedding_id = h.wedding_id AND g.household_id = h.id
+                       AND g.anonymized_at IS NULL) AS member_count
               FROM guest.household h
              WHERE h.wedding_id = :wedding
                AND (NOT :restrict OR h.id = ANY (:ids))
@@ -105,22 +106,41 @@ public class GuestSql {
                 .optional();
     }
 
-    /** {@code GuestQueries.householdSummaries} (G-5, invitation list): one row per household. */
+    /**
+     * {@code GuestQueries.householdSummaries} (G-5, invitation list): one row per household. The
+     * member count leaves out erased (anonymized) members (D-84), like {@link HouseholdRow}'s.
+     */
     public record HouseholdSummaryRow(UUID id, String displayName, boolean hasContactEmail, int memberCount) {
     }
 
+    private static final String HOUSEHOLD_SUMMARY_SELECT = """
+            SELECT h.id, h.display_name, h.contact_email IS NOT NULL AS has_email,
+                   (SELECT count(*) FROM guest.guest g
+                     WHERE g.wedding_id = h.wedding_id AND g.household_id = h.id
+                       AND g.anonymized_at IS NULL) AS member_count
+              FROM guest.household h
+             WHERE h.wedding_id = :wedding
+            """;
+
     public List<HouseholdSummaryRow> householdSummaries(UUID wedding) {
-        return jdbc.sql("""
-                SELECT h.id, h.display_name, h.contact_email IS NOT NULL AS has_email,
-                       (SELECT count(*) FROM guest.guest g
-                         WHERE g.wedding_id = h.wedding_id AND g.household_id = h.id) AS member_count
-                  FROM guest.household h
-                 WHERE h.wedding_id = :wedding
-                """)
+        return jdbc.sql(HOUSEHOLD_SUMMARY_SELECT)
                 .param("wedding", wedding)
-                .query((rs, n) -> new HouseholdSummaryRow(rs.getObject("id", UUID.class), rs.getString("display_name"),
-                        rs.getBoolean("has_email"), rs.getInt("member_count")))
+                .query(GuestSql::householdSummary)
                 .list();
+    }
+
+    /** {@code GuestQueries.householdSummary}: one household's row, e.g. to show one invitation. */
+    public Optional<HouseholdSummaryRow> householdSummary(UUID wedding, UUID household) {
+        return jdbc.sql(HOUSEHOLD_SUMMARY_SELECT + "   AND h.id = :household\n")
+                .param("wedding", wedding)
+                .param("household", household)
+                .query(GuestSql::householdSummary)
+                .optional();
+    }
+
+    private static HouseholdSummaryRow householdSummary(ResultSet rs, int rowNum) throws SQLException {
+        return new HouseholdSummaryRow(rs.getObject("id", UUID.class), rs.getString("display_name"),
+                rs.getBoolean("has_email"), rs.getInt("member_count"));
     }
 
     /** {@code GuestQueries.contactsOf}: the households' display names and contact emails, unlocked. */

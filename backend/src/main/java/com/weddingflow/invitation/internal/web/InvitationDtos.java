@@ -44,7 +44,9 @@ final class InvitationDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant lastRespondedAt,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant revokedAt,
             @Schema(requiredMode = RequiredMode.REQUIRED) int tokenGeneration,
-            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Household members now (G-5)") int memberCount,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Household members now, erased (anonymized) members excluded (G-5, D-84)")
+            int memberCount,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "Of them, answered attending (G-5)") int attendingCount) {
 

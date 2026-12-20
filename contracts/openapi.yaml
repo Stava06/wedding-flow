@@ -4518,6 +4518,7 @@ components:
         memberCount:
           type: integer
           format: int32
+          description: "Members now, erased (anonymized) members excluded (D-84)"
         notes:
           type:
           - string
@@ -4567,6 +4568,7 @@ components:
         memberCount:
           type: integer
           format: int32
+          description: "Members now, erased (anonymized) members excluded (D-84)"
         members:
           type: array
           items:
@@ -4912,7 +4914,8 @@ components:
         memberCount:
           type: integer
           format: int32
-          description: Household members now (G-5)
+          description: "Household members now, erased (anonymized) members excluded\
+            \ (G-5, D-84)"
         revokedAt:
           type:
           - string
