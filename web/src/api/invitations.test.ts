@@ -22,6 +22,7 @@ function invitation(id: string, displayState: Invitation['displayState'], hasCon
     tokenGeneration: 1,
     memberCount: 2,
     attendingCount: 0,
+    anonymized: false,
   };
 }
 
