@@ -102,7 +102,7 @@ Three ways to do every seating action, all hitting the same API (`assignSeat`, `
 
 ### 2.8 RSVP form (mobile-first)
 - One `<fieldset>` per member with `<legend>` = the member's name; "Attending?" is a radio group (Yes / No), not a toggle switch (its state is clearer to screen readers and on touch).
-- Meal choice: radio group when ≤ 5 options, otherwise a native `<select>`; it appears only when "Yes" is chosen, and its appearance is not announced as an error.
+- Meal choice: radio group when ≤ 5 options, otherwise a native `<select>`; it appears only when "Yes" is chosen, and its appearance is not announced as an error. It is optional (D-91): no required-field error for a missing meal.
 - Dietary notes: textarea with the PRV-1 warning as visible help text ("Please don't include medical details"), linked by `aria-describedby`.
 - Submit result: the confirmation replaces the form and receives focus (`<h2 tabIndex=-1>`), so the outcome is unambiguous (P2's "not knowing whether her answer was saved").
 - Closed (after the deadline, `closed: true`): the form is rendered as a read-only summary (text, not disabled inputs), with the reason first.

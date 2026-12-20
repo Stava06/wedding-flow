@@ -21,6 +21,7 @@ import org.springframework.stereotype.Repository;
 
 import com.weddingflow.guest.AgeGroup;
 import com.weddingflow.guest.GuestOrigin;
+import com.weddingflow.guest.GuestQueries;
 
 /**
  * Every hand-written statement of the {@code guest} schema (LLD §1.2): lists and searches, the
@@ -447,6 +448,25 @@ public class GuestSql {
                 .query(Integer.class)
                 .optional()
                 .isPresent();
+    }
+
+    /**
+     * DSH-1: every guest of the wedding, and the listed (attending) ones by age group, in one scan
+     * of the wedding's guests ({@code uq_guest_wedding_id_id}).
+     */
+    public GuestQueries.GuestCounts guestCounts(UUID wedding, Collection<UUID> attending) {
+        return jdbc.sql("""
+                SELECT count(*),
+                       count(*) FILTER (WHERE id = ANY (:attending) AND age_group = 'ADULT'),
+                       count(*) FILTER (WHERE id = ANY (:attending) AND age_group = 'CHILD'),
+                       count(*) FILTER (WHERE id = ANY (:attending) AND age_group = 'INFANT')
+                  FROM guest.guest WHERE wedding_id = :wedding
+                """)
+                .param("wedding", wedding)
+                .param("attending", ids(attending))
+                .query((rs, n) -> new GuestQueries.GuestCounts(rs.getInt(1), rs.getInt(2), rs.getInt(3),
+                        rs.getInt(4)))
+                .single();
     }
 
     /** The wedding's erased (anonymized) guests (D-84: they don't count as members). */

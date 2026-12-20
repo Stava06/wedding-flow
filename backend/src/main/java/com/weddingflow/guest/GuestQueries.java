@@ -37,6 +37,17 @@ public interface GuestQueries {
     /** The wedding's erased guests (PRV-3), e.g. to leave them out of counts as D-84 does. */
     java.util.Set<GuestId> erasedGuestIds(WeddingId wedding);
 
+    /**
+     * DSH-1 (slice 7.7): how many guests the wedding has (erased ones included: their answers stay
+     * for the aggregates, PRV-3) and the age groups of the given attending guests, in one aggregate
+     * query. Ids that aren't guests of the wedding are not counted.
+     */
+    GuestCounts guestCounts(WeddingId wedding, Collection<GuestId> attending);
+
+    /** {@link #guestCounts}: every guest, and the attending ones by age group. */
+    record GuestCounts(int guests, int attendingAdults, int attendingChildren, int attendingInfants) {
+    }
+
     record HouseholdSummary(HouseholdId id, String displayName, boolean hasContactEmail, int memberCount) {
     }
 

@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import com.weddingflow.seating.SeatingQueries;
 import com.weddingflow.seating.internal.domain.TableShape;
 
 /**
@@ -144,6 +145,25 @@ public class SeatingSql {
     private static TableRow tableRow(ResultSet rs) throws SQLException {
         return new TableRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3),
                 TableShape.valueOf(rs.getString(4)), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getLong(8));
+    }
+
+    /**
+     * DSH-4 in one statement: the listed (attending) guests with a seat, the D-15 flags, the
+     * seat-taking assignments (flagged ones included, SEAT-5, D-19) and the tables' total capacity.
+     */
+    public SeatingQueries.SeatingProgress progress(UUID wedding, Collection<UUID> attending) {
+        return jdbc.sql("""
+                SELECT count(*) FILTER (WHERE a.guest_id = ANY (:attending)),
+                       count(*) FILTER (WHERE a.needs_attention),
+                       count(*) FILTER (WHERE a.takes_seat),
+                       (SELECT coalesce(sum(t.capacity), 0) FROM seating.seating_table t WHERE t.wedding_id = :wedding)
+                  FROM seating.seat_assignment a WHERE a.wedding_id = :wedding
+                """)
+                .param("wedding", wedding)
+                .param("attending", ids(attending))
+                .query((rs, n) -> new SeatingQueries.SeatingProgress(rs.getInt(1), attending.size() - rs.getInt(1),
+                        rs.getInt(2), rs.getInt(3), rs.getInt(4)))
+                .single();
     }
 
     // ---- assignments ----------------------------------------------------------------------------

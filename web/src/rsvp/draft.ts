@@ -188,7 +188,23 @@ export function mergeStale(previous: RsvpPage, mine: RsvpDraft, latest: RsvpPage
     if (plusOne.existingId === undefined) continue;
     compare(plusOne.existingId, plusOne, draft.plusOnes.find((candidate) => candidate.existingId === plusOne.existingId));
   }
-  const added = mine.plusOnes.filter((plusOne) => plusOne.existingId === undefined);
+  // Plus-ones saved since the form loaded (by someone else, or by a replay of this very save after
+  // a lost response). A new plus-one of the guest's that matches one by name and age group is that
+  // saved one, not another guest: adding it again would create a duplicate.
+  const previousIds = new Set(previous.members.map((member) => member.guestId));
+  const unmatched = draft.plusOnes.filter((plusOne) => plusOne.existingId !== undefined && !previousIds.has(plusOne.existingId));
+  const fresh = unmatched.length;
+  const added = mine.plusOnes.filter((plusOne) => {
+    if (plusOne.existingId !== undefined) return false;
+    const index = unmatched.findIndex(
+      (saved) => saved.firstName.trim() === plusOne.firstName.trim() && saved.lastName.trim() === plusOne.lastName.trim() && saved.ageGroup === plusOne.ageGroup,
+    );
+    if (index < 0) return true;
+    const [match] = unmatched.splice(index, 1);
+    if (match?.existingId !== undefined && plusOne.attending !== null && !sameAnswer(plusOne, match)) unsaved[match.existingId] = plusOne;
+    return false;
+  });
+  const matched = fresh - unmatched.length;
   const room = Math.max(0, latest.plusOneAllowance - draft.plusOnes.length);
   draft.plusOnes.push(...added.slice(0, room));
   const plusOnesChanged =
@@ -202,7 +218,8 @@ export function mergeStale(previous: RsvpPage, mine: RsvpDraft, latest: RsvpPage
             (saved.firstName !== plusOne.firstName.trim() || saved.lastName !== plusOne.lastName.trim() || saved.ageGroup !== plusOne.ageGroup),
         ),
     ) ||
-    draft.plusOnes.filter((plusOne) => plusOne.existingId !== undefined).length !== mine.plusOnes.filter((plusOne) => plusOne.existingId !== undefined).length;
+    draft.plusOnes.filter((plusOne) => plusOne.existingId !== undefined).length !==
+      mine.plusOnes.filter((plusOne) => plusOne.existingId !== undefined).length + matched;
   const identical = Object.keys(unsaved).length === 0 && gone.length === 0 && !plusOnesChanged;
   return { draft, unsaved, gone, identical };
 }
