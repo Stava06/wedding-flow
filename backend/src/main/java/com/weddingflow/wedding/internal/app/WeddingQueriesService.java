@@ -1,5 +1,6 @@
 package com.weddingflow.wedding.internal.app;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Service;
@@ -25,5 +26,11 @@ class WeddingQueriesService implements WeddingQueries {
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Optional<PublicWeddingDetails> publicDetails(WeddingId wedding) {
         return sql.publicDetails(wedding.value());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public List<MealOptionRef> mealOptions(WeddingId wedding) {
+        return sql.mealOptionRefs(wedding.value());
     }
 }

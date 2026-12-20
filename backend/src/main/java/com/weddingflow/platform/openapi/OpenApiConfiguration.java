@@ -33,7 +33,7 @@ import com.weddingflow.shared.ProblemType;
 
 /**
  * Code-first contract settings (D-12, API.md §C1): document metadata, the {@code bffSession}
- * security scheme, one shared {@code Problem} schema, and the {@code x-problem-types} extension
+ * and {@code invitationToken} (public RSVP) security schemes, one shared {@code Problem} schema, and the {@code x-problem-types} extension
  * derived from {@link ProblemTypes}. The generated document is committed as
  * {@code contracts/openapi.yaml} and checked for drift in CI.
  */
@@ -43,6 +43,7 @@ class OpenApiConfiguration {
     static final String PROBLEM_SCHEMA = "Problem";
     static final String PROBLEM_MEDIA_TYPE = "application/problem+json";
     static final String BFF_SESSION = "bffSession";
+    static final String INVITATION_TOKEN = "invitationToken";
 
     @Bean
     OpenAPI weddingFlowOpenApi() {
@@ -60,6 +61,12 @@ class OpenApiConfiguration {
                                 .in(SecurityScheme.In.COOKIE)
                                 .name("__Host-SESSION")
                                 .description("BFF session cookie set after the OIDC login (ADR-004)."))
+                        .addSecuritySchemes(INVITATION_TOKEN, new SecurityScheme()
+                                .type(SecurityScheme.Type.APIKEY)
+                                .in(SecurityScheme.In.HEADER)
+                                .name("Authorization")
+                                .description("Public RSVP only (D-22): 'Invitation <token>', the 43 base64url "
+                                        + "characters from the link's fragment (/rsvp#<token>). Never logged."))
                         .addSchemas(PROBLEM_SCHEMA, problemSchema()))
                 .addSecurityItem(new SecurityRequirement().addList(BFF_SESSION));
     }

@@ -1,6 +1,8 @@
 package com.weddingflow.wedding;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import com.weddingflow.shared.WeddingId;
 
@@ -14,4 +16,14 @@ public interface WeddingQueries {
 
     /** Empty when the wedding doesn't exist (deleted). */
     Optional<PublicWeddingDetails> publicDetails(WeddingId wedding);
+
+    /**
+     * Every meal option of the wedding, retired ones included, in display order ({@code sort_order},
+     * then name). The RSVP page offers only the active ones (WED-5, RSVP-3); old answers keep
+     * pointing at retired ones (DATABASE_DESIGN §4.2).
+     */
+    List<MealOptionRef> mealOptions(WeddingId wedding);
+
+    record MealOptionRef(UUID id, String name, boolean active) {
+    }
 }

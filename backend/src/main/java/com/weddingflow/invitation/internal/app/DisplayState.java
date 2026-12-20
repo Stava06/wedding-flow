@@ -6,7 +6,7 @@ import com.weddingflow.invitation.internal.persistence.InvitationSql.InvitationR
  * INV-3: the state shown for an invitation, derived from its independent facts (DBD §4.4, LLD
  * §5.2): {@code REVOKED > RESPONDED > OPENED > delivery_status}. An anonymized link (PRV-2, D-77)
  * shows as {@code REVOKED}. {@code OPENED} and {@code RESPONDED} are written by the public RSVP
- * (slice 7.5); until then the facts are never set.
+ * (slice 7.5).
  */
 public enum DisplayState {
     NOT_SENT, SENDING, SENT, FAILED, OPENED, RESPONDED, REVOKED;

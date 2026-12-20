@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 
 import com.weddingflow.invitation.internal.app.DisplayState;
+import com.weddingflow.invitation.internal.app.InvitationService;
 import com.weddingflow.invitation.internal.app.InvitationService.RevealedLink;
 import com.weddingflow.invitation.internal.app.InvitationView;
 import com.weddingflow.invitation.internal.app.SendSummary;
@@ -48,13 +49,56 @@ final class InvitationDtos {
                     description = "Household members now, erased (anonymized) members excluded (G-5, D-84)")
             int memberCount,
             @Schema(requiredMode = RequiredMode.REQUIRED,
-                    description = "Of them, answered attending (G-5)") int attendingCount) {
+                    description = "Of them, answered attending (G-5)") int attendingCount,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The link was removed for good (erasure, deletion, a move out or retention; "
+                            + "PRV-2, D-77): shown as REVOKED, and it can't be regenerated (D-86)")
+            boolean anonymized) {
 
         static InvitationResponse of(InvitationView v) {
             return new InvitationResponse(v.id(), v.householdId(), v.householdName(), v.hasContactEmail(),
                     v.displayState(), DeliveryStatus.valueOf(v.deliveryStatus()), v.lastSentAt(), v.lastFailureCode(),
                     v.firstOpenedAt(), v.lastRespondedAt(), v.revokedAt(), v.tokenGeneration(), v.memberCount(),
-                    v.attendingCount());
+                    v.attendingCount(), v.anonymized());
+        }
+    }
+
+    @Schema(name = "RsvpSubmissionView")
+    record SubmissionResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant submittedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Which link generation was used")
+            int tokenGeneration,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"array", "null"},
+                    description = "One entry per changed field, plus-ones included; null once scrubbed (PRV-3). "
+                            + "For a VIEWER, dietaryNotes entries are left out (D-57, D-67)")
+            List<SubmissionChange> changes) {
+
+        static SubmissionResponse of(InvitationService.SubmissionView v) {
+            return new SubmissionResponse(v.id(), v.submittedAt(), v.tokenGeneration(),
+                    v.changes().map(cs -> cs.stream().map(c -> new SubmissionChange(c.guestId(), c.field(), c.from(),
+                            c.to())).toList()).orElse(null));
+        }
+    }
+
+    @Schema(name = "RsvpSubmissionChange")
+    record SubmissionChange(@Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+                            @Schema(requiredMode = RequiredMode.REQUIRED,
+                                    description = "attending, mealOptionId, dietaryNotes, firstName, lastName or ageGroup")
+                            String field,
+                            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String from,
+                            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String to) {
+    }
+
+    @Schema(name = "PageRsvpSubmissionView")
+    record SubmissionPage(@Schema(requiredMode = RequiredMode.REQUIRED) List<SubmissionResponse> items,
+                          @Schema(requiredMode = RequiredMode.REQUIRED) int page,
+                          @Schema(requiredMode = RequiredMode.REQUIRED) int size,
+                          @Schema(requiredMode = RequiredMode.REQUIRED) long totalItems) {
+
+        static SubmissionPage of(Page<InvitationService.SubmissionView> page) {
+            return new SubmissionPage(page.items().stream().map(SubmissionResponse::of).toList(), page.page(),
+                    page.size(), page.totalItems());
         }
     }
 
