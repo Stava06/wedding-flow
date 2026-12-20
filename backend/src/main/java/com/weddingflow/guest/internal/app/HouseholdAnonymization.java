@@ -13,8 +13,9 @@ import com.weddingflow.shared.WeddingId;
 
 /**
  * The one place a household is anonymized because no un-erased member is left (D-77, D-78 after
- * an erasure, D-80 after a deletion). The caller holds L3 on the household, and the household's
- * invitation L2 through {@code GuestErasureStarting} or {@code GuestDeletionStarting}, so the
+ * an erasure, D-80 after a deletion, D-83 after a move out). The caller holds L3 on the household,
+ * and the household's invitation L2 through {@code GuestErasureStarting},
+ * {@code GuestDeletionStarting} or {@code GuestHouseholdChanged}, so the
  * {@link HouseholdAnonymized} listener can revoke the link without going back up the lock order.
  */
 @Component

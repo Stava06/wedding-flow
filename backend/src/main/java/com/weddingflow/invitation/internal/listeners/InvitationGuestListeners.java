@@ -124,9 +124,10 @@ class InvitationGuestListeners {
     }
 
     /**
-     * PRV-3, D-77, D-78, D-80: the household has no un-erased member left (after an erasure or a
-     * deletion), so its link is revoked for good now (L2 is already held, through
-     * {@link GuestErasureStarting} or {@link GuestDeletionStarting}), and its queued invitation
+     * PRV-3, D-77, D-78, D-80, D-83: the household has no un-erased member left (after an erasure,
+     * a deletion or a move out), so its link is revoked for good now (L2 is already held, through
+     * {@link GuestErasureStarting}, {@link GuestDeletionStarting} or {@link GuestHouseholdChanged}),
+     * and its queued invitation
      * email is cancelled (L8) in the end phase, as household deletion does.
      */
     @EventListener
