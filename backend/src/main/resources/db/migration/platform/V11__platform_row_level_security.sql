@@ -10,7 +10,9 @@
 -- future owner without BYPASSRLS (ADR-003 §5). Any role not named in a policy gets default deny.
 --
 -- From this migration on, every new table with a wedding_id column ships with its policies in the
--- migration that creates it; CatalogIT (T5) fails the build otherwise (MIGRATIONS §3).
+-- migration that creates it;
+-- RowLevelSecurityIT.everyTenantTableHasForcedRowLevelSecurityAndAPolicy (T5) fails the build
+-- otherwise (MIGRATIONS §3).
 
 -- §3.2 Wedding-owned tables: one policy, the context wedding only.
 

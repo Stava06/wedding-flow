@@ -71,7 +71,7 @@ Rule for future tables: **no global unique constraint on a client-controlled val
 
 ## 3. RLS policies (switched on in V11, slice 7.6)
 
-D-10: policies are switched on in slice 7.6; the schema and the context plumbing are ready from V1. **Shipped as `platform/V11__row_level_security.sql`**, exactly the policies below (one migration, one transaction; seating's V10 tables included). From 7.6 onwards, every new wedding-owned table ships with RLS **in the migration that creates it**, and a catalog test enforces this (§7, `RowLevelSecurityIT`).
+D-10: policies are switched on in slice 7.6; the schema and the context plumbing are ready from V1. **Shipped as `platform/V11__platform_row_level_security.sql`**, exactly the policies below (one migration, one transaction; seating's V10 tables included). From 7.6 onwards, every new wedding-owned table ships with RLS **in the migration that creates it**, and a catalog test enforces this (§7, `RowLevelSecurityIT`).
 
 ### 3.1 Context functions
 ```sql
