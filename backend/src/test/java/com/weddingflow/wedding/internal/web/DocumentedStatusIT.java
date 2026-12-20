@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -27,6 +28,8 @@ import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.EmailKind;
 import com.weddingflow.notification.RenderOutcome;
 import com.weddingflow.notification.RenderRequest;
+import com.weddingflow.seating.internal.app.RsvpStatus;
+import com.weddingflow.seating.internal.app.ScriptedAttendance;
 import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.support.AbstractPostgresIT;
@@ -58,6 +61,9 @@ class DocumentedStatusIT extends AbstractPostgresIT {
 
     @Autowired
     PlatformTransactionManager transactions;
+
+    @Autowired
+    ScriptedAttendance attendance;
 
     @Test
     void everyOperationReturnsItsDocumentedSuccessStatus() throws Exception {
@@ -173,6 +179,27 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         actual.put("regenerateInvitationLink",
                 api.postJson(owner, invitations + "/" + invitation + "/regenerate", Map.of()));
         actual.put("revokeInvitationLink", api.postJson(owner, invitations + "/" + invitation + "/revoke", Map.of()));
+
+        // Slice 7.8: seating (API.md §B9). Answers are scripted until slice 7.5's RsvpQueries exists.
+        String seating = path + "/seating";
+        Response seatingTable = api.postJson(owner, seating + "/tables", Map.of("name", "Family", "capacity", 8));
+        actual.put("createTable", seatingTable);
+        Response otherTable = api.postJson(owner, seating + "/tables", Map.of("name", "Friends", "capacity", 8));
+        actual.put("updateTable", api.patchJson(owner, seating + "/tables/" + seatingTable.id(),
+                Map.of("name", "Kin", "version", 0)));
+        Response seated = api.postJson(owner, path + "/households", Map.of("displayName", "The Azoulays",
+                "guests", List.of(Map.of("firstName", "Tal"))));
+        UUID seatedGuest = UUID.fromString(seated.body().get("members").get(0).get("id").asString());
+        attendance.answer(seatedGuest, RsvpStatus.ATTENDING);
+        actual.put("assignSeat", api.postJson(owner, seating + "/assignments",
+                Map.of("guestId", seatedGuest, "tableId", seatingTable.id())));
+        actual.put("moveSeat", api.perform(owner, api.unsafe(MockMvcRequestBuilders.put(
+                        seating + "/assignments/" + seatedGuest).contentType("application/json")
+                .content(api.write(Map.of("tableId", otherTable.id(), "fromTableId", seatingTable.id()))))));
+        actual.put("getSeatingPlan", api.get(owner, seating));
+        actual.put("listSeatingAttention", api.get(owner, seating + "/attention"));
+        actual.put("unassignSeat", api.delete(owner, seating + "/assignments/" + seatedGuest));
+        actual.put("deleteTable", api.delete(owner, seating + "/tables/" + seatingTable.id()));
 
         actual.put("cancelWedding", api.postJson(owner, path + "/cancellation",
                 Map.of("version", api.get(owner, path).version())));
