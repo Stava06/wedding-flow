@@ -328,7 +328,7 @@ Two clearly separated cards; flow in §10.8.
 - **Deadline:** "Please answer by Friday, 30 April 2027." When `closed`: "Answers closed on 30 April 2027. Contact the couple to make changes." and the form renders as a read-only summary.
 - **Form** (`householdName` as the heading, e.g. "For The Levi family"): one card per member (`members`, `PLUS_ONE` members listed under "Your guests"):
   - "Will Ruth attend?" Yes / No (large radio buttons).
-  - If yes: meal (radio group from `mealOptions`; ≤ 5 options, else a select) and dietary notes (optional, 500 chars, "Please don't include medical details", PRV-1).
+  - If yes: meal, **optional** (D-91; radio group from `mealOptions`; ≤ 5 options, else a select with "No preference") and dietary notes (optional, 500 chars, "Please don't include medical details", PRV-1).
   - **Plus-ones** (only when `plusOneAllowance > 0`): "You can bring up to 1 guest." → "Add a guest" (first name required, last name, age group, then the same attending/meal/notes). Removing one: "Remove". The counter disables "Add" at the allowance with the reason.
 - **Submit:** one primary button "Send answers" (sticky at the bottom on mobile, not covering focused fields: 2.4.11). Validation is client-side first (an answer for every member; meal only when attending), then `submitPublicRsvp` with `rsvpVersion`.
 - **Confirmation** (replaces the form, focus to its heading): "Thank you, your answers are saved." + a summary per member + "You can change your answers until 30 April 2027 using the same link." + "Keep your invitation email: the link in it is how you come back." Then "Change answers" (re-opens the form with the saved state). If the save response has `confirmationEmailSent: true` ([G-7](../api/API.md#b10-ux-gap-additions-g-1g-8)), the page adds "We'll email you a summary." (not "We've emailed you": the summary is coalesced and sent within minutes, D-18); with `false` it doesn't mention email.
@@ -542,7 +542,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     A["Guest taps link in email or message"] --> B["RSVP page loads, SPA reads the token from the fragment"]
-    B --> C["history.replaceState removes the fragment, token kept in sessionStorage for this tab"]
+    B --> C["history.replaceState removes the fragment, token kept only in the page's memory (D-90)"]
     C --> D["getPublicRsvp with Authorization: Invitation"]
     D -- "404 invalid-invitation" --> E["Generic invalid-link page"]
     D -- "429" --> F["Please wait a minute"]
@@ -563,6 +563,8 @@ flowchart TD
     M --> P["Change answers until deadline via same link"]
     P --> H
 ```
+Token storage (D-90): the token is never written to `sessionStorage`, `localStorage` or a URL, so a reload of `/rsvp` shows "Open your invitation link again" (the link from the invitation works again at once). Unlike `/invite` (§10.6), there is no sign-in round trip to survive.
+
 `stale-rsvp` handling (RSVP-6, US-05): the refetched `RsvpPage` becomes the form; for each member where the guest had typed something different, the card shows "Your unsaved choice: Yes, Fish" with "Use my choice". A member who disappeared (moved by the couple) is shown as "No longer part of this invitation". The banner says "Someone else in your household just saved answers. Please check and send again."
 
 ### 10.5 Seating (J6, SEAT-3…9, D-15)
