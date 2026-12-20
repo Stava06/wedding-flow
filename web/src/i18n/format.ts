@@ -35,6 +35,18 @@ export function formatInstantDate(
   }
 }
 
+/** An instant as date and time in the wedding's time zone (the RSVP history, UX.md §6.9). */
+export function formatInstantDateTime(locale: string, instant: string, timeZone: string): string {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return instant;
+  const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' };
+  try {
+    return new Intl.DateTimeFormat(locale, { ...options, timeZone }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat(locale, options).format(date);
+  }
+}
+
 /** Today's date (`YYYY-MM-DD`) in a time zone; the browser's zone if the id isn't valid. */
 export function todayIn(timeZone: string, now: Date = new Date()): string {
   const format = (zone: string | undefined) =>
