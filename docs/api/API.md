@@ -476,7 +476,7 @@ type Dashboard = {
 | `createTable` | `POST …/seating/tables` | E · W | 201 `SeatingTable` | 409 `name-taken` (D-46) | Plan created lazily (one per wedding) | SEAT-2, D-46 |
 | `updateTable` | `PATCH …/seating/tables/{tableId}` | E · W | 200 `SeatingTable` | 409 `capacity-below-assigned` (SEAT-8); 409 `name-taken` (D-46); 409 `stale-version` | Capacity change: L6 `FOR NO KEY UPDATE`, count, versioned update (CONC §4). Name/shape/position: `@Version` only | SEAT-2, SEAT-8 |
 | `deleteTable` | `DELETE …/seating/tables/{tableId}` | E · W | 204 | — | Cascades assignments: guests become unseated (DBD §4.5) | SEAT-2 |
-| `assignSeat` | `POST …/seating/assignments` | E · W | 201 `Assignment` | 409 `guest-not-attending` (SEAT-7); 409 `capacity-exceeded` (SEAT-5); 409 `guest-already-seated` (SEAT-4); 409 `stale-version` (household changed twice during the protocol) | L2 `FOR SHARE` → L4 `FOR SHARE` → L6 → count → L7 insert (CONC §2, LLD §6.5). No version | SEAT-3…6, US-06 |
+| `assignSeat` | `POST …/seating/assignments` | E · W | 201 `Assignment` | 409 `guest-not-attending` (SEAT-7); 409 `capacity-exceeded` (SEAT-5); 409 `guest-already-seated` (SEAT-4) | L2 `FOR SHARE` → L4 `FOR SHARE` → L6 → count → L7 insert (CONC §2, LLD §6.5). No version. A guest that moved household between the unlocked read and L4 re-runs the transaction (`ConcurrentMoveDetected`, LLD §7.2; after 3 attempts 503 `temporarily-unavailable`), *as built in slice 7.8* | SEAT-3…6, US-06 |
 | `moveSeat` | `PUT …/seating/assignments/{guestId}` | E · W | 200 `Assignment` | 409 `seat-changed` (`fromTableId` no longer true); 409 `capacity-exceeded`; 409 `guest-not-attending` | As assign, L6 on the destination only, conditional update `WHERE table_id = :from` (CONC §4) | SEAT-3, SEAT-5, US-06 |
 | `unassignSeat` | `DELETE …/seating/assignments/{guestId}` | E · W | 204 (also when not seated) | — | L7 delete; resolves a D-15 flag (there is no "dismiss", LLD §3.5) | SEAT-3, SEAT-7 |
 
@@ -497,7 +497,7 @@ type UpdateTableRequest = Partial<CreateTableRequest> & { version: number };   /
 type AssignSeatRequest = { guestId: UUID; tableId: UUID };
 type MoveSeatRequest = { tableId: UUID; fromTableId: UUID };
 ```
-Validation (DBD §4.5): `name` 1–50 (unique per plan, case-insensitive → `name-taken`, through the unique index `(wedding_id, plan_id, lower(name))` in the seating migration (planned V11), D-46), `capacity` 1–30, `posX`/`posY` −100,000…100,000; `tableId ≠ fromTableId`. SEAT-10 (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+Validation (DBD §4.5): `name` 1–50 (unique per plan, case-insensitive → `name-taken`, through the unique index `(wedding_id, plan_id, lower(name))` in the seating migration V10, D-46), `capacity` 1–30, `posX`/`posY` −100,000…100,000; `tableId ≠ fromTableId`. SEAT-10 (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
 
 ### B10. UX gap additions (G-1…G-8)
 The UX design ([UX.md §13](../ux/UX.md#13-api-gaps-found-by-the-ux-design)) found eight places where the screens need more than this API returned. They are closed here, before the slices that use them, by the types and rows marked "G-n" in §B4–§B9. Every change is additive under §A15 (new fields, new operations, new filter values), with one exception: the `q` parameter is removed from three `GET` lists before any of them exists in `contracts/openapi.yaml` (G-4), so no deployed client is affected. None needs a migration.
@@ -585,7 +585,7 @@ This PR edits only `docs/api/` and `docs/security/`. After merge, these accepted
 | CONCURRENCY | §12 | Invariant "≥ 1 `OWNER`" holds for `PLANNING`/`COMPLETED`; on `ARCHIVED`/`CANCELLED` the last `OWNER` may leave (same L1 protocol); test: last owner leaves a cancelled wedding → 204 | D-47 |
 | DATABASE_DESIGN | §4.2 `wedding_member` | Same invariant wording | D-47 |
 | DATABASE_DESIGN | §4.5 `seating_table` | Unique index `(wedding_id, plan_id, lower(name))` | D-46 |
-| MIGRATIONS | V10 (now planned V11) | Add that index | D-46 |
+| MIGRATIONS | V10 (the seating migration, as assigned in slice 7.8) | Add that index | D-46 |
 | TENANCY_AND_SECURITY | §4.2 | Acceptance checks the wedding status after binding (`ARCHIVED`/`CANCELLED` → generic `invalid-invite`); §7 T14 adds "last `OWNER` of a cancelled wedding in another workspace → deletion succeeds, membership removed" | D-47, review |
 | LLD, TENANCY_AND_SECURITY | §3.2, §6.8; §7 T14 | Case A′ without an `OWNER`: the "binding without `require`" exception covers the deletion too; the preview lists it under `deletions`; T14 scenario (removed from an own-workspace wedding, cancelled, last `OWNER` left → account deletion deletes it, deferred FKs pass) | D-47, re-review |
 | CONCURRENCY, HLD, OPEN_QUESTIONS | CONC §0.2, §15.1; HLD §5.2; D-29 row | `wedding.member_invite` placed as level L1a between L1 and L2; the create-versus-cancel race noted | re-review |
@@ -613,7 +613,7 @@ The owner answered every question on 2026-12-16, each with the recommended optio
 **Decision:** "__Host-XSRF-TOKEN (Recommended)". The CSRF cookie is `__Host-XSRF-TOKEN`, header `X-XSRF-TOKEN`; spike S10 confirms that `spa()` can be configured with it and that the cookie is issued (§A10).
 
 ### Q-A6 — Unique table names per plan — **Decided (D-46)**
-**Decision:** "Unique, case-insensitive (Recommended)". Unique index `(wedding_id, plan_id, lower(name))` on `seating.seating_table` in the seating migration (planned V11); a duplicate returns 409 `name-taken`.
+**Decision:** "Unique, case-insensitive (Recommended)". Unique index `(wedding_id, plan_id, lower(name))` on `seating.seating_table` in the seating migration (V10); a duplicate returns 409 `name-taken`.
 
 ### Q-A7 — Account deletion vs read-only weddings (D-37 × D-39) — **Decided (D-47)**
 **Decision:** "Allow membership changes (Recommended)". On `ARCHIVED`/`CANCELLED` weddings membership changes stay allowed: an `OWNER` may change roles (promote someone), any member may leave, and the last `OWNER` may leave; the wedding stays with its workspace and retention anonymizes it. Implemented as `AccessIntent.MEMBERSHIP` (§B0, §B2), so account deletion is never stuck.

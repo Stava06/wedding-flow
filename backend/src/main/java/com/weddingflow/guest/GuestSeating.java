@@ -1,0 +1,55 @@
+package com.weddingflow.guest;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
+import com.weddingflow.shared.WeddingId;
+
+/**
+ * What {@code seating} (slice 7.8) needs from the guest module (LLD §3.3, §6.5; CONCURRENCY §2):
+ * the guest's household for the L2 lock, the L4 seat-requirement lock, and the guests shown on the
+ * seating canvas. Every method joins the caller's transaction and reads only the given wedding.
+ * Seating never reads the guest tables itself (module rule, DATABASE_DESIGN §4.5).
+ */
+public interface GuestSeating {
+
+    /** The guest's household, unlocked (CONCURRENCY §2 step 2); L4 below re-checks it. Empty when the guest is gone. */
+    Optional<HouseholdId> householdOf(WeddingId wedding, GuestId guest);
+
+    /**
+     * CONCURRENCY §2 step 3: L4 {@code FOR SHARE} on the guest, then its household and
+     * {@code needs_seat}. Requires an open transaction ({@code MANDATORY}): the lock has to last
+     * until the seat is written. Empty when the guest is gone.
+     */
+    Optional<SeatRequirement> lockSeatRequirement(WeddingId wedding, GuestId guest);
+
+    /** The listed guests that exist, with their household and tags, for the seating plan and its attention list. */
+    Map<GuestId, SeatingGuest> seatingGuests(WeddingId wedding, Collection<GuestId> guests);
+
+    record SeatRequirement(GuestId guest, HouseholdId household, boolean needsSeat) {
+    }
+
+    /** A guest as the seating canvas shows them (API.md §B9 {@code SeatingGuest}). PII: never logged. */
+    record SeatingGuest(GuestId id, String firstName, Optional<String> lastName, HouseholdId householdId,
+                        String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags) {
+
+        public SeatingGuest {
+            Objects.requireNonNull(id, "id");
+            tags = List.copyOf(tags);
+        }
+
+        @Override
+        public String toString() {
+            return "SeatingGuest[id=" + id + "]";
+        }
+    }
+
+    record TagRef(UUID id, String name) {
+    }
+}
