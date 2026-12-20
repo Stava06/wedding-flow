@@ -225,6 +225,17 @@ jobs:
               printf "\n#### Failed tool calls (first 5)\n\n\`\`\`\`text\n%s\n\`\`\`\`\n" "$errors"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          # Also in the log: step summaries can't be read through the REST API.
+          echo "::group::Claude's final message"; printf '%s\n' "$final"; echo "::endgroup::"
+          if [[ -n "$errors" ]]; then
+            echo "::group::Failed tool calls (first 5)"; printf '%s\n' "$errors"; echo "::endgroup::"
+          fi
+          denied="$(jq -r '[.[] | select(.type == "result")] | last | .permission_denials // [] | .[:5][]
+                     | "\(.tool_name): \(.tool_input | tostring | .[0:200])"' <<<"$msgs" || true)"
+          if [[ -n "$denied" ]]; then
+            echo "::group::Permission denials (first 5)"; printf '%s\n' "$denied"; echo "::endgroup::"
+            printf "\n#### Permission denials (first 5)\n\n\`\`\`\`text\n%s\n\`\`\`\`\n" "$denied" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Check the posted review and write the job summary
         # always(): a review can be posted even when the action step itself fails afterwards.
