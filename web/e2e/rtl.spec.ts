@@ -58,3 +58,37 @@ test('the create form keeps its labels before their inputs in RTL', async ({ pag
   // Label and input are start-aligned: in RTL their right edges line up.
   if (label !== null && input !== null) expect(Math.abs(label.x + label.width - (input.x + input.width))).toBeLessThan(2);
 });
+
+// The real Hebrew catalog (he): a smoke render of a few screens, right to left, with axe in a real
+// browser (colour contrast included). Hebrew is a production locale, unlike en-XB.
+const HEBREW_SCREENS = [
+  { name: 'create wedding', path: '/weddings/new', heading: 'יצירת חתונה', guests: false },
+  { name: 'members', path: `/weddings/${WEDDING_ID}/settings/members`, heading: 'חברי צוות', guests: false },
+  { name: 'guest list', path: `/weddings/${WEDDING_ID}/guests`, heading: 'אורחים', guests: true },
+];
+
+for (const screen of HEBREW_SCREENS) {
+  test(`${screen.name} renders in Hebrew, right to left, with no axe violations`, async ({ page, bff }) => {
+    bff.addWedding();
+    if (screen.guests) {
+      const store = bff.guests.get(WEDDING_ID);
+      const family = store?.addTag('משפחה');
+      store?.addHousehold('משפחת לוי', [
+        { firstName: 'רות', lastName: 'לוי', tagIds: family === undefined ? [] : [family] },
+        { firstName: 'Dan', lastName: 'Levi' },
+      ]);
+    }
+    await page.addInitScript(() => {
+      localStorage.setItem('wf.locale', 'he');
+    });
+    await page.goto(screen.path);
+    await expect(page.getByRole('heading', { level: 1, name: screen.heading })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'he');
+    if (screen.guests) await expect(page.getByRole('table')).toContainText('לוי');
+    await expectNoHorizontalOverflow(page);
+
+    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+    expect(results.violations.map((v) => v.id)).toEqual([]);
+  });
+}
