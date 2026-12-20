@@ -1,0 +1,681 @@
+// The invitation actions shared by the invitations screen and the household editor (UX.md §6.9,
+// §10.3; INV-4…INV-7): send with its preflight and result, copy link, regenerate and revoke. Each
+// action is a modal, so the screen pauses its polling while one is open.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
+import { Link } from 'react-router';
+import { regenerateInvitationLink, revealInvitationLink, revokeInvitationLink } from '../../api/generated/endpoints/invitation/invitation';
+import type { Invitation, SendInvitationsResponse, SkippedInvitationReason } from '../../api/generated/model';
+import { ApiProblemError } from '../../api/http/problem';
+import { isTerminalCommitProblem } from '../../api/imports';
+import {
+  copyToClipboard,
+  FAILURE_CODES,
+  forgetSend,
+  idsToSend,
+  preflight,
+  SEND_ATTEMPTS,
+  SEND_MAX,
+  sendWithRetries,
+} from '../../api/invitations';
+import { actionErrorMessage } from '../../api/problemMessages';
+import { useRefresh, weddingPath } from '../../api/weddings';
+import { useEnumLabel } from '../../components/badges';
+import { linkClass, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { CheckboxField } from '../../components/FormDialog';
+import { useI18n } from '../../i18n/I18nProvider';
+import { formatInstantDate } from '../../i18n/format';
+import type { MessageKey } from '../../i18n/locale';
+import { useAnnounce } from '../../shell/LiveRegions';
+import { useToast } from '../../shell/Toasts';
+import { useActionError } from '../../shell/useActionError';
+import { useCurrentWedding } from '../../shell/WeddingContext';
+
+const BADGE = 'inline-flex items-center gap-1 rounded-full px-2 text-sm font-medium';
+
+/** The display state (INV-3): text plus a symbol, never colour alone (1.4.1; DESIGN_TOKENS §1.2). */
+export function InvitationStateBadge({ state }: { state: string }) {
+  const label = useEnumLabel();
+  const [tone, symbol] =
+    state === 'RESPONDED'
+      ? ['bg-success-subtle text-success-fg', '✓']
+      : state === 'FAILED'
+        ? ['bg-warning-subtle text-warning-fg', '⚠']
+        : state === 'REVOKED'
+          ? ['bg-surface text-fg-muted', '⊘']
+          : state === 'NOT_SENT'
+            ? ['bg-surface text-fg-muted', '○']
+            : ['bg-info-subtle text-info-fg', '●'];
+  return (
+    <span className={`${BADGE} ${tone}`}>
+      <span aria-hidden="true">{symbol}</span>
+      {label('invitationState', state)}
+    </span>
+  );
+}
+
+/** The translated `lastFailureCode` (PROBLEM_TYPES §6, G-2); an unknown code gets the generic text. */
+export function failureMessageKey(code: string | null): MessageKey {
+  return code !== null && (FAILURE_CODES as readonly string[]).includes(code) ? (`invitation.failure.${code}` as MessageKey) : 'invitation.failure.UNKNOWN';
+}
+
+export type InvitationAction =
+  | { kind: 'send'; invitations: Invitation[] }
+  /** A send left unfinished before a reload (§10.3): re-sent at once with the stored key. */
+  | { kind: 'resume'; ids: string[]; names: Map<string, string> }
+  | { kind: 'copy'; invitation: Invitation }
+  | { kind: 'regenerate'; invitation: Invitation }
+  | { kind: 'regenerated'; invitation: Invitation }
+  | { kind: 'revoke'; invitation: Invitation };
+
+/** The open action's dialog, and whether one is open (polling pauses meanwhile, UX.md §4). */
+export function useInvitationActions({ onSent }: { onSent?: () => void } = {}) {
+  const [action, setAction] = useState<InvitationAction>();
+  const element =
+    action === undefined ? null : (
+      <ActionDialog
+        key={`${action.kind}-${action.kind === 'send' || action.kind === 'resume' ? 'many' : action.invitation.id}`}
+        action={action}
+        onSwitch={setAction}
+        onSent={onSent}
+        onClose={() => {
+          setAction(undefined);
+        }}
+      />
+    );
+  return { open: setAction, active: action !== undefined, element };
+}
+
+function ActionDialog({
+  action,
+  onSwitch,
+  onSent,
+  onClose,
+}: {
+  action: InvitationAction;
+  onSwitch: (next: InvitationAction) => void;
+  onSent: (() => void) | undefined;
+  onClose: () => void;
+}) {
+  switch (action.kind) {
+    case 'send':
+      return <SendDialog invitations={action.invitations} onSent={onSent} onClose={onClose} onSwitch={onSwitch} />;
+    case 'resume':
+      return <SendDialog invitations={[]} resume={action} onSent={onSent} onClose={onClose} onSwitch={onSwitch} />;
+    case 'copy':
+      return <CopyLinkDialog invitation={action.invitation} onClose={onClose} onSwitch={onSwitch} />;
+    case 'regenerate':
+      return <RegenerateDialog invitation={action.invitation} onClose={onClose} onSwitch={onSwitch} />;
+    case 'regenerated':
+      return <RegeneratedDialog invitation={action.invitation} onClose={onClose} onSwitch={onSwitch} />;
+    case 'revoke':
+      return <RevokeDialog invitation={action.invitation} onClose={onClose} />;
+  }
+}
+
+/** A modal `dialog` with a title and a button row (ACCESSIBILITY_AND_I18N §2.5). */
+function ActionModal({
+  title,
+  children,
+  buttons,
+  pending = false,
+  onClose,
+}: {
+  title: string;
+  children: ReactNode;
+  buttons: ReactNode;
+  pending?: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <ModalOverlay
+      isOpen
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      isDismissable={!pending}
+      isKeyboardDismissDisabled={pending}
+      className="fixed inset-0 z-(--wf-z-dialog) flex items-center justify-center bg-sunken/80 p-4"
+    >
+      <Modal className="max-h-[90vh] w-full max-w-narrow overflow-auto rounded-lg bg-canvas p-6 shadow-3">
+        <Dialog className="flex flex-col gap-4 outline-none">
+          <Heading slot="title" className="text-xl font-semibold">
+            {title}
+          </Heading>
+          <div className="flex flex-col gap-3">{children}</div>
+          <div className="flex flex-wrap justify-end gap-2">{buttons}</div>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+/** Household names, isolated for bidi (ACCESSIBILITY_AND_I18N §3.4), at most five then "and N more". */
+function NameList({ names }: { names: string[] }) {
+  const { t } = useI18n();
+  if (names.length === 0) return null;
+  const shown = names.slice(0, 5);
+  return (
+    <ul className="ms-5 list-disc text-sm">
+      {shown.map((name, index) => (
+        <li key={`${name}-${String(index)}`}>
+          <bdi>{name}</bdi>
+        </li>
+      ))}
+      {names.length > shown.length && <li className="list-none text-fg-muted">{t('invitations.andMore', { count: names.length - shown.length })}</li>}
+    </ul>
+  );
+}
+
+const SKIP_REASONS: { reason: SkippedInvitationReason; key: MessageKey }[] = [
+  { reason: 'ALREADY_SENDING', key: 'invitations.send.skipped.ALREADY_SENDING' },
+  { reason: 'NO_CONTACT_EMAIL', key: 'invitations.send.skipped.NO_CONTACT_EMAIL' },
+  { reason: 'REVOKED', key: 'invitations.send.skipped.REVOKED' },
+];
+
+/**
+ * Send email (UX.md §10.3): a preflight from the rows the user selected, then `sendInvitations` with
+ * an Idempotency-Key per confirmation, reused on network errors and 503 (three attempts, then "Try
+ * again" with the same key), and the 202 result with every skipped household and why.
+ */
+function SendDialog({
+  invitations,
+  resume,
+  onSent,
+  onClose,
+  onSwitch,
+}: {
+  invitations: Invitation[];
+  resume?: { ids: string[]; names: Map<string, string> };
+  onSent: (() => void) | undefined;
+  onClose: () => void;
+  onSwitch: (next: InvitationAction) => void;
+}) {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  const refresh = useRefresh();
+  const announce = useAnnounce();
+  const onActionError = useActionError(wedding.id);
+  const [resend, setResend] = useState(false);
+  const [phase, setPhase] = useState<'preflight' | 'sending' | 'unsure' | 'result'>(resume === undefined ? 'preflight' : 'sending');
+  const [attempt, setAttempt] = useState(1);
+  const [error, setError] = useState<string>();
+  const [result, setResult] = useState<SendInvitationsResponse>();
+  const check = preflight(invitations);
+  const names = new Map(resume?.names ?? invitations.map((invitation) => [invitation.id, invitation.householdName]));
+  const [ids] = useState(() => resume?.ids);
+  const toSend = ids ?? idsToSend(check, resend);
+
+  const send = async (sendIds: string[]) => {
+    setPhase('sending');
+    setError(undefined);
+    setAttempt(1);
+    announce(t('invitations.send.sending'));
+    try {
+      const done = await sendWithRetries(wedding.id, sendIds, {
+        onAttempt: (next) => {
+          setAttempt(next);
+          announce(t('invitations.send.retrying', { attempt: next, attempts: SEND_ATTEMPTS }));
+        },
+      });
+      forgetSend(wedding.id);
+      setResult(done);
+      setPhase('result');
+      announce(t('invitations.send.queued', { count: done.queued.length }));
+      onSent?.();
+      void refresh.wedding(wedding.id);
+    } catch (failure) {
+      if (failure instanceof ApiProblemError && failure.code === 'WEDDING_NOT_PLANNING') {
+        forgetSend(wedding.id);
+        setError(t('invitations.error.notPlanning'));
+        setPhase('preflight');
+        void refresh.wedding(wedding.id);
+      } else if (failure instanceof ApiProblemError && failure.code === 'RATE_LIMITED') {
+        // UX.md §10.3: 429 isn't a terminal outcome; the key stays for the retry after Retry-After.
+        const message = actionErrorMessage(failure);
+        setError(t(message.key, message.values));
+        setPhase('preflight');
+      } else if (isTerminalCommitProblem(failure)) {
+        // 400, 403, 404, 409 archived, 422 key reused …: nothing was stored, so the key goes.
+        forgetSend(wedding.id);
+        onActionError(failure);
+        onClose();
+      } else if (failure instanceof ApiProblemError && failure.code !== 'TEMPORARILY_UNAVAILABLE') {
+        // 401 (sign-in round trip) or a 5xx other than 503: the outcome is unknown, the key stays.
+        onActionError(failure);
+        setPhase('unsure');
+      } else {
+        // Network or 503 after three attempts: the key stays, so "Try again" can't send twice.
+        setPhase('unsure');
+      }
+    }
+  };
+
+  // A resumed send starts at once (the ref keeps React's development double effect to one request;
+  // a second one would replay anyway, under the same key).
+  const started = useRef(false);
+  useEffect(() => {
+    if (ids === undefined || started.current) return;
+    started.current = true;
+    void send(ids);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
+
+  if (phase === 'result' && result !== undefined) {
+    const skippedBy = (reason: SkippedInvitationReason) => result.skipped.filter((skip) => skip.reason === reason).map((skip) => skip.invitationId);
+    return (
+      <ActionModal
+        title={t('invitations.send.resultTitle')}
+        onClose={onClose}
+        buttons={
+          <Button slot="close" autoFocus className={primaryButton}>
+            {t('dialog.close')}
+          </Button>
+        }
+      >
+        <p>{t('invitations.send.queued', { count: result.queued.length })}</p>
+        {SKIP_REASONS.map(({ reason, key }) => {
+          const skipped = skippedBy(reason);
+          if (skipped.length === 0) return null;
+          return (
+            <div key={reason}>
+              <p>{t(key, { count: skipped.length })}</p>
+              <NameList names={skipped.flatMap((id) => (names.has(id) ? [names.get(id) ?? ''] : []))} />
+            </div>
+          );
+        })}
+        {result.queued.length > 0 && <p className="text-sm text-fg-muted">{t('invitations.send.gradual')}</p>}
+      </ActionModal>
+    );
+  }
+
+  const sending = phase === 'sending';
+  const count = toSend.length;
+  return (
+    <ActionModal
+      title={resume === undefined ? t('invitations.send.title') : t('invitations.resume.title')}
+      onClose={onClose}
+      pending={sending}
+      buttons={
+        <>
+          <Button slot="close" autoFocus isDisabled={sending} className={secondaryButton}>
+            {t('dialog.cancel')}
+          </Button>
+          <Button
+            onPress={() => void send(toSend)}
+            isPending={sending}
+            isDisabled={count === 0 || count > SEND_MAX}
+            className={primaryButton}
+          >
+            {sending
+              ? attempt > 1
+                ? t('invitations.send.retrying', { attempt, attempts: SEND_ATTEMPTS })
+                : t('invitations.send.sending')
+              : phase === 'unsure'
+                ? t('invitations.send.tryAgain')
+                : t('invitations.send.confirm', { count })}
+          </Button>
+        </>
+      }
+    >
+      {phase === 'unsure' && (
+        <p role="alert" className="text-danger-fg">
+          {t('invitations.send.unsure')}
+        </p>
+      )}
+      {resume !== undefined ? (
+        phase !== 'unsure' && <p>{t('invitations.resume.body', { count })}</p>
+      ) : (
+        <>
+          <p>{count === 0 ? t('invitations.send.nothing') : t('invitations.send.willSend', { count })}</p>
+          {check.already.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <CheckboxField
+                label={t('invitations.send.resend', { count: check.already.length })}
+                checked={resend}
+                disabled={sending || phase === 'unsure'}
+                onChange={setResend}
+              />
+              {check.responded > 0 && <p className="text-sm text-fg-muted">{t('invitations.send.respondedNote', { count: check.responded })}</p>}
+            </div>
+          )}
+          {check.sending.length > 0 && (
+            <div>
+              <p>{t('invitations.send.skipped.ALREADY_SENDING', { count: check.sending.length })}</p>
+              <NameList names={check.sending.map((invitation) => invitation.householdName)} />
+            </div>
+          )}
+          {check.noEmail.length > 0 && (
+            <div>
+              <p>{t('invitations.send.skipped.NO_CONTACT_EMAIL', { count: check.noEmail.length })}</p>
+              <ul className="ms-5 list-disc text-sm">
+                {check.noEmail.slice(0, 5).map((invitation) => (
+                  <li key={invitation.id} className="py-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <bdi>{invitation.householdName}</bdi>
+                      <Button
+                        isDisabled={sending}
+                        onPress={() => {
+                          onSwitch({ kind: 'copy', invitation });
+                        }}
+                        aria-label={t('invitations.action.copyFor', { name: invitation.householdName })}
+                        className={rowButton}
+                      >
+                        {t('invitations.action.copy')}
+                      </Button>
+                    </span>
+                  </li>
+                ))}
+                {check.noEmail.length > 5 && <li className="list-none text-fg-muted">{t('invitations.andMore', { count: check.noEmail.length - 5 })}</li>}
+              </ul>
+            </div>
+          )}
+          {check.revoked.length > 0 && (
+            <div>
+              <p>{t('invitations.send.skipped.REVOKED', { count: check.revoked.length })}</p>
+              <NameList names={check.revoked.map((invitation) => invitation.householdName)} />
+            </div>
+          )}
+          {count > SEND_MAX && <p className="text-danger-fg">{t('invitations.send.tooMany', { max: SEND_MAX })}</p>}
+        </>
+      )}
+      {error !== undefined && (
+        <p role="alert" className="text-danger-fg">
+          {error}
+        </p>
+      )}
+    </ActionModal>
+  );
+}
+
+type Reveal = { status: 'loading' } | { status: 'ready'; url: string; copied: boolean } | { status: 'revoked' } | { status: 'failed'; message: string };
+
+/**
+ * Copy link (UX.md §6.9, INV-5): `revealInvitationLink` (a POST, audited, `no-store`), then the
+ * Clipboard API, with the URL also in a read-only field for manual copying. The URL lives only in
+ * this dialog's state: never in the query cache (a plain call, not a mutation hook), a toast,
+ * storage or a log, and it is gone when the dialog closes.
+ */
+function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: Invitation; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
+  const { t } = useI18n();
+  const { wedding, permissions } = useCurrentWedding();
+  const refresh = useRefresh();
+  const announce = useAnnounce();
+  const onActionError = useActionError(wedding.id);
+  const [reveal, setReveal] = useState<Reveal>({ status: 'loading' });
+  const alive = useRef(true);
+  const started = useRef(false);
+
+  useEffect(() => {
+    alive.current = true;
+    if (!started.current) {
+      started.current = true;
+      void (async () => {
+        try {
+          const link = await revealInvitationLink(wedding.id, invitation.id);
+          const copied = await copyToClipboard(link.url);
+          if (!alive.current) return;
+          setReveal({ status: 'ready', url: link.url, copied });
+          announce(copied ? t('invitations.copy.copied') : t('invitations.copy.manual'));
+        } catch (error) {
+          if (!alive.current) return;
+          if (error instanceof ApiProblemError && error.code === 'INVITATION_REVOKED') {
+            setReveal({ status: 'revoked' });
+            void refresh.wedding(wedding.id);
+          } else if (error instanceof ApiProblemError && error.code === 'WEDDING_NOT_PLANNING') {
+            setReveal({ status: 'failed', message: t('invitations.error.notPlanning') });
+            void refresh.wedding(wedding.id);
+          } else {
+            onActionError(error);
+            onClose();
+          }
+        }
+      })();
+    }
+    return () => {
+      alive.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one reveal per opening (each is audited)
+  }, []);
+
+  const copyAgain = async (url: string) => {
+    const copied = await copyToClipboard(url);
+    setReveal({ status: 'ready', url, copied });
+    announce(copied ? t('invitations.copy.copied') : t('invitations.copy.manual'));
+  };
+
+  return (
+    <ActionModal
+      title={t('invitations.copy.title', { name: invitation.householdName })}
+      onClose={onClose}
+      buttons={
+        <>
+          {reveal.status === 'revoked' && permissions.canUseInvitationLinks && (
+            <Button
+              onPress={() => {
+                onSwitch({ kind: 'regenerate', invitation });
+              }}
+              className={secondaryButton}
+            >
+              {t('invitations.action.regenerate')}
+            </Button>
+          )}
+          {reveal.status === 'ready' && (
+            <Button onPress={() => void copyAgain(reveal.url)} className={secondaryButton}>
+              {t('invitations.copy.again')}
+            </Button>
+          )}
+          <Button slot="close" autoFocus className={primaryButton}>
+            {t('dialog.close')}
+          </Button>
+        </>
+      }
+    >
+      {reveal.status === 'loading' && (
+        <p aria-busy="true" className="text-fg-muted">
+          {t('invitations.copy.loading')}
+        </p>
+      )}
+      {reveal.status === 'ready' && (
+        <>
+          <p className={reveal.copied ? 'text-success-fg' : ''}>{reveal.copied ? t('invitations.copy.copied') : t('invitations.copy.manual')}</p>
+          <label className="flex flex-col gap-1">
+            <span className="font-medium">{t('invitations.copy.field')}</span>
+            <input
+              readOnly
+              dir="ltr"
+              value={reveal.url}
+              onFocus={(event) => {
+                event.currentTarget.select();
+              }}
+              className="min-h-control rounded-md border border-line-strong bg-surface px-3 font-mono text-sm text-fg"
+            />
+          </label>
+          <p className="text-sm">{t('invitations.copy.warning')}</p>
+        </>
+      )}
+      {reveal.status === 'revoked' && (
+        <p role="alert" className="text-danger-fg">
+          {t('invitations.error.revoked')}
+        </p>
+      )}
+      {reveal.status === 'failed' && (
+        <p role="alert" className="text-danger-fg">
+          {reveal.message}
+        </p>
+      )}
+    </ActionModal>
+  );
+}
+
+/** Regenerate (INV-6): confirm, then offer "Copy new link" / "Send email". `ANONYMIZED` → no retry. */
+function RegenerateDialog({ invitation, onClose, onSwitch }: { invitation: Invitation; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  const refresh = useRefresh();
+  const onActionError = useActionError(wedding.id);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  const [final, setFinal] = useState(false);
+
+  const confirm = async () => {
+    setPending(true);
+    setError(undefined);
+    try {
+      const updated = await regenerateInvitationLink(wedding.id, invitation.id);
+      void refresh.wedding(wedding.id);
+      onSwitch({ kind: 'regenerated', invitation: updated });
+    } catch (failure) {
+      if (failure instanceof ApiProblemError && failure.code === 'ANONYMIZED') {
+        // The link was removed for good (erasure, deletion, a move out, retention): no retry offered.
+        setError(t('invitations.error.anonymized'));
+        setFinal(true);
+        void refresh.wedding(wedding.id);
+      } else if (failure instanceof ApiProblemError && failure.code === 'WEDDING_NOT_PLANNING') {
+        setError(t('invitations.error.notPlanning'));
+        setFinal(true);
+        void refresh.wedding(wedding.id);
+      } else {
+        onActionError(failure);
+        onClose();
+      }
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <ConfirmDialog
+      isOpen
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={t('invitations.regenerate.title', { name: invitation.householdName })}
+      {...(final ? {} : { confirmLabel: t('invitations.regenerate.confirm'), onConfirm: () => void confirm() })}
+      pending={pending}
+      error={error}
+    >
+      <p>{t('invitations.regenerate.body')}</p>
+    </ConfirmDialog>
+  );
+}
+
+/** After a regenerate: the new link isn't shown until asked for (each reveal is audited). */
+function RegeneratedDialog({ invitation, onClose, onSwitch }: { invitation: Invitation; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
+  const { t } = useI18n();
+  const { permissions } = useCurrentWedding();
+  const announce = useAnnounce();
+  useEffect(() => {
+    announce(t('invitations.regenerate.done'));
+  }, [announce, t]);
+  return (
+    <ActionModal
+      title={t('invitations.regenerate.doneTitle', { name: invitation.householdName })}
+      onClose={onClose}
+      buttons={
+        <>
+          <Button slot="close" className={secondaryButton}>
+            {t('dialog.close')}
+          </Button>
+          {permissions.canUseInvitationLinks && invitation.hasContactEmail && (
+            <Button
+              onPress={() => {
+                onSwitch({ kind: 'send', invitations: [invitation] });
+              }}
+              className={secondaryButton}
+            >
+              {t('invitations.action.send')}
+            </Button>
+          )}
+          {permissions.canUseInvitationLinks && (
+            <Button
+              autoFocus
+              onPress={() => {
+                onSwitch({ kind: 'copy', invitation });
+              }}
+              className={primaryButton}
+            >
+              {t('invitations.regenerate.copyNew')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <p>{t('invitations.regenerate.done')}</p>
+    </ActionModal>
+  );
+}
+
+/** Revoke (INV-6): confirm; the household can't answer until a new link is created. */
+function RevokeDialog({ invitation, onClose }: { invitation: Invitation; onClose: () => void }) {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  const refresh = useRefresh();
+  const toast = useToast();
+  const onActionError = useActionError(wedding.id);
+  const [pending, setPending] = useState(false);
+
+  const confirm = async () => {
+    setPending(true);
+    try {
+      await revokeInvitationLink(wedding.id, invitation.id);
+      toast('success', t('invitations.revoke.done', { name: invitation.householdName }));
+      void refresh.wedding(wedding.id);
+      onClose();
+    } catch (failure) {
+      onActionError(failure);
+      onClose();
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <ConfirmDialog
+      isOpen
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={t('invitations.revoke.title', { name: invitation.householdName })}
+      confirmLabel={t('invitations.revoke.confirm')}
+      onConfirm={() => void confirm()}
+      pending={pending}
+    >
+      <p>{t('invitations.revoke.body')}</p>
+    </ConfirmDialog>
+  );
+}
+
+/** The "no email" remedy: a link to the household editor, where the contact email is set. */
+export function AddEmailLink({ invitation }: { invitation: Invitation }) {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  return (
+    <Link to={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={linkClass}>
+      {t('invitations.action.addEmail')}
+    </Link>
+  );
+}
+
+/** A wedding-zone date for an instant, or "—" (ACCESSIBILITY_AND_I18N §4.4). */
+export function useInstantDate() {
+  const { locale } = useI18n();
+  const { wedding } = useCurrentWedding();
+  return (instant: string | null) => (instant === null ? '—' : formatInstantDate(locale, instant, wedding.timeZone));
+}
+
+/** A FAILED row's reason and remedies (UX.md §6.9; PROBLEM_TYPES §6). */
+export function FailureNote({ invitation }: { invitation: Invitation }) {
+  const { t } = useI18n();
+  if (invitation.displayState !== 'FAILED') return null;
+  return <p className="text-sm text-warning-fg">{t(failureMessageKey(invitation.lastFailureCode))}</p>;
+}
+
+/** The completed-wedding notice (UX.md §5.2): links are dead, so send, copy and regenerate are hidden. */
+export function LinksDeadNotice() {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  if (wedding.status !== 'COMPLETED') return null;
+  return <p className="rounded-md border border-info-fg bg-info-subtle p-3 text-info-fg">{t('invitations.completed')}</p>;
+}

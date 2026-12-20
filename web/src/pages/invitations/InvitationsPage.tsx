@@ -1,0 +1,442 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
+import { Link, useSearchParams } from 'react-router';
+import { getListInvitationsQueryKey, listInvitations, searchInvitations } from '../../api/generated/endpoints/invitation/invitation';
+import type { Invitation, ListInvitationsParams } from '../../api/generated/model';
+import { DISPLAY_STATES, INVITATION_PAGE_SIZE, INVITATION_POLL_MS, pendingSend, type PendingSend } from '../../api/invitations';
+import { weddingPath } from '../../api/weddings';
+import { useEnumLabel } from '../../components/badges';
+import { linkClass, rowButton, secondaryButton } from '../../components/buttons';
+import { CheckboxField } from '../../components/FormDialog';
+import { TextInput } from '../../components/fields';
+import { useI18n } from '../../i18n/I18nProvider';
+import { ErrorPanel } from '../../shell/ErrorPanel';
+import { useAnnounce } from '../../shell/LiveRegions';
+import { Page } from '../../shell/Page';
+import { useCurrentWedding } from '../../shell/WeddingContext';
+import { AddEmailLink, FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, useInvitationActions, type InvitationAction } from './InvitationActions';
+
+const SORTS = ['householdName', 'lastSentAt,desc', 'lastRespondedAt,desc'] as const;
+const SEARCH_MIN = 2;
+const SEARCH_MAX = 100;
+
+const menuItem =
+  'flex min-h-target-min cursor-default items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none data-focused:bg-selected';
+
+/** The list parameters from the query string (unknown values are dropped; the API would 400). */
+function paramsFrom(search: URLSearchParams): ListInvitationsParams {
+  const params: ListInvitationsParams = { size: INVITATION_PAGE_SIZE };
+  const states = search.getAll('state').filter((value): value is (typeof DISPLAY_STATES)[number] => (DISPLAY_STATES as readonly string[]).includes(value));
+  if (states.length > 0) params.state = states;
+  const sort = search.get('sort');
+  if (sort !== null && (SORTS as readonly string[]).includes(sort)) params.sort = sort;
+  const page = Number(search.get('page') ?? '1');
+  params.page = Number.isInteger(page) && page > 1 ? page - 1 : 0;
+  return params;
+}
+
+
+/**
+ * The row's actions (UX.md §6.9): Copy link · Send email (or Add email) · Regenerate · Revoke ·
+ * Open household. Send, copy and regenerate need a `PLANNING` wedding (INV-7); revoke a writable
+ * one. A VIEWER gets no menu (the household name is the link).
+ */
+export function InvitationMenu({ invitation, open }: { invitation: Invitation; open: (action: InvitationAction) => void }) {
+  const { t } = useI18n();
+  const { wedding, permissions } = useCurrentWedding();
+  if (!permissions.canManageInvitations) return null;
+  const revoked = invitation.displayState === 'REVOKED';
+  const links = permissions.canUseInvitationLinks;
+  return (
+    <MenuTrigger>
+      <Button aria-label={t('invitations.actionsFor', { name: invitation.householdName })} className={rowButton}>
+        <span aria-hidden="true">⋯</span>
+      </Button>
+      <Popover placement="bottom end" className="z-(--wf-z-popover) min-w-sidebar rounded-md border border-line-strong bg-canvas p-1 shadow-2">
+        <Menu
+          className="outline-none"
+          aria-label={t('invitations.actionsFor', { name: invitation.householdName })}
+          onAction={(key) => {
+            if (key === 'copy') open({ kind: 'copy', invitation });
+            else if (key === 'send') open({ kind: 'send', invitations: [invitation] });
+            else if (key === 'regenerate') open({ kind: 'regenerate', invitation });
+            else if (key === 'revoke') open({ kind: 'revoke', invitation });
+          }}
+        >
+          {links && !revoked && (
+            <MenuItem id="copy" className={menuItem}>
+              {t('invitations.action.copy')}
+            </MenuItem>
+          )}
+          {links && !revoked && invitation.hasContactEmail && (
+            <MenuItem id="send" className={menuItem}>
+              {t('invitations.action.sendEllipsis')}
+            </MenuItem>
+          )}
+          {!revoked && !invitation.hasContactEmail && (
+            <MenuItem id="addEmail" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItem}>
+              {t('invitations.action.addEmail')}
+            </MenuItem>
+          )}
+          {links && (
+            <MenuItem id="regenerate" className={menuItem}>
+              {t('invitations.action.regenerateEllipsis')}
+            </MenuItem>
+          )}
+          {!revoked && (
+            <MenuItem id="revoke" className={menuItem}>
+              {t('invitations.action.revokeEllipsis')}
+            </MenuItem>
+          )}
+          <MenuItem id="household" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItem}>
+            {t('invitations.action.household')}
+          </MenuItem>
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
+
+
+/**
+ * The invitations screen (`/weddings/:wid/invitations`, UX.md §6.9, J3, INV-3…INV-7): display state
+ * per household, state filters and sort in the query string, the household-name search in a POST
+ * body (never a URL, G-4), 50 per page, polling every 15 s while no dialog is open, bulk send.
+ */
+export function InvitationsPage() {
+  const { t } = useI18n();
+  const { wedding, permissions } = useCurrentWedding();
+  const [search, setSearch] = useSearchParams();
+  const enumLabel = useEnumLabel();
+  const instantDate = useInstantDate();
+  const announce = useAnnounce();
+  const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [selected, setSelected] = useState<Map<string, Invitation>>(new Map());
+  const [pending, setPending] = useState<{ pending: PendingSend } | { expired: true } | undefined>(() => pendingSend(wedding.id));
+  const actions = useInvitationActions({
+    onSent: () => {
+      setSelected(new Map());
+    },
+  });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebounced(query.trim());
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  const params = useMemo(() => paramsFrom(search), [search]);
+  const q = debounced.length >= SEARCH_MIN ? debounced.slice(0, SEARCH_MAX) : undefined;
+  const list = useQuery({
+    // The name stays in memory (the query key), never in a URL or storage (UX.md §12).
+    queryKey: q === undefined ? getListInvitationsQueryKey(wedding.id, params) : [...getListInvitationsQueryKey(wedding.id, params), { q }],
+    queryFn: ({ signal }) => (q === undefined ? listInvitations(wedding.id, params, { signal }) : searchInvitations(wedding.id, { q }, params, { signal })),
+    placeholderData: keepPreviousData,
+    refetchInterval: actions.active ? false : INVITATION_POLL_MS,
+  });
+
+  // Selection is per page and per filter set (UX.md §6.5, §6.9).
+  const selectionScope = `${search.toString()}|${q ?? ''}`;
+  const [scope, setScope] = useState(selectionScope);
+  if (scope !== selectionScope) {
+    setScope(selectionScope);
+    setSelected(new Map());
+  }
+
+  const items = list.data?.items ?? [];
+  const total = list.data?.totalItems ?? 0;
+  const pageIndex = params.page ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / INVITATION_PAGE_SIZE));
+  const stateFilters = search.getAll('state');
+  const filtered = stateFilters.length > 0 || q !== undefined;
+  const canSend = permissions.canUseInvitationLinks;
+
+  const update = (change: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(search);
+    change(next);
+    next.delete('page');
+    setSearch(next, { replace: true });
+  };
+
+  const toggleState = (value: string, on: boolean) => {
+    update((next) => {
+      const values = next.getAll('state').filter((existing) => existing !== value);
+      next.delete('state');
+      for (const existing of on ? [...values, value] : values) next.append('state', existing);
+    });
+  };
+
+  const clearFilters = () => {
+    setQuery('');
+    setDebounced('');
+    update((next) => {
+      next.delete('state');
+    });
+  };
+
+  const goToPage = (page: number) => {
+    const next = new URLSearchParams(search);
+    if (page <= 0) next.delete('page');
+    else next.set('page', String(page + 1));
+    setSearch(next);
+  };
+
+  const toggle = (invitation: Invitation, on: boolean) => {
+    setSelected((current) => {
+      const next = new Map(current);
+      if (on) next.set(invitation.id, invitation);
+      else next.delete(invitation.id);
+      return next;
+    });
+  };
+
+  const allSelected = items.length > 0 && items.every((invitation) => selected.has(invitation.id));
+  // The preflight uses the rows as they are now (a poll may have changed them since the click).
+  const selectedNow = [...selected.keys()].map((id) => items.find((item) => item.id === id) ?? selected.get(id)).filter((item): item is Invitation => item !== undefined);
+  const tooShort = query.trim().length > 0 && query.trim().length < SEARCH_MIN;
+
+  return (
+    <Page titleKey="invitations.title">
+      <LinksDeadNotice />
+
+      {pending !== undefined && 'pending' in pending && canSend && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-warning-fg bg-warning-subtle p-3 text-warning-fg">
+          <p>{t('invitations.resume.banner')}</p>
+          <Button
+            onPress={() => {
+              const names = new Map(items.map((item) => [item.id, item.householdName]));
+              actions.open({ kind: 'resume', ids: pending.pending.ids, names });
+              setPending(undefined);
+            }}
+            className={secondaryButton}
+          >
+            {t('invitations.resume.check')}
+          </Button>
+        </div>
+      )}
+      {pending !== undefined && 'expired' in pending && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-info-fg bg-info-subtle p-3 text-info-fg">
+          <p>{t('invitations.resume.expired')}</p>
+          <Button
+            onPress={() => {
+              setPending(undefined);
+            }}
+            className={rowButton}
+          >
+            {t('dialog.close')}
+          </Button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <TextInput
+            id="invitation-search"
+            label={t('invitations.search')}
+            value={query}
+            maxLength={SEARCH_MAX}
+            onChange={setQuery}
+            help={tooShort ? t('guests.searchTooShort') : undefined}
+          />
+        </div>
+        <label className="flex items-center gap-2">
+          <span className="font-medium">{t('guests.sort')}</span>
+          <select
+            className="min-h-control rounded-md border border-line-strong bg-canvas px-3 text-fg"
+            value={params.sort ?? SORTS[0]}
+            onChange={(event) => {
+              update((next) => {
+                if (event.target.value === SORTS[0]) next.delete('sort');
+                else next.set('sort', event.target.value);
+              });
+            }}
+          >
+            {SORTS.map((sort) => (
+              <option key={sort} value={sort}>
+                {t(`invitations.sort.${sort.split(',')[0] ?? 'householdName'}` as 'invitations.sort.householdName')}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <fieldset className="flex flex-wrap items-center gap-x-4">
+        <legend className="font-medium">{t('invitations.filter.state')}</legend>
+        {DISPLAY_STATES.map((state) => (
+          <CheckboxField
+            key={state}
+            label={enumLabel('invitationState', state)}
+            checked={stateFilters.includes(state)}
+            onChange={(on) => {
+              toggleState(state, on);
+            }}
+          />
+        ))}
+        {filtered && (
+          <Button onPress={clearFilters} className={rowButton}>
+            {t('guests.clearFilters')}
+          </Button>
+        )}
+      </fieldset>
+
+      {canSend && selected.size > 0 && (
+        <div
+          role="region"
+          aria-label={t('guests.bulk.label')}
+          className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-md border border-line-strong bg-surface p-3"
+        >
+          <span className="font-medium">{t('guests.bulk.selected', { count: selected.size })}</span>
+          <Button
+            onPress={() => {
+              actions.open({ kind: 'send', invitations: selectedNow });
+            }}
+            className={rowButton}
+          >
+            {t('invitations.action.sendEllipsis')}
+          </Button>
+          <Button
+            onPress={() => {
+              setSelected(new Map());
+              announce(t('invitations.selectionCleared'));
+            }}
+            className={rowButton}
+          >
+            {t('guests.bulk.clear')}
+          </Button>
+        </div>
+      )}
+
+      {list.isError && list.data === undefined ? (
+        <ErrorPanel error={list.error} onRetry={() => void list.refetch()} />
+      ) : list.data === undefined ? (
+        <p aria-busy="true" className="text-fg-muted">
+          {t('invitations.loading')}
+        </p>
+      ) : items.length === 0 ? (
+        filtered ? (
+          <div className="flex flex-col items-start gap-2">
+            <p>{t('invitations.noMatch')}</p>
+            <Button onPress={clearFilters} className={secondaryButton}>
+              {t('guests.clearFilters')}
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col items-start gap-2">
+            <p>{t('invitations.empty')}</p>
+            <Link to={weddingPath(wedding.id, 'guests')} className={linkClass}>
+              {t('invitations.goToGuests')}
+            </Link>
+          </div>
+        )
+      ) : (
+        <>
+          <p className="text-fg-muted" aria-live="polite">
+            {t('invitations.count', { count: total })}
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-start">
+              <caption className="sr-only">{t('invitations.tableCaption')}</caption>
+              <thead>
+                <tr className="border-b border-line-strong text-start text-sm text-fg-muted">
+                  {canSend && (
+                    <th scope="col" className="w-10 p-2 text-start">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-accent"
+                        aria-label={t('guests.selectPage', { count: items.length })}
+                        checked={allSelected}
+                        onChange={(event) => {
+                          setSelected(event.target.checked ? new Map(items.map((item) => [item.id, item])) : new Map());
+                        }}
+                      />
+                    </th>
+                  )}
+                  <th scope="col" className="p-2 text-start">{t('invitations.col.household')}</th>
+                  <th scope="col" className="p-2 text-start">{t('invitations.col.state')}</th>
+                  <th scope="col" className="p-2 text-start">{t('invitations.col.email')}</th>
+                  <th scope="col" className="p-2 text-start">{t('invitations.col.members')}</th>
+                  <th scope="col" className="p-2 text-start">{t('invitations.col.lastSent')}</th>
+                  <th scope="col" className="p-2 text-start">{t('invitations.col.responded')}</th>
+                  {permissions.canManageInvitations && (
+                    <th scope="col" className="p-2 text-start">
+                      <span className="sr-only">{t('household.col.actions')}</span>
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((invitation) => (
+                  <tr key={invitation.id} className="border-b border-line-subtle align-top">
+                    {canSend && (
+                      <td className="p-2">
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-accent"
+                          aria-label={t('guests.select', { name: invitation.householdName })}
+                          checked={selected.has(invitation.id)}
+                          onChange={(event) => {
+                            toggle(invitation, event.target.checked);
+                          }}
+                        />
+                      </td>
+                    )}
+                    <th scope="row" className="p-2 text-start font-medium">
+                      <Link to={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={linkClass}>
+                        <span dir="auto">{invitation.householdName}</span>
+                      </Link>
+                    </th>
+                    <td className="p-2">
+                      <InvitationStateBadge state={invitation.displayState} />
+                      <FailureNote invitation={invitation} />
+                    </td>
+                    <td className="p-2">
+                      {invitation.hasContactEmail ? (
+                        t('form.yes')
+                      ) : (
+                        <span className="flex flex-col items-start">
+                          {t('invitations.noEmail')}
+                          {permissions.canEdit && invitation.displayState !== 'REVOKED' && <AddEmailLink invitation={invitation} />}
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-2">
+                      {invitation.displayState === 'RESPONDED'
+                        ? t('invitations.attendingOf', { attending: invitation.attendingCount, count: invitation.memberCount })
+                        : t('invitations.members', { count: invitation.memberCount })}
+                    </td>
+                    <td className="p-2">{instantDate(invitation.lastSentAt)}</td>
+                    <td className="p-2">{instantDate(invitation.lastRespondedAt)}</td>
+                    {permissions.canManageInvitations && (
+                      <td className="p-2">
+                        <InvitationMenu invitation={invitation} open={actions.open} />
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pageCount > 1 && (
+            <nav aria-label={t('guests.pagination')} className="flex flex-wrap items-center gap-2">
+              <Button isDisabled={pageIndex === 0} onPress={() => { goToPage(pageIndex - 1); }} className={rowButton}>
+                {t('guests.previous')}
+              </Button>
+              <span>{t('guests.pageOf', { current: pageIndex + 1, pages: pageCount })}</span>
+              <Button isDisabled={pageIndex + 1 >= pageCount} onPress={() => { goToPage(pageIndex + 1); }} className={rowButton}>
+                {t('guests.next')}
+              </Button>
+            </nav>
+          )}
+        </>
+      )}
+
+      {actions.element}
+    </Page>
+  );
+}

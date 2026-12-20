@@ -116,6 +116,8 @@ const SAMPLE_VALUES = {
   attempts: 3,
   number: 2,
   columns: 'household, first_name',
+  generation: 2,
+  attending: 1,
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */

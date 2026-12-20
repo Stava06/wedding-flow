@@ -26,6 +26,7 @@ const NewHouseholdPage = lazy(() => import('../pages/guests/NewHouseholdPage').t
 const HouseholdPage = lazy(() => import('../pages/guests/HouseholdPage').then((m) => ({ default: m.HouseholdPage })));
 const ImportUploadPage = lazy(() => import('../pages/import/ImportUploadPage').then((m) => ({ default: m.ImportUploadPage })));
 const ImportPreviewPage = lazy(() => import('../pages/import/ImportPreviewPage').then((m) => ({ default: m.ImportPreviewPage })));
+const InvitationsPage = lazy(() => import('../pages/invitations/InvitationsPage').then((m) => ({ default: m.InvitationsPage })));
 const DangerPage = lazy(() => import('../pages/settings/DangerPage').then((m) => ({ default: m.DangerPage })));
 
 /** A lazily loaded page: a Suspense skeleton, and a friendly error if its chunk can't be loaded. */
@@ -80,7 +81,7 @@ export const routes: RouteObject[] = [
               lazyRoute('households/:householdId', HouseholdPage),
               lazyRoute('import', ImportUploadPage),
               lazyRoute('import/:importId', ImportPreviewPage),
-              { path: 'invitations', element: <PlaceholderPage titleKey="invitations.title" /> },
+              lazyRoute('invitations', InvitationsPage),
               { path: 'invitations/:invitationId', element: <PlaceholderPage titleKey="invitation.title" /> },
               { path: 'seating', element: <PlaceholderPage titleKey="seating.title" /> },
               { path: 'seating/print', element: <PlaceholderPage titleKey="seatingPrint.title" /> },
