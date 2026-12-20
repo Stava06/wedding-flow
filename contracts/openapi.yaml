@@ -539,6 +539,59 @@ paths:
       - wedding-not-planning
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/dashboard:
+    get:
+      description: "Every member (VIEWER+), every wedding status. Aggregated from\
+        \ the source tables on each call in one snapshot (DSH-6); polled every 15\
+        \ s while visible (A-11)."
+      operationId: getDashboard
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dashboard"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Headcounts, meal totals, response rate, invitation states and seating\
+        \ progress"
+      tags:
+      - dashboard
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/deletion:
     post:
       description: "confirmName must equal the wedding's displayName (trimmed, case-sensitive).\
@@ -5212,6 +5265,178 @@ components:
       - eventDate
       - partner1Name
       - timeZone
+    Dashboard:
+      type: object
+      description: Computed from the source tables on every call (DSH-6); never cached
+      properties:
+        attendingByAgeGroup:
+          $ref: "#/components/schemas/DashboardAgeGroupTotals"
+        attendingWithoutMeal:
+          type: integer
+          format: int32
+          description: Attending guests who haven't chosen a meal
+          minimum: 0
+        daysUntilDeadline:
+          type:
+          - integer
+          - "null"
+          format: int64
+          description: "Days from today (wedding's zone) to the deadline; negative\
+            \ after it, null without one"
+        generatedAt:
+          type: string
+          format: date-time
+        guests:
+          $ref: "#/components/schemas/DashboardGuestTotals"
+        households:
+          $ref: "#/components/schemas/DashboardHouseholdTotals"
+        invitations:
+          $ref: "#/components/schemas/InvitationStateCounts"
+        meals:
+          type: array
+          description: "Every meal option in display order, retired ones included;\
+            \ attending guests only (DSH-2)"
+          items:
+            $ref: "#/components/schemas/DashboardMealTotal"
+        responseRate:
+          type: number
+          format: double
+          description: households.responded ÷ households.invited (D-44); 0 with no
+            household
+          maximum: 1
+          minimum: 0
+        rsvpDeadline:
+          type:
+          - string
+          - "null"
+          format: date
+          description: "The last day answers are accepted, in the wedding's zone"
+        seating:
+          $ref: "#/components/schemas/DashboardSeatingTotals"
+      required:
+      - attendingByAgeGroup
+      - attendingWithoutMeal
+      - daysUntilDeadline
+      - generatedAt
+      - guests
+      - households
+      - invitations
+      - meals
+      - responseRate
+      - rsvpDeadline
+      - seating
+    DashboardAgeGroupTotals:
+      type: object
+      description: "DSH-1: attending guests by age group"
+      properties:
+        adult:
+          type: integer
+          format: int32
+          minimum: 0
+        child:
+          type: integer
+          format: int32
+          minimum: 0
+        infant:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+      - adult
+      - child
+      - infant
+    DashboardGuestTotals:
+      type: object
+      description: DSH-1. invited = every guest of the wedding (INV-1)
+      properties:
+        attending:
+          type: integer
+          format: int32
+          minimum: 0
+        declined:
+          type: integer
+          format: int32
+          minimum: 0
+        invited:
+          type: integer
+          format: int32
+          minimum: 0
+        noAnswer:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+      - attending
+      - declined
+      - invited
+      - noAnswer
+    DashboardHouseholdTotals:
+      type: object
+      description: "DSH-3, D-44: invited = every household (one invitation each, INV-1);\
+        \ responded = submitted at least once"
+      properties:
+        invited:
+          type: integer
+          format: int32
+          minimum: 0
+        responded:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+      - invited
+      - responded
+    DashboardMealTotal:
+      type: object
+      properties:
+        count:
+          type: integer
+          format: int32
+          minimum: 0
+        mealOptionId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        retired:
+          type: boolean
+      required:
+      - count
+      - mealOptionId
+      - name
+      - retired
+    DashboardSeatingTotals:
+      type: object
+      description: DSH-4
+      properties:
+        attendingSeated:
+          type: integer
+          format: int32
+          minimum: 0
+        attendingUnseated:
+          type: integer
+          format: int32
+          minimum: 0
+        needsAttention:
+          type: integer
+          format: int32
+          description: Seated guests who then declined (D-15)
+          minimum: 0
+        seatsTaken:
+          type: integer
+          format: int32
+          description: "Seat-taking assignments, flagged ones included (SEAT-5, D-19)"
+          minimum: 0
+        totalCapacity:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+      - attendingSeated
+      - attendingUnseated
+      - needsAttention
+      - seatsTaken
+      - totalCapacity
     DeleteWeddingRequest:
       type: object
       properties:
@@ -5880,6 +6105,47 @@ components:
       required:
       - tokenGeneration
       - url
+    InvitationStateCounts:
+      type: object
+      description: "Invitations per display state (INV-3, J3); every state is present.\
+        \ The invitations list's filter-chip counts"
+      properties:
+        FAILED:
+          type: integer
+          format: int32
+          minimum: 0
+        NOT_SENT:
+          type: integer
+          format: int32
+          minimum: 0
+        OPENED:
+          type: integer
+          format: int32
+          minimum: 0
+        RESPONDED:
+          type: integer
+          format: int32
+          minimum: 0
+        REVOKED:
+          type: integer
+          format: int32
+          minimum: 0
+        SENDING:
+          type: integer
+          format: int32
+          minimum: 0
+        SENT:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+      - FAILED
+      - NOT_SENT
+      - OPENED
+      - RESPONDED
+      - REVOKED
+      - SENDING
+      - SENT
     Me:
       type: object
       properties:

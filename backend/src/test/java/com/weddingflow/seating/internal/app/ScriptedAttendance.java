@@ -1,32 +1,31 @@
 package com.weddingflow.seating.internal.app;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
-import org.springframework.jdbc.core.simple.JdbcClient;
-
+import com.weddingflow.invitation.RsvpQueries;
 import com.weddingflow.shared.GuestId;
 import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.WeddingId;
 
 /**
- * Test stand-in for the RSVP answers until {@code invitation} exposes {@code RsvpQueries}: answers are
- * scripted per guest, and {@link #lockForSeating} takes the real L2 {@code FOR SHARE} on the
- * household's invitation (V8) before reading, as the adapter will, so the lock order of the
- * seating protocols is exercised for real. Unscripted guests have no answer.
+ * Test double over the real {@link RsvpAttendance}: answers scripted per guest override the stored
+ * ones, so seating tests needn't drive the public RSVP for every guest. Unscripted guests fall
+ * through to the stored answers, and {@link #lockForSeating} always runs the real
+ * {@code lockAttendanceForSeating} first, so the L2 {@code FOR SHARE} of the seating protocols
+ * (D-29) is taken for real.
  */
 public class ScriptedAttendance implements SeatingAttendance {
 
     private final Map<UUID, RsvpStatus> answers = new ConcurrentHashMap<>();
-    private final JdbcClient jdbc;
+    private final RsvpAttendance real;
 
-    public ScriptedAttendance(JdbcClient jdbc) {
-        this.jdbc = jdbc;
+    public ScriptedAttendance(RsvpQueries rsvp) {
+        this.real = new RsvpAttendance(rsvp);
     }
 
     public void answer(UUID guest, RsvpStatus status) {
@@ -39,25 +38,28 @@ public class ScriptedAttendance implements SeatingAttendance {
 
     @Override
     public RsvpStatus lockForSeating(WeddingId wedding, HouseholdId household, GuestId guest) {
-        jdbc.sql("SELECT 1 FROM invitation.invitation WHERE wedding_id = :wedding AND household_id = :household "
-                        + "FOR SHARE")
-                .param("wedding", wedding.value())
-                .param("household", household.value())
-                .query(Integer.class)
-                .optional();
-        return answers.getOrDefault(guest.value(), RsvpStatus.NO_ANSWER);
+        RsvpStatus stored = real.lockForSeating(wedding, household, guest);
+        return answers.getOrDefault(guest.value(), stored);
     }
 
     @Override
     public Map<GuestId, RsvpStatus> statuses(WeddingId wedding, Collection<GuestId> guests) {
-        return guests.stream().distinct().collect(Collectors.toMap(Function.identity(),
-                g -> answers.getOrDefault(g.value(), RsvpStatus.NO_ANSWER)));
+        Map<GuestId, RsvpStatus> statuses = real.statuses(wedding, guests);
+        statuses.replaceAll((g, stored) -> answers.getOrDefault(g.value(), stored));
+        return statuses;
     }
 
-    /** Across weddings: the caller keeps only the wedding's guests (they're read scoped by wedding). */
+    /** Scripted ones are across weddings: the caller keeps only the wedding's guests (read scoped by wedding). */
     @Override
     public Set<GuestId> attendingGuestIds(WeddingId wedding) {
-        return answers.entrySet().stream().filter(e -> e.getValue() == RsvpStatus.ATTENDING)
-                .map(e -> GuestId.of(e.getKey())).collect(Collectors.toSet());
+        Set<GuestId> attending = new HashSet<>(real.attendingGuestIds(wedding));
+        answers.forEach((g, s) -> {
+            if (s == RsvpStatus.ATTENDING) {
+                attending.add(GuestId.of(g));
+            } else {
+                attending.remove(GuestId.of(g));
+            }
+        });
+        return attending;
     }
 }
