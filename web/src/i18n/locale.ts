@@ -1,22 +1,26 @@
 // UI locale resolution (ACCESSIBILITY_AND_I18N §3.1, D-55).
 import en from './en.json';
+import he from './he.json';
 
 export type MessageKey = keyof typeof en;
 export type Catalog = Record<MessageKey, string>;
 
 /**
- * Locales with a catalog. `he` joins when its catalog exists. `en-XB` is the RTL pseudo-locale
+ * Locales with a catalog (`pnpm check:i18n` keeps them complete). `en-XB` is the RTL pseudo-locale
  * (English text, RTL direction; ACCESSIBILITY_AND_I18N §3.5), offered only in development to
  * catch physical CSS before real translations exist.
  */
-export const SUPPORTED_LOCALES: readonly string[] = import.meta.env.DEV ? ['en', 'en-XB'] : ['en'];
+export const SUPPORTED_LOCALES: readonly string[] = import.meta.env.DEV ? ['en', 'he', 'en-XB'] : ['en', 'he'];
 export const DEFAULT_LOCALE = 'en';
 
-const CATALOGS: Record<string, Catalog> = { en, 'en-XB': en };
+// Typed as Catalog, so a key missing from he.json is also a compile error.
+const heCatalog: Catalog = he;
+const CATALOGS: Record<string, Catalog> = { en, he: heCatalog, 'en-XB': en };
 
 /** Each language labelled in its own language (§3.1). */
 export const LOCALE_LABELS: Record<string, string> = {
   en: 'English',
+  he: 'עברית',
   'en-XB': 'English (RTL pseudo-locale)',
 };
 
