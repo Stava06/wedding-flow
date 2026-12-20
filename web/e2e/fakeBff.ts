@@ -22,6 +22,7 @@ import type {
 import { FakeGuests } from './fakeGuests';
 import { FakeInvitations } from './fakeInvitations';
 import { FakeRsvp } from './fakeRsvp';
+import { FakeSeating } from './fakeSeating';
 
 export const CSRF_TOKEN = 'e2e-csrf-token';
 export const ME_ID = '0190a1b2-0000-7000-8000-0000000000aa';
@@ -161,6 +162,8 @@ export class FakeBff {
   readonly invitations = new Map<string, FakeInvitations>();
   /** The public RSVP endpoints (slice 7.5): token → household page. */
   readonly rsvp = new FakeRsvp();
+  /** The seating module of each wedding (slice 7.8), with its own seeded guests. */
+  readonly seating = new Map<string, FakeSeating>();
   /** Invite token → the wedding and role it grants. */
   readonly inviteTokens = new Map<string, { weddingId: string; role: 'OWNER' | 'EDITOR' }>();
   readonly requests: RecordedRequest[] = [];
@@ -181,6 +184,7 @@ export class FakeBff {
     const guests = new FakeGuests();
     this.guests.set(wedding.id, guests);
     this.invitations.set(wedding.id, new FakeInvitations(guests));
+    this.seating.set(wedding.id, new FakeSeating());
     return wedding;
   }
 
@@ -391,6 +395,12 @@ export class FakeBff {
       const invitations = this.invitations.get(weddingId) ?? new FakeInvitations(store);
       this.invitations.set(weddingId, invitations);
       const reply = invitations.handle({ method, rest, url, body, request, wedding, requireRole, requireWritable });
+      return reply ?? this.unknown(method, path);
+    }
+    if (/^seating(\/|$)/.test(rest)) {
+      const seating = this.seating.get(weddingId) ?? new FakeSeating();
+      this.seating.set(weddingId, seating);
+      const reply = seating.handle({ method, rest, body, requireRole, requireWritable });
       return reply ?? this.unknown(method, path);
     }
     return this.unknown(method, path);

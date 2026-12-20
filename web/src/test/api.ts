@@ -117,6 +117,9 @@ export function installMockApi(): void {
     [`GET /api/v1/weddings/${WEDDING_ID}/tags`, () => json([])],
     // The household editor's invitation section (slice 7.4): none by default.
     [`GET /api/v1/weddings/${WEDDING_ID}/invitations`, () => json({ items: [], page: 0, size: 1, totalItems: 0 })],
+    // The seating plan (slice 7.8): no tables yet by default.
+    [`GET /api/v1/weddings/${WEDDING_ID}/seating`, () => json({ planId: null, tables: [], guests: [] })],
+    [`GET /api/v1/weddings/${WEDDING_ID}/seating/attention`, () => json([])],
     // The read-only banner lists members (ownerless line); by default the caller is the owner.
     [
       `GET /api/v1/weddings/${WEDDING_ID}/members`,
