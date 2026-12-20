@@ -146,6 +146,23 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         Response discarded = api.upload(owner, path + "/imports", csv);
         actual.put("cancelImport", api.delete(owner, path + "/imports/" + discarded.id()));
 
+        // Slice 7.4: invitations (API.md §B6).
+        api.postJson(owner, path + "/households", Map.of("displayName", "The Peretz",
+                "contactEmail", "peretz@example.test"));
+        String invitations = path + "/invitations";
+        Response invitationList = api.get(owner, invitations);
+        actual.put("listInvitations", invitationList);
+        Response invitationSearch = api.postJson(owner, invitations + "/search", Map.of("q", "peretz"));
+        actual.put("searchInvitations", invitationSearch);
+        String invitation = invitationSearch.body().get("items").get(0).get("id").asString();
+        actual.put("getInvitation", api.get(owner, invitations + "/" + invitation));
+        actual.put("sendInvitations", api.postJson(owner, invitations + "/send",
+                Map.of("invitationIds", List.of(invitation)), Map.of("Idempotency-Key", "documented-status-2")));
+        actual.put("revealInvitationLink", api.postJson(owner, invitations + "/" + invitation + "/link", Map.of()));
+        actual.put("regenerateInvitationLink",
+                api.postJson(owner, invitations + "/" + invitation + "/regenerate", Map.of()));
+        actual.put("revokeInvitationLink", api.postJson(owner, invitations + "/" + invitation + "/revoke", Map.of()));
+
         actual.put("cancelWedding", api.postJson(owner, path + "/cancellation",
                 Map.of("version", api.get(owner, path).version())));
         actual.put("deleteWedding", api.postJson(owner, path + "/deletion", Map.of("confirmName", "Renamed")));

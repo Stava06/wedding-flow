@@ -1,0 +1,211 @@
+package com.weddingflow.invitation.internal.web;
+
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+import com.weddingflow.invitation.internal.app.DisplayState;
+import com.weddingflow.invitation.internal.app.InvitationService;
+import com.weddingflow.invitation.internal.app.InvitationService.ListQuery;
+import com.weddingflow.invitation.internal.app.InvitationSort;
+import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationLinkResponse;
+import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationPage;
+import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationResponse;
+import com.weddingflow.invitation.internal.web.InvitationDtos.SearchRequest;
+import com.weddingflow.invitation.internal.web.InvitationDtos.SendInvitationsRequest;
+import com.weddingflow.invitation.internal.web.InvitationDtos.SendInvitationsResponse;
+import com.weddingflow.platform.idempotency.IdempotencyKey;
+import com.weddingflow.platform.web.ProblemTypes;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
+import com.weddingflow.shared.ProblemType;
+import com.weddingflow.shared.WeddingId;
+
+/** Invitations (API.md §B6; INV-3…INV-7, J3). The public RSVP (§B7) is slice 7.5. */
+@RestController
+@RequestMapping("/api/v1/weddings/{weddingId}/invitations")
+@Tag(name = "invitation")
+class InvitationController {
+
+    static final int DEFAULT_SIZE = 50;
+    static final int MAX_SIZE = 100;
+
+    private static final Map<String, InvitationSort[]> SORTS = Map.of(
+            "householdName", new InvitationSort[] {InvitationSort.HOUSEHOLD_NAME_ASC, InvitationSort.HOUSEHOLD_NAME_DESC},
+            "lastSentAt", new InvitationSort[] {InvitationSort.LAST_SENT_AT_ASC, InvitationSort.LAST_SENT_AT_DESC},
+            "lastRespondedAt",
+            new InvitationSort[] {InvitationSort.LAST_RESPONDED_AT_ASC, InvitationSort.LAST_RESPONDED_AT_DESC});
+
+    private final InvitationService invitations;
+
+    InvitationController(InvitationService invitations) {
+        this.invitations = invitations;
+    }
+
+    @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "listInvitations",
+            summary = "Invitations with their display state, one page (sort: householdName, lastSentAt, lastRespondedAt)",
+            description = "state (repeatable) filters by display state: REVOKED > RESPONDED > OPENED > deliveryStatus. "
+                    + "Timestamps sort null last in both directions.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.NOT_FOUND,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    InvitationPage listInvitations(@PathVariable UUID weddingId,
+                                   @RequestParam(required = false) List<DisplayState> state,
+                                   @RequestParam(required = false) UUID householdId,
+                                   @RequestParam(required = false) Integer page,
+                                   @RequestParam(required = false) Integer size,
+                                   @RequestParam(required = false) String sort) {
+        return list(weddingId, state, householdId, Optional.empty(), page, size, sort);
+    }
+
+    @PostMapping(path = "/search", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "searchInvitations", summary = "Invitations whose household name contains q (read-only)",
+            description = "As listInvitations, plus the household-name search q in the body, so names never "
+                    + "appear in a URL (G-4, D-66).")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
+    InvitationPage searchInvitations(@PathVariable UUID weddingId,
+                                     @RequestParam(required = false) List<DisplayState> state,
+                                     @RequestParam(required = false) UUID householdId,
+                                     @RequestParam(required = false) Integer page,
+                                     @RequestParam(required = false) Integer size,
+                                     @RequestParam(required = false) String sort,
+                                     @RequestBody SearchRequest request) {
+        return list(weddingId, state, householdId, Optional.of(request.q() == null ? "" : request.q()), page, size,
+                sort);
+    }
+
+    @GetMapping(path = "/{invitationId}", produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "getInvitation", summary = "One invitation with its display state")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.NOT_FOUND, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
+    InvitationResponse getInvitation(@PathVariable UUID weddingId, @PathVariable UUID invitationId) {
+        return InvitationResponse.of(invitations.get(WeddingId.of(weddingId), invitationId));
+    }
+
+    @PostMapping(path = "/send", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @Operation(operationId = "sendInvitations", summary = "Queue invitation emails for the selected households",
+            description = "Asynchronous (INV-4): each queued invitation is SENDING until its email's outcome moves "
+                    + "it to SENT or FAILED. Revoked invitations, households without a contact email and invitations "
+                    + "already SENDING are skipped and reported, not errors. Idempotency-Key is required (D-33): a "
+                    + "retry with the same key and body replays the first response without sending again; the same "
+                    + "key with another body → 422. Keys expire after 24 h; a key reused after that is a new request, "
+                    + "which re-sends SENT and FAILED invitations.",
+            parameters = @Parameter(name = IdempotencyKey.HEADER, in = ParameterIn.HEADER, required = true,
+                    schema = @Schema(type = "string", maxLength = 255, pattern = "^[A-Za-z0-9._:-]+$")))
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.WEDDING_NOT_PLANNING, ProblemType.IDEMPOTENCY_KEY_REUSED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    SendInvitationsResponse sendInvitations(@PathVariable UUID weddingId,
+                                            @Parameter(hidden = true)
+                                            @RequestHeader(value = IdempotencyKey.HEADER, required = false) String key,
+                                            @RequestBody SendInvitationsRequest request) {
+        IdempotencyKey idempotencyKey = IdempotencyKey.parse(key);
+        return SendInvitationsResponse.of(invitations.send(WeddingId.of(weddingId), idempotencyKey,
+                request.invitationIds()));
+    }
+
+    @PostMapping(path = "/{invitationId}/link", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "revealInvitationLink", summary = "Copy a household's link (decrypted on demand, audited)",
+            description = "EDITOR or OWNER (INV-5). A POST, so it is never prefetched or cached; the response is "
+                    + "no-store. Every reveal is audited (LINK_REVEALED).")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.WEDDING_NOT_PLANNING, ProblemType.INVITATION_REVOKED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    ResponseEntity<InvitationLinkResponse> revealInvitationLink(@PathVariable UUID weddingId,
+                                                                @PathVariable UUID invitationId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(InvitationLinkResponse.of(invitations.revealLink(WeddingId.of(weddingId), invitationId)));
+    }
+
+    @PostMapping(path = "/{invitationId}/regenerate", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "regenerateInvitationLink", summary = "Replace a household's link with a new one",
+            description = "The previous link stops working at once (INV-6); a queued email is cancelled and a "
+                    + "SENDING invitation goes back to NOT_SENT. Reveal or send the new link separately. Audited "
+                    + "(LINK_REGENERATED). A link removed for good by erasure or retention → 409 conflict "
+                    + "(code ANONYMIZED).")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.WEDDING_NOT_PLANNING, ProblemType.CONFLICT,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    InvitationResponse regenerateInvitationLink(@PathVariable UUID weddingId, @PathVariable UUID invitationId) {
+        return InvitationResponse.of(invitations.regenerate(WeddingId.of(weddingId), invitationId));
+    }
+
+    @PostMapping(path = "/{invitationId}/revoke", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "revokeInvitationLink", summary = "Revoke a household's link",
+            description = "The link stops working at once (INV-6); a queued email is cancelled and a SENDING "
+                    + "invitation goes back to NOT_SENT. Audited (LINK_REVOKED). Also 200 when already revoked.")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    InvitationResponse revokeInvitationLink(@PathVariable UUID weddingId, @PathVariable UUID invitationId) {
+        return InvitationResponse.of(invitations.revoke(WeddingId.of(weddingId), invitationId));
+    }
+
+    // ---- helpers ------------------------------------------------------------------------------
+
+    private InvitationPage list(UUID weddingId, List<DisplayState> state, UUID householdId,
+                                Optional<String> nameQuery, Integer page, Integer size, String sort) {
+        int p = page == null ? 0 : page;
+        int s = size == null ? DEFAULT_SIZE : size;
+        if (p < 0) {
+            throw FieldErrors.single("#/query/page", FieldErrorCode.OUT_OF_RANGE, "page must be 0 or more.");
+        }
+        if (s < 1 || s > MAX_SIZE) {
+            throw FieldErrors.single("#/query/size", FieldErrorCode.OUT_OF_RANGE, "size must be between 1 and 100.");
+        }
+        Set<DisplayState> states = state == null || state.isEmpty() ? Set.of() : EnumSet.copyOf(state);
+        return InvitationPage.of(invitations.list(WeddingId.of(weddingId),
+                new ListQuery(states, Optional.ofNullable(householdId), nameQuery), sort(sort), p, s));
+    }
+
+    /** {@code sort=<field>[,asc|desc]} (one field); unknown → 400 {@code UNKNOWN_VALUE}. */
+    private static InvitationSort sort(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return InvitationSort.HOUSEHOLD_NAME_ASC;
+        }
+        String[] parts = raw.split(",", -1);
+        InvitationSort[] options = SORTS.get(parts[0].strip());
+        if (options == null || parts.length > 2) {
+            throw FieldErrors.single("#/query/sort", FieldErrorCode.UNKNOWN_VALUE, "Unknown sort.");
+        }
+        if (parts.length == 1 || parts[1].strip().equalsIgnoreCase("asc")) {
+            return options[0];
+        }
+        if (parts[1].strip().equalsIgnoreCase("desc")) {
+            return options[1];
+        }
+        throw FieldErrors.single("#/query/sort", FieldErrorCode.UNKNOWN_VALUE, "Unknown sort direction.");
+    }
+}

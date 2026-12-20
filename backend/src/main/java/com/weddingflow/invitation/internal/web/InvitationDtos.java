@@ -1,0 +1,107 @@
+package com.weddingflow.invitation.internal.web;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
+
+import com.weddingflow.invitation.internal.app.DisplayState;
+import com.weddingflow.invitation.internal.app.InvitationService.RevealedLink;
+import com.weddingflow.invitation.internal.app.InvitationView;
+import com.weddingflow.invitation.internal.app.SendSummary;
+import com.weddingflow.shared.Page;
+
+/** Request and response bodies of API.md §B6. No contact address and no token, except in {@link InvitationLinkResponse}. */
+final class InvitationDtos {
+
+    private InvitationDtos() {
+    }
+
+    /** Body of the {@code …/search} operations (G-4, D-66): the name search stays out of URLs. */
+    @Schema(name = "SearchRequest")
+    record SearchRequest(@Schema(requiredMode = RequiredMode.REQUIRED, minLength = 2, maxLength = 100,
+            description = "Name search: a substring of the normalized name (GST-6)") String q) {
+    }
+
+    enum DeliveryStatus { NOT_SENT, SENDING, SENT, FAILED }
+
+    @Schema(name = "Invitation")
+    record InvitationResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID householdId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String householdName,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean hasContactEmail,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "REVOKED > RESPONDED > OPENED > deliveryStatus (INV-3)") DisplayState displayState,
+            @Schema(requiredMode = RequiredMode.REQUIRED) DeliveryStatus deliveryStatus,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant lastSentAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "A PROBLEM_TYPES §6 code while deliveryStatus is FAILED, else null (G-2)")
+            String lastFailureCode,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant firstOpenedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant lastRespondedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant revokedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int tokenGeneration,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Household members now (G-5)") int memberCount,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Of them, answered attending (G-5)") int attendingCount) {
+
+        static InvitationResponse of(InvitationView v) {
+            return new InvitationResponse(v.id(), v.householdId(), v.householdName(), v.hasContactEmail(),
+                    v.displayState(), DeliveryStatus.valueOf(v.deliveryStatus()), v.lastSentAt(), v.lastFailureCode(),
+                    v.firstOpenedAt(), v.lastRespondedAt(), v.revokedAt(), v.tokenGeneration(), v.memberCount(),
+                    v.attendingCount());
+        }
+    }
+
+    @Schema(name = "PageInvitation")
+    record InvitationPage(@Schema(requiredMode = RequiredMode.REQUIRED) List<InvitationResponse> items,
+                          @Schema(requiredMode = RequiredMode.REQUIRED) int page,
+                          @Schema(requiredMode = RequiredMode.REQUIRED) int size,
+                          @Schema(requiredMode = RequiredMode.REQUIRED) long totalItems) {
+
+        static InvitationPage of(Page<InvitationView> page) {
+            return new InvitationPage(page.items().stream().map(InvitationResponse::of).toList(), page.page(),
+                    page.size(), page.totalItems());
+        }
+    }
+
+    @Schema(name = "SendInvitationsRequest")
+    record SendInvitationsRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–500 distinct ids") List<UUID> invitationIds) {
+    }
+
+    @Schema(name = "SendInvitationsResponse")
+    record SendInvitationsResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID requestId,
+                                   @Schema(requiredMode = RequiredMode.REQUIRED) List<UUID> queued,
+                                   @Schema(requiredMode = RequiredMode.REQUIRED) List<SkippedInvitation> skipped) {
+
+        static SendInvitationsResponse of(SendSummary s) {
+            return new SendInvitationsResponse(s.requestId(), s.queued(),
+                    s.skipped().stream().map(k -> new SkippedInvitation(k.invitationId(), k.reason())).toList());
+        }
+    }
+
+    @Schema(name = "SkippedInvitation")
+    record SkippedInvitation(@Schema(requiredMode = RequiredMode.REQUIRED) UUID invitationId,
+                             @Schema(requiredMode = RequiredMode.REQUIRED) SendSummary.SkipReason reason) {
+    }
+
+    @Schema(name = "InvitationLink")
+    record InvitationLinkResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "<app>/rsvp#<43 base64url characters>; never cached or logged") String url,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int tokenGeneration) {
+
+        static InvitationLinkResponse of(RevealedLink link) {
+            return new InvitationLinkResponse(link.url(), link.tokenGeneration());
+        }
+
+        @Override
+        public String toString() {
+            return "InvitationLinkResponse[url redacted]";
+        }
+    }
+}
