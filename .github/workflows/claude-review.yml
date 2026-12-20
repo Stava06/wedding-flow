@@ -109,6 +109,16 @@ jobs:
           head_sha="$(jq -r .headRefOid <<<"$info")"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
 
+          # The Claude GitHub App runs only when the PR head's copy of this workflow is identical to
+          # main's; otherwise the action skips and no review is posted. Skip here instead, with a
+          # clear notice, when the branch is behind main on this file (it was changed on main).
+          wf=.github/workflows/claude-review.yml
+          head_wf="$(gh api "repos/$GH_REPO/contents/$wf?ref=$head_sha" --jq .sha 2>/dev/null || echo missing)"
+          main_wf="$(gh api "repos/$GH_REPO/contents/$wf?ref=main" --jq .sha)"
+          if [[ "$head_wf" != "$main_wf" ]]; then
+            skip "PR #$pr's copy of $wf differs from main's (the branch is behind main, or the PR changes it). Update the branch from main, then add the \`$REVIEW_LABEL\` label."
+          fi
+
           files="$(gh api --paginate "repos/$GH_REPO/pulls/$pr/files" --jq '.[].filename')"
 
           # The action's OIDC token exchange refuses PRs that change this workflow (it must match
