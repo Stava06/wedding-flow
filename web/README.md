@@ -7,8 +7,9 @@ React Router 8 (D-64), react-intl (D-60), and an Orval-generated API client (D-5
 Built so far: the app shell, routing, theming, i18n and the API layer (scaffold), slice 7.1's
 sign-in, `/app` entry and sign-out, and slice 7.2's weddings: the wedding list, creating a wedding,
 settings (details, meal options), members, co-owner invites, cancel/delete, and accepting an invite
-on `/invite#<token>`, and slice 7.3's guests: the guest list, households and guests, tags, the CSV
-export and the CSV import wizard. Other screens are placeholders until their slice.
+on `/invite#<token>`, slice 7.3's guests: the guest list, households and guests, tags, the CSV
+export and the CSV import wizard, and slice 7.4's invitations: the invitations list, send, copy link,
+revoke and regenerate, also in the household editor. Other screens are placeholders until their slice.
 
 ## Commands
 
@@ -25,7 +26,7 @@ Node 26 and pnpm 9 (`packageManager` in `package.json`).
 | `pnpm preview` | Serves `dist/` on http://localhost:4173 **with the production CSP** and `Referrer-Policy: no-referrer` |
 | `pnpm check:csp` | Static check of `dist/`: no inline scripts/styles/handlers, no `eval` |
 | `pnpm check:csp:browser` | Loads the build in headless Chrome under the production CSP, as desktop Chrome and as emulated iOS WebKit; answers `getMe` with a synthetic user (DevTools Fetch domain, no backend); exercises the signed-in shell; fails on any violation or a `<style>` the CSP doesn't allow by hash |
-| `pnpm test:e2e` | Playwright (Chromium) against `vite preview` of `dist/` with the production CSP and an in-memory fake BFF; the main flows plus axe (with contrast) on every slice 7.2 and 7.3 route and state in light and dark; plus an RTL run on the dev server. **Run `pnpm build` first**; once, `pnpm exec playwright install chromium` |
+| `pnpm test:e2e` | Playwright (Chromium) against `vite preview` of `dist/` with the production CSP and an in-memory fake BFF; the main flows plus axe (with contrast) on every slice 7.2, 7.3 and 7.4 route and state in light and dark; plus an RTL run on the dev server. **Run `pnpm build` first**; once, `pnpm exec playwright install chromium` |
 | `pnpm test:stack` | Playwright smoke test of the **running full local stack** (root README, [Run the full stack](../README.md#run-the-full-stack)): registers a new user through Keycloak, verifies the email through Mailpit's API, sets the password, creates a wedding, signs out to `/signed-out`; fails on a CSP violation on our origin. Manual only, not in CI. `WF_STACK_PORT`/`WF_MAILPIT_UI_PORT` for other ports |
 | `pnpm api:generate` | Orval: `../contracts/openapi.yaml` → `src/api/generated/` (not committed). **Run it after `pnpm install`** and after every contract change: the app imports the generated hooks. Fails if the spec is missing |
 
@@ -241,6 +242,31 @@ stops while the tab is hidden.
   (attempt 2 of 3)"). A committed batch shows its result; a cancelled or expired one says to upload
   again.
 
+### Invitations (slice 7.4)
+- **List** (`pages/invitations/InvitationsPage.tsx`, UX.md §6.9): the INV-3 display state as a badge
+  (text and symbol), the translated `lastFailureCode` (PROBLEM_TYPES §6) on failed rows, "No email"
+  with "Add email", state filters and sort in the query string, the household-name search in the
+  body of `searchInvitations` (memory only, G-4), 50 per page, polling every 15 s while no dialog is
+  open. EDITOR+ get selection and a row menu; a VIEWER gets text only.
+- **Send** (`InvitationActions.tsx`, `api/invitations.ts`, §10.3): a preflight from the selected rows
+  (sent: not sent and failed; already sent only when "Also send again" is ticked; no email, sending
+  and revoked are listed), then `sendInvitations` with an `Idempotency-Key` per confirmation, kept in
+  `sessionStorage` as `wf.send.<weddingId>` (key, ids, time; no names) until a terminal outcome.
+  Network errors and 503 are retried up to three times with the same key, then "Try again" replays
+  it. After a reload a pending key younger than 23 h offers "Check again" (same key, so a finished
+  send is replayed, never repeated); an older one is dropped without a request. The 202 result
+  itemizes skipped households by reason.
+- **Copy link** (INV-5): `revealInvitationLink` is called directly (not a mutation hook, so the URL
+  never enters the query cache), then the Clipboard API, with the URL also in a read-only `dir="ltr"`
+  field and a polite announcement. The URL lives only in the open dialog's state: never in a toast,
+  storage or a log. `invitation-revoked` offers "Regenerate link".
+- **Regenerate and revoke** (INV-6): `alertdialog` confirmations; regenerate then offers "Copy new
+  link" / "Send email". 409 `conflict`/`ANONYMIZED` says the data was erased and offers no retry.
+- **INV-7:** on a `COMPLETED` wedding send, copy and regenerate are hidden with a notice; revoke
+  stays. 409 `wedding-not-planning` is shown in the dialog and refetches the wedding.
+- **Household editor:** an Invitation section (`HouseholdInvitation.tsx`, §6.6) with the state, its
+  dates in the wedding's zone, the link version and the same actions; none for an erased household.
+
 ### Orval
 `orval.config.ts` reads `../contracts/openapi.yaml` (added by backend slice 7.1) and writes
 `src/api/generated/` (tags-split, `react-query` + `fetch`, v5 hooks, mutator `apiFetch`, plain body
@@ -295,9 +321,14 @@ leaves the URL and only travels in the accept body), meal options, and the role-
 actions, a simple CSV import with commit keys, the export with a BOM); `guests.spec.ts` covers adding
 a household with members, bulk tag and move, the export download (checks the BOM), the import wizard
 (exclude, reload, commit) and what a VIEWER sees.
+`e2e/fakeInvitations.ts` adds the slice 7.4 invitation module (one invitation per household, send with
+keys and skips, reveal, revoke, regenerate, `wedding-not-planning`, test-driven delivery outcomes);
+`invitations.spec.ts` covers a send with its result and the delivery states, copy link through the
+clipboard, revoke and regenerate, the household editor's section, a VIEWER and a `COMPLETED` wedding.
 `a11y.spec.ts` runs `@axe-core/playwright` (WCAG 2.2 A/AA tags, contrast included) on every slice
-7.2 and 7.3 route and on its notable states (create step 2, a 409 conflict, an open dialog, archived and
-ownerless banners; the bulk bar, the move dialog, the guest panel and the import preview) in the
+7.2, 7.3 and 7.4 route and on its notable states (create step 2, a 409 conflict, an open dialog, archived and
+ownerless banners; the bulk bar, the move dialog, the guest panel and the import preview; the
+invitation selection, the send dialog, and a VIEWER on a completed wedding) in the
 light and the dark theme. `rtl.spec.ts` uses the `en-XB` pseudo-locale,
 which only development builds offer, so it runs against the Vite dev server (a second Playwright
 project): `dir="rtl"`, no horizontal overflow, the side navigation on the start side, axe clean.

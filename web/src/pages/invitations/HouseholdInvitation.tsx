@@ -1,0 +1,92 @@
+import { Button } from 'react-aria-components';
+import { useListInvitations } from '../../api/generated/endpoints/invitation/invitation';
+import { FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, type InvitationAction } from './InvitationActions';
+import { INVITATION_POLL_MS } from '../../api/invitations';
+import { rowButton } from '../../components/buttons';
+import { useI18n } from '../../i18n/I18nProvider';
+import { useCurrentWedding } from '../../shell/WeddingContext';
+
+/**
+ * The household editor's invitation section (UX.md §6.6, from `listInvitations?householdId=`): the
+ * display state, its timestamps in the wedding's zone, and the actions of §6.9 as buttons. A VIEWER
+ * sees text only; an erased household's link is gone for good, so it gets no link actions.
+ */
+export function HouseholdInvitation({
+  householdId,
+  anonymized,
+  paused,
+  open,
+}: {
+  householdId: string;
+  anonymized: boolean;
+  paused: boolean;
+  open: (action: InvitationAction) => void;
+}) {
+  const { t } = useI18n();
+  const { wedding, permissions } = useCurrentWedding();
+  const instantDate = useInstantDate();
+  const list = useListInvitations(wedding.id, { householdId, size: 1 }, { query: { refetchInterval: paused ? false : INVITATION_POLL_MS } });
+  const invitation = list.data?.items[0];
+
+  return (
+    <section aria-labelledby="household-invitation" className="flex flex-col gap-3">
+      <h2 id="household-invitation" className="text-xl font-semibold">
+        {t('household.invitation')}
+      </h2>
+      {invitation === undefined ? (
+        <p className="text-fg-muted" aria-busy={list.isPending}>
+          {list.isPending ? t('invitations.loading') : list.isError ? t('household.invitationUnavailable') : t('household.noInvitation')}
+        </p>
+      ) : (
+        <>
+          <LinksDeadNotice />
+          <div className="flex flex-wrap items-center gap-2">
+            <InvitationStateBadge state={invitation.displayState} />
+            {!invitation.hasContactEmail && invitation.displayState !== 'REVOKED' && <span className="text-sm">{t('household.invitationNoEmail')}</span>}
+          </div>
+          <FailureNote invitation={invitation} />
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt className="font-medium">{t('invitations.col.lastSent')}</dt>
+            <dd>{instantDate(invitation.lastSentAt)}</dd>
+            <dt className="font-medium">{t('invitation.opened')}</dt>
+            <dd>{instantDate(invitation.firstOpenedAt)}</dd>
+            <dt className="font-medium">{t('invitations.col.responded')}</dt>
+            <dd>{instantDate(invitation.lastRespondedAt)}</dd>
+            {invitation.revokedAt !== null && (
+              <>
+                <dt className="font-medium">{t('invitation.revoked')}</dt>
+                <dd>{instantDate(invitation.revokedAt)}</dd>
+              </>
+            )}
+            <dt className="font-medium">{t('invitation.generation')}</dt>
+            <dd>{t('invitation.generationValue', { generation: invitation.tokenGeneration })}</dd>
+          </dl>
+          {permissions.canManageInvitations && !anonymized && (
+            <div className="flex flex-wrap gap-2">
+              {permissions.canUseInvitationLinks && invitation.displayState !== 'REVOKED' && (
+                <Button onPress={() => { open({ kind: 'copy', invitation }); }} className={rowButton}>
+                  {t('invitations.action.copy')}
+                </Button>
+              )}
+              {permissions.canUseInvitationLinks && invitation.displayState !== 'REVOKED' && invitation.hasContactEmail && (
+                <Button onPress={() => { open({ kind: 'send', invitations: [invitation] }); }} className={rowButton}>
+                  {t('invitations.action.sendEllipsis')}
+                </Button>
+              )}
+              {permissions.canUseInvitationLinks && (
+                <Button onPress={() => { open({ kind: 'regenerate', invitation }); }} className={rowButton}>
+                  {t('invitations.action.regenerateEllipsis')}
+                </Button>
+              )}
+              {invitation.displayState !== 'REVOKED' && (
+                <Button onPress={() => { open({ kind: 'revoke', invitation }); }} className={rowButton}>
+                  {t('invitations.action.revokeEllipsis')}
+                </Button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

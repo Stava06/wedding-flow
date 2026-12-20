@@ -23,6 +23,8 @@ import { type SummaryItem, ErrorSummary } from '../../components/ErrorSummary';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
 import { NotFoundPage } from '../NotFoundPage';
+import { HouseholdInvitation } from '../invitations/HouseholdInvitation';
+import { useInvitationActions } from '../invitations/InvitationActions';
 import { Page } from '../../shell/Page';
 import { useToast } from '../../shell/Toasts';
 import { useUnsavedChanges } from '../../shell/unsavedChanges';
@@ -204,7 +206,7 @@ function DetailsForm({ household }: { household: HouseholdDetail }) {
 /**
  * The household editor (`/weddings/:wid/households/:hid`, UX.md §6.6): details, the members with
  * their RSVP and seat (from `listGuests?householdId=`, joined by id), the guest side panel, and
- * "Delete household…". VIEWERs see everything as text. The invitation section joins with slice 7.4.
+ * "Delete household…", and the invitation section (slice 7.4). VIEWERs see everything as text.
  */
 export function HouseholdPage() {
   const { t } = useI18n();
@@ -219,8 +221,11 @@ export function HouseholdPage() {
   const [panel, setPanel] = useState<{ guest: HouseholdMemberDetail | undefined } | undefined>();
   const [deleting, setDeleting] = useState(false);
   const [deletePending, setDeletePending] = useState(false);
-  const household = useGetHousehold(wedding.id, householdId, { query: { refetchInterval: panel === undefined ? GUEST_POLL_MS : false } });
-  const states = useListGuests(wedding.id, { householdId: [householdId], size: 100 }, { query: { refetchInterval: panel === undefined ? GUEST_POLL_MS : false } });
+  const invitationActions = useInvitationActions();
+  // Polling pauses while the guest panel or an invitation dialog is open (UX.md §4).
+  const paused = panel !== undefined || invitationActions.active;
+  const household = useGetHousehold(wedding.id, householdId, { query: { refetchInterval: paused ? false : GUEST_POLL_MS } });
+  const states = useListGuests(wedding.id, { householdId: [householdId], size: 100 }, { query: { refetchInterval: paused ? false : GUEST_POLL_MS } });
   const tags = useListTags(wedding.id);
 
   if (household.isError && household.error instanceof ApiProblemError && household.error.status === 404) return <NotFoundPage />;
@@ -345,6 +350,8 @@ export function HouseholdPage() {
         )}
       </section>
 
+      <HouseholdInvitation householdId={data.id} anonymized={data.anonymized} paused={paused} open={invitationActions.open} />
+
       {permissions.canEdit && (
         <section aria-labelledby="household-more" className="flex flex-col items-start gap-2 border-t border-line-subtle pt-4">
           <h2 id="household-more" className="text-xl font-semibold">
@@ -372,6 +379,8 @@ export function HouseholdPage() {
           }}
         />
       )}
+
+      {invitationActions.element}
 
       <ConfirmDialog
         isOpen={deleting}

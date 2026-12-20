@@ -28,6 +28,8 @@ describe('role and status rules (UX.md §5.1, §5.2; D-37, D-47)', () => {
       canCancel: true,
       canDelete: true,
       canSeeDanger: true,
+      canManageInvitations: true,
+      canUseInvitationLinks: true,
     });
   });
 
@@ -47,6 +49,12 @@ describe('role and status rules (UX.md §5.1, §5.2; D-37, D-47)', () => {
       canSeeDanger: false,
     });
     expect(permissionsOf({ myRole: 'VIEWER', status: 'PLANNING' })).toMatchObject({ canEdit: false, canManageMembers: false });
+  });
+
+  it('keeps revoke on a COMPLETED wedding but not send, copy or regenerate (INV-7); a VIEWER gets none', () => {
+    expect(permissionsOf({ myRole: 'EDITOR', status: 'COMPLETED' })).toMatchObject({ canManageInvitations: true, canUseInvitationLinks: false });
+    expect(permissionsOf({ myRole: 'OWNER', status: 'ARCHIVED' })).toMatchObject({ canManageInvitations: false, canUseInvitationLinks: false });
+    expect(permissionsOf({ myRole: 'VIEWER', status: 'PLANNING' })).toMatchObject({ canManageInvitations: false, canUseInvitationLinks: false });
   });
 
   it('allows cancelling only while PLANNING', () => {
