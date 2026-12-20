@@ -80,6 +80,31 @@ describe('the RSVP draft', () => {
       expect(merge.draft.plusOnes.map((plusOne) => plusOne.firstName)).toEqual(['Sam']);
     });
 
+    it('a replayed save with a new plus-one matches the saved plus-one instead of adding a duplicate', () => {
+      const before = rsvpPage();
+      const mine = draftFromPage(before);
+      mine.members = mine.members.map((member) => ({ ...member, attending: false }));
+      mine.plusOnes = [{ ...newPlusOne(), firstName: ' Sam ', lastName: 'Levi', ageGroup: 'CHILD', attending: false }];
+      const latest = rsvpPage({
+        rsvpVersion: 4,
+        members: [
+          ...before.members.map((member) => ({ ...member, answer: { attending: false, mealOptionId: null, dietaryNotes: null } })),
+          { guestId: PLUS, firstName: 'Sam', lastName: 'Levi', ageGroup: 'CHILD', origin: 'PLUS_ONE', answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
+        ],
+      });
+      const merge = mergeStale(before, mine, latest);
+      expect(merge.draft.plusOnes).toHaveLength(1);
+      expect(merge.draft.plusOnes[0]?.existingId).toBe(PLUS);
+      expect(merge.identical).toBe(true);
+
+      // A different new guest isn't mistaken for Sam. With the allowance used up by Sam it can't be
+      // added (pre-existing `room` rule), so the merge reports a change instead of being identical.
+      const other = { ...mine, plusOnes: [{ ...newPlusOne(), firstName: 'Noa' }] };
+      const second = mergeStale(before, other, latest);
+      expect(second.draft.plusOnes.map((plusOne) => plusOne.firstName)).toEqual(['Sam']);
+      expect(second.identical).toBe(false);
+    });
+
     it('is identical when the saved state already is what the guest sent (a replayed save)', () => {
       const before = rsvpPage();
       const mine = draftFromPage(before);
