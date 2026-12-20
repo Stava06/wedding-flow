@@ -26,6 +26,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.weddingflow.support.AbstractPostgresIT;
+import com.weddingflow.support.PostgresTestContainer;
 
 /**
  * {@code getMe} (IAM-3, IAM-4; API.md §B1) and the BFF chain's API behaviour that doesn't need a
@@ -66,7 +67,7 @@ class MeEndpointIT extends AbstractPostgresIT {
 
         UUID userId = jdbc.sql("SELECT id FROM identity.app_user WHERE issuer = :iss AND subject = :sub")
                 .param("iss", ISSUER).param("sub", subject).query(UUID.class).single();
-        UUID workspaceId = jdbc.sql("SELECT id FROM identity.workspace WHERE personal_for_user_id = :id")
+        UUID workspaceId = PostgresTestContainer.superuserJdbc().sql("SELECT id FROM identity.workspace WHERE personal_for_user_id = :id")
                 .param("id", userId).query(UUID.class).single();
 
         JsonNode me = json.readTree(response.getContentAsString());

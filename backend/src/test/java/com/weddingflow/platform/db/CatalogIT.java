@@ -442,8 +442,12 @@ class CatalogIT extends AbstractPostgresIT {
         try (Connection app = PostgresTestContainer.connectAsApp()) {
             assertThat(Integer.parseInt(scalar(app, "SELECT platform.purge_expired_idempotency_keys()::text")))
                     .isGreaterThanOrEqualTo(1);
-            assertThat(strings(app, "SELECT idem_key FROM platform.idempotency_key WHERE wedding_id = ?::uuid",
+        }
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            assertThat(strings(su, "SELECT idem_key FROM platform.idempotency_key WHERE wedding_id = ?::uuid",
                     wedding.toString())).containsExactly("live");
+        }
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
 
             // wf_app has no DELETE: purging goes through the function only.
             assertThatThrownBy(() -> scalar(app, "DELETE FROM platform.idempotency_key WHERE wedding_id = '"
@@ -579,8 +583,7 @@ class CatalogIT extends AbstractPostgresIT {
 
         try (Connection app = PostgresTestContainer.connectAsApp()) {
             List<String> due = strings(app, "SELECT wedding_id || ' ' || from_status || '->' || to_status "
-                    + "FROM wedding.lifecycle_due() WHERE wedding_id IN (SELECT id FROM wedding.wedding "
-                    + "WHERE workspace_id = ?)", workspace);
+                    + "FROM wedding.lifecycle_due() WHERE wedding_id::text = ANY(?)", weddingsIn(workspace));
             assertThat(due).containsExactlyInAnyOrderElementsOf(expected);
             assertThat(due).noneMatch(row -> notDue.stream().anyMatch(id -> row.startsWith(id.toString())));
         }
@@ -609,8 +612,8 @@ class CatalogIT extends AbstractPostgresIT {
         }
 
         try (Connection app = PostgresTestContainer.connectAsApp()) {
-            assertThat(strings(app, "SELECT wedding_id FROM wedding.retention_due() WHERE wedding_id IN "
-                    + "(SELECT id FROM wedding.wedding WHERE workspace_id = ?)", workspace))
+            assertThat(strings(app, "SELECT wedding_id FROM wedding.retention_due() WHERE wedding_id::text = ANY(?)",
+                    weddingsIn(workspace)))
                     .containsExactlyInAnyOrderElementsOf(expected.stream().map(UUID::toString).toList());
         }
     }
@@ -635,9 +638,13 @@ class CatalogIT extends AbstractPostgresIT {
         try (Connection app = PostgresTestContainer.connectAsApp()) {
             assertThat(Integer.parseInt(scalar(app, "SELECT wedding.purge_closed_member_invites()::text")))
                     .isGreaterThanOrEqualTo(3);
-            assertThat(strings(app, "SELECT id FROM wedding.member_invite WHERE wedding_id = ?", wedding))
+        }
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            assertThat(strings(su, "SELECT id FROM wedding.member_invite WHERE wedding_id = ?", wedding))
                     .containsExactlyInAnyOrder(revokedRecently.toString(), expiredRecently.toString(), pending.toString())
                     .doesNotContain(acceptedLongAgo.toString(), revokedLongAgo.toString(), expiredLongAgo.toString());
+        }
+        try (Connection app = PostgresTestContainer.connectAsApp()) {
             assertThatThrownBy(() -> app.createStatement().execute(
                     "DELETE FROM wedding.member_invite WHERE wedding_id = '" + wedding + "'"))
                     .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
@@ -843,6 +850,13 @@ class CatalogIT extends AbstractPostgresIT {
         byte[] hash = new byte[32];
         new java.security.SecureRandom().nextBytes(hash);
         return hash;
+    }
+
+    /** Ids of a workspace's weddings, read past RLS: the definer functions' callers filter by them. */
+    private static List<String> weddingsIn(UUID workspace) throws SQLException {
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            return strings(su, "SELECT id FROM wedding.wedding WHERE workspace_id = ?", workspace);
+        }
     }
 
     private static void setUser(Connection c, UUID user) throws SQLException {
