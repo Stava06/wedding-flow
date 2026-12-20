@@ -1,0 +1,30 @@
+package com.weddingflow.seating;
+
+import java.util.Set;
+
+import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.WeddingId;
+
+/**
+ * Read API of the seating module for other modules (LLD §3.5): the dashboard's seating progress
+ * (DSH-4, slice 7.7) and who is seated. Joins the caller's transaction and reads only the given
+ * wedding.
+ */
+public interface SeatingQueries {
+
+    /** DSH-4: {@code attendingGuests} comes from the RSVP answers, which seating doesn't own. */
+    SeatingProgress progress(WeddingId wedding, Set<GuestId> attendingGuests);
+
+    Set<GuestId> seatedGuestIds(WeddingId wedding);
+
+    /**
+     * @param attendingSeated   attending guests with a seat
+     * @param attendingUnseated attending guests without one
+     * @param needsAttention    D-15 flags (seated, declined)
+     * @param seatsTaken        seat-taking assignments, flagged ones included (SEAT-5, D-19)
+     * @param totalCapacity     the sum of every table's capacity
+     */
+    record SeatingProgress(int attendingSeated, int attendingUnseated, int needsAttention, int seatsTaken,
+                           int totalCapacity) {
+    }
+}

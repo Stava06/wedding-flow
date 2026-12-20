@@ -3917,6 +3917,613 @@ paths:
       - last-owner
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/seating:
+    get:
+      description: Polled every 10–15 s while the seating view is open (SEAT-9).
+      operationId: getSeatingPlan
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingPlan"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The seating canvas: tables with their assignments, and the attending\
+        \ or seated guests"
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/assignments:
+    post:
+      description: Guarded by the table's capacity (SEAT-5) and one seat per guest
+        (SEAT-4).
+      operationId: assignSeat
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignSeatRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Assignment"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Guest is not attending; Table is full;
+            Guest is already seated
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Seat an attending guest at a table
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - guest-not-attending
+      - capacity-exceeded
+      - guest-already-seated
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/assignments/{guestId}:
+    delete:
+      operationId: unassignSeat
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: guestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Unseat a guest (also when not seated); resolves a D-15 flag
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - temporarily-unavailable
+      - internal-error
+    put:
+      description: "fromTableId must still hold the guest, else 409 seat-changed."
+      operationId: moveSeat
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: guestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MoveSeatRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Assignment"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Seat was changed by someone else; Table
+            is full; Guest is not attending
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Move a seated guest to another table
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - seat-changed
+      - capacity-exceeded
+      - guest-not-attending
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/attention:
+    get:
+      operationId: listSeatingAttention
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AttentionItem"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Seated guests who then declined (D-15), oldest first; unassign to\
+        \ resolve"
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/tables:
+    post:
+      operationId: createTable
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTableRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingTable"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Name already in use
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Add a table (the plan is created with the first one)
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - name-taken
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/tables/{tableId}:
+    delete:
+      operationId: deleteTable
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: tableId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Delete a table; its guests become unseated
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - temporarily-unavailable
+      - internal-error
+    patch:
+      description: A capacity below the seat-taking guests at the table → 409 capacity-below-assigned
+        (SEAT-8).
+      operationId: updateTable
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: tableId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/UpdateTableRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingTable"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; Wedding is read-only; Capacity is
+            below the guests seated; Name already in use
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Edit a table (JSON Merge Patch)
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - wedding-archived
+      - capacity-below-assigned
+      - name-taken
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/tags:
     get:
       operationId: listTags
@@ -4239,6 +4846,79 @@ components:
       required:
       - role
       - weddingId
+    AssignSeatRequest:
+      type: object
+      properties:
+        guestId:
+          type: string
+          format: uuid
+        tableId:
+          type: string
+          format: uuid
+      required:
+      - guestId
+      - tableId
+    Assignment:
+      type: object
+      properties:
+        attentionReason:
+          type:
+          - string
+          - "null"
+          description: "DECLINED (the only reason in the MVP) while needsAttention,\
+            \ else null"
+        attentionSince:
+          type:
+          - string
+          - "null"
+          format: date-time
+        guestId:
+          type: string
+          format: uuid
+        needsAttention:
+          type: boolean
+          description: "Seated, then declined (D-15); unassign to resolve"
+        tableId:
+          type: string
+          format: uuid
+        takesSeat:
+          type: boolean
+          description: "Counts toward the table's capacity (an infant only with needsSeat,\
+            \ D-19)"
+      required:
+      - attentionReason
+      - attentionSince
+      - guestId
+      - needsAttention
+      - tableId
+      - takesSeat
+    AttentionItem:
+      type: object
+      properties:
+        guestId:
+          type: string
+          format: uuid
+        guestName:
+          $ref: "#/components/schemas/PersonName"
+        reason:
+          type: string
+          enum:
+          - DECLINED
+        since:
+          type: string
+          format: date-time
+        tableId:
+          type: string
+          format: uuid
+        tableName:
+          type: string
+      required:
+      - guestId
+      - guestName
+      - reason
+      - since
+      - tableId
+      - tableName
     BulkDeleteGuestsRequest:
       type: object
       properties:
@@ -4422,6 +5102,40 @@ components:
       required:
       - email
       - role
+    CreateTableRequest:
+      type: object
+      properties:
+        capacity:
+          type: integer
+          format: int32
+          maximum: 30
+          minimum: 1
+        name:
+          type: string
+          description: "Unique per plan, case-insensitively (D-46)"
+          maxLength: 50
+          minLength: 1
+        posX:
+          type: integer
+          format: int32
+          default: 0
+          maximum: 100000
+          minimum: -100000
+        posY:
+          type: integer
+          format: int32
+          default: 0
+          maximum: 100000
+          minimum: -100000
+        shape:
+          type: string
+          default: ROUND
+          enum:
+          - ROUND
+          - RECT
+      required:
+      - capacity
+      - name
     CreateTagRequest:
       type: object
       properties:
@@ -5395,6 +6109,20 @@ components:
             $ref: "#/components/schemas/Guest"
       required:
       - moved
+    MoveSeatRequest:
+      type: object
+      properties:
+        fromTableId:
+          type: string
+          format: uuid
+          description: The table the client saw the guest at; else 409 seat-changed
+        tableId:
+          type: string
+          format: uuid
+          description: The destination table
+      required:
+      - fromTableId
+      - tableId
     NewGuest:
       type: object
       properties:
@@ -5897,6 +6625,125 @@ components:
           minLength: 2
       required:
       - q
+    SeatingGuest:
+      type: object
+      properties:
+        ageGroup:
+          type: string
+          enum:
+          - ADULT
+          - CHILD
+          - INFANT
+        firstName:
+          type: string
+        guestId:
+          type: string
+          format: uuid
+        householdId:
+          type: string
+          format: uuid
+        householdName:
+          type: string
+        lastName:
+          type:
+          - string
+          - "null"
+        needsSeat:
+          type: boolean
+        rsvpStatus:
+          type: string
+          enum:
+          - ATTENDING
+          - DECLINED
+          - NO_ANSWER
+        tableId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        tags:
+          type: array
+          items:
+            $ref: "#/components/schemas/TagRef"
+      required:
+      - ageGroup
+      - firstName
+      - guestId
+      - householdId
+      - householdName
+      - lastName
+      - needsSeat
+      - rsvpStatus
+      - tableId
+      - tags
+    SeatingPlan:
+      type: object
+      properties:
+        guests:
+          type: array
+          description: Attending or seated guests; the others aren't placeable
+          items:
+            $ref: "#/components/schemas/SeatingGuest"
+        planId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: null until the first table is created (SEAT-1)
+        tables:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeatingTable"
+      required:
+      - guests
+      - planId
+      - tables
+    SeatingTable:
+      type: object
+      properties:
+        assignments:
+          type: array
+          items:
+            $ref: "#/components/schemas/Assignment"
+        capacity:
+          type: integer
+          format: int32
+          maximum: 30
+          minimum: 1
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        posX:
+          type: integer
+          format: int32
+        posY:
+          type: integer
+          format: int32
+        seatsTaken:
+          type: integer
+          format: int32
+          description: "Seat-taking guests at the table, flagged ones included (SEAT-5,\
+            \ D-15, D-19)"
+        shape:
+          type: string
+          enum:
+          - ROUND
+          - RECT
+        version:
+          type: integer
+          format: int64
+      required:
+      - assignments
+      - capacity
+      - id
+      - name
+      - posX
+      - posY
+      - seatsTaken
+      - shape
+      - version
     SendInvitationsRequest:
       type: object
       properties:
@@ -6075,6 +6922,40 @@ components:
           - VIEWER
           - EDITOR
           - OWNER
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    UpdateTableRequest:
+      type: object
+      properties:
+        capacity:
+          type: integer
+          format: int32
+          description: Below the seat-taking guests at the table → 409 capacity-below-assigned
+            (SEAT-8)
+          maximum: 30
+          minimum: 1
+        name:
+          type: string
+          maxLength: 50
+          minLength: 1
+        posX:
+          type: integer
+          format: int32
+          maximum: 100000
+          minimum: -100000
+        posY:
+          type: integer
+          format: int32
+          maximum: 100000
+          minimum: -100000
+        shape:
+          type: string
+          enum:
+          - ROUND
+          - RECT
         version:
           type: integer
           format: int64
