@@ -19,8 +19,11 @@ export function isReadOnly(status: Status): boolean {
 
 export interface WeddingPermissions {
   readOnly: boolean;
-  /** WRITE intent, EDITOR+: wedding details, meal options. */
+  /** WRITE intent, EDITOR+: wedding details, meal options, guests, households, tags, import. */
   canEdit: boolean;
+  /** EDITOR+ on every status: the guest CSV export (D-42) and guest erasure (DELETE intent, PRV-3, D-37). */
+  canExport: boolean;
+  canErase: boolean;
   /** OWNER: co-owner invites (list, create, revoke). Creating needs a writable wedding. */
   canSeeInvites: boolean;
   canInvite: boolean;
@@ -40,6 +43,8 @@ export function permissionsOf(wedding: Pick<Wedding, 'myRole' | 'status'>): Wedd
   return {
     readOnly,
     canEdit: !readOnly && hasRole(wedding.myRole, 'EDITOR'),
+    canExport: hasRole(wedding.myRole, 'EDITOR'),
+    canErase: hasRole(wedding.myRole, 'EDITOR'),
     canSeeInvites: owner,
     canInvite: owner && !readOnly,
     canManageMembers: owner,

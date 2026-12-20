@@ -1,0 +1,388 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import { Button, Form } from 'react-aria-components';
+import { Link, useNavigate, useParams } from 'react-router';
+import {
+  deleteHousehold,
+  getGetHouseholdQueryKey,
+  getHousehold,
+  updateHousehold,
+  useGetHousehold,
+  useListGuests,
+  useListTags,
+} from '../../api/generated/endpoints/guest/guest';
+import type { HouseholdDetail, HouseholdMemberDetail } from '../../api/generated/model';
+import { GUEST_POLL_MS, usePersonName } from '../../api/guests';
+import { ApiProblemError } from '../../api/http/problem';
+import { mapFieldErrors } from '../../api/problemMessages';
+import { useRefresh, weddingPath } from '../../api/weddings';
+import { useEnumLabel } from '../../components/badges';
+import { dangerButton, linkClass, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { type SummaryItem, ErrorSummary } from '../../components/ErrorSummary';
+import { useI18n } from '../../i18n/I18nProvider';
+import { ErrorPanel } from '../../shell/ErrorPanel';
+import { NotFoundPage } from '../NotFoundPage';
+import { Page } from '../../shell/Page';
+import { useToast } from '../../shell/Toasts';
+import { useUnsavedChanges } from '../../shell/unsavedChanges';
+import { useActionError } from '../../shell/useActionError';
+import { useCurrentWedding } from '../../shell/WeddingContext';
+import { fieldDomId, HouseholdFields, HouseholdReadOnly, useFieldError } from './GuestFields';
+import { GuestPanel } from './GuestPanel';
+import { RsvpBadge, SeatingBadge } from './guestBadges';
+import {
+  describeValues,
+  type Errors,
+  HOUSEHOLD_FIELDS,
+  HOUSEHOLD_LIMITS,
+  type HouseholdField,
+  householdPatch,
+  householdValues,
+  validateHousehold,
+} from './guestForms';
+import { ConflictBanner, useVersionedForm } from './versionedForm';
+
+const FORM = 'household';
+
+export function Breadcrumbs({ items }: { items: { label: string; to?: string }[] }) {
+  const { t } = useI18n();
+  return (
+    <nav aria-label={t('breadcrumbs')}>
+      <ol className="flex flex-wrap gap-2 text-sm">
+        {items.map((item, index) => (
+          <li key={`${item.label}-${String(index)}`} className="flex gap-2">
+            {index > 0 && <span aria-hidden="true">›</span>}
+            {item.to === undefined ? (
+              <span aria-current="page" dir="auto">
+                {item.label}
+              </span>
+            ) : (
+              <Link to={item.to} className={linkClass}>
+                <span dir="auto">{item.label}</span>
+              </Link>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+/** Household details (`updateHousehold` with `version`; 409 merge, §8.1; allowance error, §6.6). */
+function DetailsForm({ household }: { household: HouseholdDetail }) {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  const queryClient = useQueryClient();
+  const refresh = useRefresh();
+  const toast = useToast();
+  const onActionError = useActionError(wedding.id);
+  const fieldError = useFieldError();
+  const form = useVersionedForm(HOUSEHOLD_FIELDS, householdValues(household), household.version);
+  const [errors, setErrors] = useState<Errors<HouseholdField>>({});
+  const [summary, setSummary] = useState<SummaryItem[]>([]);
+  const [pending, setPending] = useState(false);
+  const summaryRef = useRef<HTMLHeadingElement>(null);
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const label = (field: HouseholdField) => t(`household.${field}`);
+
+  // A partner's save while this form is clean: take it silently (a dirty form merges on 409).
+  if (!form.dirty && Object.keys(form.conflicts).length === 0 && form.banner === undefined && household.version !== form.version) {
+    form.reset(householdValues(household), household.version);
+  }
+
+  useUnsavedChanges(() => (form.dirty ? describeValues(HOUSEHOLD_FIELDS, form.values, label) : undefined));
+
+  const showErrors = (next: Errors<HouseholdField>, other: SummaryItem[] = []) => {
+    setErrors(next);
+    const items: SummaryItem[] = [
+      ...HOUSEHOLD_FIELDS.filter((field) => next[field] !== undefined).map((field) => ({
+        fieldId: fieldDomId(FORM, field),
+        label: label(field),
+        message: fieldError(next[field], HOUSEHOLD_LIMITS[field]) ?? '',
+      })),
+      ...other,
+    ];
+    setSummary(items);
+    if (items.length > 0) requestAnimationFrame(() => summaryRef.current?.focus());
+  };
+
+  const save = async () => {
+    const found = validateHousehold(form.values);
+    if (Object.keys(found).length > 0) {
+      showErrors(found);
+      return;
+    }
+    if (Object.keys(form.conflicts).length > 0) {
+      form.setBanner('conflicts');
+      requestAnimationFrame(() => bannerRef.current?.focus());
+      return;
+    }
+    showErrors({});
+    if (!form.dirty) return;
+    setPending(true);
+    try {
+      const updated = await updateHousehold(wedding.id, household.id, householdPatch(form.base, form.values, form.version));
+      form.reset(householdValues(updated), updated.version);
+      toast('success', t('household.saved'));
+      void refresh.wedding(wedding.id);
+    } catch (error) {
+      if (error instanceof ApiProblemError && error.code === 'STALE_VERSION') {
+        try {
+          const theirs = await queryClient.query({
+            queryKey: getGetHouseholdQueryKey(wedding.id, household.id),
+            queryFn: () => getHousehold(wedding.id, household.id),
+            staleTime: 0,
+          });
+          form.merge(householdValues(theirs), theirs.version);
+        } catch (refetch) {
+          if (refetch instanceof ApiProblemError && refetch.status === 404) form.setBanner('deleted');
+          else onActionError(refetch);
+        }
+        requestAnimationFrame(() => bannerRef.current?.focus());
+      } else if (error instanceof ApiProblemError && error.code === 'ALLOWANCE_BELOW_PLUS_ONES') {
+        showErrors({ plusOneAllowance: 'ALLOWANCE_BELOW_PLUS_ONES' });
+      } else if (error instanceof ApiProblemError && error.status === 400) {
+        const mapped = mapFieldErrors(error, HOUSEHOLD_FIELDS);
+        if (mapped.bug) onActionError(error);
+        showErrors(mapped.fields, mapped.other.map((item) => ({ fieldId: undefined, label: undefined, message: fieldError(item.code) ?? '' })));
+      } else {
+        onActionError(error);
+      }
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Form
+      validationBehavior="aria"
+      className="flex max-w-narrow flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <div ref={bannerRef} tabIndex={-1}>
+        <ConflictBanner
+          banner={form.banner}
+          texts={{ conflicts: t('household.conflict.both'), merged: t('details.conflict.merged'), deleted: t('household.conflict.deleted') }}
+        />
+      </div>
+      <ErrorSummary ref={summaryRef} items={summary} />
+      <HouseholdFields
+        form={FORM}
+        values={form.values}
+        errors={errors}
+        onChange={(field, value) => {
+          form.setField(field, value);
+          setErrors((current) => ({ ...current, [field]: undefined }));
+        }}
+        conflicts={form.conflicts}
+        onResolve={form.resolve}
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" isPending={pending} isDisabled={form.banner === 'deleted'} className={primaryButton}>
+          {pending ? t('form.saving') : t('form.saveChanges')}
+        </Button>
+        {form.dirty && (
+          <Button
+            onPress={() => {
+              form.reset(householdValues(household), household.version);
+              showErrors({});
+            }}
+            className={secondaryButton}
+          >
+            {t('dialog.cancel')}
+          </Button>
+        )}
+      </div>
+    </Form>
+  );
+}
+
+/**
+ * The household editor (`/weddings/:wid/households/:hid`, UX.md §6.6): details, the members with
+ * their RSVP and seat (from `listGuests?householdId=`, joined by id), the guest side panel, and
+ * "Delete household…". VIEWERs see everything as text. The invitation section joins with slice 7.4.
+ */
+export function HouseholdPage() {
+  const { t } = useI18n();
+  const { householdId = '' } = useParams();
+  const { wedding, permissions } = useCurrentWedding();
+  const navigate = useNavigate();
+  const refresh = useRefresh();
+  const toast = useToast();
+  const onActionError = useActionError(wedding.id);
+  const enumLabel = useEnumLabel();
+  const personName = usePersonName();
+  const [panel, setPanel] = useState<{ guest: HouseholdMemberDetail | undefined } | undefined>();
+  const [deleting, setDeleting] = useState(false);
+  const [deletePending, setDeletePending] = useState(false);
+  const household = useGetHousehold(wedding.id, householdId, { query: { refetchInterval: panel === undefined ? GUEST_POLL_MS : false } });
+  const states = useListGuests(wedding.id, { householdId: [householdId], size: 100 }, { query: { refetchInterval: panel === undefined ? GUEST_POLL_MS : false } });
+  const tags = useListTags(wedding.id);
+
+  if (household.isError && household.error instanceof ApiProblemError && household.error.status === 404) return <NotFoundPage />;
+  if (household.isError && household.data === undefined) {
+    return (
+      <Page titleKey="household.title">
+        <ErrorPanel error={household.error} onRetry={() => void household.refetch()} />
+      </Page>
+    );
+  }
+  const data = household.data;
+  if (data === undefined) {
+    return (
+      <Page titleKey="household.title">
+        <p aria-busy="true" className="text-fg-muted">
+          {t('household.loading')}
+        </p>
+      </Page>
+    );
+  }
+
+  const stateOf = new Map((states.data?.items ?? []).map((item) => [item.id, item]));
+  const editable = permissions.canEdit && !data.anonymized;
+  const displayName = data.anonymized ? t('household.erased') : data.displayName;
+
+  const confirmDelete = async () => {
+    setDeletePending(true);
+    try {
+      await deleteHousehold(wedding.id, data.id);
+      toast('success', t('household.deleted', { name: displayName }));
+      void refresh.wedding(wedding.id);
+      void navigate(weddingPath(wedding.id, 'guests'));
+    } catch (error) {
+      setDeleting(false);
+      onActionError(error);
+    } finally {
+      setDeletePending(false);
+    }
+  };
+
+  return (
+    <Page titleKey="household.title" title={displayName}>
+      <Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: displayName }]} />
+
+      <section aria-labelledby="household-details" className="flex flex-col gap-3">
+        <h2 id="household-details" className="text-xl font-semibold">
+          {t('household.details')}
+        </h2>
+        {data.anonymized && <p className="rounded-md bg-surface p-3">{t('household.anonymizedNote')}</p>}
+        {editable ? <DetailsForm key={data.id} household={data} /> : <HouseholdReadOnly values={householdValues(data)} />}
+      </section>
+
+      <section aria-labelledby="household-members" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="household-members" className="text-xl font-semibold">
+            {t('household.members', { count: data.members.length })}
+          </h2>
+          {editable && (
+            <Button
+              onPress={() => {
+                setPanel({ guest: undefined });
+              }}
+              className={secondaryButton}
+            >
+              {t('household.addMember')}
+            </Button>
+          )}
+        </div>
+        {data.members.length === 0 ? (
+          <p>{t('household.noMembers')}</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <caption className="sr-only">{t('household.membersCaption', { name: displayName })}</caption>
+              <thead>
+                <tr className="border-b border-line-strong text-sm text-fg-muted">
+                  <th scope="col" className="p-2 text-start">{t('guests.col.name')}</th>
+                  <th scope="col" className="p-2 text-start">{t('guests.col.ageGroup')}</th>
+                  <th scope="col" className="p-2 text-start">{t('household.col.seat')}</th>
+                  <th scope="col" className="p-2 text-start">{t('guests.col.rsvp')}</th>
+                  <th scope="col" className="p-2 text-start">{t('guests.col.seating')}</th>
+                  <th scope="col" className="p-2 text-start">{t('guests.col.origin')}</th>
+                  <th scope="col" className="p-2 text-start">
+                    <span className="sr-only">{t('household.col.actions')}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.members.map((member) => {
+                  const name = personName(member);
+                  const state = stateOf.get(member.id);
+                  const rsvp = member.rsvp === null ? 'NO_ANSWER' : member.rsvp.attending ? 'ATTENDING' : 'DECLINED';
+                  return (
+                    <tr key={member.id} className="border-b border-line-subtle">
+                      <th scope="row" className="p-2 text-start font-medium">
+                        <span dir="auto">{name}</span>
+                      </th>
+                      <td className="p-2">{enumLabel('ageGroup', member.ageGroup)}</td>
+                      <td className="p-2">{member.needsSeat ? t('form.yes') : t('form.no')}</td>
+                      <td className="p-2">
+                        <RsvpBadge status={state?.rsvpStatus ?? rsvp} />
+                      </td>
+                      <td className="p-2">{state === undefined ? '—' : <SeatingBadge seating={state.seating} tableName={state.tableName} />}</td>
+                      <td className="p-2 text-sm">{enumLabel('origin', member.origin)}</td>
+                      <td className="p-2">
+                        <Button
+                          aria-label={t(editable && !member.anonymized ? 'household.editMember' : 'household.viewMember', { name })}
+                          onPress={() => {
+                            setPanel({ guest: member });
+                          }}
+                          className={rowButton}
+                        >
+                          {editable && !member.anonymized ? t('household.edit') : t('household.view')}
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {permissions.canEdit && (
+        <section aria-labelledby="household-more" className="flex flex-col items-start gap-2 border-t border-line-subtle pt-4">
+          <h2 id="household-more" className="text-xl font-semibold">
+            {t('household.more')}
+          </h2>
+          <Button
+            onPress={() => {
+              setDeleting(true);
+            }}
+            className={dangerButton}
+          >
+            {t('household.delete')}
+          </Button>
+        </section>
+      )}
+
+      {panel !== undefined && (
+        <GuestPanel
+          householdId={data.id}
+          defaultLastName={data.members.find((member) => !member.anonymized && member.lastName !== null)?.lastName ?? ''}
+          guest={panel.guest}
+          tags={tags.data ?? []}
+          onClose={() => {
+            setPanel(undefined);
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        isOpen={deleting}
+        onOpenChange={setDeleting}
+        title={t('household.deleteTitle', { name: displayName, count: data.members.length })}
+        confirmLabel={t('household.deleteConfirm')}
+        onConfirm={() => void confirmDelete()}
+        pending={deletePending}
+      >
+        <p>{t('household.deleteBody')}</p>
+      </ConfirmDialog>
+    </Page>
+  );
+}

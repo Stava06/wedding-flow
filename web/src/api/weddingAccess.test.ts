@@ -20,6 +20,8 @@ describe('role and status rules (UX.md §5.1, §5.2; D-37, D-47)', () => {
     expect(permissionsOf({ myRole: 'OWNER', status: 'PLANNING' })).toEqual({
       readOnly: false,
       canEdit: true,
+      canExport: true,
+      canErase: true,
       canSeeInvites: true,
       canInvite: true,
       canManageMembers: true,
@@ -32,6 +34,9 @@ describe('role and status rules (UX.md §5.1, §5.2; D-37, D-47)', () => {
   it('keeps membership and deletion, but not writes or invites, on a read-only wedding', () => {
     const p = permissionsOf({ myRole: 'OWNER', status: 'CANCELLED' });
     expect(p).toMatchObject({ readOnly: true, canEdit: false, canInvite: false, canManageMembers: true, canDelete: true, canCancel: false });
+    // Export and erasure stay available to EDITOR+ on a read-only wedding (D-37, D-42).
+    expect(permissionsOf({ myRole: 'EDITOR', status: 'ARCHIVED' })).toMatchObject({ canEdit: false, canExport: true, canErase: true });
+    expect(permissionsOf({ myRole: 'VIEWER', status: 'PLANNING' })).toMatchObject({ canExport: false, canErase: false });
   });
 
   it('lets an EDITOR edit but not manage members; a VIEWER only reads', () => {

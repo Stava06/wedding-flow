@@ -112,6 +112,9 @@ export function installMockApi(): void {
       },
     ],
     [WEDDING_PATH, () => json(weddingDetail())],
+    // The guest list (the shell tests' wedding page): empty by default.
+    [`GET /api/v1/weddings/${WEDDING_ID}/guests`, () => json({ items: [], page: 0, size: 50, totalItems: 0 })],
+    [`GET /api/v1/weddings/${WEDDING_ID}/tags`, () => json([])],
     // The read-only banner lists members (ownerless line); by default the caller is the owner.
     [
       `GET /api/v1/weddings/${WEDDING_ID}/members`,
