@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { api, json, problem, WEDDING_ID } from '../test/api';
 import type { Invitation } from './generated/model';
 import { ApiProblemError } from './http/problem';
-import { forgetSend, idsToSend, PENDING_SEND_MAX_AGE_MS, pendingSend, preflight, sendKeyFor, sendWithRetries, UnconfirmedSendError } from './invitations';
+import { ExpiredSendError, forgetSend, idsToSend, PENDING_SEND_MAX_AGE_MS, pendingSend, preflight, sendKeyFor, sendWithRetries, UnconfirmedSendError } from './invitations';
 
 const SEND = `POST /api/v1/weddings/${WEDDING_ID}/invitations/send`;
 
@@ -125,6 +125,29 @@ describe('sendWithRetries', () => {
     });
     expect(keysSent()).toEqual(['stored']);
     expect(started).toBe(1);
+  });
+
+  it('refuses to replay a key of 23 h or older at the call, without a request, and drops the stored entry', async () => {
+    api.routes.set(SEND, () => json({ requestId: 'r', queued: ['a'], skipped: [] }, 202));
+    const createdAt = Date.now();
+    sendKeyFor(WEDDING_ID, ['a'], () => 'stored', createdAt);
+    const stored = { key: 'stored', ids: ['a'], createdAt };
+    let started = 0;
+    const later = () => createdAt + PENDING_SEND_MAX_AGE_MS;
+    await expect(sendWithRetries(WEDDING_ID, ['a'], { resume: stored, now: later, onStart: () => (started += 1) })).rejects.toBeInstanceOf(ExpiredSendError);
+    expect(api.fetch).not.toHaveBeenCalled();
+    expect(started).toBe(0);
+    expect(sessionStorage.getItem(`wf.send.${WEDDING_ID}`)).toBeNull();
+    // Just under 23 h it is still replayed.
+    await sendWithRetries(WEDDING_ID, ['a'], { resume: stored, now: () => later() - 1 });
+    expect(keysSent()).toEqual(['stored']);
+  });
+
+  it('reports the send it used, so a retry can replay it', async () => {
+    api.routes.set(SEND, () => problem(503, 'TEMPORARILY_UNAVAILABLE'));
+    const used: unknown[] = [];
+    await expect(sendWithRetries(WEDDING_ID, ['b', 'a'], { newKey: () => 'k1', onKey: (pending) => used.push(pending) })).rejects.toBeInstanceOf(ApiProblemError);
+    expect(used).toEqual([expect.objectContaining({ key: 'k1', ids: ['a', 'b'] })]);
   });
 
   it('does not retry a terminal 4xx', async () => {

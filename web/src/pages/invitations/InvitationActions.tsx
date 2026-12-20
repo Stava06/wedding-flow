@@ -1,19 +1,22 @@
 // The invitation actions shared by the invitations screen and the household editor (UX.md §6.9,
 // §10.3; INV-4…INV-7): send with its preflight and result, copy link, regenerate and revoke. Each
 // action is a modal, so the screen pauses its polling while one is open.
+import { useQueries } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Link } from 'react-router';
-import { regenerateInvitationLink, revealInvitationLink, revokeInvitationLink } from '../../api/generated/endpoints/invitation/invitation';
+import { getGetInvitationQueryOptions, regenerateInvitationLink, revealInvitationLink, revokeInvitationLink } from '../../api/generated/endpoints/invitation/invitation';
 import type { Invitation, SendInvitationsResponse, SkippedInvitationReason } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { isTerminalCommitProblem } from '../../api/imports';
 import {
   copyToClipboard,
+  ExpiredSendError,
   FAILURE_CODES,
   forgetSend,
   idsToSend,
   preflight,
+  sameIds,
   SEND_ATTEMPTS,
   SEND_MAX,
   sendWithRetries,
@@ -159,11 +162,16 @@ function ActionModal({
   );
 }
 
-/** Household names, isolated for bidi (ACCESSIBILITY_AND_I18N §3.4), at most five then "and N more". */
-function NameList({ names }: { names: string[] }) {
+const NAMES_SHOWN = 5;
+
+/**
+ * Household names, isolated for bidi (ACCESSIBILITY_AND_I18N §3.4), at most five then "and N more".
+ * `total` counts households beyond `names` too (those whose name couldn't be loaded).
+ */
+function NameList({ names, total = names.length }: { names: string[]; total?: number }) {
   const { t } = useI18n();
-  if (names.length === 0) return null;
-  const shown = names.slice(0, 5);
+  if (total === 0) return null;
+  const shown = names.slice(0, NAMES_SHOWN);
   return (
     <ul className="ms-5 list-disc text-sm">
       {shown.map((name, index) => (
@@ -171,9 +179,29 @@ function NameList({ names }: { names: string[] }) {
           <bdi>{name}</bdi>
         </li>
       ))}
-      {names.length > shown.length && <li className="list-none text-fg-muted">{t('invitations.andMore', { count: names.length - shown.length })}</li>}
+      {total > shown.length && <li className="list-none text-fg-muted">{t('invitations.andMore', { count: total - shown.length })}</li>}
     </ul>
   );
+}
+
+/**
+ * The skipped households of a send result by name. A resumed or blocked send can skip households the
+ * dialog has no name for (not in the selection, not on this page): the first five of those are
+ * loaded with `getInvitation`; one that can't be loaded only counts in "and N more".
+ */
+function SkippedNames({ ids, names }: { ids: string[]; names: Map<string, string> }) {
+  const { wedding } = useCurrentWedding();
+  const shownIds = ids.slice(0, NAMES_SHOWN);
+  const missing = shownIds.filter((id) => !names.has(id));
+  const loaded = useQueries({
+    queries: missing.map((id) => getGetInvitationQueryOptions(wedding.id, id, { query: { staleTime: Infinity, retry: false } })),
+  });
+  const found = new Map(names);
+  missing.forEach((id, index) => {
+    const name = loaded[index]?.data?.householdName;
+    if (name !== undefined) found.set(id, name);
+  });
+  return <NameList names={shownIds.flatMap((id) => (found.has(id) ? [found.get(id) ?? ''] : []))} total={ids.length} />;
 }
 
 const SKIP_REASONS: { reason: SkippedInvitationReason; key: MessageKey }[] = [
@@ -208,12 +236,14 @@ function SendDialog({
   const announce = useAnnounce();
   const onActionError = useActionError(wedding.id);
   const [resend, setResend] = useState(false);
-  const [phase, setPhase] = useState<'preflight' | 'sending' | 'unsure' | 'result'>(resume === undefined ? 'preflight' : 'sending');
+  const [phase, setPhase] = useState<'preflight' | 'sending' | 'unsure' | 'expired' | 'result'>(resume === undefined ? 'preflight' : 'sending');
   const [attempt, setAttempt] = useState(1);
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<SendInvitationsResponse>();
   /** An earlier send in this tab is unconfirmed: it is checked first, its key never replaced (D-33). */
   const [blocked, setBlocked] = useState<PendingSend>();
+  /** The key this dialog sent with and hasn't seen a terminal outcome for: retries replay it (D-33). */
+  const [used, setUsed] = useState<PendingSend>();
   const check = preflight(invitations);
   const names = new Map(resume?.names ?? invitations.map((invitation) => [invitation.id, invitation.householdName]));
   const [ids] = useState(() => resume?.pending.ids);
@@ -224,9 +254,13 @@ function SendDialog({
     setError(undefined);
     setAttempt(1);
     announce(t('invitations.send.sending'));
+    // A retry ("Try again", Send after a 429) replays the key already used for these ids; its age is
+    // checked again in `sendWithRetries`, so a dialog left open for hours never replays an expired key.
+    const replay = resume?.pending ?? (used !== undefined && sameIds(used.ids, sendIds) ? used : undefined);
     try {
       const done = await sendWithRetries(wedding.id, sendIds, {
-        ...(resume === undefined ? {} : { resume: resume.pending }),
+        resume: replay,
+        onKey: setUsed,
         onStart: onSendStart,
         onAttempt: (next) => {
           setAttempt(next);
@@ -234,18 +268,26 @@ function SendDialog({
         },
       });
       forgetSend(wedding.id);
+      setUsed(undefined);
       setResult(done);
       setPhase('result');
       announce(t('invitations.send.queued', { count: done.queued.length }));
       onSent?.();
       void refresh.wedding(wedding.id);
     } catch (failure) {
-      if (failure instanceof UnconfirmedSendError) {
+      if (failure instanceof ExpiredSendError) {
+        // No request was made: the server may have purged the key, so the user checks the states.
+        setUsed(undefined);
+        setError(t('invitations.resume.expired'));
+        setPhase('expired');
+        void refresh.wedding(wedding.id);
+      } else if (failure instanceof UnconfirmedSendError) {
         // No request was made: the earlier send must be confirmed first ("Check the last send").
         setBlocked(failure.pending);
         setPhase('preflight');
       } else if (failure instanceof ApiProblemError && failure.code === 'WEDDING_NOT_PLANNING') {
         forgetSend(wedding.id);
+        setUsed(undefined);
         setError(t('invitations.error.notPlanning'));
         setPhase('preflight');
         void refresh.wedding(wedding.id);
@@ -257,6 +299,7 @@ function SendDialog({
       } else if (isTerminalCommitProblem(failure)) {
         // 400, 403, 404, 409 archived, 422 key reused …: nothing was stored, so the key goes.
         forgetSend(wedding.id);
+        setUsed(undefined);
         onActionError(failure);
         onClose();
       } else if (failure instanceof ApiProblemError && failure.code !== 'TEMPORARILY_UNAVAILABLE') {
@@ -299,7 +342,7 @@ function SendDialog({
           return (
             <div key={reason}>
               <p>{t(key, { count: skipped.length })}</p>
-              <NameList names={skipped.flatMap((id) => (names.has(id) ? [names.get(id) ?? ''] : []))} />
+              <SkippedNames ids={skipped} names={names} />
             </div>
           );
         })}
@@ -323,7 +366,7 @@ function SendDialog({
           <Button
             onPress={() => void send(toSend)}
             isPending={sending}
-            isDisabled={count === 0 || count > SEND_MAX || blocked !== undefined}
+            isDisabled={count === 0 || count > SEND_MAX || blocked !== undefined || phase === 'expired'}
             className={primaryButton}
           >
             {sending
@@ -343,7 +386,7 @@ function SendDialog({
         </p>
       )}
       {resume !== undefined ? (
-        phase !== 'unsure' && <p>{t('invitations.resume.body', { count })}</p>
+        phase !== 'unsure' && phase !== 'expired' && <p>{t('invitations.resume.body', { count })}</p>
       ) : (
         <>
           <p>{count === 0 ? t('invitations.send.nothing') : t('invitations.send.willSend', { count })}</p>
@@ -352,7 +395,7 @@ function SendDialog({
               <CheckboxField
                 label={t('invitations.send.resend', { count: check.already.length })}
                 checked={resend}
-                disabled={sending || phase === 'unsure'}
+                disabled={sending || phase === 'unsure' || phase === 'expired'}
                 onChange={setResend}
               />
               {check.responded > 0 && <p className="text-sm text-fg-muted">{t('invitations.send.respondedNote', { count: check.responded })}</p>}

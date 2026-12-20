@@ -218,10 +218,13 @@ export function InvitationsPage() {
               // Re-read at the click: the key may have been confirmed, replaced or have aged past 23 h
               // since the page loaded. Only the exact stored key is replayed; otherwise nothing is sent.
               const now = pendingSend(wedding.id);
-              setPending(undefined);
               if (now !== undefined && 'pending' in now) {
+                setPending(undefined);
                 actions.open({ kind: 'resume', pending: now.pending, names: new Map(items.map((item) => [item.id, item.householdName])) });
               } else {
+                // Aged past 23 h since the page loaded: nothing is sent, and the user is told to check
+                // the states (UX.md §10.3). Already confirmed or replaced: the banner just goes.
+                setPending(now);
                 void list.refetch();
               }
             }}

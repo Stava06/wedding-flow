@@ -101,15 +101,34 @@ export function forgetSend(weddingId: string): void {
 export function pendingSend(weddingId: string, now = Date.now()): { pending: PendingSend } | { expired: true } | undefined {
   const stored = readPending(weddingId);
   if (stored === undefined) return undefined;
-  if (now - stored.createdAt >= PENDING_SEND_MAX_AGE_MS || stored.createdAt > now) {
+  if (!isFresh(stored, now)) {
     forgetSend(weddingId);
     return { expired: true };
   }
   return { pending: stored };
 }
 
-function sameIds(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
+/** Younger than 23 h (and not from the future, a clock moved backwards): the server still knows the key. */
+function isFresh(pending: PendingSend, now: number): boolean {
+  return now - pending.createdAt < PENDING_SEND_MAX_AGE_MS && pending.createdAt <= now;
+}
+
+/** Same ids, ignoring order. */
+export function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+/**
+ * A replay was asked for a key that is 23 h old or more (a dialog left open for hours). The server
+ * may have purged it and would really send again, so nothing is sent (UX.md §10.3): the user checks
+ * the states first.
+ */
+export class ExpiredSendError extends Error {
+  constructor() {
+    super('The unconfirmed invitation send is too old to replay');
+  }
 }
 
 /**
@@ -128,22 +147,28 @@ export class UnconfirmedSendError extends Error {
  * fresh stored key for other ids throws `UnconfirmedSendError` instead of being replaced.
  */
 export function sendKeyFor(weddingId: string, ids: readonly string[], newKey: () => string = () => crypto.randomUUID(), now = Date.now()): string {
-  const sorted = [...ids].sort();
+  return claimSend(weddingId, ids, newKey, now).key;
+}
+
+function claimSend(weddingId: string, ids: readonly string[], newKey: () => string, now: number): PendingSend {
   const stored = readPending(weddingId);
-  if (stored !== undefined && now - stored.createdAt < PENDING_SEND_MAX_AGE_MS && stored.createdAt <= now) {
-    if (sameIds([...stored.ids].sort(), sorted)) return stored.key;
+  if (stored !== undefined && isFresh(stored, now)) {
+    if (sameIds(stored.ids, ids)) return stored;
     throw new UnconfirmedSendError(stored);
   }
-  const key = newKey();
-  writePending(weddingId, { key, ids: sorted, createdAt: now });
-  return key;
+  const claimed = { key: newKey(), ids: [...ids].sort(), createdAt: now };
+  writePending(weddingId, claimed);
+  return claimed;
 }
 
 /**
  * `sendInvitations` with up to three attempts under one key (network errors and 503, UX.md §10.3).
  * `onAttempt` reports attempts 2 and 3. The last error is thrown; the key stays stored unless the
- * caller sees a terminal outcome and calls `forgetSend`. `resume` replays exactly a stored send
- * ("Check again"): its own key and ids, never a new key.
+ * caller sees a terminal outcome and calls `forgetSend`. `resume` replays exactly a known send
+ * ("Check again", "Try again", "Check the last send"): its own key, never a new one. Its age is checked
+ * at the call, not when it was read: 23 h or older throws `ExpiredSendError` before any request (and
+ * the stored entry, if it is that key, is dropped). `onKey` gets the send that was used, so the caller
+ * can replay it later.
  */
 export async function sendWithRetries(
   weddingId: string,
@@ -151,11 +176,31 @@ export async function sendWithRetries(
   {
     onAttempt,
     onStart,
-    newKey,
+    onKey,
+    newKey = () => crypto.randomUUID(),
     resume,
-  }: { onAttempt?: (attempt: number) => void; onStart?: (() => void) | undefined; newKey?: () => string; resume?: PendingSend } = {},
+    now = Date.now,
+  }: {
+    onAttempt?: (attempt: number) => void;
+    onStart?: (() => void) | undefined;
+    onKey?: (used: PendingSend) => void;
+    newKey?: () => string;
+    resume?: PendingSend | undefined;
+    now?: () => number;
+  } = {},
 ): Promise<SendInvitationsResponse> {
-  const key = resume?.key ?? sendKeyFor(weddingId, ids, newKey);
+  let used: PendingSend;
+  if (resume === undefined) {
+    used = claimSend(weddingId, ids, newKey, now());
+  } else {
+    if (!isFresh(resume, now())) {
+      if (readPending(weddingId)?.key === resume.key) forgetSend(weddingId);
+      throw new ExpiredSendError();
+    }
+    used = resume;
+  }
+  const key = used.key;
+  onKey?.(used);
   onStart?.();
   let lastError: unknown;
   for (let attempt = 1; attempt <= SEND_ATTEMPTS; attempt++) {
