@@ -201,7 +201,7 @@ jobs:
             --max-turns ${{ env.CLAUDE_MAX_TURNS }}
             --permission-mode default
             --add-dir pr-head
-            --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md)"
+            --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Write(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md)"
             --disallowedTools "NotebookEdit,WebFetch,WebSearch,Bash(git *),Bash(gh pr review * --approve*),Bash(gh pr review * -a*),Bash(gh pr review * --request-changes*),Bash(gh pr review * -r*),Bash(gh pr merge *),Bash(gh api *),Bash(*$*),Bash(*`*),Read(//proc/**),Read(//sys/**),Read(//etc/**),Read(~/.*),Read(~/.*/**),Read(//home/runner/work/_temp/**),Read(//tmp/**)"
 
       - name: Show Claude's final message in the job summary
@@ -225,6 +225,19 @@ jobs:
               printf "\n#### Failed tool calls (first 5)\n\n\`\`\`\`text\n%s\n\`\`\`\`\n" "$errors"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          # Also in the log: step summaries can't be read through the REST API. The text is untrusted
+          # (PR content can steer it), so workflow commands (::add-mask::, ::error:: …) are switched off
+          # around it with a token nobody can guess.
+          stop="$(openssl rand -hex 16)"
+          untrusted() { echo "::group::$1"; echo "::stop-commands::${stop}"; printf '%s\n' "$2"; echo "::${stop}::"; echo "::endgroup::"; }
+          untrusted "Claude's final message" "$final"
+          if [[ -n "$errors" ]]; then untrusted "Failed tool calls (first 5)" "$errors"; fi
+          denied="$(jq -r '[.[] | select(.type == "result")] | last | .permission_denials // [] | .[:5][]
+                     | "\(.tool_name): \(.tool_input | tostring | .[0:200])"' <<<"$msgs" || true)"
+          if [[ -n "$denied" ]]; then
+            untrusted "Permission denials (first 5)" "$denied"
+            printf "\n#### Permission denials (first 5)\n\n\`\`\`\`text\n%s\n\`\`\`\`\n" "$denied" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Check the posted review and write the job summary
         # always(): a review can be posted even when the action step itself fails afterwards.
