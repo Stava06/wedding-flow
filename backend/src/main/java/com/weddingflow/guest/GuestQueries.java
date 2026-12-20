@@ -1,6 +1,8 @@
 package com.weddingflow.guest;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.weddingflow.shared.GuestId;
@@ -13,6 +15,33 @@ import com.weddingflow.shared.WeddingId;
  * with slices 7.4, 7.5 and 7.8).
  */
 public interface GuestQueries {
+
+    /**
+     * Every household of the wedding with its name, whether it has a contact email and its member
+     * count (G-5), for the invitation list (API.md §B6). With a name query, only the households
+     * whose name contains it, matched as {@code searchHouseholds} does (2–100 characters,
+     * accent-insensitive); an invalid query → 400 {@code validation-failed} at {@code /q}. The
+     * contact address itself is not returned.
+     */
+    List<HouseholdSummary> householdSummaries(WeddingId wedding, Optional<String> nameQuery);
+
+    /**
+     * The households' names and contact emails (unlocked read), e.g. to queue their invitation
+     * emails. Households that don't exist are left out.
+     */
+    Map<HouseholdId, HouseholdContact> contactsOf(WeddingId wedding, Collection<HouseholdId> households);
+
+    record HouseholdSummary(HouseholdId id, String displayName, boolean hasContactEmail, int memberCount) {
+    }
+
+    /** The email address is PII: {@code toString} never prints it. */
+    record HouseholdContact(HouseholdId id, String displayName, Optional<String> email) {
+
+        @Override
+        public String toString() {
+            return "HouseholdContact[id=" + id + ", hasEmail=" + email.isPresent() + "]";
+        }
+    }
 
     /**
      * Every guest of the wedding with their household, for the GST-7 export, ordered by household
