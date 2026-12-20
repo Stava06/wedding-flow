@@ -452,6 +452,8 @@ public record EmailDispatched(WeddingId weddingId, EmailMessageId messageId, Ema
 public record EmailFailed(WeddingId weddingId, EmailMessageId messageId, EmailKind kind, UUID contentRef,
                           Optional<UUID> requestRef, boolean permanent,
                           Optional<EmailFailureCode> reasonCode, Instant occurredAt) { }  // present iff permanent
+public record EmailCancelled(WeddingId weddingId, EmailMessageId messageId, EmailKind kind, UUID contentRef,
+                             Optional<UUID> requestRef, Instant occurredAt) { }   // render-time Cancel only (CONC §15.3)
 public enum EmailFailureCode { INVALID_RECIPIENT, REJECTED, PROVIDER_ERROR, MAX_ATTEMPTS }  // PROBLEM_TYPES §6
 ```
 Internal: `EmailTransport` (`SmtpTransport` for Mailpit, a provider HTTP adapter later, Q-08), `EmailDispatcher` (§7.5), `DailyQuota` (`sent_count_today()`).
@@ -510,6 +512,7 @@ Conventions (HLD §6): records in the producer's API package; ids and minimal fa
 | `RsvpSubmitted` | `invitation`, RSVP transaction | `seating.AttentionReconciler`: for each guest id, `lockAttendanceForSeating` (L2 `FOR SHARE`), then `UPDATE seat_assignment SET needs_attention = :seated∧¬attending … WHERE needs_attention IS DISTINCT FROM :flag` (CONC §6) | Reconciles from current state; duplicates and reordering converge (US-07) |
 | `EmailDispatched` | `notification`, record-outcome transaction | `invitation` (kind `INVITATION`): `SENDING → SENT` `WHERE delivery_status = 'SENDING' AND send_request_id = :requestRef`; `wedding` (kind `MEMBER_INVITE`): nothing in the MVP | Conditional update; a replay matches 0 rows |
 | `EmailFailed` | `notification`, record-outcome transaction **or the reaper transaction** (§7.5) | `invitation`: `SENDING → FAILED` (only when `permanent`), same guard; stores `last_failure_code` | Same guard |
+| `EmailCancelled` (slice 7.4 follow-up) | `notification`, render transaction, with the render-time `CANCELLED` (not `OutboundEmails.cancel`/`cancelAll`) | `invitation` (kind `INVITATION`): `SENDING → NOT_SENT` (and `send_request_id` nulled) `WHERE delivery_status = 'SENDING' AND send_request_id = :requestRef` (CONC §15.3) | Same guard |
 | `WeddingStatusChanged` | `wedding`, lifecycle job or cancel | `invitation`: on `to ∈ {COMPLETED, CANCELLED, ARCHIVED}`, `OutboundEmails.cancel` for every `PENDING` invitation email and `SENDING → NOT_SENT` | Cancel and conditional update are idempotent. Token validity never depends on this (INV-7 is checked per request) |
 | `WeddingRetentionDue` | `wedding`, retention job | `guest` (anonymize households and guests, delete import batches), `invitation` (null notes, delete submissions, null tokens). **Not `seating`** (no guest PII; CONC §11) | `WHERE anonymized_at IS NULL`; re-run changes 0 rows (US-08) |
 | `MembershipChanged` | `wedding` | none in the MVP (NTF-3 later) | — |
@@ -613,7 +616,7 @@ stateDiagram-v2
     FAILED --> SENDING: re-send(request r2)
     SENDING --> SENT: EmailDispatched(r) [send_request_id = r]
     SENDING --> FAILED: EmailFailed(r, permanent) [send_request_id = r]
-    SENDING --> NOT_SENT: revoke or regenerate, or wedding left PLANNING
+    SENDING --> NOT_SENT: revoke or regenerate, wedding left PLANNING, or EmailCancelled(r) [send_request_id = r]
 ```
 
 | Fact | Written by | Rule |
@@ -653,7 +656,7 @@ stateDiagram-v2
     FAILED --> [*]: purged after 90 days
     CANCELLED --> [*]: purged after 90 days
 ```
-`cancelAll` (D-28) deletes rows in any state. `EmailDispatched` is published with `SENT`, `EmailFailed` with `FAILED` (and for transient failures with `permanent = false`, which `invitation` ignores), each in the same transaction as the status change (§7.5).
+`cancelAll` (D-28) deletes rows in any state. `EmailDispatched` is published with `SENT`, `EmailCancelled` with a render-time `CANCELLED`, `EmailFailed` with `FAILED` (and for transient failures with `permanent = false`, which `invitation` ignores), each in the same transaction as the status change (§7.5).
 
 ### 5.4 Co-owner invite (IAM-6, D-26)
 

@@ -5,6 +5,7 @@ import static com.weddingflow.support.WeddingApi.auditActions;
 import static com.weddingflow.support.WeddingApi.count;
 import static com.weddingflow.support.WeddingApi.forceStatus;
 import static com.weddingflow.support.WeddingApi.rows;
+import static com.weddingflow.support.WeddingApi.update;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.security.MessageDigest;
@@ -34,6 +35,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import com.weddingflow.notification.EmailCancelled;
 import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.EmailDispatched;
 import com.weddingflow.notification.EmailFailed;
@@ -133,6 +135,22 @@ class InvitationEndpointIT extends AbstractPostgresIT {
         assertThat(api.get(viewer, path + "/" + UUID.randomUUID()).status()).isEqualTo(404);
     }
 
+    /** D-84: an erased member no longer counts, on the invitation and on the household (API.md §B4, §B6). */
+    @Test
+    void memberCountLeavesOutErasedMembers() throws Exception {
+        UUID household = household("The Levis", "levis@example.test", "Dana", "Ori");
+        UUID ori = UUID.fromString(rows("SELECT id::text AS id FROM guest.guest WHERE household_id = ? AND first_name = 'Ori'",
+                household).getFirst().get("id"));
+        assertThat(api.postJson(owner, "/api/v1/weddings/" + wedding + "/guests/" + ori + "/erasure", Map.of()).status())
+                .isBetween(200, 299);
+
+        UUID levis = invitationOf("The Levis");
+        assertThat(api.get(viewer, path + "/" + levis).body().get("memberCount").asInt()).isEqualTo(1);
+        assertThat(api.get(viewer, path).body().get("items").get(0).get("memberCount").asInt()).isEqualTo(1);
+        assertThat(api.get(viewer, "/api/v1/weddings/" + wedding + "/households/" + household).body()
+                .get("memberCount").asInt()).isEqualTo(1);
+    }
+
     @Test
     void sendQueuesOneEmailPerHouseholdAndReplaysTheSameKey() throws Exception {
         household("The Levis", "levis@example.test", "Dana");
@@ -210,6 +228,109 @@ class InvitationEndpointIT extends AbstractPostgresIT {
         JsonNode resent = api.get(viewer, path + "/" + cohens).body();
         assertThat(resent.get("deliveryStatus").asString()).isEqualTo("SENDING");
         assertThat(resent.get("lastFailureCode").isNull()).isTrue();
+    }
+
+    /** CONCURRENCY §8 (e): a re-delivered {@code EmailDispatched} matches no row the second time. */
+    @Test
+    void theSameEmailDispatchedTwiceChangesTheRowOnce() throws Exception {
+        household("The Levis", "levis@example.test", "Dana");
+        UUID levis = invitationOf("The Levis");
+        UUID requestId = UUID.fromString(send(editor, Map.of("invitationIds", List.of(levis)), "k1").text("requestId"));
+        EmailDispatched dispatched = new EmailDispatched(WeddingId.of(wedding), EmailMessageId.of(UUID.randomUUID()),
+                EmailKind.INVITATION, levis, Optional.of(requestId), "provider-1", Instant.now());
+
+        publish(dispatched);
+        awaitDelivered(dispatched.messageId().value());
+        assertThat(state(levis)).isEqualTo("SENT");
+        String version = rowVersion(levis);
+
+        publish(dispatched);
+        awaitDelivered(dispatched.messageId().value());
+        assertThat(count("SELECT count(*) FROM platform.event_publication WHERE serialized_event LIKE ?",
+                "%" + dispatched.messageId().value() + "%")).as("both deliveries reached the listener").isEqualTo(2);
+        assertThat(rowVersion(levis)).as("the second delivery updated nothing").isEqualTo(version);
+        assertThat(state(levis)).isEqualTo("SENT");
+    }
+
+    /**
+     * CONCURRENCY §8 (d): a failure after the emails are queued (here: storing the idempotent
+     * response, step 4) rolls back everything: no email row, no state change, no key. A retry
+     * with the same key then succeeds.
+     */
+    @Test
+    void aFailureAfterTheEmailIsQueuedLeavesNoRows() throws Exception {
+        household("The Levis", "levis@example.test", "Dana");
+        UUID levis = invitationOf("The Levis");
+        Map<String, Object> body = Map.of("invitationIds", List.of(levis));
+        update("""
+                CREATE FUNCTION platform.test_fail_after_enqueue() RETURNS trigger LANGUAGE plpgsql
+                AS $$ BEGIN RAISE EXCEPTION 'injected failure after enqueue'; END $$""");
+        try {
+            update("""
+                    CREATE TRIGGER test_fail_after_enqueue BEFORE UPDATE ON platform.idempotency_key
+                       FOR EACH ROW WHEN (NEW.idem_key = 'fail-after-enqueue')
+                       EXECUTE FUNCTION platform.test_fail_after_enqueue()""");
+            assertThat(send(editor, body, "fail-after-enqueue").status()).isEqualTo(500);
+        } finally {
+            update("DROP TRIGGER IF EXISTS test_fail_after_enqueue ON platform.idempotency_key");
+            update("DROP FUNCTION platform.test_fail_after_enqueue()");
+        }
+
+        assertThat(count("SELECT count(*) FROM notification.email_message WHERE content_ref = ?", levis)).isZero();
+        assertThat(count("SELECT count(*) FROM platform.idempotency_key WHERE wedding_id = ?", wedding)).isZero();
+        assertThat(rows("SELECT delivery_status, send_request_id FROM invitation.invitation WHERE id = ?", levis))
+                .singleElement().satisfies(r -> assertThat(r).containsEntry("delivery_status", "NOT_SENT")
+                        .containsEntry("send_request_id", null));
+
+        assertThat(send(editor, body, "fail-after-enqueue").status()).isEqualTo(202);
+        assertThat(count("SELECT count(*) FROM notification.email_message WHERE content_ref = ?", levis)).isEqualTo(1);
+        assertThat(state(levis)).isEqualTo("SENDING");
+    }
+
+    /**
+     * CONCURRENCY §15.3: the renderer cancels the email of an invitation whose stored link can't be
+     * decrypted (a retired key); {@code EmailCancelled} for the request that queued it moves the
+     * invitation back to {@code NOT_SENT}, so it doesn't stay "Sending" and can be sent again.
+     */
+    @Test
+    void anUnreadableLinkCancelsTheEmailAndTheInvitationLeavesSending() throws Exception {
+        household("The Levis", "levis@example.test", "Dana");
+        UUID levis = invitationOf("The Levis");
+        UUID requestId = UUID.fromString(send(editor, Map.of("invitationIds", List.of(levis)), "k1").text("requestId"));
+        update("UPDATE invitation.invitation SET token_kid = 'retired' WHERE id = ?", levis);
+        assertThat(render(levis, 1)).isEqualTo(new RenderOutcome.Cancel("LINK_UNREADABLE"));
+
+        EmailCancelled stale = cancelled(levis, UUID.randomUUID());
+        publish(stale);
+        awaitDelivered(stale.messageId().value());
+        assertThat(state(levis)).as("another request's cancel changes nothing").isEqualTo("SENDING");
+
+        publish(cancelled(levis, requestId));
+        await(() -> state(levis).equals("NOT_SENT"));
+        JsonNode view = api.get(viewer, path + "/" + levis).body();
+        assertThat(view.get("displayState").asString()).isEqualTo("NOT_SENT");
+        assertThat(view.get("lastFailureCode").isNull()).isTrue();
+        assertThat(skipped(send(editor, Map.of("invitationIds", List.of(levis)), "k2"))).isEmpty();
+    }
+
+    /**
+     * CONCURRENCY §15.1 and §15.3: a send that read {@code PLANNING} commits its {@code SENDING}
+     * after the {@code WeddingStatusChanged} listener ran (simulated by changing the status without
+     * the event). The renderer cancels the email, and {@code EmailCancelled} resets the row.
+     */
+    @Test
+    void aSendThatRacedTheWeddingLeavingPlanningDoesntStaySending() throws Exception {
+        household("The Levis", "levis@example.test", "Dana");
+        UUID levis = invitationOf("The Levis");
+        UUID requestId = UUID.fromString(send(editor, Map.of("invitationIds", List.of(levis)), "k1").text("requestId"));
+        forceStatus(wedding, "COMPLETED");
+        assertThat(state(levis)).isEqualTo("SENDING");
+        assertThat(render(levis, 1)).isEqualTo(new RenderOutcome.Cancel("WEDDING_NOT_PLANNING"));
+
+        publish(cancelled(levis, requestId));
+        await(() -> state(levis).equals("NOT_SENT"));
+        assertThat(rows("SELECT send_request_id FROM invitation.invitation WHERE id = ?", levis).getFirst())
+                .containsEntry("send_request_id", null);
     }
 
     @Test
@@ -407,6 +528,22 @@ class InvitationEndpointIT extends AbstractPostgresIT {
     private static String sha256(String token) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(Base64.getUrlDecoder().decode(token)));
+    }
+
+    private EmailCancelled cancelled(UUID invitation, UUID requestId) {
+        return new EmailCancelled(WeddingId.of(wedding), EmailMessageId.of(UUID.randomUUID()), EmailKind.INVITATION,
+                invitation, Optional.of(requestId), Instant.now());
+    }
+
+    /** Every listener of the events that carry this message id has completed. */
+    private static void awaitDelivered(UUID messageId) throws Exception {
+        await(() -> count("SELECT count(*) FROM platform.event_publication WHERE serialized_event LIKE ? "
+                + "AND completion_date IS NULL", "%" + messageId + "%") == 0);
+    }
+
+    /** The row version's system column: it changes with every update of the row, even a no-op SET. */
+    private static String rowVersion(UUID invitation) throws Exception {
+        return rows("SELECT xmin::text AS x FROM invitation.invitation WHERE id = ?", invitation).getFirst().get("x");
     }
 
     private void publish(Object event) {

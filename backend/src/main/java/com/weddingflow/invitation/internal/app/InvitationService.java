@@ -257,9 +257,7 @@ public class InvitationService {
     // ---- helpers ------------------------------------------------------------------------------
 
     private InvitationView view(WeddingId wedding, InvitationRow row) {
-        HouseholdSummary household = guests.householdSummaries(wedding, Optional.empty()).stream()
-                .filter(h -> h.id().value().equals(row.householdId()))
-                .findFirst()
+        HouseholdSummary household = guests.householdSummary(wedding, HouseholdId.of(row.householdId()))
                 .orElseThrow(InvitationService::notFound);
         return InvitationView.of(row, household);
     }

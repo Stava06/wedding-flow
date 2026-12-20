@@ -18,12 +18,15 @@ public interface GuestQueries {
 
     /**
      * Every household of the wedding with its name, whether it has a contact email and its member
-     * count (G-5), for the invitation list (API.md §B6). With a name query, only the households
+     * count (G-5; erased members excluded, D-84), for the invitation list (API.md §B6). With a name query, only the households
      * whose name contains it, matched as {@code searchHouseholds} does (2–100 characters,
      * accent-insensitive); an invalid query → 400 {@code validation-failed} at {@code /q}. The
      * contact address itself is not returned.
      */
     List<HouseholdSummary> householdSummaries(WeddingId wedding, Optional<String> nameQuery);
+
+    /** One household's {@link #householdSummaries} entry, or empty when it doesn't exist. */
+    Optional<HouseholdSummary> householdSummary(WeddingId wedding, HouseholdId household);
 
     /**
      * The households' names and contact emails (unlocked read), e.g. to queue their invitation

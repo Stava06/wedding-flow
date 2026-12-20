@@ -336,6 +336,25 @@ public class InvitationSql {
     }
 
     /**
+     * {@code SENDING → NOT_SENT} for the request whose email the renderer cancelled
+     * ({@code EmailCancelled}, CONCURRENCY §15.3): e.g. an unreadable link, or the wedding left
+     * {@code PLANNING} after {@link #stopSending} had already run. A stale or repeated event, or one
+     * for an invitation that revoke or regenerate already reset, matches no row.
+     */
+    public int markNotSent(UUID wedding, UUID id, UUID requestId, Instant at) {
+        return jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET delivery_status = 'NOT_SENT', send_request_id = NULL, updated_at = :at
+                 WHERE wedding_id = :wedding AND id = :id AND delivery_status = 'SENDING' AND send_request_id = :request
+                """)
+                .param("at", utc(at))
+                .param("wedding", wedding)
+                .param("id", id)
+                .param("request", requestId)
+                .update();
+    }
+
+    /**
      * INV-7: the wedding left {@code PLANNING}. L2 {@code FOR UPDATE} on its {@code SENDING}
      * invitations, ascending id, then {@code → NOT_SENT}. Returns their ids (their queued emails
      * are cancelled next, L8).

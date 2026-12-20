@@ -308,7 +308,7 @@ Validation (DBD §4.2): `displayName` 1–200; partner names ≤ 200 (`partner1N
 ```ts
 type GuestOrigin = 'MANUAL' | 'IMPORT' | 'PLUS_ONE';
 type Household = { id: UUID; displayName: string; contactEmail: string | null; contactPhone: string | null;
-                   plusOneAllowance: number; notes: string | null; memberCount: number;
+                   plusOneAllowance: number; notes: string | null; memberCount: number /* erased members excluded, D-84 */;
                    anonymized: boolean; version: number; createdAt: Instant; updatedAt: Instant };
 type HouseholdDetail = Household & { members: HouseholdMemberDetail[] };   // invitation: listInvitations?householdId=
 type HouseholdMemberDetail = Guest & { rsvp: GuestRsvp | null };   // G-1; null = no answer
@@ -390,7 +390,7 @@ type Invitation = { id: UUID; householdId: UUID; householdName: string; hasConta
                     displayState: InvitationDisplayState; deliveryStatus: 'NOT_SENT' | 'SENDING' | 'SENT' | 'FAILED';
                     lastSentAt: Instant | null; lastFailureCode: string | null /* PROBLEM_TYPES §6 (G-2) */; firstOpenedAt: Instant | null;
                     lastRespondedAt: Instant | null; revokedAt: Instant | null; tokenGeneration: number;
-                    memberCount: number; attendingCount: number };   // G-5: household members now; of them, answered attending
+                    memberCount: number; attendingCount: number };   // G-5: household members now (erased ones excluded, D-84); of them, answered attending
 type SendInvitationsRequest = { invitationIds: UUID[] /* 1..500, distinct */ };
 type SendInvitationsResponse = { requestId: UUID; queued: UUID[];
   skipped: { invitationId: UUID; reason: 'REVOKED' | 'NO_CONTACT_EMAIL' | 'ALREADY_SENDING' }[] };
@@ -401,7 +401,7 @@ type RsvpSubmissionView = { id: UUID; submittedAt: Instant; tokenGeneration: num
 ```
 No contact email or PII appears in `Invitation` beyond the household name; the token never appears except in `InvitationLink`. INV-9 reminders (should-have) will be `POST …/invitations/remind` with the same shape and `Idempotency-Key` rules as `sendInvitations`.
 
-**Built in slice 7.4:** every row above except `listRsvpSubmissions`, which needs `rsvp_submission` and arrives with the public RSVP in slice 7.5; until then `firstOpenedAt`/`lastRespondedAt` stay `null`, so `OPENED`/`RESPONDED` never show, and `attendingCount` is 0 (G-5). The list is filtered and sorted in memory over the wedding's invitations (≤ ~500, DBD §5) with the household names from `GuestQueries`, so `invitation` reads no `guest` table. An invitation anonymized for good (D-77, D-80, D-83, PRV-2) shows as `REVOKED`, with `revokedAt` = the anonymization time. `sendInvitations` reads the households' contact emails unlocked and queues in the wedding's locale. The email's outcome reaches the invitation through the durable `EmailDispatched`/`EmailFailed` events (conditional on `send_request_id`), and `WeddingStatusChanged` away from `PLANNING` moves `SENDING` invitations back to `NOT_SENT` and cancels their queued emails (INV-7).
+**Built in slice 7.4:** every row above except `listRsvpSubmissions`, which needs `rsvp_submission` and arrives with the public RSVP in slice 7.5; until then `firstOpenedAt`/`lastRespondedAt` stay `null`, so `OPENED`/`RESPONDED` never show, and `attendingCount` is 0 (G-5). The list is filtered and sorted in memory over the wedding's invitations (≤ ~500, DBD §5) with the household names from `GuestQueries`, so `invitation` reads no `guest` table. An invitation anonymized for good (D-77, D-80, D-83, PRV-2) shows as `REVOKED`, with `revokedAt` = the anonymization time. `sendInvitations` reads the households' contact emails unlocked and queues in the wedding's locale. `memberCount` counts only un-erased members, like `Household.memberCount` in §B4 (D-84). `getInvitation`, `revokeInvitation` and `regenerateInvitationLink` read only their own household's summary (`GuestQueries.householdSummary`). The email's outcome reaches the invitation through the durable `EmailDispatched`/`EmailFailed` events (conditional on `send_request_id`); an email the renderer cancels (for example `LINK_UNREADABLE`, or the wedding left `PLANNING` after the send read it) publishes `EmailCancelled`, which moves that request's `SENDING` invitation back to `NOT_SENT` (CONCURRENCY §15.3); and `WeddingStatusChanged` away from `PLANNING` moves `SENDING` invitations back to `NOT_SENT` and cancels their queued emails (INV-7).
 
 ### B7. Public RSVP (RSVP-1…10, D-22) — chain `/api/v1/public/**`, `Authorization: Invitation <token>`
 

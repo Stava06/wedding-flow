@@ -40,6 +40,14 @@ class GuestQueriesService implements GuestQueries {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Optional<HouseholdSummary> householdSummary(WeddingId wedding, HouseholdId household) {
+        return sql.householdSummary(wedding.value(), household.value())
+                .map(r -> new HouseholdSummary(HouseholdId.of(r.id()), r.displayName(), r.hasContactEmail(),
+                        r.memberCount()));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Map<HouseholdId, HouseholdContact> contactsOf(WeddingId wedding, Collection<HouseholdId> households) {
         Map<HouseholdId, HouseholdContact> contacts = new HashMap<>();
         sql.householdContacts(wedding.value(), households.stream().map(HouseholdId::value).toList())
