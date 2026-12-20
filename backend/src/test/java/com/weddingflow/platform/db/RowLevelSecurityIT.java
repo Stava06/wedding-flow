@@ -9,10 +9,12 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -177,16 +179,20 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
         try (Connection su = PostgresTestContainer.connectAsSuperuser();
              Connection app = PostgresTestContainer.connectAsApp()) {
             actAs(app, ownerA.id(), weddingA);
-            for (String table : tenantTables(su)) {
-                String row = rowOf(su, table, weddingB);
-                if (row == null || !privilege(su, table, "INSERT")) {
-                    continue;
+            Map<String, Long> rowsOfB = rowCounts(su, weddingB);
+            inRolledBackTransaction(app, () -> {
+                for (String table : tenantTables(su)) {
+                    String row = rowOf(su, table, weddingB);
+                    if (row == null || !privilege(su, table, "INSERT")) {
+                        continue;
+                    }
+                    String columns = String.join(", ", insertableColumns(su, table));
+                    assertRejected(app, "42501", "INSERT INTO " + table + " (" + columns + ") SELECT " + columns
+                            + " FROM json_populate_record(NULL::" + table + ", '" + row.replace("'", "''")
+                            + "'::json)", table);
                 }
-                String columns = String.join(", ", insertableColumns(su, table));
-                assertSqlState(app, "42501", "INSERT INTO " + table + " (" + columns + ") SELECT " + columns
-                        + " FROM json_populate_record(NULL::" + table + ", '" + row.replace("'", "''") + "'::json)",
-                        table);
-            }
+            });
+            assertThat(rowCounts(su, weddingB)).isEqualTo(rowsOfB);
         }
     }
 
@@ -195,23 +201,29 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
         try (Connection su = PostgresTestContainer.connectAsSuperuser();
              Connection app = PostgresTestContainer.connectAsApp()) {
             actAs(app, ownerA.id(), weddingA);
-            for (String table : tenantTables(su)) {
-                String key = keyOf(table);
-                long rowsOfB = count(su, table, weddingB);
-                if (privilege(su, table, "UPDATE")) {
-                    assertThat(update(app, "UPDATE " + table + " SET " + key + " = " + key + " WHERE " + key + " = '"
-                            + weddingB + "'")).as("%s update of B", table).isZero();
-                    if (count(su, table, weddingA) > 0) {
-                        assertSqlState(app, "42501", "UPDATE " + table + " SET " + key + " = '" + weddingB + "' WHERE "
-                                + key + " = '" + weddingA + "'", table);
+            Map<String, Long> rowsOfA = rowCounts(su, weddingA);
+            Map<String, Long> rowsOfB = rowCounts(su, weddingB);
+            // One transaction that is always rolled back: a regressed policy fails the assertions
+            // below but can't change the fixture the other tests share.
+            inRolledBackTransaction(app, () -> {
+                for (String table : tenantTables(su)) {
+                    String key = keyOf(table);
+                    if (privilege(su, table, "UPDATE")) {
+                        assertThat(attempt(app, "UPDATE " + table + " SET " + key + " = " + key + " WHERE " + key
+                                + " = '" + weddingB + "'")).as("%s update of B", table).isZero();
+                        if (rowsOfA.get(table) > 0) {
+                            assertRejected(app, "42501", "UPDATE " + table + " SET " + key + " = '" + weddingB
+                                    + "' WHERE " + key + " = '" + weddingA + "'", table);
+                        }
+                    }
+                    if (privilege(su, table, "DELETE")) {
+                        assertThat(attempt(app, "DELETE FROM " + table + " WHERE " + key + " = '" + weddingB + "'"))
+                                .as("%s delete of B", table).isZero();
                     }
                 }
-                if (privilege(su, table, "DELETE")) {
-                    assertThat(update(app, "DELETE FROM " + table + " WHERE " + key + " = '" + weddingB + "'"))
-                            .as("%s delete of B", table).isZero();
-                }
-                assertThat(count(su, table, weddingB)).as("%s rows of B afterwards", table).isEqualTo(rowsOfB);
-            }
+            });
+            assertThat(rowCounts(su, weddingB)).isEqualTo(rowsOfB);
+            assertThat(rowCounts(su, weddingA)).isEqualTo(rowsOfA);
         }
     }
 
@@ -263,7 +275,7 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
             owner.rollback();
         }
         try (Connection app = PostgresTestContainer.connectAsApp()) {
-            assertThat(update(app, backfill)).isZero();
+            inRolledBackTransaction(app, () -> assertThat(attempt(app, backfill)).isZero());
         }
     }
 
@@ -409,9 +421,48 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
         }
     }
 
-    private static void assertSqlState(Connection c, String state, String sql, String table) {
-        assertThatThrownBy(() -> update(c, sql)).as(table)
+    /** Statements against the shared fixture; run only inside {@link #inRolledBackTransaction}. */
+    @FunctionalInterface
+    private interface SqlWork {
+        void run() throws SQLException;
+    }
+
+    /**
+     * Runs {@code work} on {@code c} in one transaction that is always rolled back, so even a
+     * write that a regressed policy lets through never reaches the fixture.
+     */
+    private static void inRolledBackTransaction(Connection c, SqlWork work) throws SQLException {
+        c.setAutoCommit(false);
+        try {
+            work.run();
+        } finally {
+            c.rollback();
+            c.setAutoCommit(true);
+        }
+    }
+
+    /** Executes {@code sql} behind a savepoint and undoes it, so the transaction stays usable. */
+    private static long attempt(Connection c, String sql) throws SQLException {
+        Savepoint savepoint = c.setSavepoint();
+        try {
+            return update(c, sql);
+        } finally {
+            c.rollback(savepoint);
+        }
+    }
+
+    /** Asserts {@code sql} fails with {@code state}; the savepoint keeps the transaction usable. */
+    private static void assertRejected(Connection c, String state, String sql, String table) {
+        assertThatThrownBy(() -> attempt(c, sql)).as(table)
                 .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).as(table).isEqualTo(state));
+    }
+
+    private static Map<String, Long> rowCounts(Connection su, UUID wedding) throws SQLException {
+        Map<String, Long> counts = new TreeMap<>();
+        for (String table : tenantTables(su)) {
+            counts.put(table, count(su, table, wedding));
+        }
+        return counts;
     }
 
     private static List<String> strings(Connection c, String sql, Object... params) throws SQLException {
