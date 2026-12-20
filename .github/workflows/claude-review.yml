@@ -159,6 +159,8 @@ jobs:
         # post the review (PR #46: 4 turns, no review). The token stays unreachable without it: Bash
         # allows only `gh pr view/diff/checks` and the one exact `gh pr review` command, reads of
         # /proc, /etc, /tmp, the runner's dot-files and _temp are denied, and there is no web access.
+        # Any Bash command containing `$` or a backtick is denied, so no shell expansion can echo a
+        # variable (e.g. `gh pr view "$TOKEN"` would print it in gh's error message).
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Narrow the Claude GitHub App token (default: contents/issues/pull_requests write).
@@ -200,12 +202,13 @@ jobs:
             --permission-mode default
             --add-dir pr-head
             --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md)"
-            --disallowedTools "NotebookEdit,WebFetch,WebSearch,Bash(git *),Bash(gh pr review * --approve*),Bash(gh pr review * -a*),Bash(gh pr review * --request-changes*),Bash(gh pr review * -r*),Bash(gh pr merge *),Bash(gh api *),Read(//proc/**),Read(//sys/**),Read(//etc/**),Read(~/.*),Read(~/.*/**),Read(//home/runner/work/_temp/**),Read(//tmp/**)"
+            --disallowedTools "NotebookEdit,WebFetch,WebSearch,Bash(git *),Bash(gh pr review * --approve*),Bash(gh pr review * -a*),Bash(gh pr review * --request-changes*),Bash(gh pr review * -r*),Bash(gh pr merge *),Bash(gh api *),Bash(*$*),Bash(*`*),Read(//proc/**),Read(//sys/**),Read(//etc/**),Read(~/.*),Read(~/.*/**),Read(//home/runner/work/_temp/**),Read(//tmp/**)"
 
       - name: Show Claude's final message in the job summary
         # The action hides the session (show_full_output: false); its last message and any failed
         # tool calls are enough to see why a review wasn't posted.
         if: always() && steps.pr.outputs.skip == 'false' && steps.claude.outputs.execution_file != ''
+        continue-on-error: true  # diagnostics only: never hide the verdict check below
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: |
@@ -217,9 +220,9 @@ jobs:
                      | select(.type == "tool_result" and .is_error == true)
                      | (.content | if type == "string" then . else tostring end)] | .[:5][] | .[0:300]' <<<"$msgs" || true)"
           {
-            printf "### Claude's final message\n\n\`\`\`text\n%s\n\`\`\`\n" "$final"
+            printf "### Claude's final message\n\n\`\`\`\`text\n%s\n\`\`\`\`\n" "$final"
             if [[ -n "$errors" ]]; then
-              printf "\n#### Failed tool calls (first 5)\n\n\`\`\`text\n%s\n\`\`\`\n" "$errors"
+              printf "\n#### Failed tool calls (first 5)\n\n\`\`\`\`text\n%s\n\`\`\`\`\n" "$errors"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
