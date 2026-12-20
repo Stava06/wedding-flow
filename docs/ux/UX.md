@@ -681,10 +681,10 @@ Low-fidelity, hand-written SVG (system font, no external assets), English LTR at
 ---
 
 ## 12. Privacy and security rules in the UI
-- **Tokens** (RSVP and invite): read from the fragment, removed with `history.replaceState` before any other work, sent only in the `Authorization: Invitation` header (RSVP) or the request body (invite). Kept in `sessionStorage` for the tab only: invite ≤ 1 h and deleted on every terminal outcome **and on logout** (the logout handler clears `wf.invite` before posting `/logout`, API.md §B2 step 4); RSVP for the tab's life, deleted on `invalid-invitation` and overwritten when a new fragment arrives (D-52). Never in `localStorage`, logs, error reports, analytics (there are none) or toasts.
+- **Tokens** (RSVP and invite): read from the fragment, removed with `history.replaceState` before any other work, sent only in the `Authorization: Invitation` header (RSVP) or the request body (invite). The invite token is kept in `sessionStorage` for the tab only: ≤ 1 h, deleted on every terminal outcome **and on logout** (the logout handler clears `wf.invite` before posting `/logout`, API.md §B2 step 4). The RSVP token is kept **in the page's memory only** (D-90, superseding D-52): never in `sessionStorage`, so a reload asks the guest to open the link again (§10.4). Never in `localStorage`, logs, error reports, analytics (there are none) or toasts.
 - **Revealed links** (Copy link) live only in the dialog's state and the clipboard.
 - **No PII in URLs:** routes carry ids only; the guest-list **name search is kept out of the SPA URL** (other filters are in the query string, which only holds enum values and tag ids). A full page load sends the path and query to Caddy, whose access log would otherwise record guest names. The API keeps names out of its URLs too: the name search is a POST body (`searchGuests`, `searchHouseholds`, `searchInvitations`; [G-4](../api/API.md#b10-ux-gap-additions-g-1g-8)).
-- **No PII in browser storage:** `localStorage` holds only theme, language, checklist dismissal and the RSVP language choice; `sessionStorage` holds `returnTo` paths, ids, idempotency keys, excluded import row numbers and the tokens above. Form drafts are not stored (§8.3).
+- **No PII in browser storage:** `localStorage` holds only theme, language, checklist dismissal and the RSVP language choice; `sessionStorage` holds `returnTo` paths, ids, idempotency keys, excluded import row numbers and the invite token above (never the RSVP token, D-90). Form drafts are not stored (§8.3).
 - **Referrer:** the whole origin sends `no-referrer` (API.md §A12). External links (Keycloak account console only) open in the same tab or with `rel="noopener noreferrer"`.
 - **No third-party content:** no map embeds, web fonts, analytics or avatars from other origins (CSP, RSVP-8).
 - **Dietary notes** carry the PRV-1 warning wherever they're entered.
@@ -714,7 +714,7 @@ None of these blocks Phase 5; each screen above works without the change. **Stat
 All decided by the owner on 2026-12-16 (D-52…D-57; A-11 confirmed as D-58, [OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)).
 Each lists alternatives and a recommendation. They don't block the UX design's review; they are for the owner's answer at the Phase 5 gate.
 
-### UX-Q1 — Where does the RSVP page keep the token after removing it from the URL? — **Decided (D-52: B, sessionStorage per tab)**
+### UX-Q1 — Where does the RSVP page keep the token after removing it from the URL? — **Decided D-52 (B, sessionStorage per tab), superseded by D-90 (A, memory only)**
 After `replaceState` (D-22) the token is gone from the address bar, so a reload, an iOS tab discard or a back-navigation loses it.
 - **A. Memory only:** most private; but a reload shows "open your link again", which will hit older guests (P2) on mobile regularly.
 - **B. `sessionStorage` for the tab (recommended):** survives reload and tab restore in the same tab; gone when the tab closes; same exposure as the invite token (API.md §B2: script on our origin only, which could read memory anyway); deleted on `invalid-invitation`. A new fragment (the guest opens a newer link in the same tab) overwrites the stored token.
