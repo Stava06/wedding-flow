@@ -13,10 +13,10 @@ import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.WeddingId;
 
 /**
- * {@link SeatingAttendance} until the RSVP answers exist (slice 7.5, V9): nobody has answered, so
- * nobody can be newly seated (SEAT-7) and nothing is flagged (D-15). Replaced by the adapter onto
- * {@code invitation}'s {@code RsvpQueries} when 7.5 has merged; until then no lock is needed,
- * because there is no answer a concurrent RSVP could change.
+ * {@link SeatingAttendance} until {@code invitation} exposes {@code RsvpQueries} (LLD §3.4): every
+ * guest counts as unanswered, so nobody can be newly seated (SEAT-7) and nothing is flagged (D-15).
+ * Replaced by the adapter onto {@code RsvpQueries}, which takes the L2 {@code FOR SHARE}; this
+ * placeholder reads no answer, so it has nothing to lock.
  */
 @Component
 class NoAnswersYet implements SeatingAttendance {

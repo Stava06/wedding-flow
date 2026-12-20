@@ -180,7 +180,7 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 api.postJson(owner, invitations + "/" + invitation + "/regenerate", Map.of()));
         actual.put("revokeInvitationLink", api.postJson(owner, invitations + "/" + invitation + "/revoke", Map.of()));
 
-        // Slice 7.8: seating (API.md §B9). Answers are scripted until slice 7.5's RsvpQueries exists.
+        // Slice 7.8: seating (API.md §B9). Answers are scripted until invitation exposes RsvpQueries.
         String seating = path + "/seating";
         Response seatingTable = api.postJson(owner, seating + "/tables", Map.of("name", "Family", "capacity", 8));
         actual.put("createTable", seatingTable);

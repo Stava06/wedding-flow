@@ -10,9 +10,9 @@ import com.weddingflow.shared.WeddingId;
 
 /**
  * Seating's port to the RSVP answers (LLD §3.4 {@code RsvpQueries}, §6.5; CONCURRENCY §2 step 2,
- * §6). The answers live in {@code invitation.rsvp_response}, which arrives with slice 7.5 (V9);
- * the adapter onto {@code invitation}'s {@code RsvpQueries} replaces {@link NoAnswersYet} once that
- * API exists. Every method joins the caller's transaction and reads only the given wedding.
+ * §6). The answers live in {@code invitation.rsvp_response} (V9, slice 7.5), which seating may
+ * not read; the adapter onto {@code invitation}'s {@code RsvpQueries} replaces {@link NoAnswersYet}
+ * once {@code invitation} exposes that API. Every method joins the caller's transaction and reads only the given wedding.
  */
 public interface SeatingAttendance {
 

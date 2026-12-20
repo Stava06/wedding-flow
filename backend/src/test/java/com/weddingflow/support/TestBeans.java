@@ -17,7 +17,7 @@ public class TestBeans {
         return new MutableClock();
     }
 
-    /** Scripted RSVP answers for seating until slice 7.5's RsvpQueries exists (see the class). */
+    /** Scripted RSVP answers for seating until invitation exposes RsvpQueries (see the class). */
     @Bean
     @Primary
     ScriptedAttendance scriptedAttendance(JdbcClient jdbc) {

@@ -19,7 +19,7 @@ import com.weddingflow.shared.WeddingId;
  * guest, under the household's L2 {@code FOR SHARE} (the read and the write under one lock that
  * every RSVP waits for), so duplicate and out-of-order deliveries converge. Only a decline flags:
  * a seated guest without an answer (for example after a household move, LLD §6.6) isn't flagged.
- * Called by the {@code RsvpSubmitted} consumer, which is wired once slice 7.5 publishes that event.
+ * Called by the durable {@code RsvpSubmitted} consumer ({@code SeatingRsvpListener}).
  */
 @Component
 public class AttentionReconciler {

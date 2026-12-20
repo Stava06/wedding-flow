@@ -15,7 +15,7 @@ import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.WeddingId;
 
 /**
- * Test stand-in for the RSVP answers until slice 7.5's {@code RsvpQueries} exists: answers are
+ * Test stand-in for the RSVP answers until {@code invitation} exposes {@code RsvpQueries}: answers are
  * scripted per guest, and {@link #lockForSeating} takes the real L2 {@code FOR SHARE} on the
  * household's invitation (V8) before reading, as the adapter will, so the lock order of the
  * seating protocols is exercised for real. Unscripted guests have no answer.

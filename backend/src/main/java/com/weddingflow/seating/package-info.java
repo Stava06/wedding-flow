@@ -3,7 +3,7 @@
  * dependencies per HLD §5.1: {@code guest}, {@code invitation}, {@code wedding}, {@code audit}.
  * Public API: {@link com.weddingflow.seating.SeatingQueries}; it also provides the guest list's
  * {@code SEATING} facet and reacts to {@code GuestDeleted}, {@code GuestSeatRequirementChanged} and
- * {@code WeddingDeleted} (LLD §4.2). Publishes no events.
+ * {@code WeddingDeleted} (LLD §4.2) and, durably, to {@code RsvpSubmitted} (D-15). Publishes no events.
  */
 @ApplicationModule(
         displayName = "Seating",

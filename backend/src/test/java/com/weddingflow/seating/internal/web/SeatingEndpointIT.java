@@ -8,15 +8,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,11 +27,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import com.weddingflow.invitation.RsvpSubmitted;
 import com.weddingflow.seating.internal.app.AttentionReconciler;
 import com.weddingflow.seating.internal.app.RsvpStatus;
 import com.weddingflow.seating.internal.app.ScriptedAttendance;
 import com.weddingflow.shared.GuestId;
 import com.weddingflow.shared.HouseholdId;
+import com.weddingflow.shared.InvitationId;
 import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.support.AbstractPostgresIT;
@@ -59,6 +64,9 @@ class SeatingEndpointIT extends AbstractPostgresIT {
 
     @Autowired
     PlatformTransactionManager transactions;
+
+    @Autowired
+    ApplicationEventPublisher events;
 
     WeddingApi api;
     User alice;
@@ -300,6 +308,29 @@ class SeatingEndpointIT extends AbstractPostgresIT {
                 t)).as("re-confirming changes nothing else").isEqualTo(1);
     }
 
+    /** US-07 through the durable consumer: an RsvpSubmitted after commit flags the declined seat. */
+    @Test
+    void theRsvpSubmittedConsumerFlagsADeclinedSeat() throws Exception {
+        UUID t = table("Family", 5).id();
+        UUID g = attendingGuests("Levis", 1).getFirst();
+        assign(g, t, 201);
+        attendance.answer(g, RsvpStatus.DECLINED);
+
+        TransactionTemplate tx = new TransactionTemplate(transactions);
+        tenant.callAs(WeddingId.of(wedding), () -> tx.execute(status -> {
+            events.publishEvent(new RsvpSubmitted(WeddingId.of(wedding), InvitationId.of(UUID.randomUUID()),
+                    HouseholdId.of(householdOfUnchecked(g)), UUID.randomUUID(), Set.of(GuestId.of(g)),
+                    Instant.now()));
+            return null;
+        }));
+
+        Instant deadline = Instant.now().plusSeconds(10);
+        while (count("SELECT count(*) FROM seating.seat_assignment WHERE guest_id = ? AND needs_attention", g) == 0) {
+            assertThat(Instant.now()).as("the consumer flagged the seat").isBefore(deadline);
+            Thread.sleep(50);
+        }
+    }
+
     @Test
     void theGuestListShowsTheSeatingFacet() throws Exception {
         UUID t = table("Family", 5).id();
@@ -485,6 +516,14 @@ class SeatingEndpointIT extends AbstractPostgresIT {
     private UUID householdOf(UUID guest) throws SQLException {
         return UUID.fromString(rows("SELECT household_id::text AS h FROM guest.guest WHERE id = ?", guest)
                 .getFirst().get("h"));
+    }
+
+    private UUID householdOfUnchecked(UUID guest) {
+        try {
+            return householdOf(guest);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private int reconcile(UUID household, List<UUID> guests) {
