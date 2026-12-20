@@ -195,23 +195,28 @@ jobs:
             3. CI at the start of this run (head ${{ steps.pr.outputs.head_sha }}):
             ${{ steps.pr.outputs.ci }}
                If checks are pending, say so under "Verified"; never claim a result you did not see.
-            4. Write the review to ./claude-review-body.md. Its first line must be exactly
+            4. Write the review with the Write tool to the absolute path
+               ${{ github.workspace }}/claude-review-body.md (the only file you may write). Its first line must be exactly
                `## Verdict: READY TO MERGE` or `## Verdict: CHANGES REQUESTED`, followed by the sections
                Blocking / Non-blocking / Questions for the owner / Verified, and the line
                `Reviewed head: ${{ steps.pr.outputs.head_sha }}` at the end.
             5. Right before posting, check `gh pr view ${{ steps.pr.outputs.number }} --json headRefOid`.
                If it is no longer ${{ steps.pr.outputs.head_sha }}, do not post; stop and say so.
                Otherwise post exactly ONE review:
-               `gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md`
+               `gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ${{ github.workspace }}/claude-review-body.md`
                Never approve or request changes through GitHub; the verdict line carries the result.
+               Run each shell command on its own: no `cd`, pipes, `&&`, redirects or temp files, which
+               are not permitted and waste turns.
           # Read denies: /proc, /sys, /etc, /tmp, the runner's dot-files and dot-directories (~/.gitconfig, ~/.config …) and
           # the action's _temp. Never ~/** or /home/**: the checkout itself is under /home/runner/work.
+          # The review body is named by absolute path everywhere: the relative ./ rule did not match the path the
+          # Write tool used (PR #63 run 50692168749). Edit(//path) also covers the Write tool; Write(path) rules match nothing.
           claude_args: >-
             --model ${{ env.CLAUDE_MODEL }}
             --max-turns ${{ env.CLAUDE_MAX_TURNS }}
             --permission-mode default
             --add-dir pr-head
-            --allowedTools "Read,Glob,Grep,Edit(./claude-review-body.md),Write(./claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ./claude-review-body.md)"
+            --allowedTools "Read,Glob,Grep,Edit(/${{ github.workspace }}/claude-review-body.md),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr review ${{ steps.pr.outputs.number }} --comment --body-file ${{ github.workspace }}/claude-review-body.md)"
             --disallowedTools "NotebookEdit,WebFetch,WebSearch,Bash(git *),Bash(gh pr review * --approve*),Bash(gh pr review * -a*),Bash(gh pr review * --request-changes*),Bash(gh pr review * -r*),Bash(gh pr merge *),Bash(gh api *),Bash(*$*),Bash(*`*),Read(//proc/**),Read(//sys/**),Read(//etc/**),Read(~/.*),Read(~/.*/**),Read(//home/runner/work/_temp/**),Read(//tmp/**)"
 
       - name: Show Claude's final message in the job summary
