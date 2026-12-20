@@ -65,7 +65,7 @@ public interface TenantContext {
     Optional<WeddingId> wedding();
     void bindUser(UserId user);            // request filter, provisioning
     void bindWedding(WeddingId wedding);   // WeddingAccess, public token resolution, async listeners
-    <T> T callAs(WeddingId wedding, Supplier<T> work);   // jobs: bind, run, restore
+    <T> T callAs(WeddingId wedding, Supplier<T> work);   // bind, run, restore; in an open tx also set_config now and back (§8.2); return ids/DTOs, not entities
     void clear();                          // slice 7.1: the request filter's finally block (no thread-local leak)
 }
 
@@ -1180,6 +1180,8 @@ public final class TenantAwareJpaDialect extends HibernateJpaDialect {
 This covers the three "learned mid-transaction" cases (TEN §6.2: provisioning's `app.user_id`, the public RSVP's wedding from the token, wedding creation's new id), `@ApplicationModuleListener` consumers (their `REQUIRES_NEW` transaction is opened by the proxy **before** the method body can bind), and account deletion's per-wedding rebinding.
 
 `bindUser` works the same way for `app.user_id`. The request filter binds the user (from the session's `WF_USER_ID`) before the controller runs and clears it in `finally`. `callAs(w, work)` (jobs) binds, runs `work` (which opens its own transaction, so the begin hook applies), and restores the previous value. *(Slice 7.6: called inside an open transaction, as the `@ApplicationModuleListener` consumers do, it also runs `set_config('app.wedding_id', w, true)` at once, flushing pending JPA writes first when another wedding was bound, then flushes and sets the previous value back after `work`. Before 7.6 it only set the thread-local, which made those listeners see no rows once RLS was on.)*
+
+**Rule: inside a transaction, `callAs` returns ids or DTOs, never managed entities.** After the restore, the rest of the transaction runs under the previous wedding's `app.wedding_id`. A lazy association of an entity loaded inside `work`, initialized after `callAs` returns, would run its query under that previous context and, with RLS, silently load 0 rows instead of failing. Map to an id or DTO inside `work`; load again under the right binding if an entity is needed later. (Docs-only rule: a static guard can't see what a lambda returns, so this is enforced in review.)
 
 `ThreadLocal` and not `ScopedValue`: binding must happen in the middle of a method (after the token lookup), which a lexically scoped value can't express. Virtual threads (ADR-002) are fine with `ThreadLocal` here because the value is small and always cleared.
 

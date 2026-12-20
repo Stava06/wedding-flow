@@ -82,6 +82,8 @@ class DefaultTenantContext implements TenantContext {
      * pushed with {@code set_config(…, true)} at once, as {@link #bindWedding} does, and the
      * previous setting is pushed back after the work, so the rest of the transaction runs under
      * the context it had before (slice 7.6: without this the listener saw no rows under RLS).
+     * Callers inside a transaction must return ids or DTOs, never managed entities: a lazy load
+     * after the restore runs under the previous wedding and sees 0 rows (see {@link TenantContext}).
      */
     @Override
     public <T> T callAs(WeddingId wedding, Supplier<T> work) {
