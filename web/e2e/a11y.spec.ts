@@ -1,4 +1,4 @@
-// axe-core on every slice 7.2 and 7.3 route, in the light and the dark theme (D-70), in a real browser so
+// axe-core on every slice 7.2, 7.3 and 7.4 route, in the light and the dark theme (D-70), in a real browser so
 // colour contrast is checked too (jsdom can't compute it; src/test/weddings.a11y.test.tsx covers
 // the rest without contrast).
 import AxeBuilder from '@axe-core/playwright';
@@ -84,6 +84,38 @@ const SCREENS: Screen[] = [
       await page.getByRole('button', { name: isolated('Edit Ruth Levi') }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
     },
+  },
+  {
+    name: 'invitations with a selection',
+    path: `/weddings/${WEDDING_ID}/invitations`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      await expect(page.getByRole('row', { name: isolated('The Levi family') })).toContainText('Not sent');
+      await page.getByRole('checkbox', { name: isolated('Select The Cohens') }).check();
+      await expect(page.getByRole('region', { name: 'Bulk actions' })).toBeVisible();
+    },
+  },
+  {
+    name: 'invitations: send dialog',
+    path: `/weddings/${WEDDING_ID}/invitations`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      await page.getByRole('checkbox', { name: 'Select all 2 on this page' }).check();
+      await page.getByRole('button', { name: 'Send email…' }).click();
+      await expect(page.getByRole('dialog', { name: 'Send invitation emails' })).toContainText('2 have no email');
+    },
+  },
+  {
+    name: 'invitations (viewer, completed)',
+    path: `/weddings/${WEDDING_ID}/invitations`,
+    setup: (bff) => {
+      withGuests(bff, { myRole: 'VIEWER', status: 'COMPLETED', completedAt: '2026-12-16T00:00:00Z' });
+    },
+    ready: (page) => expect(page.getByRole('row', { name: isolated('The Levi family') })).toContainText('Not sent'),
   },
   {
     name: 'settings: tags',

@@ -20,6 +20,7 @@ import type {
   Wedding,
 } from '../src/api/generated/model';
 import { FakeGuests } from './fakeGuests';
+import { FakeInvitations } from './fakeInvitations';
 
 export const CSRF_TOKEN = 'e2e-csrf-token';
 export const ME_ID = '0190a1b2-0000-7000-8000-0000000000aa';
@@ -155,6 +156,8 @@ export class FakeBff {
   readonly meals = new Map<string, MealOption[]>();
   /** The guest module of each wedding (slice 7.3): households, guests, tags, imports. */
   readonly guests = new Map<string, FakeGuests>();
+  /** The invitation module of each wedding (slice 7.4), over the households of `guests`. */
+  readonly invitations = new Map<string, FakeInvitations>();
   /** Invite token → the wedding and role it grants. */
   readonly inviteTokens = new Map<string, { weddingId: string; role: 'OWNER' | 'EDITOR' }>();
   readonly requests: RecordedRequest[] = [];
@@ -172,7 +175,9 @@ export class FakeBff {
     ]);
     this.invites.set(wedding.id, []);
     this.meals.set(wedding.id, []);
-    this.guests.set(wedding.id, new FakeGuests());
+    const guests = new FakeGuests();
+    this.guests.set(wedding.id, guests);
+    this.invitations.set(wedding.id, new FakeInvitations(guests));
     return wedding;
   }
 
@@ -373,6 +378,14 @@ export class FakeBff {
       const store = this.guests.get(weddingId) ?? new FakeGuests();
       this.guests.set(weddingId, store);
       const reply = store.handle({ method, rest, url, body, request, requireRole, requireWritable });
+      return reply ?? this.unknown(method, path);
+    }
+    if (/^invitations(\/|$)/.test(rest)) {
+      const store = this.guests.get(weddingId) ?? new FakeGuests();
+      this.guests.set(weddingId, store);
+      const invitations = this.invitations.get(weddingId) ?? new FakeInvitations(store);
+      this.invitations.set(weddingId, invitations);
+      const reply = invitations.handle({ method, rest, url, body, request, wedding, requireRole, requireWritable });
       return reply ?? this.unknown(method, path);
     }
     return this.unknown(method, path);
