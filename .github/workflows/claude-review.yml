@@ -46,7 +46,7 @@ env:
   # The owner's model choice (D-82). One-line change.
   CLAUDE_MODEL: claude-opus-5-5
   # Hard cap on Claude's turns per review (cost policy). Parallel tool calls share one turn.
-  CLAUDE_MAX_TURNS: "15"
+  CLAUDE_MAX_TURNS: "30"  # a real review took 22 (PR #46); the action fails a run that exceeds the cap
   REVIEW_LABEL: claude-review
 
 jobs:
@@ -60,7 +60,7 @@ jobs:
        github.event.pull_request.head.repo.full_name == github.repository &&
        (github.event.action != 'labeled' || github.event.label.name == 'claude-review'))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     # Job-level, so a skipped run (another label added) never cancels a running review.
     concurrency:
       group: claude-review-${{ github.event.pull_request.number || inputs.pr_number }}
@@ -227,7 +227,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the posted review and write the job summary
-        if: steps.pr.outputs.skip == 'false'
+        # always(): a review can be posted even when the action step itself fails afterwards.
+        if: always() && steps.pr.outputs.skip == 'false'
         env:
           PR: ${{ steps.pr.outputs.number }}
           HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
