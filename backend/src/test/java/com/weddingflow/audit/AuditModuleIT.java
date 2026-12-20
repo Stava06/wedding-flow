@@ -30,6 +30,7 @@ import com.weddingflow.audit.internal.app.AuditRetention;
 import com.weddingflow.platform.web.TraceIds;
 import com.weddingflow.shared.InvitationId;
 import com.weddingflow.shared.UserId;
+import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.PostgresTestContainer;
@@ -63,6 +64,9 @@ class AuditModuleIT {
     @Autowired
     TransactionTemplate tx;
 
+    @Autowired
+    TenantContext tenant;
+
     @AfterEach
     void clearMdc() {
         MDC.remove(TraceIds.MDC_KEY);
@@ -92,10 +96,10 @@ class AuditModuleIT {
         Map<String, Integer> counts = new LinkedHashMap<>();
         counts.put("removed", 1);
         counts.put("guests", 3);
-        tx.executeWithoutResult(status -> auditLog.record(new AuditEntry(
+        asWedding(wedding, () -> tx.executeWithoutResult(status -> auditLog.record(new AuditEntry(
                 Optional.of(WeddingId.of(wedding)), new Actor.User(UserId.of(user)), AuditAction.MEMBER_REMOVED,
                 Optional.of(new TargetRef("WEDDING_MEMBER", member)),
-                new AuditDetails(Map.of("householdId", household), counts))));
+                new AuditDetails(Map.of("householdId", household), counts)))));
 
         Map<String, String> row = rowWhere("wedding_id", wedding);
         assertThat(row).containsEntry("actor_kind", "USER")
@@ -131,12 +135,12 @@ class AuditModuleIT {
         UUID invitation = UUID.randomUUID();
         UUID otherWedding = UUID.randomUUID();
         tx.executeWithoutResult(status -> {
-            auditLog.record(new AuditEntry(Optional.of(WeddingId.of(wedding)),
+            asWedding(wedding, () -> auditLog.record(new AuditEntry(Optional.of(WeddingId.of(wedding)),
                     new Actor.GuestLink(new InvitationId(invitation)), AuditAction.LINK_REVEALED,
-                    Optional.empty(), AuditDetails.none()));
-            auditLog.record(new AuditEntry(Optional.of(WeddingId.of(otherWedding)),
+                    Optional.empty(), AuditDetails.none())));
+            asWedding(otherWedding, () -> auditLog.record(new AuditEntry(Optional.of(WeddingId.of(otherWedding)),
                     new Actor.System("wedding-retention"), AuditAction.WEDDING_DELETED,
-                    Optional.empty(), AuditDetails.none()));
+                    Optional.empty(), AuditDetails.none())));
         });
 
         assertThat(rowWhere("wedding_id", wedding))
@@ -152,11 +156,11 @@ class AuditModuleIT {
     @Test
     void entryRollsBackWithTheCallersTransaction() throws SQLException {
         UUID wedding = UUID.randomUUID();
-        tx.executeWithoutResult(status -> {
+        asWedding(wedding, () -> tx.executeWithoutResult(status -> {
             auditLog.record(new AuditEntry(Optional.of(WeddingId.of(wedding)), new Actor.User(UserId.of(UUID.randomUUID())),
                     AuditAction.WEDDING_CANCELLED, Optional.empty(), AuditDetails.none()));
             status.setRollbackOnly();
-        });
+        }));
 
         assertThat(count("wedding_id", wedding)).isZero();
     }
@@ -176,8 +180,9 @@ class AuditModuleIT {
     void malformedTraceIdIsNotStored() throws SQLException {
         UUID wedding = UUID.randomUUID();
         MDC.put(TraceIds.MDC_KEY, "not a trace id: alice@example.test");
-        tx.executeWithoutResult(status -> auditLog.record(new AuditEntry(Optional.of(WeddingId.of(wedding)),
-                new Actor.System("test"), AuditAction.WEDDING_DELETED, Optional.empty(), AuditDetails.none())));
+        asWedding(wedding, () -> tx.executeWithoutResult(status -> auditLog.record(new AuditEntry(
+                Optional.of(WeddingId.of(wedding)), new Actor.System("test"), AuditAction.WEDDING_DELETED,
+                Optional.empty(), AuditDetails.none()))));
 
         assertThat(rowWhere("wedding_id", wedding)).containsEntry("correlation_id", null);
     }
@@ -233,5 +238,13 @@ class AuditModuleIT {
                 return rs.getInt(1);
             }
         }
+    }
+
+    /** V11: an entry for a wedding is written under that wedding's context (the audit_append policy). */
+    private void asWedding(UUID wedding, Runnable work) {
+        tenant.callAs(WeddingId.of(wedding), () -> {
+            work.run();
+            return null;
+        });
     }
 }

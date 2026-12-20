@@ -1,5 +1,6 @@
 package com.weddingflow.notification;
 
+import static com.weddingflow.support.PostgresTestContainer.actAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -40,28 +41,30 @@ class NotificationSchemaIT extends AbstractPostgresIT {
     @Test
     void messageChecksRejectInvalidRows() throws SQLException {
         try (Connection app = PostgresTestContainer.connectAsApp()) {
+            UUID w = UUID.randomUUID();
+            actAs(app, null, w);
             String base = "INSERT INTO notification.email_message (id, wedding_id, kind, content_ref, recipient_email, "
                     + "locale, idempotency_key, coalesce_key, status, attempts, claimed_until, finished_at) VALUES ";
-            assertSqlState(app, "23514", base + "(gen_random_uuid(), gen_random_uuid(), 'SPAM', gen_random_uuid(), "
+            assertSqlState(app, "23514", base + "(gen_random_uuid(), '" + w + "', 'SPAM', gen_random_uuid(), "
                     + "'a@b.test', 'en', 'k1', NULL, 'PENDING', 0, NULL, NULL)");
-            assertSqlState(app, "23514", base + "(gen_random_uuid(), gen_random_uuid(), 'INVITATION', gen_random_uuid(), "
+            assertSqlState(app, "23514", base + "(gen_random_uuid(), '" + w + "', 'INVITATION', gen_random_uuid(), "
                     + "'a@b.test', 'fr', 'k2', NULL, 'PENDING', 0, NULL, NULL)");
             // neither key
-            assertSqlState(app, "23514", base + "(gen_random_uuid(), gen_random_uuid(), 'INVITATION', gen_random_uuid(), "
+            assertSqlState(app, "23514", base + "(gen_random_uuid(), '" + w + "', 'INVITATION', gen_random_uuid(), "
                     + "'a@b.test', 'en', NULL, NULL, 'PENDING', 0, NULL, NULL)");
             // 7 attempts
-            assertSqlState(app, "23514", base + "(gen_random_uuid(), gen_random_uuid(), 'INVITATION', gen_random_uuid(), "
+            assertSqlState(app, "23514", base + "(gen_random_uuid(), '" + w + "', 'INVITATION', gen_random_uuid(), "
                     + "'a@b.test', 'en', 'k3', NULL, 'PENDING', 7, NULL, NULL)");
             // SENDING without a lease
-            assertSqlState(app, "23514", base + "(gen_random_uuid(), gen_random_uuid(), 'INVITATION', gen_random_uuid(), "
+            assertSqlState(app, "23514", base + "(gen_random_uuid(), '" + w + "', 'INVITATION', gen_random_uuid(), "
                     + "'a@b.test', 'en', 'k4', NULL, 'SENDING', 1, NULL, NULL)");
             // terminal without finished_at, live with finished_at
-            assertSqlState(app, "23514", base + "(gen_random_uuid(), gen_random_uuid(), 'INVITATION', gen_random_uuid(), "
+            assertSqlState(app, "23514", base + "(gen_random_uuid(), '" + w + "', 'INVITATION', gen_random_uuid(), "
                     + "'a@b.test', 'en', 'k5', NULL, 'CANCELLED', 0, NULL, NULL)");
-            assertSqlState(app, "23514", base + "(gen_random_uuid(), gen_random_uuid(), 'INVITATION', gen_random_uuid(), "
+            assertSqlState(app, "23514", base + "(gen_random_uuid(), '" + w + "', 'INVITATION', gen_random_uuid(), "
                     + "'a@b.test', 'en', 'k6', NULL, 'PENDING', 0, NULL, now())");
             // over-long address
-            assertSqlState(app, "23514", base + "(gen_random_uuid(), gen_random_uuid(), 'INVITATION', gen_random_uuid(), "
+            assertSqlState(app, "23514", base + "(gen_random_uuid(), '" + w + "', 'INVITATION', gen_random_uuid(), "
                     + "repeat('a', 314) || '@b.test', 'en', 'k7', NULL, 'PENDING', 0, NULL, NULL)");
         }
     }
@@ -70,6 +73,7 @@ class NotificationSchemaIT extends AbstractPostgresIT {
     void idempotencyKeyIsUniqueAndOnlyOnePendingRowPerCoalesceKey() throws SQLException {
         UUID wedding = UUID.randomUUID();
         try (Connection app = PostgresTestContainer.connectAsApp()) {
+            actAs(app, null, wedding);            // V11: reads of the queue are tenant-scoped
             insertKeyed(app, wedding, "inv:dup");
             assertSqlState(app, "23505", keyedInsert(wedding, "inv:dup"));
 
@@ -87,10 +91,16 @@ class NotificationSchemaIT extends AbstractPostgresIT {
     void attemptsBelongToTheirMessagesWeddingAndCascadeOnDelete() throws SQLException {
         UUID wedding = UUID.randomUUID();
         try (Connection app = PostgresTestContainer.connectAsApp()) {
+            actAs(app, null, wedding);
             UUID message = insertKeyed(app, wedding, "inv:attempts");
-            // Composite FK: the attempt's wedding must be the message's.
-            assertSqlState(app, "23503", "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome) "
+            // Composite FK: the attempt's wedding must be the message's. As wf_app the RLS WITH CHECK
+            // rejects another wedding first (V11); the superuser shows the FK still holds on its own.
+            assertSqlState(app, "42501", "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome) "
                     + "VALUES (gen_random_uuid(), '" + message + "', 1, 'SENT')");
+            try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
+                assertSqlState(su, "23503", "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome) "
+                        + "VALUES (gen_random_uuid(), '" + message + "', 1, 'SENT')");
+            }
             execute(app, "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome) "
                     + "VALUES ('" + wedding + "', '" + message + "', 1, 'TRANSIENT_FAILURE')");
             assertSqlState(app, "23505", "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome) "
@@ -154,6 +164,7 @@ class NotificationSchemaIT extends AbstractPostgresIT {
                     + "'a@b.test', 'en', 'bulk:' || g FROM generate_series(1, 120) g");
         }
         try (Connection app = PostgresTestContainer.connectAsApp()) {
+            actAs(app, null, wedding);            // V11: reads of the queue are tenant-scoped
             assertThat(scalar(app, "SELECT count(*)::text FROM notification.claim_due_emails(1000000, interval '10 years')"))
                     .isEqualTo("100");
             assertThat(scalar(app, """
@@ -220,6 +231,7 @@ class NotificationSchemaIT extends AbstractPostgresIT {
             fixture(su, wedding, "PENDING", 6, "now() - interval '1 hour'", null);
         }
         try (Connection app = PostgresTestContainer.connectAsApp()) {
+            actAs(app, null, wedding);            // V11: reads of the queue are tenant-scoped
             assertThat(strings(app, "SELECT id::text || ':' || attempts FROM notification.claim_due_emails(100, interval '2 minutes')"))
                     .containsExactlyInAnyOrder(due + ":1", expired + ":3");
             assertThat(scalar(app, "SELECT status FROM notification.email_message WHERE id = '" + notYet + "'")).isEqualTo("PENDING");
@@ -237,6 +249,7 @@ class NotificationSchemaIT extends AbstractPostgresIT {
         }
         try (Connection app = PostgresTestContainer.connectAsApp();
              Connection su = PostgresTestContainer.connectAsSuperuser()) {
+            actAs(app, null, wedding);            // V11: reads of the queue are tenant-scoped
             for (int claim = 1; claim <= 6; claim++) {
                 assertThat(strings(app, "SELECT attempts::text FROM notification.claim_due_emails(10, interval '1 minute')"))
                         .containsExactly(String.valueOf(claim));
@@ -271,6 +284,7 @@ class NotificationSchemaIT extends AbstractPostgresIT {
                     + wedding + "', '" + old + "', 1, 'SENT')");
         }
         try (Connection app = PostgresTestContainer.connectAsApp()) {
+            actAs(app, null, wedding);            // V11: reads of the queue are tenant-scoped
             assertThat(scalar(app, "SELECT notification.purge_finished_emails()::text")).isEqualTo("3");
             assertThat(strings(app, "SELECT id::text FROM notification.email_message WHERE wedding_id = '" + wedding + "'"))
                     .containsExactlyInAnyOrder(justInside.toString(), pending.toString());

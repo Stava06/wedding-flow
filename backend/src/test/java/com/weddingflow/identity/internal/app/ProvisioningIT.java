@@ -25,6 +25,7 @@ import com.weddingflow.identity.internal.domain.OidcIdentity;
 import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.UserId;
 import com.weddingflow.support.AbstractPostgresIT;
+import com.weddingflow.support.PostgresTestContainer;
 
 /**
  * First-login provisioning (IAM-3), US-01 and CONCURRENCY §1's test: concurrent first requests
@@ -96,7 +97,7 @@ class ProvisioningIT extends AbstractPostgresIT {
     void personalWorkspaceIsOwnedByTheUserWithTheFixedName() {
         UserId user = provisioning.ensureProvisioned(identity("ws-" + UUID.randomUUID(), null, null));
 
-        assertThat(jdbc.sql("""
+        assertThat(PostgresTestContainer.superuserJdbc().sql("""
                 SELECT w.kind || '|' || w.name || '|' || m.role
                   FROM identity.workspace w JOIN identity.workspace_member m ON m.workspace_id = w.id
                  WHERE w.personal_for_user_id = :id AND m.user_id = :id
@@ -124,9 +125,9 @@ class ProvisioningIT extends AbstractPostgresIT {
     private void assertExactlyOneOfEach(UserId user, String subject) {
         assertThat(jdbc.sql("SELECT count(*) FROM identity.app_user WHERE issuer = :iss AND subject = :sub")
                 .param("iss", ISSUER).param("sub", subject).query(Long.class).single()).isEqualTo(1L);
-        assertThat(jdbc.sql("SELECT count(*) FROM identity.workspace WHERE personal_for_user_id = :id")
+        assertThat(PostgresTestContainer.superuserJdbc().sql("SELECT count(*) FROM identity.workspace WHERE personal_for_user_id = :id")
                 .param("id", user.value()).query(Long.class).single()).isEqualTo(1L);
-        assertThat(jdbc.sql("SELECT count(*) FROM identity.workspace_member WHERE user_id = :id AND role = 'OWNER'")
+        assertThat(PostgresTestContainer.superuserJdbc().sql("SELECT count(*) FROM identity.workspace_member WHERE user_id = :id AND role = 'OWNER'")
                 .param("id", user.value()).query(Long.class).single()).isEqualTo(1L);
     }
 

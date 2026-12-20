@@ -85,7 +85,37 @@ public final class PostgresTestContainer {
         return DriverManager.getConnection(weddingflowJdbcUrl(), "wf_app", APP_PASSWORD);
     }
 
+    /** The migration role ({@code BYPASSRLS}); for the D-21 backfill test (TENANCY T9) only. */
+    public static Connection connectAsOwner() throws SQLException {
+        return DriverManager.getConnection(weddingflowJdbcUrl(), "wf_owner", OWNER_PASSWORD);
+    }
+
     public static Connection connectAsReadonly() throws SQLException {
         return DriverManager.getConnection(weddingflowJdbcUrl(), "wf_readonly", READONLY_PASSWORD);
+    }
+
+    /**
+     * Test only: sets the RLS context for the rest of a direct {@code wf_app} session (TENANCY §3),
+     * so schema tests can exercise constraints under row-level security. Session-level on purpose:
+     * these connections run in autocommit and are closed by the test. Application code may only
+     * use {@code set_config(…, true)} (ArchitectureTest R11); {@code null} clears a value.
+     */
+    public static void actAs(Connection app, UUID user, UUID wedding) throws SQLException {
+        try (var ps = app.prepareStatement(
+                "SELECT set_config('app.user_id', ?, false), set_config('app.wedding_id', ?, false)")) {
+            ps.setString(1, user == null ? "" : user.toString());
+            ps.setString(2, wedding == null ? "" : wedding.toString());
+            ps.execute();
+        }
+    }
+
+    /**
+     * Test only: a {@code JdbcClient} as the container superuser, which is not subject to RLS, for
+     * asserting stored state across users and weddings. Never for the code under test.
+     */
+    public static org.springframework.jdbc.core.simple.JdbcClient superuserJdbc() {
+        return org.springframework.jdbc.core.simple.JdbcClient.create(
+                new org.springframework.jdbc.datasource.SimpleDriverDataSource(
+                        new org.postgresql.Driver(), weddingflowJdbcUrl(), SUPERUSER, SUPERUSER_PASSWORD));
     }
 }
