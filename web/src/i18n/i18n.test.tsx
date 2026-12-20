@@ -127,6 +127,9 @@ const SAMPLE_VALUES = {
   when: 'Jun 5, 2027, 2:02 PM',
   from: 'Fish',
   to: 'Vegetarian',
+  details: 'child',
+  free: 3,
+  seated: 96,
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */

@@ -1,0 +1,159 @@
+import { useRef, useState } from 'react';
+import { Button, Header, Menu, MenuItem, MenuSection, Popover, useDrag } from 'react-aria-components';
+import type { SeatingGuest, SeatingTable } from '../../api/generated/model';
+import { fits, freeSeats } from '../../api/seating';
+import { useI18n } from '../../i18n/I18nProvider';
+import { GUEST_DRAG_TYPE, useSeating } from './seatingContext';
+
+export const menuItem =
+  'flex min-h-target-min cursor-default items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none data-disabled:text-fg-muted data-focused:bg-selected';
+export const menuHeader = 'px-3 py-1 text-sm font-semibold text-fg-muted';
+export const popover = 'z-(--wf-z-popover) max-h-[60vh] min-w-sidebar overflow-auto rounded-md border border-line-strong bg-canvas p-1 shadow-2';
+const chipClass =
+  'inline-flex min-h-target-min max-w-full items-center gap-1 rounded-full border border-line-strong bg-canvas px-3 text-sm text-fg data-hovered:bg-surface data-pressed:bg-sunken';
+
+/** A table as a menu choice: "Table 4 · 3 of 10 free", or "full (unavailable)" (wireframe, §2.7). */
+export function useTableChoice() {
+  const { t } = useI18n();
+  return (table: SeatingTable, guests: readonly SeatingGuest[]) => {
+    const available = fits(table, guests);
+    return {
+      available,
+      label: available
+        ? t('seating.menu.tableFree', { table: table.name, free: freeSeats(table), capacity: table.capacity })
+        : t('seating.menu.tableFull', { table: table.name }),
+    };
+  };
+}
+
+/** The chip's details after the name: age group, "no seat" for infants without one (D-19), the D-15 flag. */
+function useChipDetails() {
+  const { t } = useI18n();
+  return (guest: SeatingGuest, needsAttention: boolean): string[] => {
+    const details: string[] = [];
+    if (guest.ageGroup === 'CHILD') details.push(t('seating.chip.child'));
+    if (guest.ageGroup === 'INFANT') details.push(guest.needsSeat ? t('seating.chip.infant') : t('seating.chip.infantNoSeat'));
+    if (needsAttention) details.push(t('seating.chip.declined'));
+    return details;
+  };
+}
+
+/**
+ * A guest (UX.md §6.10, ACCESSIBILITY_AND_I18N §2.7): for an editor a focusable button that opens
+ * the "Seat at… / Move to… / Unseat" menu (Enter, Space, a click or a tap: the single-pointer
+ * alternative to dragging, 2.5.7), and a drag source for pointer users (React Aria `useDrag`). For
+ * a VIEWER plain text.
+ */
+export function GuestChip({ guest, needsAttention = false }: { guest: SeatingGuest; needsAttention?: boolean }) {
+  const { t } = useI18n();
+  const { tables, canEdit, guestName, place, setBusy } = useSeating();
+  const tableChoice = useTableChoice();
+  const details = useChipDetails()(guest, needsAttention);
+  const name = guestName(guest);
+  const text = details.length === 0 ? name : t('seating.chip.withDetails', { name, details: details.join(', ') });
+  // The menu is the keyboard path, so the drag needs no separate drag button: only the native
+  // drag handlers are used (`hasDragButton` keeps React Aria's own Enter-to-drag off the chip).
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpenState] = useState(false);
+  const setOpen = (value: boolean) => {
+    setOpenState(value);
+    setBusy(`menu:${guest.guestId}`, value);
+  };
+  const { dragProps, isDragging } = useDrag({
+    hasDragButton: true,
+    isDisabled: !canEdit,
+    getItems: () => [{ [GUEST_DRAG_TYPE]: guest.guestId, 'text/plain': name }],
+    getAllowedDropOperations: () => ['move'],
+    onDragStart: () => {
+      setBusy(`drag:${guest.guestId}`, true);
+    },
+    onDragEnd: () => {
+      setBusy(`drag:${guest.guestId}`, false);
+    },
+  });
+
+  const content = (
+    <>
+      {needsAttention && <span aria-hidden="true">⚠</span>}
+      <span className="truncate">
+        <bdi>{name}</bdi>
+        {details.length > 0 && <span className="text-fg-muted"> · {details.join(', ')}</span>}
+      </span>
+    </>
+  );
+
+  if (!canEdit) {
+    return (
+      <span className={`${chipClass} ${needsAttention ? 'border-warning-fg' : ''}`} title={text}>
+        {content}
+      </span>
+    );
+  }
+
+  const others = tables.filter((table) => table.id !== guest.tableId);
+  const seated = guest.tableId !== null;
+  return (
+    <div
+      draggable={dragProps.draggable === 'true'}
+      onDragStart={dragProps.onDragStart}
+      onDrag={dragProps.onDrag}
+      onDragEnd={dragProps.onDragEnd}
+      className={`max-w-full ${isDragging ? 'opacity-50' : ''}`}
+      title={text}
+    >
+      {/* Not a MenuTrigger: that opens on pointer down, which would turn every drag into a menu.
+          The menu opens on press (pointer up, Enter or Space), so a drag never opens it. */}
+      <Button
+        ref={trigger}
+        aria-label={text}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onPress={() => {
+          setOpen(true);
+        }}
+        className={`${chipClass} ${needsAttention ? 'border-warning-fg' : ''}`}
+      >
+        {content}
+      </Button>
+      <Popover triggerRef={trigger} isOpen={open} onOpenChange={setOpen} placement="bottom start" className={popover}>
+          <Menu
+            autoFocus="first"
+            onClose={() => {
+              setOpen(false);
+            }}
+            className="outline-none"
+            aria-label={seated ? t('seating.menu.move', { name }) : t('seating.menu.seat', { name })}
+            onAction={(key) => {
+              const id = String(key);
+              if (id === 'unseat') place(guest.guestId, null);
+              else if (id.startsWith('table:')) place(guest.guestId, id.slice('table:'.length));
+            }}
+          >
+            <MenuSection>
+              <Header className={menuHeader}>{seated ? t('seating.menu.move', { name }) : t('seating.menu.seat', { name })}</Header>
+              {others.map((table) => {
+                const choice = tableChoice(table, [guest]);
+                return (
+                  <MenuItem key={table.id} id={`table:${table.id}`} isDisabled={!choice.available} textValue={choice.label} className={menuItem}>
+                    {choice.label}
+                  </MenuItem>
+                );
+              })}
+              {others.length === 0 ? (
+                <MenuItem id="none" isDisabled className={menuItem}>
+                  {t('seating.menu.noTables')}
+                </MenuItem>
+              ) : null}
+            </MenuSection>
+            {seated ? (
+              <MenuSection>
+                <MenuItem id="unseat" className={menuItem}>
+                  {t('seating.menu.unseat')}
+                </MenuItem>
+              </MenuSection>
+            ) : null}
+          </Menu>
+      </Popover>
+    </div>
+  );
+}
