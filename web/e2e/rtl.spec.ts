@@ -19,6 +19,7 @@ async function expectNoHorizontalOverflow(page: Page) {
 
 const SCREENS = [
   { name: 'create wedding', path: '/weddings/new', heading: 'Create a wedding', sideNav: false },
+  { name: 'dashboard', path: `/weddings/${WEDDING_ID}`, heading: 'Dashboard', sideNav: true },
   { name: 'settings', path: `/weddings/${WEDDING_ID}/settings`, heading: 'Settings', sideNav: true },
   { name: 'members', path: `/weddings/${WEDDING_ID}/settings/members`, heading: 'Members', sideNav: true },
   { name: 'cancel or delete', path: `/weddings/${WEDDING_ID}/settings/danger`, heading: 'Cancel or delete wedding', sideNav: true },

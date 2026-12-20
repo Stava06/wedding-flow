@@ -2,7 +2,7 @@
 // `document.cookie` by a jar the handlers can write to (jsdom rejects `__Host-` cookies on http).
 // Installed for every test by setup.ts; tests change `api.routes` before rendering.
 import { vi, type Mock } from 'vitest';
-import type { Me, Wedding } from '../api/generated/model';
+import type { Dashboard, Me, Wedding } from '../api/generated/model';
 import { CSRF_COOKIE } from '../api/http/fetcher';
 
 export const ME_PATH = 'GET /api/v1/users/me';
@@ -57,6 +57,24 @@ export function weddingDetail(overrides: Partial<Wedding> = {}): Wedding {
     version: 3,
     createdAt: '2026-12-01T10:00:00Z',
     updatedAt: '2026-12-01T10:00:00Z',
+    ...overrides,
+  };
+}
+
+/** A `Dashboard` (getDashboard) of an empty wedding; tests override what they check. Synthetic. */
+export function dashboard(overrides: Partial<Dashboard> = {}): Dashboard {
+  return {
+    generatedAt: new Date().toISOString(),
+    guests: { invited: 0, attending: 0, declined: 0, noAnswer: 0 },
+    attendingByAgeGroup: { adult: 0, child: 0, infant: 0 },
+    meals: [],
+    attendingWithoutMeal: 0,
+    households: { invited: 0, responded: 0 },
+    responseRate: 0,
+    rsvpDeadline: '2027-05-30',
+    daysUntilDeadline: 160,
+    invitations: { NOT_SENT: 0, SENDING: 0, SENT: 0, OPENED: 0, RESPONDED: 0, FAILED: 0, REVOKED: 0 },
+    seating: { attendingSeated: 0, attendingUnseated: 0, needsAttention: 0, seatsTaken: 0, totalCapacity: 0 },
     ...overrides,
   };
 }
@@ -117,6 +135,8 @@ export function installMockApi(): void {
     [`GET /api/v1/weddings/${WEDDING_ID}/tags`, () => json([])],
     // The household editor's invitation section (slice 7.4): none by default.
     [`GET /api/v1/weddings/${WEDDING_ID}/invitations`, () => json({ items: [], page: 0, size: 1, totalItems: 0 })],
+    // The dashboard (slice 7.7, the wedding's index route) and the invitations' filter-chip counts.
+    [`GET /api/v1/weddings/${WEDDING_ID}/dashboard`, () => json(dashboard())],
     // The read-only banner lists members (ownerless line); by default the caller is the owner.
     [
       `GET /api/v1/weddings/${WEDDING_ID}/members`,

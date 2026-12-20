@@ -1,6 +1,7 @@
 import { lazy, type ComponentType } from 'react';
 import type { RouteObject } from 'react-router';
 import { AppEntryPage } from '../pages/AppEntryPage';
+import { DashboardPage } from '../pages/dashboard/DashboardPage';
 import { InvitePage } from '../pages/InvitePage';
 import { LandingPage } from '../pages/LandingPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
@@ -15,9 +16,9 @@ import { RootRouteError, RouteError } from '../shell/RouteError';
 import { WeddingLayout } from '../shell/WeddingLayout';
 
 // Rarely visited screens are split into their own chunks (Vite emits them as same-origin files, so
-// the CSP's script-src 'self' covers them). The list and the shell stay in the main chunk, and so
-// does /invite: its token must leave the address bar before any network round trip (API.md §B2
-// step 1; main.tsx also strips it before the router renders).
+// the CSP's script-src 'self' covers them). The list, the dashboard (a wedding's landing screen) and
+// the shell stay in the main chunk, and so does /invite: its token must leave the address bar before
+// any network round trip (API.md §B2 step 1; main.tsx also strips it before the router renders).
 const CreateWeddingPage = lazy(() => import('../pages/CreateWeddingPage').then((m) => ({ default: m.CreateWeddingPage })));
 const SettingsPage = lazy(() => import('../pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const MembersPage = lazy(() => import('../pages/settings/MembersPage').then((m) => ({ default: m.MembersPage })));
@@ -80,7 +81,7 @@ export const routes: RouteObject[] = [
             path: 'weddings/:weddingId',
             element: <WeddingLayout />,
             children: [
-              { index: true, element: <PlaceholderPage titleKey="dashboard.title" /> },
+              { index: true, element: <DashboardPage /> },
               lazyRoute('guests', GuestListPage),
               lazyRoute('households/new', NewHouseholdPage),
               lazyRoute('households/:householdId', HouseholdPage),
