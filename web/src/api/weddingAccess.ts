@@ -35,6 +35,10 @@ export interface WeddingPermissions {
   canDelete: boolean;
   /** The danger page (`/settings/danger`) is for owners only. */
   canSeeDanger: boolean;
+  /** WRITE intent, EDITOR+ (INV-4…INV-6): revoke on a writable wedding. */
+  canManageInvitations: boolean;
+  /** Send, copy and regenerate need links that work: `PLANNING` only (INV-7; `COMPLETED` → 409). */
+  canUseInvitationLinks: boolean;
 }
 
 export function permissionsOf(wedding: Pick<Wedding, 'myRole' | 'status'>): WeddingPermissions {
@@ -51,6 +55,8 @@ export function permissionsOf(wedding: Pick<Wedding, 'myRole' | 'status'>): Wedd
     canCancel: owner && wedding.status === 'PLANNING',
     canDelete: owner,
     canSeeDanger: owner,
+    canManageInvitations: !readOnly && hasRole(wedding.myRole, 'EDITOR'),
+    canUseInvitationLinks: wedding.status === 'PLANNING' && hasRole(wedding.myRole, 'EDITOR'),
   };
 }
 
