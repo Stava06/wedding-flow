@@ -246,6 +246,25 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     });
   });
 
+  it('a failed Refresh announces that the figures may be out of date, not "Updated"', async () => {
+    const user = userEvent.setup();
+    withDashboard(busy());
+    renderApp(PAGE_PATH);
+    await screen.findByText(/31 of 50 households answered/);
+    const before = callsTo(DASHBOARD);
+    api.routes.set(DASHBOARD, () => problem(400, 'BAD_REQUEST'));
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => {
+      expect(callsTo(DASHBOARD)).toBe(before + 1);
+    });
+    const status = document.querySelector('[role="status"][aria-live="polite"]');
+    await waitFor(() => {
+      expect(status).toHaveTextContent("We couldn't refresh the figures. They may be out of date.");
+    });
+    expect(status).not.toHaveTextContent(/^Updated$/);
+    expect(screen.getByText(/31 of 50 households answered/)).toBeInTheDocument();
+  });
+
   it('renders in Hebrew, right to left, with no axe violations', async () => {
     localStorage.setItem(LOCALE_STORAGE_KEY, 'he');
     withDashboard(busy());

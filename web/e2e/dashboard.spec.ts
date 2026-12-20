@@ -84,12 +84,14 @@ test('Refresh picks up new figures; a failed refresh keeps them and says they ma
   // A 4xx isn't retried (queryClient.ts), so the stale state shows at once.
   bff.dashboardFailure = problem(400, 'BAD_REQUEST');
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect(page.getByText("We couldn't refresh the figures. They may be out of date.")).toBeVisible();
+  await expect(page.locator('#main').getByText("We couldn't refresh the figures. They may be out of date.")).toBeVisible();
+  // Announced as a failure, not "Updated" (refetch() resolves even when it fails).
+  await expect(page.locator('.sr-only[role="status"][aria-live="polite"]')).toHaveText("We couldn't refresh the figures. They may be out of date.");
   await expect(page.getByText('3 of 3 households answered')).toBeVisible();
 
   bff.dashboardFailure = undefined;
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText(/They may be out of date/)).toBeHidden();
+  await expect(page.locator('#main').getByText(/They may be out of date/)).toBeHidden();
 });
 
 test('renders in Hebrew, right to left, with the bars filling from the right', async ({ page, bff }) => {
