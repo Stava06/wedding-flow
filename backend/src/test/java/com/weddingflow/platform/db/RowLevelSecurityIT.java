@@ -19,6 +19,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
@@ -27,6 +29,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import com.weddingflow.notification.internal.app.EmailDispatcher;
+import com.weddingflow.notification.internal.app.RecordingTransport;
 import com.weddingflow.seating.internal.app.RsvpStatus;
 import com.weddingflow.seating.internal.app.ScriptedAttendance;
 import com.weddingflow.shared.TenantContext;
@@ -57,12 +61,25 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
     private static final Set<String> FILLED = Set.of(
             "wedding.wedding", "wedding.wedding_member", "wedding.meal_option", "wedding.member_invite",
             "guest.household", "guest.guest", "guest.tag", "guest.guest_tag", "guest.import_batch",
-            "invitation.invitation", "invitation.rsvp_submission",
+            "invitation.invitation", "invitation.rsvp_submission", "invitation.rsvp_response",
             "seating.seating_plan", "seating.seating_table", "seating.seat_assignment",
-            "notification.email_message", "platform.idempotency_key", "audit.audit_entry");
+            "notification.email_message", "notification.email_attempt", "platform.idempotency_key", "audit.audit_entry");
+
+    /** A transport, so that one worker pass sends the queued invitations and records their attempts. */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Transport {
+
+        @Bean
+        RecordingTransport recordingTransport() {
+            return new RecordingTransport();
+        }
+    }
 
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    EmailDispatcher dispatcher;
 
     @Autowired
     JsonMapper json;
@@ -89,6 +106,8 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
         ownerA = api.signIn("rls-a");
         weddingA = fill(api, ownerA, "10.251.0.1");
         weddingB = fill(api, api.signIn("rls-b"), "10.251.0.2");
+        // One worker pass sends both weddings' invitations (notification.email_attempt).
+        assertThat(dispatcher.dispatchDue()).isPositive();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -284,7 +303,7 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
 
         // An invitation with an address: sent (email queue + idempotency key), revealed, answered.
         created(api.postJson(owner, path + "/households", Map.of("displayName", "The Peretz",
-                "contactEmail", "peretz@example.test")));
+                "contactEmail", "peretz@example.test", "guests", List.of(Map.of("firstName", "Noa")))));
         String invitations = path + "/invitations";
         String invitation = api.postJson(owner, invitations + "/search", Map.of("q", "peretz"))
                 .body().get("items").get(0).get("id").asString();
@@ -292,15 +311,24 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
                 Map.of("Idempotency-Key", "rls-" + wedding)).status()).isLessThan(300);
         Response link = api.postJson(owner, invitations + "/" + invitation + "/link", Map.of());
         String token = link.text("url").substring(link.text("url").indexOf('#') + 1);
-        MockHttpServletResponse rsvp = mvc.perform(MockMvcRequestBuilders.put("/api/v1/public/rsvp")
-                .contentType("application/json")
-                .content(json.writeValueAsString(Map.of("rsvpVersion", 0, "answers", List.of())))
+        MockHttpServletResponse form = mvc.perform(MockMvcRequestBuilders.get("/api/v1/public/rsvp")
                 .header("Authorization", "Invitation " + token)
                 .with(r -> {
                     r.setRemoteAddr(remoteAddr);
                     return r;
                 })).andReturn().getResponse();
-        assertThat(rsvp.getStatus()).isLessThan(300);
+        assertThat(form.getStatus()).isEqualTo(200);
+        String noa = json.readTree(form.getContentAsString()).get("members").get(0).get("guestId").asString();
+        MockHttpServletResponse rsvp = mvc.perform(MockMvcRequestBuilders.put("/api/v1/public/rsvp")
+                .contentType("application/json")
+                .content(json.writeValueAsString(Map.of("rsvpVersion", 0,
+                        "answers", List.of(Map.of("guestId", noa, "attending", true)))))
+                .header("Authorization", "Invitation " + token)
+                .with(r -> {
+                    r.setRemoteAddr(remoteAddr);
+                    return r;
+                })).andReturn().getResponse();
+        assertThat(rsvp.getStatus()).as(rsvp.getContentAsString()).isLessThan(300);
 
         String seating = path + "/seating";
         UUID table = created(api.postJson(owner, seating + "/tables", Map.of("name", "Family", "capacity", 8)));
