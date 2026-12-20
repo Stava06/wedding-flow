@@ -19,6 +19,7 @@ import type {
   UpdateWeddingRequest,
   Wedding,
 } from '../src/api/generated/model';
+import { FakeGuests } from './fakeGuests';
 
 export const CSRF_TOKEN = 'e2e-csrf-token';
 export const ME_ID = '0190a1b2-0000-7000-8000-0000000000aa';
@@ -34,13 +35,14 @@ export interface RecordedRequest {
   csrf: string | undefined;
 }
 
-type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
+/** `raw`: a non-JSON body (the CSV export), sent as is. */
+export type Reply = { status: number; body?: unknown; raw?: string; headers?: Record<string, string> };
 
 // Request body shapes from the generated contract types. The mapped type makes each table exact:
 // a property added to or removed from the contract, or one whose optionality changes, fails the
 // e2e typecheck until the table follows it.
-type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
-type Shape<T> = { [K in keyof T]-?: K extends RequiredKeys<T> ? 'required' : 'optional' };
+export type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
+export type Shape<T> = { [K in keyof T]-?: K extends RequiredKeys<T> ? 'required' : 'optional' };
 
 const CREATE_WEDDING: Shape<CreateWeddingRequest> = {
   currency: 'required',
@@ -85,7 +87,7 @@ const ACCEPT_INVITE: Shape<AcceptMemberInviteRequest> = { token: 'required' };
  * Checks a body like the backend's strict deserialization (PROBLEM_TYPES §5): unknown properties
  * → UNKNOWN_PROPERTY, a missing `version` → VERSION_REQUIRED, other missing required ones → REQUIRED.
  */
-function invalidBody(body: unknown, shape: Record<string, 'required' | 'optional'>): Reply | undefined {
+export function invalidBody(body: unknown, shape: Record<string, 'required' | 'optional'>): Reply | undefined {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return problem(400, 'MALFORMED_BODY');
   }
@@ -106,9 +108,9 @@ const SHAPE_CODES = new Set(['UNKNOWN_PROPERTY', 'VERSION_REQUIRED', 'REQUIRED']
 const RANK: Record<string, number> = { VIEWER: 1, EDITOR: 2, OWNER: 3 };
 
 let sequence = 100;
-const newId = () => `0190a1b2-0000-7000-8000-${String(sequence++).padStart(12, '0')}`;
+export const newId = () => `0190a1b2-0000-7000-8000-${String(sequence++).padStart(12, '0')}`;
 
-function problem(status: number, code: string, extra: Record<string, unknown> = {}): Reply {
+export function problem(status: number, code: string, extra: Record<string, unknown> = {}): Reply {
   const slug = code.toLowerCase().replaceAll('_', '-');
   return {
     status,
@@ -151,6 +153,8 @@ export class FakeBff {
   readonly members = new Map<string, Member[]>();
   readonly invites = new Map<string, MemberInvite[]>();
   readonly meals = new Map<string, MealOption[]>();
+  /** The guest module of each wedding (slice 7.3): households, guests, tags, imports. */
+  readonly guests = new Map<string, FakeGuests>();
   /** Invite token → the wedding and role it grants. */
   readonly inviteTokens = new Map<string, { weddingId: string; role: 'OWNER' | 'EDITOR' }>();
   readonly requests: RecordedRequest[] = [];
@@ -168,6 +172,7 @@ export class FakeBff {
     ]);
     this.invites.set(wedding.id, []);
     this.meals.set(wedding.id, []);
+    this.guests.set(wedding.id, new FakeGuests());
     return wedding;
   }
 
@@ -226,7 +231,7 @@ export class FakeBff {
     await route.fulfill({
       status: reply.status,
       headers,
-      ...(reply.body === undefined ? {} : { body: JSON.stringify(reply.body) }),
+      ...(reply.raw !== undefined ? { body: reply.raw } : reply.body === undefined ? {} : { body: JSON.stringify(reply.body) }),
     });
   }
 
@@ -364,6 +369,12 @@ export class FakeBff {
       this.meals.set(weddingId, meals.map((m) => (m.id === option.id ? updated : m)));
       return { status: 200, body: updated };
     }
+    if (/^(guests|households|tags|imports|exports)(\/|$)/.test(rest)) {
+      const store = this.guests.get(weddingId) ?? new FakeGuests();
+      this.guests.set(weddingId, store);
+      const reply = store.handle({ method, rest, url, body, request, requireRole, requireWritable });
+      return reply ?? this.unknown(method, path);
+    }
     return this.unknown(method, path);
   }
 
@@ -396,6 +407,7 @@ export class FakeBff {
     ]);
     this.invites.set(wedding.id, []);
     this.meals.set(wedding.id, []);
+    this.guests.set(wedding.id, new FakeGuests());
     return { status: 201, body: wedding, headers: { Location: `/api/v1/weddings/${wedding.id}` } };
   }
 

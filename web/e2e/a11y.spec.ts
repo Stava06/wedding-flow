@@ -1,9 +1,9 @@
-// axe-core on every slice 7.2 route, in the light and the dark theme (D-70), in a real browser so
+// axe-core on every slice 7.2 and 7.3 route, in the light and the dark theme (D-70), in a real browser so
 // colour contrast is checked too (jsdom can't compute it; src/test/weddings.a11y.test.tsx covers
 // the rest without contrast).
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, isolated, test } from './fixtures';
 import type { FakeBff } from './fakeBff';
 import { WEDDING_ID } from './fakeBff';
 
@@ -17,7 +17,104 @@ interface Screen {
   ready: (page: Page, bff: FakeBff) => Promise<void>;
 }
 
+/** A wedding with two households, a tag and an import preview (slice 7.3). */
+function withGuests(bff: FakeBff, overrides: Parameters<FakeBff['addWedding']>[0] = {}): void {
+  bff.addWedding(overrides);
+  const store = bff.guests.get(WEDDING_ID);
+  const family = store?.addTag('Family');
+  store?.addHousehold('The Levi family', [
+    { firstName: 'Ruth', lastName: 'Levi', tagIds: family === undefined ? [] : [family] },
+    { firstName: 'Dan', lastName: 'Levi' },
+  ]);
+  store?.addHousehold('The Cohens', [{ firstName: 'Avi', lastName: 'Cohen' }]);
+}
+
 const SCREENS: Screen[] = [
+  {
+    name: 'guest list',
+    path: `/weddings/${WEDDING_ID}/guests`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      await expect(page.getByRole('row', { name: isolated('Levi, Ruth') })).toBeVisible();
+      await page.getByRole('button', { name: 'Filters' }).click();
+      await page.getByRole('checkbox', { name: isolated('Select Levi, Ruth') }).check();
+      await expect(page.getByRole('region', { name: 'Bulk actions' })).toBeVisible();
+    },
+  },
+  {
+    name: 'guest list (viewer, archived)',
+    path: `/weddings/${WEDDING_ID}/guests`,
+    setup: (bff) => {
+      withGuests(bff, { myRole: 'VIEWER', status: 'ARCHIVED', archivedAt: '2027-07-21T00:00:00Z' });
+    },
+    ready: (page) => expect(page.getByRole('row', { name: isolated('Levi, Ruth') })).toBeVisible(),
+  },
+  {
+    name: 'guest list: move dialog',
+    path: `/weddings/${WEDDING_ID}/guests`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      await page.getByRole('checkbox', { name: isolated('Select Cohen, Avi') }).check();
+      await page.getByRole('button', { name: 'Move to household…' }).click();
+      await expect(page.getByRole('radio', { name: 'The Levi family' })).toBeAttached();
+    },
+  },
+  {
+    name: 'new household',
+    path: `/weddings/${WEDDING_ID}/households/new`,
+    setup: (bff) => bff.addWedding(),
+    ready: async (page) => {
+      await page.getByRole('button', { name: 'Create household' }).click();
+      await expect(page.getByRole('heading', { name: /problems? to fix/ })).toBeVisible();
+    },
+  },
+  {
+    name: 'household editor with the guest panel',
+    path: `/weddings/${WEDDING_ID}/guests`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      await page.getByRole('row', { name: isolated('Levi, Ruth') }).getByRole('link', { name: 'The Levi family' }).click();
+      await expect(page.getByRole('heading', { level: 1, name: 'The Levi family' })).toBeVisible();
+      await page.getByRole('button', { name: isolated('Edit Ruth Levi') }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+    },
+  },
+  {
+    name: 'settings: tags',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      await page.getByRole('tab', { name: 'Tags' }).click();
+      await expect(page.getByText('1 guest')).toBeVisible();
+    },
+  },
+  {
+    name: 'import: upload',
+    path: `/weddings/${WEDDING_ID}/import`,
+    setup: (bff) => bff.addWedding(),
+    ready: (page) => expect(page.getByRole('heading', { name: 'Columns' })).toBeVisible(),
+  },
+  {
+    name: 'import: preview',
+    path: `/weddings/${WEDDING_ID}/import`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      const csv = 'household,first_name,last_name,phone\nThe Levis,Ruth,Levi,\nThe Levis,,Levi,123\n';
+      await page.getByLabel('CSV file').setInputFiles({ name: 'guests.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+      await page.getByRole('button', { name: 'Upload and check' }).click();
+      await expect(page.getByRole('checkbox', { name: 'Row 2 excluded' })).toBeVisible();
+    },
+  },
   {
     name: 'wedding list (empty)',
     path: '/weddings',

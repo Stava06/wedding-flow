@@ -27,9 +27,10 @@ export { expect };
 
 /**
  * Accessible names and text built by `t()` wrap user values in Unicode isolates (U+2068 … U+2069).
- * Builds a regex that matches `text` with or without them around any part.
+ * Builds a regex that matches `text` with or without them (nested too) around any part.
  */
 export function isolated(text: string): RegExp {
-  const escaped = Array.from(text).map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\u2068?\\u2069?');
-  return new RegExp(`\\u2068?${escaped}\\u2069?`);
+  // Any number of isolates: a value inside a value (a name in a label) nests them.
+  const escaped = Array.from(text).map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\u2068\\u2069]*');
+  return new RegExp(`[\\u2068\\u2069]*${escaped}[\\u2068\\u2069]*`);
 }
