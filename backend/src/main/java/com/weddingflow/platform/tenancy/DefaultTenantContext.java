@@ -75,15 +75,44 @@ class DefaultTenantContext implements TenantContext {
         }
     }
 
+    /**
+     * Outside a transaction (jobs) the work opens its own transaction and the begin hook applies
+     * the value. Inside an open transaction ({@code @ApplicationModuleListener} bodies, whose
+     * {@code REQUIRES_NEW} transaction the proxy opened before the method could bind) the value is
+     * pushed with {@code set_config(…, true)} at once, as {@link #bindWedding} does, and the
+     * previous setting is pushed back after the work, so the rest of the transaction runs under
+     * the context it had before (slice 7.6: without this the listener saw no rows under RLS).
+     */
     @Override
     public <T> T callAs(WeddingId wedding, Supplier<T> work) {
+        Objects.requireNonNull(wedding, "wedding");
         Optional<UUID> previous = TenantHolder.wedding();
+        boolean inTransaction = TransactionSynchronizationManager.isActualTransactionActive();
+        boolean switching = inTransaction && !previous.equals(Optional.of(wedding.value()));
+        if (switching && previous.isPresent()) {
+            flushCurrentEntityManager();
+        }
         TenantHolder.setWedding(wedding.value());
+        if (switching) {
+            applyWedding(Optional.of(wedding.value()));
+        }
         try {
-            return work.get();
+            T result = work.get();
+            if (switching) {
+                // Pending JPA writes of this wedding must be flushed under its context.
+                flushCurrentEntityManager();
+            }
+            return result;
         } finally {
             TenantHolder.setWedding(previous.orElse(null));
+            if (switching && TransactionSynchronizationManager.isActualTransactionActive()) {
+                applyWedding(previous);
+            }
         }
+    }
+
+    private void applyWedding(Optional<UUID> wedding) {
+        jdbc.sql(TenantSql.BIND_WEDDING).param(TenantSql.text(wedding)).query(String.class).single();
     }
 
     @Override
