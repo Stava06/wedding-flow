@@ -21,6 +21,11 @@ import { WeddingLayout } from '../shell/WeddingLayout';
 const CreateWeddingPage = lazy(() => import('../pages/CreateWeddingPage').then((m) => ({ default: m.CreateWeddingPage })));
 const SettingsPage = lazy(() => import('../pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const MembersPage = lazy(() => import('../pages/settings/MembersPage').then((m) => ({ default: m.MembersPage })));
+const GuestListPage = lazy(() => import('../pages/guests/GuestListPage').then((m) => ({ default: m.GuestListPage })));
+const NewHouseholdPage = lazy(() => import('../pages/guests/NewHouseholdPage').then((m) => ({ default: m.NewHouseholdPage })));
+const HouseholdPage = lazy(() => import('../pages/guests/HouseholdPage').then((m) => ({ default: m.HouseholdPage })));
+const ImportUploadPage = lazy(() => import('../pages/import/ImportUploadPage').then((m) => ({ default: m.ImportUploadPage })));
+const ImportPreviewPage = lazy(() => import('../pages/import/ImportPreviewPage').then((m) => ({ default: m.ImportPreviewPage })));
 const DangerPage = lazy(() => import('../pages/settings/DangerPage').then((m) => ({ default: m.DangerPage })));
 
 /** A lazily loaded page: a Suspense skeleton, and a friendly error if its chunk can't be loaded. */
@@ -70,11 +75,11 @@ export const routes: RouteObject[] = [
             element: <WeddingLayout />,
             children: [
               { index: true, element: <PlaceholderPage titleKey="dashboard.title" /> },
-              { path: 'guests', element: <PlaceholderPage titleKey="guests.title" /> },
-              { path: 'households/new', element: <PlaceholderPage titleKey="householdNew.title" /> },
-              { path: 'households/:householdId', element: <PlaceholderPage titleKey="household.title" /> },
-              { path: 'import', element: <PlaceholderPage titleKey="import.title" /> },
-              { path: 'import/:importId', element: <PlaceholderPage titleKey="importResult.title" /> },
+              lazyRoute('guests', GuestListPage),
+              lazyRoute('households/new', NewHouseholdPage),
+              lazyRoute('households/:householdId', HouseholdPage),
+              lazyRoute('import', ImportUploadPage),
+              lazyRoute('import/:importId', ImportPreviewPage),
               { path: 'invitations', element: <PlaceholderPage titleKey="invitations.title" /> },
               { path: 'invitations/:invitationId', element: <PlaceholderPage titleKey="invitation.title" /> },
               { path: 'seating', element: <PlaceholderPage titleKey="seating.title" /> },

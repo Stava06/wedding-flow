@@ -9,9 +9,10 @@ import { useIsInitialLocation } from './navigation';
  * A page: sets `document.title` (2.4.2) and, after a client-side navigation, moves focus to the
  * `<h1>` and announces the title politely (ACCESSIBILITY_AND_I18N §1 "Route changes").
  */
-export function Page({ titleKey, children }: { titleKey: MessageKey; children?: ReactNode }) {
+export function Page({ titleKey, title: titleText, children }: { titleKey: MessageKey; title?: string | undefined; children?: ReactNode }) {
   const { t } = useI18n();
-  const title = t(titleKey);
+  // `title` overrides the catalog text with a record's name (a household); `titleKey` is the fallback.
+  const title = titleText ?? t(titleKey);
   const heading = useRef<HTMLHeadingElement>(null);
   const announce = useAnnounce();
   const isInitial = useIsInitialLocation();

@@ -4,13 +4,14 @@ import { Page } from '../../shell/Page';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { MealOptionsSection } from './MealOptionsSection';
 import { SettingsNav } from './SettingsNav';
+import { TagsSection } from './TagsSection';
 import { WeddingDetailsSection } from './WeddingDetailsSection';
 
 const tabClass =
   'min-h-target cursor-default rounded-t-md border-b-2 border-transparent px-4 py-2 font-medium text-fg-muted outline-none data-hovered:text-fg data-selected:border-accent data-selected:text-fg-accent';
 
 /**
- * `/weddings/:wid/settings` (UX.md §6.11): tabs Details · Meals. Tags join in slice 7.3 (guests).
+ * `/weddings/:wid/settings` (UX.md §6.11): tabs Details · Meals · Tags.
  * VIEWERs and read-only weddings see everything as text.
  */
 export function SettingsPage() {
@@ -28,6 +29,9 @@ export function SettingsPage() {
           <Tab id="meals" className={tabClass}>
             {t('settings.tab.meals')}
           </Tab>
+          <Tab id="tags" className={tabClass}>
+            {t('settings.tab.tags')}
+          </Tab>
         </TabList>
         <TabPanel id="details">
           <h2 className="sr-only">{t('settings.tab.details')}</h2>
@@ -36,6 +40,10 @@ export function SettingsPage() {
         <TabPanel id="meals">
           <h2 className="mb-4 text-xl font-semibold">{t('settings.tab.meals')}</h2>
           <MealOptionsSection />
+        </TabPanel>
+        <TabPanel id="tags">
+          <h2 className="mb-4 text-xl font-semibold">{t('settings.tab.tags')}</h2>
+          <TagsSection />
         </TabPanel>
       </Tabs>
     </Page>
