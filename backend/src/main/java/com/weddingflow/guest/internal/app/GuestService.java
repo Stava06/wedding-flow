@@ -328,6 +328,7 @@ public class GuestService {
         byGuest.values().forEach(i -> sources.add(i.fromHouseholdId()));
         Set<UUID> households = new TreeSet<>(sources);
         households.add(target.value());
+        // Result ignored on purpose: a vanished household surfaces at L4 below as stale-version or 404.
         sql.lockHouseholds(wedding.value(), households);                                    // L3 ascending
         requireOpenHousehold(wedding, target.value());                                      // (L3 held) open?
         List<MoveCandidate> locked = sql.lockGuestsForMove(wedding.value(), byGuest.keySet()); // L4 ascending

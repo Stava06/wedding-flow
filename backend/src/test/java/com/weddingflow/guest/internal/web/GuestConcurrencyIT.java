@@ -277,6 +277,41 @@ class GuestConcurrencyIT extends AbstractPostgresIT {
         assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
     }
 
+    /**
+     * D-83, the mirror of the case above (#46 review): the move takes the household's L3 first and
+     * waits at L4 (Ori's row is held). The deletion of Noa reads the household unlocked while Ori is
+     * still live, so it pre-locks no invitation, and queues on L3 behind the move. Once the move
+     * commits, only the erased member is left after the deletion: under L3 the household qualifies
+     * without its L2, so ConcurrentMoveDetected, exactly one retry, then anonymized and revoked.
+     */
+    @Test
+    void aDeletionQueuedBehindAMoveOutRetriesAndAnonymizesTheHousehold(CapturedOutput output) throws Exception {
+        UUID id = household("Levis");
+        UUID to = household("Cohens");
+        UUID dana = guest(id, "Dana");
+        UUID ori = guest(id, "Ori");
+        UUID noa = guest(id, "Noa");
+        assertThat(api.postJson(alice, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+        double retriesBefore = concurrentMoveRetries();
+
+        List<Response> results = whileRowIsHeld("guest.guest", ori, "FOR UPDATE", holder -> {
+                },
+                () -> api.postJson(bob, path + "/guests/move", Map.of("targetHouseholdId", to, "guests",
+                        List.of(Map.of("id", ori, "version", 0, "fromHouseholdId", id)))),
+                () -> api.delete(alice, path + "/guests/" + noa));
+
+        assertThat(results.get(0).status()).as(String.valueOf(results.get(0).body())).isEqualTo(200);
+        assertThat(results.get(1).status()).isEqualTo(204);
+        assertThat(concurrentMoveRetries() - retriesBefore).as("one concurrent-move retry").isEqualTo(1.0);
+        assertThat(count("SELECT count(*) FROM guest.household WHERE id = ? AND anonymized_at IS NOT NULL", id))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM invitation.invitation WHERE household_id = ? AND token_hash IS NULL "
+                + "AND anonymized_at IS NOT NULL", id)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM guest.household WHERE id = ? AND anonymized_at IS NULL", to))
+                .isEqualTo(1);
+        assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
     private double concurrentMoveRetries() {
         return meters.counter("db.retries", "cause", "concurrent-move", "sqlstate", "none").count();
     }

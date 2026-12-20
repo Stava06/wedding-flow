@@ -62,7 +62,7 @@ Headers on every Problem: `Content-Type: application/problem+json`, `Cache-Contr
 | `name-taken` | Name already in use | 23505 on the case-insensitive name indexes: meal option (active), tag, seating table per plan (D-46, planned V11) | `field` | Field error | WED-5, GST-4, SEAT-2 |
 | `invite-pending` | An invite is already pending | 23505 on the one-pending-invite-per-address index (a concurrent `createMemberInvite`) | — | Refetch invites | IAM-6 |
 | `invitation-revoked` | Link was revoked | `revealInvitationLink` on a revoked invitation | `invitationId` | Offer "regenerate" | INV-5, INV-6 |
-| `conflict` | Request conflicts with current state | Other state rules: `ALLOWANCE_BELOW_PLUS_ONES` (household allowance below its plus-ones), `ANONYMIZED` (edit of an anonymized/erased record); and any **unmapped** 23505 (logged as a bug) | — | Show `detail` | — |
+| `conflict` | Request conflicts with current state | Other state rules: `ALLOWANCE_BELOW_PLUS_ONES` (household allowance below its plus-ones), `ANONYMIZED` (edit of an anonymized/erased record, or `regenerateInvitationLink` on a link anonymized for good, slice 7.4); and any **unmapped** 23505 (logged as a bug) | — | Show `detail` | — |
 
 ### 2.3 Idempotency, rate limits, server errors
 

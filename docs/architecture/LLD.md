@@ -210,7 +210,7 @@ public interface WeddingAccess {
 
 public interface WeddingQueries {
     WeddingSummary summary(WeddingId id);                          // context wedding only (RLS)
-    PublicWeddingDetails publicDetails(WeddingId id);              // RSVP page, invitation email
+    Optional<PublicWeddingDetails> publicDetails(WeddingId id);    // RSVP page, invitation email (built in 7.4; empty if deleted)
     RsvpWindow rsvpWindow(WeddingId id);
     List<MealOptionView> mealOptions(WeddingId id, boolean includeRetired);
     boolean isActiveMealOption(WeddingId id, MealOptionId option);
@@ -218,7 +218,7 @@ public interface WeddingQueries {
 public record PublicWeddingDetails(String displayName, String partner1, Optional<String> partner2,
         LocalDate eventDate, Optional<LocalTime> startTime, ZoneId zone,
         Optional<String> venueName, Optional<String> venueAddress, Locale locale,
-        Optional<String> invitationMessage) { }
+        Optional<String> invitationMessage, WeddingStatus status) { }   // status added in 7.4: INV-7 checks
 
 // Events published by wedding (records in com.weddingflow.wedding)
 public record WeddingStatusChanged(WeddingId weddingId, WeddingStatus from, WeddingStatus to,
@@ -249,12 +249,13 @@ public record MembershipChanged(WeddingId weddingId, UserId userId, Optional<Wed
 public interface GuestQueries {
     List<HouseholdMember> membersOf(WeddingId w, HouseholdId h);
     Optional<HouseholdId> householdOf(WeddingId w, GuestId g);             // unlocked (CONC §2 step 2)
-    Optional<HouseholdContact> contactOf(WeddingId w, HouseholdId h);       // display name, email, locale
+    Map<HouseholdId, HouseholdContact> contactsOf(WeddingId w, Collection<HouseholdId> hs); // name, email (7.4; locale is the wedding's)
+    List<HouseholdSummary> householdSummaries(WeddingId w, Optional<String> nameQuery);   // 7.4 invitation list: name, hasContactEmail, memberCount; q as searchHouseholds
     Map<GuestId, AgeGroup> ageGroups(WeddingId w, Set<GuestId> ids);       // DSH-1
     long guestCount(WeddingId w);
     List<GuestExportRow> exportRows(WeddingId w);     // GST-7; a List as built in slice 7.3 (§3.8)
     Map<GuestId, PersonName> names(WeddingId w, Set<GuestId> ids);              // G-8: seating's attention list
-    Map<HouseholdId, Integer> memberCounts(WeddingId w, Set<HouseholdId> hs);   // G-5: invitation list page
+    // G-5 member counts: carried by householdSummaries (7.4) instead of a separate memberCounts
 }
 public record PersonName(String firstName, Optional<String> lastName) { }
 public record HouseholdMember(GuestId id, String firstName, Optional<String> lastName,
@@ -359,7 +360,7 @@ public interface RsvpQueries {
 public record RsvpSubmitted(WeddingId weddingId, InvitationId invitationId, HouseholdId householdId,
                             UUID submissionId, Set<GuestId> guestIds, Instant occurredAt) { }
 ```
-It implements `GuestFacetProvider` (`RSVP_STATUS`, and `MEAL` for G-1), `GuestAnswerProvider` (G-1, D-57) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`). **RSVP history for a `VIEWER` (D-57, D-67).** The diff builder (`HouseholdRsvp`) writes one `changes` entry per changed field, plus-ones included (a plus-one added or removed is a set of per-field entries), so dietary text only ever appears in entries with `field = 'dietaryNotes'`. For a `VIEWER` caller `listRsvpSubmissions` selects `jsonb_path_query_array(changes, '$[*] ? (@.field != "dietaryNotes")') AS changes` instead of `changes`, so the note text is never read from the database (a scrubbed `NULL` stays `NULL`, the function being strict); `EDITOR`+ select the column. Every accepted `PUT` inserts exactly one `rsvp_submission`, also when nothing changed (CONC §5 step 7), so a `VIEWER`'s empty `changes: []` looks the same for a notes-only edit and for a save without changes. The invitation list fills `memberCount` from `GuestQueries.memberCounts` and `attendingCount` from `attendingCounts`, one query each per page (G-5).
+It implements `GuestFacetProvider` (`RSVP_STATUS`, and `MEAL` for G-1), `GuestAnswerProvider` (G-1, D-57) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`). **RSVP history for a `VIEWER` (D-57, D-67).** The diff builder (`HouseholdRsvp`) writes one `changes` entry per changed field, plus-ones included (a plus-one added or removed is a set of per-field entries), so dietary text only ever appears in entries with `field = 'dietaryNotes'`. For a `VIEWER` caller `listRsvpSubmissions` selects `jsonb_path_query_array(changes, '$[*] ? (@.field != "dietaryNotes")') AS changes` instead of `changes`, so the note text is never read from the database (a scrubbed `NULL` stays `NULL`, the function being strict); `EDITOR`+ select the column. Every accepted `PUT` inserts exactly one `rsvp_submission`, also when nothing changed (CONC §5 step 7), so a `VIEWER`'s empty `changes: []` looks the same for a notes-only edit and for a save without changes. The invitation list fills `memberCount` from `GuestQueries.householdSummaries` (one query for the wedding, which also gives the names to filter and sort by in memory, slice 7.4) and `attendingCount` from `attendingCounts` (slice 7.5; 0 until then) (G-5).
 
 **Public RSVP surface** (`/api/v1/public/rsvp`, `Authorization: Invitation <token>`, §9.3):
 ```java

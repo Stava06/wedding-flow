@@ -105,6 +105,44 @@ public class GuestSql {
                 .optional();
     }
 
+    /** {@code GuestQueries.householdSummaries} (G-5, invitation list): one row per household. */
+    public record HouseholdSummaryRow(UUID id, String displayName, boolean hasContactEmail, int memberCount) {
+    }
+
+    public List<HouseholdSummaryRow> householdSummaries(UUID wedding) {
+        return jdbc.sql("""
+                SELECT h.id, h.display_name, h.contact_email IS NOT NULL AS has_email,
+                       (SELECT count(*) FROM guest.guest g
+                         WHERE g.wedding_id = h.wedding_id AND g.household_id = h.id) AS member_count
+                  FROM guest.household h
+                 WHERE h.wedding_id = :wedding
+                """)
+                .param("wedding", wedding)
+                .query((rs, n) -> new HouseholdSummaryRow(rs.getObject("id", UUID.class), rs.getString("display_name"),
+                        rs.getBoolean("has_email"), rs.getInt("member_count")))
+                .list();
+    }
+
+    /** {@code GuestQueries.contactsOf}: the households' display names and contact emails, unlocked. */
+    public record HouseholdContactRow(UUID id, String displayName, String contactEmail) {
+
+        @Override
+        public String toString() {
+            return "HouseholdContactRow[id=" + id + "]";
+        }
+    }
+
+    public List<HouseholdContactRow> householdContacts(UUID wedding, Collection<UUID> households) {
+        return jdbc.sql("""
+                SELECT id, display_name, contact_email FROM guest.household
+                 WHERE wedding_id = :wedding AND id = ANY (:ids)
+                """)
+                .param("wedding", wedding)
+                .param("ids", ids(households))
+                .query((rs, n) -> new HouseholdContactRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)))
+                .list();
+    }
+
     /** Every household's id and display name, for the name search (matched in Java, NormalizedKeys). */
     public Map<UUID, String> householdNames(UUID wedding) {
         Map<UUID, String> names = new LinkedHashMap<>();

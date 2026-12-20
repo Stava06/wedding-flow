@@ -1,5 +1,7 @@
 package com.weddingflow.invitation.internal.persistence;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -12,10 +14,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 /**
- * Statements of the {@code invitation} schema used by slice 7.3 (D-34): the household's
- * invitation is created, locked (L2, CONCURRENCY §0.2) and deleted with its household; sending,
- * reveal and regenerate arrive with slice 7.4. Constant SQL, scoped by {@code wedding_id}; token
- * material is written, never read or logged here.
+ * Statements of the {@code invitation} schema: the household's invitation is created, locked (L2,
+ * CONCURRENCY §0.2) and deleted with its household (slice 7.3, D-34); listed, sent, revealed,
+ * revoked and regenerated (slice 7.4, API.md §B6), with the delivery facts of LLD §5.2. Constant
+ * SQL, scoped by {@code wedding_id}. Token material is read only by {@link #tokenOf} (reveal and
+ * render, decrypted in memory by the caller) and never logged.
  */
 @Repository
 public class InvitationSql {
@@ -164,6 +167,211 @@ public class InvitationSql {
                 .param("now", utc(now))
                 .param("wedding", wedding)
                 .update();
+    }
+
+    // ---- slice 7.4: list, send, reveal, revoke, regenerate, delivery outcome ------------------
+
+    /** The facts behind {@code Invitation} (API.md §B6); no token material. */
+    public record InvitationRow(UUID id, UUID householdId, String deliveryStatus, Instant lastSentAt,
+                                String lastFailureCode, Instant firstOpenedAt, Instant lastRespondedAt,
+                                Instant revokedAt, Instant anonymizedAt, int tokenGeneration) {
+
+        /** INV-6, PRV-2: the link is dead (revoked, or anonymized for good). */
+        public boolean linkDead() {
+            return revokedAt != null || anonymizedAt != null;
+        }
+    }
+
+    private static final String ROW = """
+            SELECT id, household_id, delivery_status, last_sent_at, last_failure_code, first_opened_at,
+                   last_responded_at, revoked_at, anonymized_at, token_generation
+              FROM invitation.invitation
+            """;
+
+    public List<InvitationRow> all(UUID wedding) {
+        return jdbc.sql(ROW + " WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .query((rs, n) -> row(rs))
+                .list();
+    }
+
+    public Optional<InvitationRow> find(UUID wedding, UUID id) {
+        return jdbc.sql(ROW + " WHERE wedding_id = :wedding AND id = :id")
+                .param("wedding", wedding)
+                .param("id", id)
+                .query((rs, n) -> row(rs))
+                .optional();
+    }
+
+    /** L2 {@code FOR UPDATE} on one invitation (revoke, regenerate; CONCURRENCY §16). */
+    public Optional<InvitationRow> lock(UUID wedding, UUID id) {
+        return jdbc.sql(ROW + " WHERE wedding_id = :wedding AND id = :id FOR UPDATE")
+                .param("wedding", wedding)
+                .param("id", id)
+                .query((rs, n) -> row(rs))
+                .optional();
+    }
+
+    /** L2 {@code FOR UPDATE} on the invitations to send, ascending id (CONCURRENCY §8 step 2). */
+    public List<InvitationRow> lockForSend(UUID wedding, Collection<UUID> ids) {
+        return jdbc.sql(ROW + " WHERE wedding_id = :wedding AND id = ANY (:ids) ORDER BY id FOR UPDATE")
+                .param("wedding", wedding)
+                .param("ids", ids.stream().sorted().toArray(UUID[]::new))
+                .query((rs, n) -> row(rs))
+                .list();
+    }
+
+    /**
+     * CONCURRENCY §8 step 3, LLD §5.2: {@code → SENDING} for this request; a re-send clears
+     * {@code last_failure_code} in the same update (G-2). L2 is held.
+     */
+    public void markSending(UUID wedding, UUID id, UUID requestId, Instant now) {
+        jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET delivery_status = 'SENDING', send_request_id = :request, last_failure_code = NULL,
+                       updated_at = :now
+                 WHERE wedding_id = :wedding AND id = :id
+                """)
+                .param("request", requestId)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("id", id)
+                .update();
+    }
+
+    /** The sealed token of a live link, for reveal and render; empty when the link is dead. */
+    public record SealedToken(String keyId, byte[] ciphertext, int generation) {
+
+        @Override
+        public String toString() {
+            return "SealedToken[keyId=" + keyId + ", generation=" + generation + "]";
+        }
+    }
+
+    public Optional<SealedToken> tokenOf(UUID wedding, UUID id) {
+        return jdbc.sql("""
+                SELECT token_kid, token_ciphertext, token_generation FROM invitation.invitation
+                 WHERE wedding_id = :wedding AND id = :id AND token_hash IS NOT NULL
+                """)
+                .param("wedding", wedding)
+                .param("id", id)
+                .query((rs, n) -> new SealedToken(rs.getString(1), rs.getBytes(2), rs.getInt(3)))
+                .optional();
+    }
+
+    /** INV-6: token columns nulled, {@code revoked_at} set; a pending send goes back to {@code NOT_SENT} (LLD §3.4). */
+    public void revoke(UUID wedding, UUID id, Instant now) {
+        jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET token_hash = NULL, token_ciphertext = NULL, token_kid = NULL, revoked_at = :now,
+                """ + LEAVE_SENDING + """
+                 WHERE wedding_id = :wedding AND id = :id AND revoked_at IS NULL AND anonymized_at IS NULL
+                """)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("id", id)
+                .update();
+    }
+
+    /**
+     * INV-6, CONCURRENCY §16: one {@code UPDATE} with the new hash and ciphertext,
+     * {@code token_generation + 1} and {@code revoked_at} cleared; a pending send goes back to
+     * {@code NOT_SENT} (LLD §3.4). Never on an anonymized invitation (PRV-2, D-77).
+     */
+    public int regenerate(UUID wedding, UUID id, byte[] tokenHash, byte[] tokenCiphertext, String tokenKid,
+                          Instant now) {
+        return jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET token_hash = :hash, token_ciphertext = :ciphertext, token_kid = :kid,
+                       token_generation = token_generation + 1, token_issued_at = :now, revoked_at = NULL,
+                """ + LEAVE_SENDING + """
+                 WHERE wedding_id = :wedding AND id = :id AND anonymized_at IS NULL
+                """)
+                .param("hash", tokenHash)
+                .param("ciphertext", tokenCiphertext)
+                .param("kid", tokenKid)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("id", id)
+                .update();
+    }
+
+    /** {@code SENDING → NOT_SENT} (LLD §5.2); other states unchanged. Ends a {@code SET} list. */
+    private static final String LEAVE_SENDING = """
+                   send_request_id = CASE WHEN delivery_status = 'SENDING' THEN NULL ELSE send_request_id END,
+                   delivery_status = CASE WHEN delivery_status = 'SENDING' THEN 'NOT_SENT' ELSE delivery_status END,
+                   updated_at = :now
+            """;
+
+    /**
+     * {@code SENDING → SENT} for the request that queued the email (HLD §6.1): a stale or repeated
+     * outcome matches no row.
+     */
+    public int markSent(UUID wedding, UUID id, UUID requestId, Instant at) {
+        return jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET delivery_status = 'SENT', last_sent_at = :at, updated_at = :at
+                 WHERE wedding_id = :wedding AND id = :id AND delivery_status = 'SENDING' AND send_request_id = :request
+                """)
+                .param("at", utc(at))
+                .param("wedding", wedding)
+                .param("id", id)
+                .param("request", requestId)
+                .update();
+    }
+
+    /** {@code SENDING → FAILED} with the G-2 code (PROBLEM_TYPES §6), for the request that queued it. */
+    public int markFailed(UUID wedding, UUID id, UUID requestId, String failureCode, Instant at) {
+        return jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET delivery_status = 'FAILED', last_failure_code = :code, updated_at = :at
+                 WHERE wedding_id = :wedding AND id = :id AND delivery_status = 'SENDING' AND send_request_id = :request
+                """)
+                .param("code", failureCode)
+                .param("at", utc(at))
+                .param("wedding", wedding)
+                .param("id", id)
+                .param("request", requestId)
+                .update();
+    }
+
+    /**
+     * INV-7: the wedding left {@code PLANNING}. L2 {@code FOR UPDATE} on its {@code SENDING}
+     * invitations, ascending id, then {@code → NOT_SENT}. Returns their ids (their queued emails
+     * are cancelled next, L8).
+     */
+    public List<UUID> stopSending(UUID wedding, Instant now) {
+        List<UUID> ids = jdbc.sql("""
+                SELECT id FROM invitation.invitation WHERE wedding_id = :wedding AND delivery_status = 'SENDING'
+                 ORDER BY id FOR UPDATE
+                """)
+                .param("wedding", wedding)
+                .query(UUID.class)
+                .list();
+        if (!ids.isEmpty()) {
+            jdbc.sql("""
+                    UPDATE invitation.invitation
+                       SET delivery_status = 'NOT_SENT', send_request_id = NULL, updated_at = :now
+                     WHERE wedding_id = :wedding AND id = ANY (:ids) AND delivery_status = 'SENDING'
+                    """)
+                    .param("now", utc(now))
+                    .param("wedding", wedding)
+                    .param("ids", ids.toArray(UUID[]::new))
+                    .update();
+        }
+        return ids;
+    }
+
+    private static InvitationRow row(ResultSet rs) throws SQLException {
+        return new InvitationRow(rs.getObject("id", UUID.class), rs.getObject("household_id", UUID.class),
+                rs.getString("delivery_status"), instant(rs, "last_sent_at"), rs.getString("last_failure_code"),
+                instant(rs, "first_opened_at"), instant(rs, "last_responded_at"), instant(rs, "revoked_at"),
+                instant(rs, "anonymized_at"), rs.getInt("token_generation"));
+    }
+
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
     }
 
     private static OffsetDateTime utc(Instant instant) {

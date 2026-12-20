@@ -2,10 +2,12 @@ package com.weddingflow.wedding.internal.persistence;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Repository;
 
 import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.shared.WeddingStatus;
+import com.weddingflow.wedding.PublicWeddingDetails;
 
 /**
  * Every hand-written statement of the {@code wedding} schema (LLD §1.2): the access probe, the
@@ -420,6 +423,23 @@ public class WeddingSql {
                 .query((rs, row) -> new RenderableInvite(rs.getString(1), WeddingRole.valueOf(rs.getString(2)),
                         rs.getObject(3, OffsetDateTime.class).toInstant(), rs.getBoolean(4), rs.getBytes(5),
                         rs.getString(6), WeddingStatus.valueOf(rs.getString(7)), rs.getString(8)))
+                .optional();
+    }
+
+    /** {@code WeddingQueries.publicDetails}: what a guest may see (invitation email, RSVP page). */
+    public Optional<PublicWeddingDetails> publicDetails(UUID weddingId) {
+        return jdbc.sql("""
+                SELECT display_name, partner1_name, partner2_name, event_date, start_time, time_zone, venue_name,
+                       venue_address, locale, invitation_message, status
+                  FROM wedding.wedding WHERE id = :wedding
+                """)
+                .param("wedding", weddingId)
+                .query((rs, row) -> new PublicWeddingDetails(rs.getString(1), rs.getString(2),
+                        Optional.ofNullable(rs.getString(3)), rs.getObject(4, LocalDate.class),
+                        Optional.ofNullable(rs.getObject(5, LocalTime.class)), ZoneId.of(rs.getString(6)),
+                        Optional.ofNullable(rs.getString(7)), Optional.ofNullable(rs.getString(8)),
+                        Locale.forLanguageTag(rs.getString(9)), Optional.ofNullable(rs.getString(10)),
+                        WeddingStatus.valueOf(rs.getString(11))))
                 .optional();
     }
 

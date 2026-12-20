@@ -1,6 +1,9 @@
 package com.weddingflow.guest.internal.app;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.stereotype.Service;
@@ -8,6 +11,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.guest.GuestQueries;
+import com.weddingflow.guest.internal.domain.SearchTerm;
 import com.weddingflow.guest.internal.persistence.GuestSql;
 import com.weddingflow.shared.GuestId;
 import com.weddingflow.shared.HouseholdId;
@@ -21,6 +25,27 @@ class GuestQueriesService implements GuestQueries {
 
     GuestQueriesService(GuestSql sql) {
         this.sql = sql;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public List<HouseholdSummary> householdSummaries(WeddingId wedding, Optional<String> nameQuery) {
+        Optional<SearchTerm> term = nameQuery.map(SearchTerm::of);
+        return sql.householdSummaries(wedding.value()).stream()
+                .filter(r -> term.isEmpty() || term.get().matches(r.displayName()))
+                .map(r -> new HouseholdSummary(HouseholdId.of(r.id()), r.displayName(), r.hasContactEmail(),
+                        r.memberCount()))
+                .toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<HouseholdId, HouseholdContact> contactsOf(WeddingId wedding, Collection<HouseholdId> households) {
+        Map<HouseholdId, HouseholdContact> contacts = new HashMap<>();
+        sql.householdContacts(wedding.value(), households.stream().map(HouseholdId::value).toList())
+                .forEach(r -> contacts.put(HouseholdId.of(r.id()), new HouseholdContact(HouseholdId.of(r.id()),
+                        r.displayName(), Optional.ofNullable(r.contactEmail()))));
+        return contacts;
     }
 
     @Override
