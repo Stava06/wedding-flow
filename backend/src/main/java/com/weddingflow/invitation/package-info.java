@@ -6,7 +6,7 @@
 @ApplicationModule(
         displayName = "Invitation",
         allowedDependencies = {"guest", "wedding", "notification", "audit", "shared", "platform", "platform :: tx",
-                "platform :: web", "platform :: idempotency", "platform :: crypto"})
+                "platform :: web", "platform :: idempotency", "platform :: crypto", "platform :: ratelimit"})
 package com.weddingflow.invitation;
 
 import org.springframework.modulith.ApplicationModule;

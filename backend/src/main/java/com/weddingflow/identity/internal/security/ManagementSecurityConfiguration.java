@@ -21,6 +21,8 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.context.support.WebApplicationContextUtils;
 
+import com.weddingflow.platform.web.ApiSecurityHeaders;
+
 /**
  * The management server's filter chain (D-65). Actuator runs on its own port
  * ({@code management.server.port}, {@code WF_MANAGEMENT_PORT}) for Compose, Caddy and deploy
@@ -55,7 +57,7 @@ class ManagementSecurityConfiguration {
                 .requestCache(c -> c.requestCache(new NullRequestCache()))
                 .csrf(c -> c.disable())
                 .logout(l -> l.disable())
-                .headers(SecurityConfiguration::apiHeaders)
+                .headers(ApiSecurityHeaders::apply)
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.FORBIDDEN))
                         .accessDeniedHandler((request, response, denied) ->

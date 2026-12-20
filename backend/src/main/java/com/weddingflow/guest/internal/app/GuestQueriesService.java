@@ -58,6 +58,13 @@ class GuestQueriesService implements GuestQueries {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public java.util.Set<GuestId> erasedGuestIds(WeddingId wedding) {
+        return sql.erasedGuestIds(wedding.value()).stream().map(GuestId::of)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public List<GuestExportRow> exportRows(WeddingId wedding) {
         return sql.exportRows(wedding.value()).stream()
                 .map(r -> new GuestExportRow(GuestId.of(r.guestId()), HouseholdId.of(r.householdId()), r.household(),

@@ -91,6 +91,8 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 
 **Status (slice 7.4):** W2 (`sendInvitations`) and W5 (`revealInvitationLink`) are not enforced in slice 7.4 either, because no limiter exists yet, and the contract documents no 429 for them. Like the buckets above, they must be in place and tested **before any public deployment** (Phase 10). Until then the provider's daily quota (NTF-2) still caps what actually goes out, a send can't email a household twice for one request (INV-4), and every reveal is audited (`LINK_REVEALED`).
 
+**Status (slice 7.5):** P1–P4 are **enforced** on the public chain by an in-memory token-bucket component (`platform.ratelimit.TokenBuckets`, no dependency), the first limiter in the app; the login (L1/L2) and the other deferred buckets can now use it. AT-04 is covered by `RsvpEndpointIT`.
+
 Keycloak's own brute-force detection protects the password form ([THREAT_MODEL §6](../security/THREAT_MODEL.md#6-keycloak-realm-hardening)).
 
 **Trusted proxies.** The client IP comes from `X-Forwarded-For` only when the TCP peer is Caddy. Caddy "will ignore [`X-Forwarded-*`] values from incoming requests, to prevent spoofing" unless `trusted_proxies` is set [src: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy, 2026-12-16]; with no CDN in front we leave it unset, so the value Caddy forwards is the real peer. The app uses the servlet container's handling (`server.request.header.forwarded.strategy=web-server`, recommended over the framework filter [src: Spring Boot how-to "Running Behind a Front-end Proxy Server", https://docs.spring.io/spring-boot/how-to/webserver.html, 2026-12-16]) with `server.tomcat.remoteip.internal-proxies` pinned to Caddy's fixed address (a `/32` on the private `edge` network, set by `WF_CADDY_IP`, default `10.231.88.10/32`; amended by PR #40 and the post-stack follow-up PR, 2026-12-18) instead of the default private-range pattern. The docs warn against trusting all proxies in production [same src]. HLD §9.2 uses the same properties (updated by the bookkeeping PR, §C4). Test AT-11 sends a spoofed `X-Forwarded-For` directly to the app port and asserts it is ignored.
@@ -390,7 +392,8 @@ type Invitation = { id: UUID; householdId: UUID; householdName: string; hasConta
                     displayState: InvitationDisplayState; deliveryStatus: 'NOT_SENT' | 'SENDING' | 'SENT' | 'FAILED';
                     lastSentAt: Instant | null; lastFailureCode: string | null /* PROBLEM_TYPES §6 (G-2) */; firstOpenedAt: Instant | null;
                     lastRespondedAt: Instant | null; revokedAt: Instant | null; tokenGeneration: number;
-                    memberCount: number; attendingCount: number };   // G-5: household members now (erased ones excluded, D-84); of them, answered attending
+                    memberCount: number; attendingCount: number;     // G-5: household members now (erased ones excluded, D-84); of them, answered attending
+                    anonymized: boolean };                            // D-86: the link was removed for good (shown REVOKED; no Regenerate)
 type SendInvitationsRequest = { invitationIds: UUID[] /* 1..500, distinct */ };
 type SendInvitationsResponse = { requestId: UUID; queued: UUID[];
   skipped: { invitationId: UUID; reason: 'REVOKED' | 'NO_CONTACT_EMAIL' | 'ALREADY_SENDING' }[] };
@@ -400,6 +403,8 @@ type RsvpSubmissionView = { id: UUID; submittedAt: Instant; tokenGeneration: num
 // D-57, D-67 (G-1): for a VIEWER caller, entries with field = 'dietaryNotes' are left out of `changes`
 ```
 No contact email or PII appears in `Invitation` beyond the household name; the token never appears except in `InvitationLink`. INV-9 reminders (should-have) will be `POST …/invitations/remind` with the same shape and `Idempotency-Key` rules as `sendInvitations`.
+
+**Built in slice 7.5:** `listRsvpSubmissions` (newest first, page size as `listInvitations`; for a `VIEWER` the `dietaryNotes` entries are filtered out in SQL); `OPENED`/`RESPONDED` written by the public RSVP; `attendingCount` = un-erased members answered attending; the additive `anonymized` field (D-86). **D-86:** an email the renderer cancels because the link can't be decrypted (`LINK_UNREADABLE`) moves its `SENDING` invitation to `FAILED` with that code instead of `NOT_SENT` (the `EmailCancelled` listener re-derives the cause, since events carry ids only, R10); other render-time cancels still move it to `NOT_SENT`.
 
 **Built in slice 7.4:** every row above except `listRsvpSubmissions`, which needs `rsvp_submission` and arrives with the public RSVP in slice 7.5; until then `firstOpenedAt`/`lastRespondedAt` stay `null`, so `OPENED`/`RESPONDED` never show, and `attendingCount` is 0 (G-5). The list is filtered and sorted in memory over the wedding's invitations (≤ ~500, DBD §5) with the household names from `GuestQueries`, so `invitation` reads no `guest` table. An invitation anonymized for good (D-77, D-80, D-83, PRV-2) shows as `REVOKED`, with `revokedAt` = the anonymization time. `sendInvitations` reads the households' contact emails unlocked and queues in the wedding's locale. `memberCount` counts only un-erased members, like `Household.memberCount` in §B4 (D-84). `getInvitation`, `revokeInvitation` and `regenerateInvitationLink` read only their own household's summary (`GuestQueries.householdSummary`). The email's outcome reaches the invitation through the durable `EmailDispatched`/`EmailFailed` events (conditional on `send_request_id`); an email the renderer cancels (for example `LINK_UNREADABLE`, or the wedding left `PLANNING` after the send read it) publishes `EmailCancelled`, which moves that request's `SENDING` invitation back to `NOT_SENT` (CONCURRENCY §15.3); and `WeddingStatusChanged` away from `PLANNING` moves `SENDING` invitations back to `NOT_SENT` and cancels their queued emails (INV-7).
 
@@ -432,6 +437,13 @@ type RsvpSubmission = {
 };
 ```
 Validation: `mealOptionId` and `dietaryNotes` only when `attending` (DB CHECKs), meal must be active (`isActiveMealOption`); `dietaryNotes` ≤ 500 (RSVP-3); `plusOnes.length ≤ plusOneAllowance`; plus-one names as guest names; a `guestId` not in the household, or a member missing → 409 `stale-rsvp` (the household changed under the form, CONC §5 step 5).
+
+**Built in slice 7.5 (V9):** both operations, with the `invitationToken` security scheme in the contract. As built:
+- The public chain lives in `invitation` (`internal.publicweb`), next to the token logic; `identity` keeps the BFF chain. One `InvitationTokenFilter` does LLD §9.3: P2 peek, P1, a 32 KB `Content-Length` limit (413), the header and the definer lookup, then P3 (and P4 for `PUT`); a 404 from the service (revoked or regenerated in between, wedding not `PLANNING`) charges P2 after the request too. The P3/P4 key is the invitation id and generation (one per live token), not the hash.
+- Every invalid-link cause is byte-identical: the exception handler now writes the Problem members in the same order as the filters' writer (AT-03).
+- Erased members (PRV-3) aren't on the form and aren't touched by it; an erased plus-one keeps its slot, so `plusOneAllowance` is the allowance minus erased plus-ones. A plus-one listed with `existingId` is updated (name, age group); one left out is removed (CONC §7).
+- `PUT` validation codes: `REQUIRED`, `DUPLICATE_VALUE`, `ONLY_WHEN_ATTENDING`, `TOO_LONG` (notes > 500), `INVALID_CHARACTERS`, `MEAL_NOT_ACTIVE`, `TOO_MANY_PLUS_ONES`; `stale-rsvp` carries `currentRsvpVersion`, `rsvp-closed` carries `deadline`. A deferred FK failing at commit on the public path is `stale-rsvp`.
+- The `RSVP_CONFIRMATION` summary (D-18) lists each member's answer and meal; it has no link and no dietary notes.
 
 ### B8. Dashboard (DSH-1…4, DSH-6)
 

@@ -37,6 +37,7 @@ import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationResponse
 import com.weddingflow.invitation.internal.web.InvitationDtos.SearchRequest;
 import com.weddingflow.invitation.internal.web.InvitationDtos.SendInvitationsRequest;
 import com.weddingflow.invitation.internal.web.InvitationDtos.SendInvitationsResponse;
+import com.weddingflow.invitation.internal.web.InvitationDtos.SubmissionPage;
 import com.weddingflow.platform.idempotency.IdempotencyKey;
 import com.weddingflow.platform.web.ProblemTypes;
 import com.weddingflow.shared.FieldErrorCode;
@@ -44,7 +45,7 @@ import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.WeddingId;
 
-/** Invitations (API.md §B6; INV-3…INV-7, J3). The public RSVP (§B7) is slice 7.5. */
+/** Invitations (API.md §B6; INV-3…INV-7, J3, RSVP-9). The public RSVP (§B7) is in {@code publicweb}. */
 @RestController
 @RequestMapping("/api/v1/weddings/{weddingId}/invitations")
 @Tag(name = "invitation")
@@ -107,6 +108,21 @@ class InvitationController {
             ProblemType.INTERNAL_ERROR})
     InvitationResponse getInvitation(@PathVariable UUID weddingId, @PathVariable UUID invitationId) {
         return InvitationResponse.of(invitations.get(WeddingId.of(weddingId), invitationId));
+    }
+
+    @GetMapping(path = "/{invitationId}/submissions", produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "listRsvpSubmissions", summary = "The household's RSVP history, newest first (RSVP-9)",
+            description = "One entry per accepted submission, also when nothing changed. Scrubbed entries "
+                    + "(erasure, anonymization) show changes: null. For a VIEWER, dietaryNotes changes are left "
+                    + "out (D-57, D-67).")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.NOT_FOUND,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    SubmissionPage listRsvpSubmissions(@PathVariable UUID weddingId, @PathVariable UUID invitationId,
+                                       @RequestParam(required = false) Integer page,
+                                       @RequestParam(required = false) Integer size) {
+        int p = page(page);
+        int s = size(size);
+        return SubmissionPage.of(invitations.submissions(WeddingId.of(weddingId), invitationId, p, s));
     }
 
     @PostMapping(path = "/send", consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -177,17 +193,27 @@ class InvitationController {
 
     private InvitationPage list(UUID weddingId, List<DisplayState> state, UUID householdId,
                                 Optional<String> nameQuery, Integer page, Integer size, String sort) {
-        int p = page == null ? 0 : page;
-        int s = size == null ? DEFAULT_SIZE : size;
-        if (p < 0) {
-            throw FieldErrors.single("#/query/page", FieldErrorCode.OUT_OF_RANGE, "page must be 0 or more.");
-        }
-        if (s < 1 || s > MAX_SIZE) {
-            throw FieldErrors.single("#/query/size", FieldErrorCode.OUT_OF_RANGE, "size must be between 1 and 100.");
-        }
+        int p = page(page);
+        int s = size(size);
         Set<DisplayState> states = state == null || state.isEmpty() ? Set.of() : EnumSet.copyOf(state);
         return InvitationPage.of(invitations.list(WeddingId.of(weddingId),
                 new ListQuery(states, Optional.ofNullable(householdId), nameQuery), sort(sort), p, s));
+    }
+
+    private static int page(Integer page) {
+        int p = page == null ? 0 : page;
+        if (p < 0) {
+            throw FieldErrors.single("#/query/page", FieldErrorCode.OUT_OF_RANGE, "page must be 0 or more.");
+        }
+        return p;
+    }
+
+    private static int size(Integer size) {
+        int s = size == null ? DEFAULT_SIZE : size;
+        if (s < 1 || s > MAX_SIZE) {
+            throw FieldErrors.single("#/query/size", FieldErrorCode.OUT_OF_RANGE, "size must be between 1 and 100.");
+        }
+        return s;
     }
 
     /** {@code sort=<field>[,asc|desc]} (one field); unknown → 400 {@code UNKNOWN_VALUE}. */

@@ -1,4 +1,4 @@
-package com.weddingflow.identity.internal.security;
+package com.weddingflow.invitation.internal.publicweb;
 
 import java.io.IOException;
 
@@ -10,6 +10,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
 
+import com.weddingflow.invitation.internal.app.RsvpService;
 import com.weddingflow.platform.web.ProblemResponseWriter;
 import com.weddingflow.shared.ProblemType;
 
@@ -20,8 +21,6 @@ import com.weddingflow.shared.ProblemType;
  */
 final class InvalidInvitationEntryPoint implements AuthenticationEntryPoint, AccessDeniedHandler {
 
-    static final String DETAIL = "This invitation link is not valid. Please ask the couple for a new link.";
-
     private final ProblemResponseWriter problems;
 
     InvalidInvitationEntryPoint(ProblemResponseWriter problems) {
@@ -31,12 +30,12 @@ final class InvalidInvitationEntryPoint implements AuthenticationEntryPoint, Acc
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response,
                          AuthenticationException authException) throws IOException {
-        problems.write(request, response, ProblemType.INVALID_INVITATION, DETAIL);
+        problems.write(request, response, ProblemType.INVALID_INVITATION, RsvpService.INVALID_DETAIL);
     }
 
     @Override
     public void handle(HttpServletRequest request, HttpServletResponse response,
                        AccessDeniedException accessDeniedException) throws IOException {
-        problems.write(request, response, ProblemType.INVALID_INVITATION, DETAIL);
+        problems.write(request, response, ProblemType.INVALID_INVITATION, RsvpService.INVALID_DETAIL);
     }
 }

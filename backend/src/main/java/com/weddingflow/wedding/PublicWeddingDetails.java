@@ -12,12 +12,14 @@ import com.weddingflow.shared.WeddingStatus;
 /**
  * What a guest may see of a wedding (LLD §3.2): the invitation email (slice 7.4) and the RSVP
  * page (slice 7.5). No member, workspace or budget data. {@code status} lets the caller apply
- * INV-7 (links work only while {@code PLANNING}).
+ * INV-7 (links work only while {@code PLANNING}); {@code rsvpDeadline} is the last day answers are
+ * accepted, in the wedding's zone (RSVP-5).
  */
 public record PublicWeddingDetails(String displayName, String partner1, Optional<String> partner2,
                                    LocalDate eventDate, Optional<LocalTime> startTime, ZoneId zone,
                                    Optional<String> venueName, Optional<String> venueAddress, Locale locale,
-                                   Optional<String> invitationMessage, WeddingStatus status) {
+                                   Optional<String> invitationMessage, WeddingStatus status,
+                                   Optional<LocalDate> rsvpDeadline) {
 
     public PublicWeddingDetails {
         Objects.requireNonNull(displayName, "displayName");
@@ -31,5 +33,6 @@ public record PublicWeddingDetails(String displayName, String partner1, Optional
         Objects.requireNonNull(locale, "locale");
         Objects.requireNonNull(invitationMessage, "invitationMessage");
         Objects.requireNonNull(status, "status");
+        Objects.requireNonNull(rsvpDeadline, "rsvpDeadline");
     }
 }

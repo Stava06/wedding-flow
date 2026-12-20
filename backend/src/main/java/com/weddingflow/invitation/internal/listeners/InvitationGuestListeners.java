@@ -2,6 +2,7 @@ package com.weddingflow.invitation.internal.listeners;
 
 import java.time.Clock;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -11,13 +12,16 @@ import org.springframework.core.annotation.Order;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 
+import com.weddingflow.guest.GuestDeleted;
 import com.weddingflow.guest.GuestDeletionStarting;
+import com.weddingflow.guest.GuestErased;
 import com.weddingflow.guest.GuestErasureStarting;
 import com.weddingflow.guest.GuestHouseholdChanged;
 import com.weddingflow.guest.HouseholdAnonymized;
 import com.weddingflow.guest.HouseholdCreated;
 import com.weddingflow.guest.HouseholdDeleted;
 import com.weddingflow.invitation.internal.persistence.InvitationSql;
+import com.weddingflow.invitation.internal.persistence.RsvpSql;
 import com.weddingflow.notification.EmailKind;
 import com.weddingflow.notification.OutboundEmails;
 import com.weddingflow.platform.crypto.TokenCodec;
@@ -52,15 +56,17 @@ class InvitationGuestListeners {
     static final int ERASURE_END_PHASE_ORDER = 1;
 
     private final InvitationSql sql;
+    private final RsvpSql rsvp;
     private final TokenCodec tokens;
     private final OutboundEmails emails;
     private final EndOfTransaction endOfTransaction;
     private final TenantContext tenant;
     private final Clock clock;
 
-    InvitationGuestListeners(InvitationSql sql, TokenCodec tokens, OutboundEmails emails,
+    InvitationGuestListeners(InvitationSql sql, RsvpSql rsvp, TokenCodec tokens, OutboundEmails emails,
                              EndOfTransaction endOfTransaction, TenantContext tenant, Clock clock) {
         this.sql = sql;
+        this.rsvp = rsvp;
         this.tokens = tokens;
         this.emails = emails;
         this.endOfTransaction = endOfTransaction;
@@ -90,14 +96,15 @@ class InvitationGuestListeners {
         Optional<UUID> invitation = sql.lockForDeletion(wedding, event.householdId().value());    // L2
         invitation.ifPresent(id -> endOfTransaction.run(HouseholdDeleted.INVITATION_END_PHASE_ORDER, () -> {
             emails.cancel(event.weddingId(), EmailKind.INVITATION, id);                          // L8
-            sql.delete(wedding, id);
+            emails.cancel(event.weddingId(), EmailKind.RSVP_CONFIRMATION, event.householdId().value());
+            sql.delete(wedding, id);                                     // cascades the history (L5)
         }));
     }
 
     /**
      * D-27 (LLD §6.6): every source household's invitation and the target's, L2 ascending,
-     * {@code rsvp_version + 1}. The moved guests' answers are deleted here in the end phase once
-     * answers exist (slice 7.5, {@code rsvp_response}).
+     * {@code rsvp_version + 1}. The moved guests' answers are deleted in the end phase (L5, after
+     * the move's L3/L4), before the D-32 FK is checked at commit.
      */
     @EventListener
     @Order(FIRST)
@@ -106,6 +113,33 @@ class InvitationGuestListeners {
         households.add(event.targetHouseholdId().value());
         event.moves().forEach(m -> households.add(m.fromHouseholdId().value()));
         sql.bumpRsvpVersions(event.weddingId().value(), households, event.occurredAt());       // L2
+        List<UUID> moved = event.moves().stream().map(m -> m.guestId().value()).toList();
+        endOfTransaction.run(GuestHouseholdChanged.INVITATION_END_PHASE_ORDER,
+                () -> rsvp.deleteResponses(event.weddingId().value(), moved));                  // L5
+    }
+
+    /**
+     * GST-9, CONCURRENCY §7: a deleted guest (by the couple, a removed plus-one, or with its
+     * household) leaves no answer behind (L5; the producer holds L3/L4, and L2 when the RSVP removes
+     * a plus-one).
+     */
+    @EventListener
+    @Order(FIRST)
+    void on(GuestDeleted event) {
+        rsvp.deleteResponse(event.weddingId().value(), event.guestId().value());
+    }
+
+    /**
+     * PRV-3 (DATABASE_DESIGN §6): the erased guest's dietary notes are removed (attendance and meal
+     * stay for the aggregates), and the household's RSVP history loses its names and free text.
+     */
+    @EventListener
+    @Order(FIRST)
+    void on(GuestErased event) {
+        UUID wedding = event.weddingId().value();
+        rsvp.clearNotes(wedding, event.guestId().value());                                       // L5
+        sql.findByHousehold(wedding, event.householdId().value())
+                .ifPresent(i -> rsvp.scrubHistory(wedding, i.id(), event.occurredAt()));
     }
 
     /** PRV-3, D-77: L2 on the household's invitation before {@code guest} takes L3 (the link may be revoked below). */
@@ -133,14 +167,19 @@ class InvitationGuestListeners {
     @EventListener
     @Order(FIRST)
     void on(HouseholdAnonymized event) {
-        sql.anonymize(event.weddingId().value(), event.householdId().value(), event.occurredAt())
-                .ifPresent(id -> endOfTransaction.run(ERASURE_END_PHASE_ORDER,
-                        () -> emails.cancel(event.weddingId(), EmailKind.INVITATION, id)));           // L8
+        UUID wedding = event.weddingId().value();
+        UUID household = event.householdId().value();
+        sql.anonymize(wedding, household, event.occurredAt())
+                .ifPresent(id -> endOfTransaction.run(ERASURE_END_PHASE_ORDER, () -> {
+                    rsvp.scrubHistory(wedding, id, event.occurredAt());                          // L5
+                    emails.cancel(event.weddingId(), EmailKind.INVITATION, id);                   // L8
+                    emails.cancel(event.weddingId(), EmailKind.RSVP_CONFIRMATION, household);
+                }));
     }
 
     /**
      * WED-6 (LLD §4.2, §6.7): L2 on every invitation now, before {@code guest}'s L3/L4 (listener
-     * order 2); the deletes in the end phase (order 1), where slice 7.5 adds answers and history (L5).
+     * order 2); the deletes in the end phase (order 1); answers and history cascade with the invitations (L5).
      */
     @EventListener
     @Order(FIRST)
@@ -150,9 +189,16 @@ class InvitationGuestListeners {
         endOfTransaction.run(1, () -> sql.deleteAll(wedding));
     }
 
-    /** PRV-2: the wedding's links stop working for good. Guarded, so a re-delivery changes nothing. */
+    /**
+     * PRV-2: the wedding's links stop working for good, the dietary notes are removed and the RSVP
+     * history deleted (DATABASE_DESIGN §6). Guarded or idempotent, so a re-delivery changes nothing.
+     */
     @ApplicationModuleListener
     void on(WeddingRetentionDue event) {
-        tenant.callAs(event.weddingId(), () -> sql.anonymizeAll(event.weddingId().value(), clock.instant()));
+        tenant.callAs(event.weddingId(), () -> {
+            int anonymized = sql.anonymizeAll(event.weddingId().value(), clock.instant());       // L2
+            rsvp.retain(event.weddingId().value());                                              // L5
+            return anonymized;
+        });
     }
 }

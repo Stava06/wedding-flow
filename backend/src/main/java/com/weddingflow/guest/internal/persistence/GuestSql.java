@@ -426,6 +426,37 @@ public class GuestSql {
         return out;
     }
 
+    /**
+     * L4 on a {@code PLUS_ONE} member of the given household (CONCURRENCY §7, the RSVP's plus-one
+     * edits): {@code FOR UPDATE} for a removal, {@code FOR NO KEY UPDATE} for an edit. {@code false}
+     * when the guest isn't (or no longer is) a plus-one of that household.
+     */
+    public boolean lockPlusOne(UUID wedding, UUID guest, UUID household, boolean forDelete) {
+        return jdbc.sql(forDelete ? """
+                        SELECT 1 FROM guest.guest
+                         WHERE wedding_id = :wedding AND id = :guest AND household_id = :household AND origin = 'PLUS_ONE'
+                           FOR UPDATE
+                        """ : """
+                        SELECT 1 FROM guest.guest
+                         WHERE wedding_id = :wedding AND id = :guest AND household_id = :household AND origin = 'PLUS_ONE'
+                           FOR NO KEY UPDATE
+                        """)
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .param("household", household)
+                .query(Integer.class)
+                .optional()
+                .isPresent();
+    }
+
+    /** The wedding's erased (anonymized) guests (D-84: they don't count as members). */
+    public List<UUID> erasedGuestIds(UUID wedding) {
+        return jdbc.sql("SELECT id FROM guest.guest WHERE wedding_id = :wedding AND anonymized_at IS NOT NULL")
+                .param("wedding", wedding)
+                .query(UUID.class)
+                .list();
+    }
+
     /** L4 {@code FOR NO KEY UPDATE}: a guest edit (CONCURRENCY §13). */
     public boolean lockGuest(UUID wedding, UUID guest) {
         return jdbc.sql("SELECT 1 FROM guest.guest WHERE wedding_id = :wedding AND id = :guest FOR NO KEY UPDATE")

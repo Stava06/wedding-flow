@@ -9,43 +9,35 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
-import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.client.oidc.session.OidcSessionRegistry;
 import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler;
-import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.header.HeaderWriterFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
-import org.springframework.security.web.header.writers.CrossOriginResourcePolicyHeaderWriter;
-import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
-import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.security.web.savedrequest.NullRequestCache;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 
 import com.weddingflow.identity.internal.app.UserProvisioning;
+import com.weddingflow.platform.web.ApiSecurityHeaders;
 import com.weddingflow.platform.web.ProblemResponseWriter;
 import com.weddingflow.shared.TenantContext;
 
 /**
- * The two filter chains of LLD §9.1 (ADR-004, HLD §7).
+ * The BFF filter chain of LLD §9.1 (ADR-004, HLD §7). The public RSVP chain
+ * ({@code /api/v1/public/**}, order 1) lives with the token logic in {@code invitation}
+ * ({@code PublicRsvpSecurityConfiguration}, slice 7.5).
  *
  * <ol>
- *   <li><b>Public RSVP</b> ({@code /api/v1/public/**}): stateless, never reads or writes the
- *       session, no CSRF, every failure is the generic 404 {@code invalid-invitation}. A stub in
- *       slice 7.1: the {@code InvitationTokenFilter} arrives with slice 7.5, so every request is
- *       refused for now.</li>
- *   <li><b>BFF</b> (everything else): {@code oauth2Login} with no stored tokens, back-channel
+ *   <li><b>BFF</b> (everything else, order 2): {@code oauth2Login} with no stored tokens, back-channel
  *       logout deleting JDBC sessions, RP-initiated logout, {@code csrf.spa()} with the
  *       {@code __Host-XSRF-TOKEN} cookie (D-45), 401 Problems for the API, the absolute session
  *       lifetime and per-request provisioning and tenant binding.</li>
@@ -56,24 +48,6 @@ import com.weddingflow.shared.TenantContext;
 class SecurityConfiguration {
 
     static final String CSRF_COOKIE = "__Host-XSRF-TOKEN";
-    static final String API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
-
-    @Bean
-    @Order(1)
-    SecurityFilterChain publicRsvpChain(HttpSecurity http, ProblemResponseWriter problems) throws Exception {
-        InvalidInvitationEntryPoint invalidInvitation = new InvalidInvitationEntryPoint(problems);
-        http.securityMatcher("/api/v1/public/**")
-                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))
-                .requestCache(c -> c.requestCache(new NullRequestCache()))
-                .csrf(c -> c.disable())
-                .headers(SecurityConfiguration::apiHeaders)
-                .authorizeHttpRequests(a -> a.anyRequest().denyAll())
-                .exceptionHandling(e -> e
-                        .authenticationEntryPoint(invalidInvitation)
-                        .accessDeniedHandler(invalidInvitation));
-        return http.build();
-    }
 
     @Bean
     @Order(2)
@@ -128,7 +102,7 @@ class SecurityConfiguration {
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
                 .sessionManagement(s -> s.sessionFixation(f -> f.changeSessionId()))
                 .requestCache(c -> c.requestCache(new NullRequestCache()))
-                .headers(SecurityConfiguration::apiHeaders)
+                .headers(ApiSecurityHeaders::apply)
                 .exceptionHandling(e -> e
                         .defaultAuthenticationEntryPointFor(new ProblemAuthenticationEntryPoint(problems),
                                 PathPatternRequestMatcher.withDefaults().matcher("/api/**"))
@@ -149,20 +123,5 @@ class SecurityConfiguration {
         repository.setCookieName(CSRF_COOKIE);
         repository.setCookieCustomizer(cookie -> cookie.secure(true).path("/"));
         return repository;
-    }
-
-    /**
-     * API.md §A12, {@code /api/**} column: CSP, {@code no-referrer}, CORP, {@code X-Robots-Tag};
-     * Spring's defaults keep nosniff, {@code X-Frame-Options: DENY} and the no-store cache
-     * headers. HSTS is Caddy's (it sees TLS), so the app's writer is off.
-     */
-    static void apiHeaders(HeadersConfigurer<HttpSecurity> headers) {
-        headers.httpStrictTransportSecurity(h -> h.disable())
-                .contentSecurityPolicy(csp -> csp.policyDirectives(API_CSP))
-                .referrerPolicy(r -> r.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
-                .crossOriginResourcePolicy(c -> c.policy(
-                        CrossOriginResourcePolicyHeaderWriter.CrossOriginResourcePolicy.SAME_ORIGIN))
-                .addHeaderWriter(new StaticHeadersWriter("X-Robots-Tag", "noindex"))
-                .frameOptions(Customizer.withDefaults());
     }
 }

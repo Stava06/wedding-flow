@@ -141,7 +141,7 @@ X-Content-Type-Options: nosniff
 
 ## 6. Invitation delivery failure codes (G-2)
 
-`Invitation.lastFailureCode` (API.md §B6) is set when an invitation email fails **permanently** (`EmailFailed` with `permanent = true`, LLD §3.6, §5.2), and is `null` otherwise. The value is the event's `reasonCode`; the `notification` transport adapters classify provider and SMTP responses into these codes and never pass a provider message through (no PII, `≤ 64` chars, DBD §4.4). Transient failures (timeouts, throttling, a provider outage) are retried with backoff (NTF-2) and never reach this field except as `MAX_ATTEMPTS`.
+`Invitation.lastFailureCode` (API.md §B6) is set when an invitation email fails **permanently** (`EmailFailed` with `permanent = true`, LLD §3.6, §5.2), or when the renderer cancelled it because the link is unreadable (`LINK_UNREADABLE`, D-86), and is `null` otherwise. The value is the event's `reasonCode`; the `notification` transport adapters classify provider and SMTP responses into these codes and never pass a provider message through (no PII, `≤ 64` chars, DBD §4.4). Transient failures (timeouts, throttling, a provider outage) are retried with backoff (NTF-2) and never reach this field except as `MAX_ATTEMPTS`.
 
 | Code | Meaning | Typical provider or SMTP signal | Suggested remedy in the UI (UX.md §6.9) |
 |---|---|---|---|
@@ -149,6 +149,7 @@ X-Content-Type-Options: nosniff
 | `REJECTED` | The provider refused to send to this address | Provider suppression list (earlier hard bounce or spam complaint); SMTP 5.7.x policy rejection | Use another email address, or copy the link |
 | `PROVIDER_ERROR` | Any other permanent provider or configuration error | A non-retryable provider reply other than the above (for example sender-domain configuration), a message the transport can't build, a content provider that rendered invalid headers (detailed code `RENDER_INVALID`), or an email kind with no content provider (`NO_CONTENT_PROVIDER`). Not rejected credentials: since PR #33 they pause the worker (`weddingflow.notification.credentials-pause`) and fail no message | Try again later; copy the link meanwhile |
 | `MAX_ATTEMPTS` | Six attempts failed transiently, or the worker crashed on it six times (`reap_dead_emails`, TENANCY §4.3) | Timeouts, 429/5xx from the provider | Resend later; copy the link meanwhile |
+| `LINK_UNREADABLE` | The household's stored link can't be decrypted (for example its key was retired), so the renderer cancelled the email (D-86) | None from the provider: set by `invitation` when `EmailCancelled` arrives for the request and the link doesn't decrypt (CONCURRENCY §15.3) | "Failed: link needs regenerating": Regenerate, then send or copy the new link |
 | `BOUNCED` | Reserved, not emitted in the MVP: a bounce reported after the provider accepted the message. The MVP has no provider webhooks, so an accepted message stays `SENT` | Provider bounce webhook (post-MVP) | Fix the email, then resend |
 
 A re-send moves the invitation to `SENDING` and clears `lastFailureCode` in the same update (LLD §5.2), so the field is non-`null` exactly while `deliveryStatus = 'FAILED'`. Slice 7.4 (invitation sending) emits these; the SMTP transport for Mailpit classifies too, so the codes can be exercised locally.

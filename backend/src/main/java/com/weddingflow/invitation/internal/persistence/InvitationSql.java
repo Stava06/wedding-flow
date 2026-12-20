@@ -174,7 +174,7 @@ public class InvitationSql {
     /** The facts behind {@code Invitation} (API.md §B6); no token material. */
     public record InvitationRow(UUID id, UUID householdId, String deliveryStatus, Instant lastSentAt,
                                 String lastFailureCode, Instant firstOpenedAt, Instant lastRespondedAt,
-                                Instant revokedAt, Instant anonymizedAt, int tokenGeneration) {
+                                Instant revokedAt, Instant anonymizedAt, int tokenGeneration, long rsvpVersion) {
 
         /** INV-6, PRV-2: the link is dead (revoked, or anonymized for good). */
         public boolean linkDead() {
@@ -184,7 +184,7 @@ public class InvitationSql {
 
     private static final String ROW = """
             SELECT id, household_id, delivery_status, last_sent_at, last_failure_code, first_opened_at,
-                   last_responded_at, revoked_at, anonymized_at, token_generation
+                   last_responded_at, revoked_at, anonymized_at, token_generation, rsvp_version
               FROM invitation.invitation
             """;
 
@@ -381,11 +381,71 @@ public class InvitationSql {
         return ids;
     }
 
+    // ---- slice 7.5: the public RSVP, D-86 ---------------------------------------------------------
+
+    /** What the token resolves to (TENANCY §4.1): ids and the generation, never token material. */
+    public record ResolvedToken(UUID weddingId, UUID invitationId, UUID householdId, int tokenGeneration) {
+    }
+
+    /**
+     * RSVP-1, D-22: the definer lookup by the token's SHA-256 (no tenant context needed; revoked
+     * and anonymized links have no hash, so they don't resolve).
+     */
+    public Optional<ResolvedToken> resolve(byte[] tokenHash) {
+        return jdbc.sql("""
+                SELECT wedding_id, invitation_id, household_id, token_generation
+                  FROM invitation.resolve_invitation_token(:hash)
+                """)
+                .param("hash", tokenHash)
+                .query((rs, n) -> new ResolvedToken(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getObject(3, UUID.class), rs.getInt(4)))
+                .optional();
+    }
+
+    public Optional<InvitationRow> findByHousehold(UUID wedding, UUID household) {
+        return jdbc.sql(ROW + " WHERE wedding_id = :wedding AND household_id = :household")
+                .param("wedding", wedding)
+                .param("household", household)
+                .query((rs, n) -> row(rs))
+                .optional();
+    }
+
+    /** INV-3 {@code OPENED}: set once by the first successful page load, never reset (LLD §5.2). */
+    public int markOpened(UUID wedding, UUID id, Instant now) {
+        return jdbc.sql("""
+                UPDATE invitation.invitation SET first_opened_at = :now, updated_at = :now
+                 WHERE wedding_id = :wedding AND id = :id AND first_opened_at IS NULL
+                """)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("id", id)
+                .update();
+    }
+
+    /**
+     * CONCURRENCY §5 step 8, under L2: {@code rsvp_version + 1}, {@code last_responded_at} (INV-3
+     * {@code RESPONDED}); a household that answers without opening first is opened too.
+     */
+    public long recordResponse(UUID wedding, UUID id, Instant now) {
+        return jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET rsvp_version = rsvp_version + 1, last_responded_at = :now,
+                       first_opened_at = coalesce(first_opened_at, :now), updated_at = :now
+                 WHERE wedding_id = :wedding AND id = :id
+                RETURNING rsvp_version
+                """)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("id", id)
+                .query(Long.class)
+                .single();
+    }
+
     private static InvitationRow row(ResultSet rs) throws SQLException {
         return new InvitationRow(rs.getObject("id", UUID.class), rs.getObject("household_id", UUID.class),
                 rs.getString("delivery_status"), instant(rs, "last_sent_at"), rs.getString("last_failure_code"),
                 instant(rs, "first_opened_at"), instant(rs, "last_responded_at"), instant(rs, "revoked_at"),
-                instant(rs, "anonymized_at"), rs.getInt("token_generation"));
+                instant(rs, "anonymized_at"), rs.getInt("token_generation"), rs.getLong("rsvp_version"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

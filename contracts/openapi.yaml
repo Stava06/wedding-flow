@@ -80,6 +80,138 @@ paths:
       - unsupported-media-type
       - temporarily-unavailable
       - internal-error
+  /api/v1/public/rsvp:
+    get:
+      description: "Authorization: Invitation <token> (D-22). The wedding's public\
+        \ details, the household's members with their answers and the active meal\
+        \ options; closed = the deadline passed. The first load marks the invitation\
+        \ OPENED. Every unusable link (malformed, unknown, revoked, regenerated, the\
+        \ wedding no longer PLANNING) is the same 404 invalid-invitation (RSVP-7)."
+      operationId: getPublicRsvp
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RsvpPage"
+          description: OK
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: This link is not valid
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      security:
+      - invitationToken: []
+      summary: The household's RSVP page
+      tags:
+      - public-rsvp
+      x-problem-types:
+      - invalid-invitation
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    put:
+      description: "Every member except plus-ones answered once; plusOnes is the full\
+        \ desired set (RSVP-4). rsvpVersion must be the page's: a stale form, or a\
+        \ household changed under it, gets 409 stale-rsvp (reload). After the deadline\
+        \ 409 rsvp-closed (RSVP-5). No Idempotency-Key: rsvpVersion makes a replay\
+        \ harmless. Returns the saved page with the new rsvpVersion."
+      operationId: submitPublicRsvp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RsvpSubmission"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RsvpPage"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: This link is not valid
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Answers changed, please reload; Answers can no longer be changed"
+        "413":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is too large
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      security:
+      - invitationToken: []
+      summary: Save the household's answers
+      tags:
+      - public-rsvp
+      x-problem-types:
+      - validation-failed
+      - invalid-invitation
+      - payload-too-large
+      - unsupported-media-type
+      - stale-rsvp
+      - rsvp-closed
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
   /api/v1/users/me:
     get:
       description: Provisions the profile and personal workspace on first use (IAM-3)
@@ -2979,6 +3111,83 @@ paths:
       - wedding-archived
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/invitations/{invitationId}/submissions:
+    get:
+      description: "One entry per accepted submission, also when nothing changed.\
+        \ Scrubbed entries (erasure, anonymization) show changes: null. For a VIEWER,\
+        \ dietaryNotes changes are left out (D-57, D-67)."
+      operationId: listRsvpSubmissions
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: invitationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageRsvpSubmissionView"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The household's RSVP history, newest first (RSVP-9)"
+      tags:
+      - invitation
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - not-found
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/meal-options:
     get:
       operationId: listMealOptions
@@ -4858,6 +5067,11 @@ components:
     Invitation:
       type: object
       properties:
+        anonymized:
+          type: boolean
+          description: "The link was removed for good (erasure, deletion, a move out\
+            \ or retention; PRV-2, D-77): shown as REVOKED, and it can't be regenerated\
+            \ (D-86)"
         attendingCount:
           type: integer
           format: int32
@@ -4925,6 +5139,7 @@ components:
           type: integer
           format: int32
       required:
+      - anonymized
       - attendingCount
       - deliveryStatus
       - displayState
@@ -5309,6 +5524,27 @@ components:
       - page
       - size
       - totalItems
+    PageRsvpSubmissionView:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RsvpSubmissionView"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalItems:
+          type: integer
+          format: int64
+      required:
+      - items
+      - page
+      - size
+      - totalItems
     PersonName:
       type: object
       description: "G-8: the SPA formats it (order, bidi isolation)"
@@ -5361,6 +5597,296 @@ components:
       - status
       - title
       - type
+    RsvpAnswer:
+      type: object
+      properties:
+        attending:
+          type: boolean
+        dietaryNotes:
+          type:
+          - string
+          - "null"
+        mealOptionId:
+          type:
+          - string
+          - "null"
+          format: uuid
+      required:
+      - attending
+      - dietaryNotes
+      - mealOptionId
+    RsvpAnswerInput:
+      type: object
+      properties:
+        attending:
+          type: boolean
+        dietaryNotes:
+          type: string
+          description: Only when attending
+          maxLength: 500
+        guestId:
+          type: string
+          format: uuid
+        mealOptionId:
+          type: string
+          format: uuid
+          description: Only when attending; an active option
+      required:
+      - attending
+      - guestId
+    RsvpMealOption:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+      - id
+      - name
+    RsvpMember:
+      type: object
+      properties:
+        ageGroup:
+          type: string
+          enum:
+          - ADULT
+          - CHILD
+          - INFANT
+        answer:
+          type:
+          - object
+          - "null"
+          $ref: "#/components/schemas/RsvpAnswer"
+          description: null = not answered yet
+        firstName:
+          type: string
+        guestId:
+          type: string
+          format: uuid
+        lastName:
+          type:
+          - string
+          - "null"
+        origin:
+          type: string
+          description: PLUS_ONE members are answered through plusOnes
+          enum:
+          - MANUAL
+          - IMPORT
+          - PLUS_ONE
+      required:
+      - ageGroup
+      - answer
+      - firstName
+      - guestId
+      - lastName
+      - origin
+    RsvpPage:
+      type: object
+      properties:
+        closed:
+          type: boolean
+          description: "Deadline passed: read-only form (RSVP-5)"
+        confirmationEmailSent:
+          type:
+          - boolean
+          - "null"
+          description: "null on GET; on PUT, true iff this save queued (or merged\
+            \ into) the summary email (G-7, D-18)"
+        deadline:
+          type:
+          - string
+          - "null"
+          format: date
+        householdName:
+          type: string
+        mealOptions:
+          type: array
+          description: Active options only
+          items:
+            $ref: "#/components/schemas/RsvpMealOption"
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/RsvpMember"
+        plusOneAllowance:
+          type: integer
+          format: int32
+          description: Plus-ones the form may name (RSVP-4)
+        rsvpVersion:
+          type: integer
+          format: int64
+          description: Send it back with the submission (RSVP-6)
+        wedding:
+          $ref: "#/components/schemas/RsvpWedding"
+      required:
+      - closed
+      - confirmationEmailSent
+      - deadline
+      - householdName
+      - mealOptions
+      - members
+      - plusOneAllowance
+      - rsvpVersion
+      - wedding
+    RsvpPlusOneInput:
+      type: object
+      properties:
+        ageGroup:
+          type: string
+          enum:
+          - ADULT
+          - CHILD
+          - INFANT
+        attending:
+          type: boolean
+        dietaryNotes:
+          type: string
+          description: Only when attending
+          maxLength: 500
+        existingId:
+          type: string
+          format: uuid
+          description: An existing PLUS_ONE member's guestId; absent for a new plus-one
+        firstName:
+          type: string
+          maxLength: 100
+          minLength: 1
+        lastName:
+          type: string
+          maxLength: 100
+        mealOptionId:
+          type: string
+          format: uuid
+          description: Only when attending; an active option
+      required:
+      - ageGroup
+      - attending
+      - firstName
+    RsvpSubmission:
+      type: object
+      properties:
+        answers:
+          type: array
+          description: Each member except PLUS_ONE members exactly once
+          items:
+            $ref: "#/components/schemas/RsvpAnswerInput"
+        plusOnes:
+          type: array
+          description: "The full desired set of plus-ones: existing ones left out\
+            \ are removed (RSVP-4)"
+          items:
+            $ref: "#/components/schemas/RsvpPlusOneInput"
+        rsvpVersion:
+          type: integer
+          format: int64
+          description: The page's rsvpVersion (RSVP-6)
+      required:
+      - answers
+      - rsvpVersion
+    RsvpSubmissionChange:
+      type: object
+      properties:
+        field:
+          type: string
+          description: "attending, mealOptionId, dietaryNotes, firstName, lastName\
+            \ or ageGroup"
+        from:
+          type:
+          - string
+          - "null"
+        guestId:
+          type: string
+          format: uuid
+        to:
+          type:
+          - string
+          - "null"
+      required:
+      - field
+      - from
+      - guestId
+      - to
+    RsvpSubmissionView:
+      type: object
+      properties:
+        changes:
+          type:
+          - array
+          - "null"
+          description: "One entry per changed field, plus-ones included; null once\
+            \ scrubbed (PRV-3). For a VIEWER, dietaryNotes entries are left out (D-57,\
+            \ D-67)"
+          items:
+            $ref: "#/components/schemas/RsvpSubmissionChange"
+        id:
+          type: string
+          format: uuid
+        submittedAt:
+          type: string
+          format: date-time
+        tokenGeneration:
+          type: integer
+          format: int32
+          description: Which link generation was used
+      required:
+      - changes
+      - id
+      - submittedAt
+      - tokenGeneration
+    RsvpWedding:
+      type: object
+      properties:
+        displayName:
+          type: string
+        eventDate:
+          type: string
+          format: date
+        invitationMessage:
+          type:
+          - string
+          - "null"
+        locale:
+          type: string
+          enum:
+          - en
+          - he
+        partner1Name:
+          type: string
+        partner2Name:
+          type:
+          - string
+          - "null"
+        startTime:
+          type:
+          - string
+          - "null"
+          format: time-local
+          pattern: "^\\d{2}:\\d{2}$"
+        timeZone:
+          type: string
+          description: IANA region id
+        venueAddress:
+          type:
+          - string
+          - "null"
+        venueName:
+          type:
+          - string
+          - "null"
+      required:
+      - displayName
+      - eventDate
+      - invitationMessage
+      - locale
+      - partner1Name
+      - partner2Name
+      - startTime
+      - timeZone
+      - venueAddress
+      - venueName
     SearchRequest:
       type: object
       properties:
@@ -5748,4 +6274,10 @@ components:
       description: BFF session cookie set after the OIDC login (ADR-004).
       in: cookie
       name: __Host-SESSION
+      type: apiKey
+    invitationToken:
+      description: "Public RSVP only (D-22): 'Invitation <token>', the 43 base64url\
+        \ characters from the link's fragment (/rsvp#<token>). Never logged."
+      in: header
+      name: Authorization
       type: apiKey

@@ -17,6 +17,7 @@ import org.springframework.stereotype.Repository;
 import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.shared.WeddingStatus;
 import com.weddingflow.wedding.PublicWeddingDetails;
+import com.weddingflow.wedding.WeddingQueries;
 
 /**
  * Every hand-written statement of the {@code wedding} schema (LLD §1.2): the access probe, the
@@ -430,7 +431,7 @@ public class WeddingSql {
     public Optional<PublicWeddingDetails> publicDetails(UUID weddingId) {
         return jdbc.sql("""
                 SELECT display_name, partner1_name, partner2_name, event_date, start_time, time_zone, venue_name,
-                       venue_address, locale, invitation_message, status
+                       venue_address, locale, invitation_message, status, rsvp_deadline
                   FROM wedding.wedding WHERE id = :wedding
                 """)
                 .param("wedding", weddingId)
@@ -439,8 +440,20 @@ public class WeddingSql {
                         Optional.ofNullable(rs.getObject(5, LocalTime.class)), ZoneId.of(rs.getString(6)),
                         Optional.ofNullable(rs.getString(7)), Optional.ofNullable(rs.getString(8)),
                         Locale.forLanguageTag(rs.getString(9)), Optional.ofNullable(rs.getString(10)),
-                        WeddingStatus.valueOf(rs.getString(11))))
+                        WeddingStatus.valueOf(rs.getString(11)), Optional.ofNullable(rs.getObject(12, LocalDate.class))))
                 .optional();
+    }
+
+    /** {@code WeddingQueries.mealOptions}: every option, retired ones included, in display order. */
+    public List<WeddingQueries.MealOptionRef> mealOptionRefs(UUID weddingId) {
+        return jdbc.sql("""
+                SELECT id, name, retired_at IS NULL FROM wedding.meal_option WHERE wedding_id = :wedding
+                 ORDER BY sort_order, lower(name), id
+                """)
+                .param("wedding", weddingId)
+                .query((rs, row) -> new WeddingQueries.MealOptionRef(rs.getObject(1, UUID.class), rs.getString(2),
+                        rs.getBoolean(3)))
+                .list();
     }
 
     public int purgeClosedInvites() {

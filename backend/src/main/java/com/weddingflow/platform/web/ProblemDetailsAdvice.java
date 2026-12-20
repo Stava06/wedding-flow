@@ -119,6 +119,12 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
                             "The request conflicts with the current state.", path), HttpHeaders.EMPTY);
                 }
                 case "23503" -> {
+                    // CONCURRENCY §0.3: on the public RSVP a deferred FK failing at commit (the D-32
+                    // household FK, a meal option) means the household changed under the form.
+                    if (path.startsWith("/api/v1/public/")) {
+                        return respond(problems.of(ProblemType.STALE_RSVP,
+                                "The answers changed since the form was loaded. Please reload.", path), HttpHeaders.EMPTY);
+                    }
                     return respond(problems.of(ProblemType.NOT_FOUND, "Not found.", path), HttpHeaders.EMPTY);
                 }
                 case "23514" -> {
@@ -251,6 +257,8 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
         out.putAll(headers);
         out.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
         out.setCacheControl("no-store");
-        return ResponseEntity.status(problem.getStatus()).headers(out).body(problem);
+        // The same members in the same order as ProblemResponseWriter (filters, entry points), so a
+        // Problem is byte-identical whichever path wrote it (PROBLEM_TYPES §3, AT-03).
+        return ResponseEntity.status(problem.getStatus()).headers(out).body(Problems.members(problem));
     }
 }

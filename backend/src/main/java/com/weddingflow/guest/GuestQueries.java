@@ -34,6 +34,9 @@ public interface GuestQueries {
      */
     Map<HouseholdId, HouseholdContact> contactsOf(WeddingId wedding, Collection<HouseholdId> households);
 
+    /** The wedding's erased guests (PRV-3), e.g. to leave them out of counts as D-84 does. */
+    java.util.Set<GuestId> erasedGuestIds(WeddingId wedding);
+
     record HouseholdSummary(HouseholdId id, String displayName, boolean hasContactEmail, int memberCount) {
     }
 

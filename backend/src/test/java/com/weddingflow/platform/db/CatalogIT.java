@@ -80,7 +80,10 @@ class CatalogIT extends AbstractPostgresIT {
                     "wf_app", Set.of("SELECT", "INSERT", "DELETE"), "wf_readonly", Set.of("SELECT"))),
             Map.entry("guest.import_batch", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             // V8 (slice 7.3, D-34).
-            Map.entry("invitation.invitation", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))));
+            Map.entry("invitation.invitation", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            // V9 (slice 7.5, RSVP).
+            Map.entry("invitation.rsvp_response", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("invitation.rsvp_submission", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))));
 
     /**
      * Sequences and their grants (USAGE, SELECT, UPDATE). The design uses application-generated

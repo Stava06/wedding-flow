@@ -19,6 +19,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import tools.jackson.databind.json.JsonMapper;
+
 import com.weddingflow.audit.Actor;
 import com.weddingflow.audit.AuditAction;
 import com.weddingflow.audit.AuditDetails;
@@ -32,6 +34,7 @@ import com.weddingflow.invitation.internal.app.SendSummary.SkipReason;
 import com.weddingflow.invitation.internal.app.SendSummary.Skipped;
 import com.weddingflow.invitation.internal.persistence.InvitationSql;
 import com.weddingflow.invitation.internal.persistence.InvitationSql.InvitationRow;
+import com.weddingflow.invitation.internal.persistence.RsvpSql;
 import com.weddingflow.notification.EmailKind;
 import com.weddingflow.notification.EmailRequest;
 import com.weddingflow.notification.OutboundEmails;
@@ -75,6 +78,8 @@ public class InvitationService {
     private final WeddingQueries weddings;
     private final GuestQueries guests;
     private final InvitationSql sql;
+    private final RsvpSql rsvp;
+    private final JsonMapper json;
     private final OutboundEmails emails;
     private final IdempotentExecutor idempotency;
     private final TokenCodec tokens;
@@ -83,12 +88,15 @@ public class InvitationService {
     private final String appBaseUrl;
 
     InvitationService(WeddingAccess access, WeddingQueries weddings, GuestQueries guests, InvitationSql sql,
-                      OutboundEmails emails, IdempotentExecutor idempotency, TokenCodec tokens, AuditLog audit,
-                      Clock clock, @Value("${weddingflow.app.base-url}") String appBaseUrl) {
+                      RsvpSql rsvp, JsonMapper json, OutboundEmails emails, IdempotentExecutor idempotency,
+                      TokenCodec tokens, AuditLog audit, Clock clock,
+                      @Value("${weddingflow.app.base-url}") String appBaseUrl) {
         this.access = access;
         this.weddings = weddings;
         this.guests = guests;
         this.sql = sql;
+        this.rsvp = rsvp;
+        this.json = json;
         this.emails = emails;
         this.idempotency = idempotency;
         this.tokens = tokens;
@@ -107,10 +115,12 @@ public class InvitationService {
         access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
         Map<UUID, HouseholdSummary> households = guests.householdSummaries(wedding, query.nameQuery()).stream()
                 .collect(Collectors.toMap(h -> h.id().value(), Function.identity()));
+        Map<UUID, Integer> attending = attendingCounts(wedding);
         List<InvitationView> matching = sql.all(wedding.value()).stream()
                 .filter(r -> households.containsKey(r.householdId()))
                 .filter(r -> query.householdId().map(r.householdId()::equals).orElse(true))
-                .map(r -> InvitationView.of(r, households.get(r.householdId())))
+                .map(r -> InvitationView.of(r, households.get(r.householdId()),
+                        attending.getOrDefault(r.householdId(), 0)))
                 .filter(v -> query.states().isEmpty() || query.states().contains(v.displayState()))
                 .sorted(comparator(sort))
                 .toList();
@@ -124,6 +134,33 @@ public class InvitationService {
     public InvitationView get(WeddingId wedding, UUID id) {
         access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
         return view(wedding, sql.find(wedding.value(), id).orElseThrow(InvitationService::notFound));
+    }
+
+    /** One RSVP history entry (RSVP-9); {@code changes} is empty once scrubbed (PRV-3). */
+    public record SubmissionView(UUID id, Instant submittedAt, int tokenGeneration, Optional<List<Change>> changes) {
+    }
+
+    public record Change(UUID guestId, String field, String from, String to) {
+    }
+
+    /**
+     * {@code listRsvpSubmissions} (RSVP-9), newest first. For a {@code VIEWER} the
+     * {@code dietaryNotes} entries are left out in SQL (D-57, D-67).
+     */
+    @Transactional(readOnly = true)
+    public Page<SubmissionView> submissions(WeddingId wedding, UUID id, int page, int size) {
+        WeddingContext ctx = access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
+        sql.find(wedding.value(), id).orElseThrow(InvitationService::notFound);
+        boolean notes = ctx.role() != WeddingRole.VIEWER;
+        List<SubmissionView> items = rsvp.submissions(wedding.value(), id, notes, size, (long) page * size).stream()
+                .map(r -> new SubmissionView(r.id(), r.submittedAt(), r.tokenGeneration(),
+                        Optional.ofNullable(r.changesJson()).map(this::changes)))
+                .toList();
+        return new Page<>(items, page, size, rsvp.countSubmissions(wedding.value(), id));
+    }
+
+    private List<Change> changes(String changesJson) {
+        return List.of(json.readValue(changesJson, Change[].class));
     }
 
     /**
@@ -259,7 +296,13 @@ public class InvitationService {
     private InvitationView view(WeddingId wedding, InvitationRow row) {
         HouseholdSummary household = guests.householdSummary(wedding, HouseholdId.of(row.householdId()))
                 .orElseThrow(InvitationService::notFound);
-        return InvitationView.of(row, household);
+        return InvitationView.of(row, household, attendingCounts(wedding).getOrDefault(row.householdId(), 0));
+    }
+
+    /** G-5: per household, the un-erased members answered attending (D-84). */
+    private Map<UUID, Integer> attendingCounts(WeddingId wedding) {
+        return rsvp.attendingCounts(wedding.value(),
+                guests.erasedGuestIds(wedding).stream().map(com.weddingflow.shared.GuestId::value).toList());
     }
 
     private void record(WeddingContext ctx, AuditAction action, InvitationRow row) {
