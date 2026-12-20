@@ -3,7 +3,7 @@ import { Button, Header, Menu, MenuItem, MenuSection, Popover, useDrag } from 'r
 import type { SeatingGuest, SeatingTable } from '../../api/generated/model';
 import { fits, freeSeats } from '../../api/seating';
 import { useI18n } from '../../i18n/I18nProvider';
-import { GUEST_DRAG_TYPE, useSeating } from './seatingContext';
+import { GUEST_DRAG_TYPE, usePollingPause, useSeating } from './seatingContext';
 
 export const menuItem =
   'flex min-h-target-min cursor-default items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none data-disabled:text-fg-muted data-focused:bg-selected';
@@ -46,7 +46,7 @@ function useChipDetails() {
  */
 export function GuestChip({ guest, needsAttention = false }: { guest: SeatingGuest; needsAttention?: boolean }) {
   const { t } = useI18n();
-  const { tables, canEdit, guestName, place, setBusy } = useSeating();
+  const { tables, canEdit, guestName, place } = useSeating();
   const tableChoice = useTableChoice();
   const details = useChipDetails()(guest, needsAttention);
   const name = guestName(guest);
@@ -54,23 +54,16 @@ export function GuestChip({ guest, needsAttention = false }: { guest: SeatingGue
   // The menu is the keyboard path, so the drag needs no separate drag button: only the native
   // drag handlers are used (`hasDragButton` keeps React Aria's own Enter-to-drag off the chip).
   const trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpenState] = useState(false);
-  const setOpen = (value: boolean) => {
-    setOpenState(value);
-    setBusy(`menu:${guest.guestId}`, value);
-  };
+  const [open, setOpen] = useState(false);
   const { dragProps, isDragging } = useDrag({
     hasDragButton: true,
     isDisabled: !canEdit,
     getItems: () => [{ [GUEST_DRAG_TYPE]: guest.guestId, 'text/plain': name }],
     getAllowedDropOperations: () => ['move'],
-    onDragStart: () => {
-      setBusy(`drag:${guest.guestId}`, true);
-    },
-    onDragEnd: () => {
-      setBusy(`drag:${guest.guestId}`, false);
-    },
   });
+  // Released when the menu closes, the drag ends, editing turns off, or the chip unmounts (a guest
+  // seated, moved or unseated meanwhile), so polling can't stay paused (UX.md §4).
+  usePollingPause(canEdit && (open || isDragging));
 
   const content = (
     <>

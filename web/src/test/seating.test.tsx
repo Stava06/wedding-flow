@@ -1,9 +1,15 @@
 // Slice 7.8 seating screen against the mocked BFF (src/test/api.ts): the keyboard "Seat at…" menu,
-// a 409 shown inline with a refetch, SEAT-8 on the capacity field, and the VIEWER's read-only plan.
-import { screen, waitFor, within } from '@testing-library/react';
+// a 409 shown inline with a refetch, SEAT-8 on the capacity field, the VIEWER's read-only plan, and
+// the follow-ups: polling pauses released on unmount, needs attention, the canvas and list views,
+// and the announcement of a change by someone else.
+import type { QueryClient } from '@tanstack/react-query';
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
-import type { SeatingPlan } from '../api/generated/model';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getGetSeatingPlanQueryKey } from '../api/generated/endpoints/seating/seating';
+import type { AttentionItem, SeatingGuest, SeatingPlan } from '../api/generated/model';
+import { SEATING_POLL_MS } from '../api/seating';
+import { usePauseTokens, type ReleasePause } from '../pages/seating/seatingContext';
 import { api, callsTo, json, problem, WEDDING_ID, WEDDING_PATH, weddingDetail } from './api';
 import { renderApp } from './renderApp';
 import { isolated } from './text';
@@ -129,5 +135,239 @@ describe('seating /seating (UX.md §6.10)', () => {
     expect(screen.queryByRole('button', { name: isolated('Ruth Levi') })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add table' })).toBeNull();
     expect(screen.queryByRole('button', { name: isolated('Actions for Table 2') })).toBeNull();
+  });
+});
+
+// ---- Follow-ups (UX.md §6.10, §4) -------------------------------------------------------------
+
+const T4 = '0190a1b2-0000-7000-8000-0000000000t4';
+const DAN = '0190a1b2-0000-7000-8000-0000000000g2';
+
+function guest(guestId: string, firstName: string, lastName: string, householdId: string, householdName: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {
+  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tags: [], ...extra };
+}
+
+/** Table 2 (posX 0) and Table 4 (posX 200), with `guests`; a guest with a `tableId` is seated there. */
+function twoTables(guests: SeatingGuest[], attention: readonly string[] = []): SeatingPlan {
+  const table = (id: string, name: string, posX: number) => {
+    const seated = guests.filter((candidate) => candidate.tableId === id);
+    return {
+      id,
+      name,
+      capacity: 10,
+      shape: 'ROUND' as const,
+      posX,
+      posY: 0,
+      seatsTaken: seated.length,
+      version: 1,
+      assignments: seated.map((candidate) => ({
+        guestId: candidate.guestId,
+        tableId: id,
+        takesSeat: true,
+        needsAttention: attention.includes(candidate.guestId),
+        attentionReason: attention.includes(candidate.guestId) ? 'DECLINED' : null,
+        attentionSince: attention.includes(candidate.guestId) ? '2027-06-05T09:00:00Z' : null,
+      })),
+    };
+  };
+  return { planId: 'p', tables: [table(T2, 'Table 2', 0), table(T4, 'Table 4', 200)], guests };
+}
+
+function pollInterval(queryClient: QueryClient) {
+  return queryClient.getQueryCache().find({ queryKey: getGetSeatingPlanQueryKey(WEDDING_ID) })?.observers[0]?.options.refetchInterval;
+}
+
+const statusRegion = () => document.querySelector('[role="status"][aria-live="polite"]');
+
+describe('seating follow-ups', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('counts polling pauses per token, so one release never ends another pause', () => {
+    const { result } = renderHook(() => usePauseTokens());
+    let first: ReleasePause = () => undefined;
+    let second: ReleasePause = () => undefined;
+    act(() => {
+      first = result.current.pause();
+      second = result.current.pause();
+    });
+    expect(result.current.paused).toBe(true);
+    act(() => {
+      first();
+      first();
+    });
+    expect(result.current.paused).toBe(true);
+    act(() => {
+      second();
+    });
+    expect(result.current.paused).toBe(false);
+  });
+
+  it('resumes polling when a guest chip unmounts with its menu open', async () => {
+    const user = userEvent.setup();
+    const { queryClient } = renderApp(PAGE);
+    await user.click(await screen.findByRole('button', { name: isolated('Ruth Levi') }));
+    await screen.findByRole('menu', { name: isolated('Seat Ruth Levi at…') });
+    expect(pollInterval(queryClient)).toBe(false);
+    // Someone else seats Ruth: her unseated chip (with the open menu) unmounts.
+    current = plan(true);
+    await act(() => queryClient.refetchQueries({ queryKey: getGetSeatingPlanQueryKey(WEDDING_ID) }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Unseated (0)' })).toBeInTheDocument();
+    });
+    expect(pollInterval(queryClient)).toBe(SEATING_POLL_MS);
+  });
+
+  it('seats the right household when two households share a name', async () => {
+    const user = userEvent.setup();
+    current = twoTables([
+      guest('a1', 'Ruth', 'Cohen', 'ha', 'The Cohen family'),
+      guest('a2', 'Avi', 'Cohen', 'ha', 'The Cohen family'),
+      guest('b1', 'Tamar', 'Cohen', 'hb', 'The Cohen family'),
+      guest('b2', 'Moshe', 'Cohen', 'hb', 'The Cohen family'),
+    ]);
+    const seated: string[] = [];
+    api.routes.set(`POST ${BASE}/seating/assignments`, ({ init }) => {
+      const body = JSON.parse(init.body as string) as { guestId: string; tableId: string };
+      seated.push(body.guestId);
+      return json({ ...body, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+    });
+    const { queryClient } = renderApp(PAGE);
+    const triggers = await screen.findAllByRole('button', { name: isolated('Seat The Cohen family together…') });
+    expect(triggers).toHaveLength(2);
+    const second = triggers[1];
+    if (second === undefined) throw new Error('no second household');
+    await user.click(second);
+    expect(pollInterval(queryClient)).toBe(false);
+    await user.click(await screen.findByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
+    await waitFor(() => {
+      expect(seated).toHaveLength(2);
+    });
+    // Households keep their server order when names tie: the second is household hb.
+    expect(seated.sort()).toEqual(['b1', 'b2']);
+    await waitFor(() => {
+      expect(pollInterval(queryClient)).toBe(SEATING_POLL_MS);
+    });
+  });
+
+  it('does not list a declined guest as unseated after "Unseat" in needs attention', async () => {
+    const user = userEvent.setup();
+    current = twoTables([guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T2 })], [DAN]);
+    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2' };
+    api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
+    // The unassign stays pending: the optimistic plan (Dan without a table) is what's on screen.
+    api.routes.set(`DELETE ${BASE}/seating/assignments/${DAN}`, () => new Promise<Response>(() => undefined));
+    renderApp(PAGE);
+    await user.click(await screen.findByRole('button', { name: isolated('Unseat Dan Levi') }));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: isolated('Table 2') })).toHaveTextContent('0 / 10');
+    });
+    expect(screen.getByRole('heading', { name: 'Unseated (0)' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: /^Unseated/ })).queryByText(isolated('Dan Levi'))).toBeNull();
+  });
+
+  it('shows a kept needs-attention line again when the guest declines again', async () => {
+    const user = userEvent.setup();
+    const ruth = guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family');
+    current = twoTables([ruth, guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T2 })], [DAN]);
+    let flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2' };
+    api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
+    api.routes.set(`POST ${BASE}/seating/assignments`, () => json({ guestId: RUTH, tableId: T4, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201));
+    const { queryClient } = renderApp(PAGE);
+    await user.click(await screen.findByRole('button', { name: isolated('Keep Dan Levi seated for now') }));
+    expect(screen.queryByRole('region', { name: /Needs attention/ })).toBeNull();
+    // The same flag after a refetch stays hidden.
+    await act(() => queryClient.refetchQueries());
+    expect(screen.queryByRole('region', { name: /Needs attention/ })).toBeNull();
+    // Dan said yes, then declined again: a new flag.
+    flag = { ...flag, since: '2027-06-08T09:00:00Z' };
+    await act(() => queryClient.refetchQueries());
+    const section = await screen.findByRole('region', { name: /Needs attention/ });
+    expect(section).toHaveTextContent(isolated('Dan Levi declined on Jun 8, 2027 but is still seated at Table 2.'));
+  });
+
+  it('switches between the canvas and list views with ?view=', async () => {
+    const user = userEvent.setup();
+    current = twoTables([guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family', { tableId: T4 })]);
+    const { router } = renderApp(PAGE);
+    const canvas = await screen.findByRole('region', { name: 'Seating canvas' });
+    expect(canvas).toHaveAttribute('dir', 'ltr');
+    // Table 4 (posX 200) sits in the canvas's second column.
+    expect(within(canvas).getByRole('region', { name: isolated('Table 4') }).parentElement).toHaveStyle({ gridColumnStart: '2' });
+    const views = screen.getByRole('radiogroup', { name: 'View' });
+    expect(within(views).getByRole('radio', { name: 'Canvas' })).toBeChecked();
+    await user.click(within(views).getByRole('radio', { name: 'List' }));
+    expect(router.state.location.search).toBe('?view=list');
+    expect(screen.queryByRole('region', { name: 'Seating canvas' })).toBeNull();
+    expect(screen.getByRole('region', { name: isolated('Table 4') }).closest('[data-view]')).toHaveAttribute('data-view', 'list');
+    await user.click(within(views).getByRole('radio', { name: 'Canvas' }));
+    expect(router.state.location.search).toBe('?view=canvas');
+    expect(await screen.findByRole('region', { name: 'Seating canvas' })).toBeInTheDocument();
+  });
+
+  it('opens the list view from the URL and is list-only below 1024 px', async () => {
+    current = twoTables([]);
+    const first = renderApp(`${PAGE}?view=list`);
+    expect(await screen.findByRole('region', { name: isolated('Table 2') })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Seating canvas' })).toBeNull();
+    first.unmount();
+
+    // 900 px: editing allowed (768 px and wider), no canvas (1024 px), no view switch.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('48rem'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    renderApp(`${PAGE}?view=canvas`);
+    expect(await screen.findByRole('region', { name: isolated('Table 2') })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Seating canvas' })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'View' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Add table' })).toBeInTheDocument();
+  });
+
+  it('announces a change by someone else to the focused table, not its own changes', async () => {
+    const user = userEvent.setup();
+    const ruth = guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family');
+    const dan = guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family');
+    current = twoTables([ruth, dan]);
+    api.routes.set(`POST ${BASE}/seating/assignments`, () => {
+      current = twoTables([{ ...ruth, tableId: T2 }, dan]);
+      return json({ guestId: RUTH, tableId: T2, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+    });
+    const { queryClient } = renderApp(PAGE);
+    const tableActions = await screen.findByRole('button', { name: isolated('Actions for Table 2') });
+
+    // Its own change, with Table 2 focused: announced as a placement only.
+    tableActions.focus();
+    await user.click(screen.getByRole('button', { name: isolated('Ruth Levi') }));
+    await user.click(await screen.findByRole('menuitem', { name: isolated('Table 2 · 10 of 10 free') }));
+    await waitFor(() => {
+      expect(statusRegion()).toHaveTextContent(isolated('Ruth Levi seated at Table 2. 1 of 10 seats taken.'));
+    });
+    await waitFor(() => {
+      expect(pollInterval(queryClient)).toBe(SEATING_POLL_MS);
+    });
+    screen.getByRole('button', { name: isolated('Actions for Table 2') }).focus();
+    await act(() => queryClient.refetchQueries({ queryKey: getGetSeatingPlanQueryKey(WEDDING_ID) }));
+    expect(statusRegion()).not.toHaveTextContent(/someone else/);
+
+    // Someone else seats Dan at Table 2; the next poll brings it.
+    current = twoTables([{ ...ruth, tableId: T2 }, { ...dan, tableId: T2 }]);
+    await act(() => queryClient.refetchQueries({ queryKey: getGetSeatingPlanQueryKey(WEDDING_ID) }));
+    await waitFor(() => {
+      expect(statusRegion()).toHaveTextContent(isolated('Table 2 was updated by someone else.'));
+    });
+
+    // A change to a table without focus is not announced.
+    screen.getByRole('button', { name: isolated('Actions for Table 4') }).focus();
+    screen.getByRole('button', { name: isolated('Actions for Table 4') }).blur();
+    current = twoTables([{ ...ruth, tableId: T2 }, { ...dan, tableId: T4 }]);
+    await act(() => queryClient.refetchQueries({ queryKey: getGetSeatingPlanQueryKey(WEDDING_ID) }));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: isolated('Table 4') })).toHaveTextContent('1 / 10');
+    });
+    expect(statusRegion()).toHaveTextContent(isolated('Table 2 was updated by someone else.'));
   });
 });
