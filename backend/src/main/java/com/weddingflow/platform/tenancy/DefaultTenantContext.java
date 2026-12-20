@@ -96,18 +96,39 @@ class DefaultTenantContext implements TenantContext {
         if (switching) {
             applyWedding(Optional.of(wedding.value()));
         }
+        T result;
         try {
-            T result = work.get();
+            result = work.get();
             if (switching) {
                 // Pending JPA writes of this wedding must be flushed under its context.
                 flushCurrentEntityManager();
             }
-            return result;
-        } finally {
-            TenantHolder.setWedding(previous.orElse(null));
-            if (switching && TransactionSynchronizationManager.isActualTransactionActive()) {
-                applyWedding(previous);
-            }
+        } catch (RuntimeException | Error failure) {
+            restoreAfterFailure(previous, switching, failure);
+            throw failure;
+        }
+        restore(previous, switching);
+        return result;
+    }
+
+    private void restore(Optional<UUID> previous, boolean switching) {
+        TenantHolder.setWedding(previous.orElse(null));
+        if (switching && TransactionSynchronizationManager.isActualTransactionActive()) {
+            applyWedding(previous);
+        }
+    }
+
+    /**
+     * After a failed piece of work the database transaction may be aborted (SQLSTATE 25P02), so the
+     * restoring {@code set_config} can fail too. That failure must not replace the original
+     * exception: it is attached as suppressed. The transaction rolls back anyway, and the
+     * transaction-local setting dies with it.
+     */
+    private void restoreAfterFailure(Optional<UUID> previous, boolean switching, Throwable failure) {
+        try {
+            restore(previous, switching);
+        } catch (RuntimeException restoreFailure) {
+            failure.addSuppressed(restoreFailure);
         }
     }
 

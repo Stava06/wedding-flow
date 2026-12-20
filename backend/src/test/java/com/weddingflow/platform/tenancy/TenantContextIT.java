@@ -1,7 +1,9 @@
 package com.weddingflow.platform.tenancy;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
+import java.sql.SQLException;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -87,6 +89,33 @@ class TenantContextIT extends AbstractPostgresIT {
         String seen = tenantContext.callAs(new WeddingId(wedding), () -> transactions.execute(status -> settings()));
         assertThat(seen).isEqualTo("|" + wedding);
         assertThat(tenantContext.wedding()).isEmpty();
+    }
+
+    /**
+     * A SQL failure inside {@code callAs} aborts the transaction (25P02), so the restoring
+     * {@code set_config} fails too. The caller must still see the original error, with the
+     * restore failure attached as suppressed, and the thread-local context must be restored.
+     */
+    @Test
+    void callAsInsideAnAbortedTransactionKeepsTheOriginalException() {
+        UUID wedding = UUID.randomUUID();
+        Throwable thrown = catchThrowable(() -> transactions.executeWithoutResult(status -> tenantContext.callAs(
+                new WeddingId(wedding), () -> jdbc.sql("SELECT 1 / 0").query(Integer.class).single())));
+
+        assertThat(sqlState(thrown)).isEqualTo("22012");
+        assertThat(thrown.getSuppressed()).hasSize(1);
+        assertThat(sqlState(thrown.getSuppressed()[0])).isEqualTo("25P02");
+        assertThat(tenantContext.wedding()).isEmpty();
+        assertThat(inTx(status -> settings())).isEqualTo("|");
+    }
+
+    private static String sqlState(Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            if (t instanceof SQLException sql) {
+                return sql.getSQLState();
+            }
+        }
+        return null;
     }
 
     private String settings() {
