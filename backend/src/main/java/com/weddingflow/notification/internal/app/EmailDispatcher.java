@@ -18,6 +18,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.weddingflow.notification.EmailAddresses;
+import com.weddingflow.notification.EmailCancelled;
 import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.EmailDispatched;
 import com.weddingflow.notification.EmailFailed;
@@ -47,7 +48,8 @@ import com.weddingflow.shared.WeddingId;
  *   <li><b>Claim</b> (autocommit): {@code claim_due_emails} with {@code SKIP LOCKED}, at most the
  *       batch size and the daily quota left.</li>
  *   <li>Per message: <b>render</b> in a transaction bound to its wedding through the kind's
- *       {@link EmailContentProvider} ({@code Cancel} → {@code CANCELLED} there and then);
+ *       {@link EmailContentProvider} ({@code Cancel} → {@code CANCELLED} and {@link EmailCancelled}
+ *       there and then);
  *       <b>re-check the claim</b> (a guarded update that also extends the lease, in a short
  *       transaction bound to the wedding) and skip the message if it was lost;
  *       <b>send</b> outside any transaction; <b>record</b> in a new transaction bound to the
@@ -294,8 +296,13 @@ public class EmailDispatcher {
         return switch (outcome) {
             case RenderOutcome.Cancel cancel -> {
                 repository.markFinished(email.id(), email.attempt(), TerminalStatus.CANCELLED, cancel.reasonCode())
-                        .ifPresent(ref -> repository.insertAttempt(email.weddingId(), email.id(), email.attempt(),
-                                AttemptOutcome.CANCELLED, cancel.reasonCode(), null));
+                        .ifPresent(ref -> {
+                            repository.insertAttempt(email.weddingId(), email.id(), email.attempt(),
+                                    AttemptOutcome.CANCELLED, cancel.reasonCode(), null);
+                            events.publishEvent(new EmailCancelled(WeddingId.of(email.weddingId()),
+                                    EmailMessageId.of(email.id()), ref.kind(), ref.contentRef(), ref.requestRef(),
+                                    clock.instant()));
+                        });
                 log.info("email {} cancelled at render: {}", email.id(), cancel.reasonCode());
                 yield new Prepared.Done();
             }

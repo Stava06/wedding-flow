@@ -32,6 +32,7 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.weddingflow.notification.EmailCancelled;
 import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.EmailDispatched;
 import com.weddingflow.notification.EmailFailed;
@@ -383,7 +384,9 @@ class EmailWorkerIT extends AbstractPostgresIT {
     void aProviderCancelAtRenderTimeCancelsTheMessage() throws SQLException {
         WeddingId wedding = newWedding();
         UUID invite = UUID.randomUUID();
-        enqueue(keyed(wedding, invite, "invite:" + invite));
+        UUID request = UUID.randomUUID();
+        enqueue(new EmailRequest.Keyed(wedding, EmailKind.INVITATION, invite, "guest@example.test", Locale.ENGLISH,
+                "invite:" + invite, OptionalLong.empty(), Optional.of(request)));
         provider.answer(invite, new RenderOutcome.Cancel("INVITE_NOT_PENDING"));
 
         dispatcher().dispatchDue();
@@ -392,7 +395,13 @@ class EmailWorkerIT extends AbstractPostgresIT {
         assertThat(column("status || ' ' || last_error_code", invite)).isEqualTo("CANCELLED INVITE_NOT_PENDING");
         UUID messageId = UUID.fromString(column("id::text", invite));
         assertThat(attempts(messageId)).containsExactly("1 CANCELLED INVITE_NOT_PENDING");
-        assertThat(events).isEmpty();
+        assertThat(events).singleElement().isInstanceOfSatisfying(EmailCancelled.class, e -> {
+            assertThat(e.messageId().value()).isEqualTo(messageId);
+            assertThat(e.weddingId()).isEqualTo(wedding);
+            assertThat(e.kind()).isEqualTo(EmailKind.INVITATION);
+            assertThat(e.contentRef()).isEqualTo(invite);
+            assertThat(e.requestRef()).contains(request);
+        });
     }
 
     @Test

@@ -8,6 +8,7 @@ import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 
 import com.weddingflow.invitation.internal.persistence.InvitationSql;
+import com.weddingflow.notification.EmailCancelled;
 import com.weddingflow.notification.EmailDispatched;
 import com.weddingflow.notification.EmailFailed;
 import com.weddingflow.notification.EmailKind;
@@ -22,6 +23,8 @@ import com.weddingflow.wedding.WeddingStatusChanged;
  * <ul>
  *   <li>{@link EmailDispatched}: {@code SENDING → SENT} for the request that queued the email;</li>
  *   <li>{@link EmailFailed} (permanent only): {@code SENDING → FAILED} with the G-2 code;</li>
+ *   <li>{@link EmailCancelled} (the renderer cancelled the email, CONCURRENCY §15.3):
+ *       {@code SENDING → NOT_SENT} for that request, so the row doesn't stay "Sending" for good;</li>
  *   <li>{@link WeddingStatusChanged} away from {@code PLANNING}: {@code SENDING → NOT_SENT} (L2)
  *       and the queued invitation emails cancelled (L8); the links themselves are dead from now
  *       on by the status check (INV-7).</li>
@@ -59,6 +62,16 @@ class InvitationDeliveryListeners {
         }
         tenant.callAs(event.weddingId(), () -> sql.markFailed(event.weddingId().value(), event.contentRef(),
                 event.requestRef().get(), event.reasonCode().orElseThrow().name(), event.occurredAt()));
+    }
+
+    /** L2 only (one conditional {@code UPDATE}); the cancelled email row is already final. */
+    @ApplicationModuleListener
+    void on(EmailCancelled event) {
+        if (event.kind() != EmailKind.INVITATION || event.requestRef().isEmpty()) {
+            return;
+        }
+        tenant.callAs(event.weddingId(), () -> sql.markNotSent(event.weddingId().value(), event.contentRef(),
+                event.requestRef().get(), event.occurredAt()));
     }
 
     @ApplicationModuleListener
