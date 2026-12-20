@@ -120,6 +120,10 @@ export function InvitationsPage() {
     onSent: () => {
       setSelected(new Map());
     },
+    // A new send (or the resumed one) replaces the "Check again" offer.
+    onSendStart: () => {
+      setPending(undefined);
+    },
   });
 
   useEffect(() => {
@@ -134,7 +138,8 @@ export function InvitationsPage() {
   const params = useMemo(() => paramsFrom(search), [search]);
   const q = debounced.length >= SEARCH_MIN ? debounced.slice(0, SEARCH_MAX) : undefined;
   const list = useQuery({
-    // The name stays in memory (the query key), never in a URL or storage (UX.md §12).
+    // The name stays in memory (the query key), never in a URL or storage (UX.md §12). It must
+    // never be persisted from the query cache either: no query persister may include this key.
     queryKey: q === undefined ? getListInvitationsQueryKey(wedding.id, params) : [...getListInvitationsQueryKey(wedding.id, params), { q }],
     queryFn: ({ signal }) => (q === undefined ? listInvitations(wedding.id, params, { signal }) : searchInvitations(wedding.id, { q }, params, { signal })),
     placeholderData: keepPreviousData,
@@ -210,9 +215,15 @@ export function InvitationsPage() {
           <p>{t('invitations.resume.banner')}</p>
           <Button
             onPress={() => {
-              const names = new Map(items.map((item) => [item.id, item.householdName]));
-              actions.open({ kind: 'resume', ids: pending.pending.ids, names });
+              // Re-read at the click: the key may have been confirmed, replaced or have aged past 23 h
+              // since the page loaded. Only the exact stored key is replayed; otherwise nothing is sent.
+              const now = pendingSend(wedding.id);
               setPending(undefined);
+              if (now !== undefined && 'pending' in now) {
+                actions.open({ kind: 'resume', pending: now.pending, names: new Map(items.map((item) => [item.id, item.householdName])) });
+              } else {
+                void list.refetch();
+              }
             }}
             className={secondaryButton}
           >

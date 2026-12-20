@@ -113,13 +113,27 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * The Idempotency-Key of this confirmation: the stored one for the same ids (a retry, "Try again",
- * "Check again" after a reload), else a new one, stored before the request is made.
+ * Another send is still unconfirmed (no 202 and no terminal error yet). Its key is the only proof
+ * that a retry is a replay (D-33), so it is never overwritten: that send must be checked first.
+ */
+export class UnconfirmedSendError extends Error {
+  constructor(readonly pending: PendingSend) {
+    super('An earlier invitation send is not confirmed yet');
+  }
+}
+
+/**
+ * The Idempotency-Key of this confirmation: the stored one for the same ids (a retry, "Try again"),
+ * else a new one, stored before the request is made. One unconfirmed send per wedding and tab: a
+ * fresh stored key for other ids throws `UnconfirmedSendError` instead of being replaced.
  */
 export function sendKeyFor(weddingId: string, ids: readonly string[], newKey: () => string = () => crypto.randomUUID(), now = Date.now()): string {
   const sorted = [...ids].sort();
   const stored = readPending(weddingId);
-  if (stored !== undefined && sameIds([...stored.ids].sort(), sorted) && now - stored.createdAt < PENDING_SEND_MAX_AGE_MS) return stored.key;
+  if (stored !== undefined && now - stored.createdAt < PENDING_SEND_MAX_AGE_MS && stored.createdAt <= now) {
+    if (sameIds([...stored.ids].sort(), sorted)) return stored.key;
+    throw new UnconfirmedSendError(stored);
+  }
   const key = newKey();
   writePending(weddingId, { key, ids: sorted, createdAt: now });
   return key;
@@ -128,14 +142,21 @@ export function sendKeyFor(weddingId: string, ids: readonly string[], newKey: ()
 /**
  * `sendInvitations` with up to three attempts under one key (network errors and 503, UX.md §10.3).
  * `onAttempt` reports attempts 2 and 3. The last error is thrown; the key stays stored unless the
- * caller sees a terminal outcome and calls `forgetSend`.
+ * caller sees a terminal outcome and calls `forgetSend`. `resume` replays exactly a stored send
+ * ("Check again"): its own key and ids, never a new key.
  */
 export async function sendWithRetries(
   weddingId: string,
   ids: readonly string[],
-  { onAttempt, newKey }: { onAttempt?: (attempt: number) => void; newKey?: () => string } = {},
+  {
+    onAttempt,
+    onStart,
+    newKey,
+    resume,
+  }: { onAttempt?: (attempt: number) => void; onStart?: (() => void) | undefined; newKey?: () => string; resume?: PendingSend } = {},
 ): Promise<SendInvitationsResponse> {
-  const key = sendKeyFor(weddingId, ids, newKey);
+  const key = resume?.key ?? sendKeyFor(weddingId, ids, newKey);
+  onStart?.();
   let lastError: unknown;
   for (let attempt = 1; attempt <= SEND_ATTEMPTS; attempt++) {
     if (attempt > 1) onAttempt?.(attempt);

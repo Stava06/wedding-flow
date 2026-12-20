@@ -176,6 +176,79 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     expect(JSON.parse(send?.init.body as string)).toEqual({ invitationIds: [I1] });
   });
 
+  it('blocks another send while one is unconfirmed, then checks the stored one with its own key', async () => {
+    const user = userEvent.setup();
+    withInvitations([levi(), cohens()]);
+    sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1], createdAt: Date.now() - 60_000 }));
+    api.routes.set(`POST ${BASE}/invitations/send`, () => json({ requestId: 'r1', queued: [I1], skipped: [] }, 202));
+    renderApp(PAGE_PATH);
+    expect(await screen.findByText('Your last send may not have finished.')).toBeInTheDocument();
+
+    await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Cohens') }));
+    await user.click(screen.getByRole('button', { name: 'Send email…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
+    await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
+    expect(await within(dialog).findByText(/Your last send to 1 household isn't confirmed yet/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Send 1 email' })).toBeDisabled();
+    expect(callsTo(`POST ${BASE}/invitations/send`)).toBe(0);
+    expect(JSON.parse(sessionStorage.getItem(`wf.send.${WEDDING_ID}`) ?? '{}')).toMatchObject({ key: 'stored-key', ids: [I1] });
+
+    await user.click(within(dialog).getByRole('button', { name: 'Check the last send' }));
+    expect(await screen.findByRole('dialog', { name: 'Invitations queued' })).toBeInTheDocument();
+    const sends = requestsTo(`POST ${BASE}/invitations/send`);
+    expect(sends).toHaveLength(1);
+    expect(new Headers(sends[0]?.init.headers).get('Idempotency-Key')).toBe('stored-key');
+    expect(JSON.parse(sends[0]?.init.body as string)).toEqual({ invitationIds: [I1] });
+    // The send started: the "Check again" offer is gone.
+    expect(screen.queryByText('Your last send may not have finished.')).not.toBeInTheDocument();
+  });
+
+  it('keeps an unconfirmed key when another selection is sent from the same tab', async () => {
+    const user = userEvent.setup();
+    withInvitations([levi(), cohens()]);
+    api.routes.set(`POST ${BASE}/invitations/send`, () => {
+      throw new TypeError('Failed to fetch');
+    });
+    renderApp(PAGE_PATH);
+    await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Levi family') }));
+    await user.click(screen.getByRole('button', { name: 'Send email…' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
+    await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
+    expect(await within(dialog).findByText(/We couldn't confirm the send/)).toBeInTheDocument();
+    const stored = sessionStorage.getItem(`wf.send.${WEDDING_ID}`);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    await user.click(screen.getByRole('checkbox', { name: isolated('Select The Levi family') }));
+    await user.click(screen.getByRole('checkbox', { name: isolated('Select The Cohens') }));
+    await user.click(screen.getByRole('button', { name: 'Send email…' }));
+    dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
+    await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
+    expect(await within(dialog).findByText(/isn't confirmed yet/)).toBeInTheDocument();
+    expect(callsTo(`POST ${BASE}/invitations/send`)).toBe(3);
+    expect(sessionStorage.getItem(`wf.send.${WEDDING_ID}`)).toBe(stored);
+  });
+
+  it.each([
+    ['gone', () => { sessionStorage.removeItem(`wf.send.${WEDDING_ID}`); }],
+    ['aged past 23 h', () => { sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1], createdAt: Date.now() - 23 * 3600_000 })); }],
+  ])('sends nothing on "Check again" when the stored key is %s since the page loaded; refreshes the list', async (_case, change) => {
+    const user = userEvent.setup();
+    withInvitations([levi()]);
+    sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1], createdAt: Date.now() - 60_000 }));
+    renderApp(PAGE_PATH);
+    expect(await screen.findByText('Your last send may not have finished.')).toBeInTheDocument();
+    const lists = callsTo(`GET ${BASE}/invitations`);
+    change();
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(screen.queryByText('Your last send may not have finished.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(callsTo(`GET ${BASE}/invitations`)).toBeGreaterThan(lists);
+    });
+    expect(callsTo(`POST ${BASE}/invitations/send`)).toBe(0);
+    expect(sessionStorage.getItem(`wf.send.${WEDDING_ID}`)).toBeNull();
+  });
+
   it('discards a pending send of 23 h or older without a request', async () => {
     withInvitations([levi()]);
     sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'old', ids: [I1], createdAt: Date.now() - 23 * 3600_000 }));

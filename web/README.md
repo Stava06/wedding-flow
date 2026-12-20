@@ -253,8 +253,11 @@ stops while the tab is hidden.
   and revoked are listed), then `sendInvitations` with an `Idempotency-Key` per confirmation, kept in
   `sessionStorage` as `wf.send.<weddingId>` (key, ids, time; no names) until a terminal outcome.
   Network errors and 503 are retried up to three times with the same key, then "Try again" replays
-  it. After a reload a pending key younger than 23 h offers "Check again" (same key, so a finished
-  send is replayed, never repeated); an older one is dropped without a request. The 202 result
+  it. After a reload a pending key younger than 23 h offers "Check again", which re-reads the stored
+  entry at the click and replays exactly that key and those ids (a finished send is replayed, never
+  repeated); if the entry is gone or 23 h old by then, nothing is sent and the list is refetched. An
+  unconfirmed key is never overwritten: another selection's send is blocked with "Check the last
+  send" until the first one is confirmed (one pending send per wedding and tab). The 202 result
   itemizes skipped households by reason.
 - **Copy link** (INV-5): `revealInvitationLink` is called directly (not a mutation hook, so the URL
   never enters the query cache), then the Clipboard API, with the URL also in a read-only `dir="ltr"`
