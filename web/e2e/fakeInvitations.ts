@@ -106,6 +106,7 @@ export class FakeInvitations {
       tokenGeneration: stored.tokenGeneration,
       memberCount: members.length,
       attendingCount: 0,
+      anonymized: household?.anonymized ?? false,
     };
   }
 

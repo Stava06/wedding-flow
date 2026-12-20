@@ -34,6 +34,7 @@ function invitation(id: string, householdName: string, overrides: Partial<Invita
     tokenGeneration: 1,
     memberCount: 2,
     attendingCount: 0,
+    anonymized: false,
     ...overrides,
   };
 }
