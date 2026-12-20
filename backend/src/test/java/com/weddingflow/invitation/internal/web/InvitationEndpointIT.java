@@ -288,12 +288,13 @@ class InvitationEndpointIT extends AbstractPostgresIT {
     }
 
     /**
-     * CONCURRENCY §15.3: the renderer cancels the email of an invitation whose stored link can't be
-     * decrypted (a retired key); {@code EmailCancelled} for the request that queued it moves the
-     * invitation back to {@code NOT_SENT}, so it doesn't stay "Sending" and can be sent again.
+     * CONCURRENCY §15.3, D-86: the renderer cancels the email of an invitation whose stored link
+     * can't be decrypted (a retired key); {@code EmailCancelled} for the request that queued it
+     * moves the invitation to {@code FAILED} with {@code LINK_UNREADABLE} ("link needs
+     * regenerating"), not back to {@code NOT_SENT}. Regenerating fixes it.
      */
     @Test
-    void anUnreadableLinkCancelsTheEmailAndTheInvitationLeavesSending() throws Exception {
+    void anUnreadableLinkCancelsTheEmailAndTheInvitationFails() throws Exception {
         household("The Levis", "levis@example.test", "Dana");
         UUID levis = invitationOf("The Levis");
         UUID requestId = UUID.fromString(send(editor, Map.of("invitationIds", List.of(levis)), "k1").text("requestId"));
@@ -306,11 +307,16 @@ class InvitationEndpointIT extends AbstractPostgresIT {
         assertThat(state(levis)).as("another request's cancel changes nothing").isEqualTo("SENDING");
 
         publish(cancelled(levis, requestId));
-        await(() -> state(levis).equals("NOT_SENT"));
+        await(() -> state(levis).equals("FAILED"));
         JsonNode view = api.get(viewer, path + "/" + levis).body();
-        assertThat(view.get("displayState").asString()).isEqualTo("NOT_SENT");
-        assertThat(view.get("lastFailureCode").isNull()).isTrue();
+        assertThat(view.get("displayState").asString()).isEqualTo("FAILED");
+        assertThat(view.get("lastFailureCode").asString()).isEqualTo("LINK_UNREADABLE");
+        assertThat(view.get("anonymized").asBoolean()).isFalse();
+
+        assertThat(api.postJson(editor, path + "/" + levis + "/regenerate", Map.of()).status()).isEqualTo(200);
         assertThat(skipped(send(editor, Map.of("invitationIds", List.of(levis)), "k2"))).isEmpty();
+        assertThat(state(levis)).isEqualTo("SENDING");
+        assertThat(api.get(viewer, path + "/" + levis).body().get("lastFailureCode").isNull()).isTrue();
     }
 
     /**
@@ -430,6 +436,7 @@ class InvitationEndpointIT extends AbstractPostgresIT {
         assertThat(refused.problem()).isEqualTo("conflict");
         assertThat(refused.code()).isEqualTo("ANONYMIZED");
         assertThat(api.get(viewer, path + "/" + levis).body().get("displayState").asString()).isEqualTo("REVOKED");
+        assertThat(api.get(viewer, path + "/" + levis).body().get("anonymized").asBoolean()).isTrue();   // D-86
         assertThat(api.postJson(editor, path + "/" + levis + "/link", Map.of()).problem())
                 .isEqualTo("invitation-revoked");
         assertThat(skipped(send(editor, Map.of("invitationIds", List.of(levis)), "k1")))
