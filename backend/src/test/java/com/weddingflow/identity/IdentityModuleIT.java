@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
@@ -18,6 +19,7 @@ import com.weddingflow.identity.internal.app.UserProvisioning;
 import com.weddingflow.identity.internal.domain.OidcIdentity;
 import com.weddingflow.shared.DomainProblem;
 import com.weddingflow.shared.ProblemType;
+import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.UserId;
 import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.RuntimeRoleGuard;
@@ -49,6 +51,14 @@ class IdentityModuleIT {
     @Autowired
     UserProfiles profiles;
 
+    @Autowired
+    TenantContext tenant;
+
+    @AfterEach
+    void clearTenant() {
+        tenant.clear();
+    }
+
     @Test
     void bootsWithoutOtherBusinessModules() {
         assertThat(context.getBeanNamesForType(Workspaces.class)).hasSize(1);
@@ -63,6 +73,7 @@ class IdentityModuleIT {
                 "https://issuer.example/realms/weddingflow", "module-" + UUID.randomUUID(),
                 "module@example.test", true, "Module User", "he"));
 
+        tenant.bindUser(user);     // as the request filter does (LLD §6.1); RLS keys workspaces by it
         UserProfile profile = profiles.profileOf(user);
         assertThat(profile.id()).isEqualTo(user);
         assertThat(profile.displayName()).contains("Module User");

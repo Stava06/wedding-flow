@@ -1089,7 +1089,7 @@ sequenceDiagram
 - **One application-service method = one use case = one transaction.** `@Transactional` sits on internal app services and on durable listeners (through `@ApplicationModuleListener`). Controllers carry none. In-transaction listeners and module API implementations join the caller's transaction; the lock and write APIs (`GuestLocks`, `GuestCommands`, `RsvpQueries.lockAttendanceForSeating`, `OutboundEmails`, `AuditLog`, `IdempotentExecutor`) declare `Propagation.MANDATORY`, so a missing transaction is a loud error instead of an autocommit statement whose locks vanish at once.
 - Read-only use cases use `@Transactional(readOnly = true)`, except the two audited reads (GST-7 export, INV-5 reveal), which are read-write (HLD §4.2).
 - No `REQUIRES_NEW` in business code. The email worker's phases are separate top-level transactions (§7.5).
-- Isolation: READ COMMITTED everywhere (CONC §0.1).
+- Isolation: READ COMMITTED everywhere (CONC §0.1), except the read-only `REPEATABLE READ` dashboard read (§3.8, D-94).
 
 ### 7.2 Retry (CONC §0.3)
 
@@ -1179,7 +1179,7 @@ public final class TenantAwareJpaDialect extends HibernateJpaDialect {
 
 This covers the three "learned mid-transaction" cases (TEN §6.2: provisioning's `app.user_id`, the public RSVP's wedding from the token, wedding creation's new id), `@ApplicationModuleListener` consumers (their `REQUIRES_NEW` transaction is opened by the proxy **before** the method body can bind), and account deletion's per-wedding rebinding.
 
-`bindUser` works the same way for `app.user_id`. The request filter binds the user (from the session's `WF_USER_ID`) before the controller runs and clears it in `finally`. `callAs(w, work)` (jobs) binds, runs `work` (which opens its own transaction, so the begin hook applies), and restores the previous value.
+`bindUser` works the same way for `app.user_id`. The request filter binds the user (from the session's `WF_USER_ID`) before the controller runs and clears it in `finally`. `callAs(w, work)` (jobs) binds, runs `work` (which opens its own transaction, so the begin hook applies), and restores the previous value. *(Slice 7.6: called inside an open transaction, as the `@ApplicationModuleListener` consumers do, it also runs `set_config('app.wedding_id', w, true)` at once, flushing pending JPA writes first when another wedding was bound, then flushes and sets the previous value back after `work`. Before 7.6 it only set the thread-local, which made those listeners see no rows once RLS was on.)*
 
 `ThreadLocal` and not `ScopedValue`: binding must happen in the middle of a method (after the token lookup), which a lexically scoped value can't express. Virtual threads (ADR-002) are fine with `ThreadLocal` here because the value is small and always cleared.
 

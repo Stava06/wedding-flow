@@ -75,15 +75,65 @@ class DefaultTenantContext implements TenantContext {
         }
     }
 
+    /**
+     * Outside a transaction (jobs) the work opens its own transaction and the begin hook applies
+     * the value. Inside an open transaction ({@code @ApplicationModuleListener} bodies, whose
+     * {@code REQUIRES_NEW} transaction the proxy opened before the method could bind) the value is
+     * pushed with {@code set_config(…, true)} at once, as {@link #bindWedding} does, and the
+     * previous setting is pushed back after the work, so the rest of the transaction runs under
+     * the context it had before (slice 7.6: without this the listener saw no rows under RLS).
+     */
     @Override
     public <T> T callAs(WeddingId wedding, Supplier<T> work) {
+        Objects.requireNonNull(wedding, "wedding");
         Optional<UUID> previous = TenantHolder.wedding();
-        TenantHolder.setWedding(wedding.value());
-        try {
-            return work.get();
-        } finally {
-            TenantHolder.setWedding(previous.orElse(null));
+        boolean inTransaction = TransactionSynchronizationManager.isActualTransactionActive();
+        boolean switching = inTransaction && !previous.equals(Optional.of(wedding.value()));
+        if (switching && previous.isPresent()) {
+            flushCurrentEntityManager();
         }
+        TenantHolder.setWedding(wedding.value());
+        if (switching) {
+            applyWedding(Optional.of(wedding.value()));
+        }
+        T result;
+        try {
+            result = work.get();
+            if (switching) {
+                // Pending JPA writes of this wedding must be flushed under its context.
+                flushCurrentEntityManager();
+            }
+        } catch (RuntimeException | Error failure) {
+            restoreAfterFailure(previous, switching, failure);
+            throw failure;
+        }
+        restore(previous, switching);
+        return result;
+    }
+
+    private void restore(Optional<UUID> previous, boolean switching) {
+        TenantHolder.setWedding(previous.orElse(null));
+        if (switching && TransactionSynchronizationManager.isActualTransactionActive()) {
+            applyWedding(previous);
+        }
+    }
+
+    /**
+     * After a failed piece of work the database transaction may be aborted (SQLSTATE 25P02), so the
+     * restoring {@code set_config} can fail too. That failure must not replace the original
+     * exception: it is attached as suppressed. The transaction rolls back anyway, and the
+     * transaction-local setting dies with it.
+     */
+    private void restoreAfterFailure(Optional<UUID> previous, boolean switching, Throwable failure) {
+        try {
+            restore(previous, switching);
+        } catch (RuntimeException restoreFailure) {
+            failure.addSuppressed(restoreFailure);
+        }
+    }
+
+    private void applyWedding(Optional<UUID> wedding) {
+        jdbc.sql(TenantSql.BIND_WEDDING).param(TenantSql.text(wedding)).query(String.class).single();
     }
 
     @Override

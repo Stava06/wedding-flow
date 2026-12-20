@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
 import { Link, useSearchParams } from 'react-router';
+import { useDashboard } from '../../api/dashboard';
 import { getListInvitationsQueryKey, listInvitations, searchInvitations } from '../../api/generated/endpoints/invitation/invitation';
 import type { Invitation, ListInvitationsParams } from '../../api/generated/model';
 import { canRegenerate, DISPLAY_STATES, INVITATION_PAGE_SIZE, INVITATION_POLL_MS, linkUnreadable, pendingSend, type PendingSend } from '../../api/invitations';
@@ -149,6 +150,9 @@ export function InvitationsPage() {
     placeholderData: keepPreviousData,
     refetchInterval: actions.active ? false : INVITATION_POLL_MS,
   });
+  // The filter-chip counts (UX.md §6.9, API.md §B8): the dashboard's `invitations`, on the same
+  // poll and cache entry as the dashboard. Without them (loading or failed) the chips show no count.
+  const counts = useDashboard(wedding.id, { poll: !actions.active }).data?.invitations;
 
   // Selection is per page and per filter set (UX.md §6.5, §6.9).
   const selectionScope = `${search.toString()}|${q ?? ''}`;
@@ -289,7 +293,11 @@ export function InvitationsPage() {
         {DISPLAY_STATES.map((state) => (
           <CheckboxField
             key={state}
-            label={enumLabel('invitationState', state)}
+            label={
+              counts === undefined
+                ? enumLabel('invitationState', state)
+                : t('invitations.filter.stateCount', { state: enumLabel('invitationState', state), count: counts[state] })
+            }
             checked={stateFilters.includes(state)}
             onChange={(on) => {
               toggleState(state, on);

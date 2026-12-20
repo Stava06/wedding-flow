@@ -5,7 +5,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HouseholdDetail, Invitation } from '../api/generated/model';
-import { api, callsTo, json, problem, WEDDING_ID, WEDDING_PATH, weddingDetail } from './api';
+import { api, callsTo, dashboard, json, problem, WEDDING_ID, WEDDING_PATH, weddingDetail } from './api';
 import { renderApp } from './renderApp';
 import { isolated, plain } from './text';
 
@@ -64,6 +64,9 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
   it('shows a state badge per household, the failure reason, and filters, sorts and searches', async () => {
     const user = userEvent.setup();
     withInvitations([levi(), cohens(), smiths(), esther()]);
+    api.routes.set(`GET ${BASE}/dashboard`, () =>
+      json(dashboard({ invitations: { NOT_SENT: 2, SENDING: 0, SENT: 0, OPENED: 0, RESPONDED: 0, FAILED: 1, REVOKED: 1 } })),
+    );
     const { router } = renderApp(PAGE_PATH);
 
     const levis = await screen.findByRole('row', { name: isolated('The Levi family') });
@@ -79,7 +82,11 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     expect(within(screen.getByRole('row', { name: isolated('Grandma Esther') })).getByText('Revoked')).toBeInTheDocument();
     expect(screen.getByText('4 households')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
+    // The chip counts come from the dashboard's `invitations` (UX.md §6.9, API.md §B8).
+    expect(await screen.findByRole('checkbox', { name: isolated('Not sent 2') })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: isolated('Sending 0') })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: isolated('Revoked 1') })).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: isolated('Failed 1') }));
     expect(router.state.location.search).toBe('?state=FAILED');
     await waitFor(() => {
       expect(requestsTo(`GET ${BASE}/invitations`).some(({ url }) => url.searchParams.getAll('state').includes('FAILED'))).toBe(true);

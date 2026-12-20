@@ -129,6 +129,13 @@ const SAMPLE_VALUES = {
   to: 'Vegetarian',
   details: 'child',
   free: 3,
+  n: 118,
+  minutes: 3,
+  rate: 0.62,
+  done: 3,
+  responded: 31,
+  invited: 50,
+  days: 12,
   seated: 96,
 };
 

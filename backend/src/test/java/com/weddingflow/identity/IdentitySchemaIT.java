@@ -55,13 +55,19 @@ class IdentitySchemaIT extends AbstractPostgresIT {
     void personalWorkspaceIsOnePerUserAndKindMatchesTheOwnerColumn() throws SQLException {
         try (Connection app = PostgresTestContainer.connectAsApp()) {
             String user = newUser(app);
+            PostgresTestContainer.actAs(app, UUID.fromString(user), null);
             single(app, "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('W', ?::uuid) RETURNING 1", user);
             assertSqlState(app, "23505", "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('W2', ?::uuid)", user);
+            // V11: another user's personal workspace fails the RLS WITH CHECK before any constraint.
+            assertSqlState(app, "42501", "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('W', ?::uuid)", newUser(app));
+        }
+        // The CHECKs and the FK are role-independent; RLS (checked first) would mask them for wf_app.
+        try (Connection su = PostgresTestContainer.connectAsSuperuser()) {
             // PERSONAL needs an owner column; no other kind exists in the MVP.
-            assertSqlState(app, "23514", "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('W', NULL::uuid) -- ?", "x");
-            assertSqlState(app, "23514", "INSERT INTO identity.workspace (kind, name, personal_for_user_id) VALUES ('PLANNER', 'W', ?::uuid)", newUser(app));
-            assertSqlState(app, "23514", "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('', ?::uuid)", newUser(app));
-            assertSqlState(app, "23503", "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('W', ?::uuid)", UUID.randomUUID().toString());
+            assertSqlState(su, "23514", "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('W', NULL::uuid) -- ?", "x");
+            assertSqlState(su, "23514", "INSERT INTO identity.workspace (kind, name, personal_for_user_id) VALUES ('PLANNER', 'W', ?::uuid)", newUser(su));
+            assertSqlState(su, "23514", "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('', ?::uuid)", newUser(su));
+            assertSqlState(su, "23503", "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('W', ?::uuid)", UUID.randomUUID().toString());
         }
     }
 
@@ -69,6 +75,7 @@ class IdentitySchemaIT extends AbstractPostgresIT {
     void membershipRoleIsCheckedAndRowsCascadeFromTheWorkspace() throws SQLException {
         try (Connection app = PostgresTestContainer.connectAsApp()) {
             String user = newUser(app);
+            PostgresTestContainer.actAs(app, UUID.fromString(user), null);
             String workspace = single(app,
                     "INSERT INTO identity.workspace (name, personal_for_user_id) VALUES ('W', ?::uuid) RETURNING id::text", user);
             assertSqlState(app, "23514",
