@@ -98,7 +98,7 @@ Every concurrency test also asserts that **no `40P01` was raised** (from a SQLST
 - **Protocol (lock order L2 → L4 → L6 → L7):**
   1. `WeddingAccess.require(w, EDITOR)`.
   2. **L2** `RsvpQueries.lockAttendanceForSeating(guestId)`: `SELECT 1 FROM invitation.invitation WHERE wedding_id = :w AND household_id = :h FOR SHARE`, then a **new statement** reads `attending` from `rsvp_response`. Not attending or no answer → 409 `guest-not-attending` (SEAT-7). `:h` comes from an unlocked read of the guest; L4 below re-checks it.
-  3. **L4** `GuestQueries.lockSeatRequirement(guestId)`: `SELECT household_id, needs_seat FROM guest.guest WHERE wedding_id = :w AND id = :g FOR SHARE`. Missing → 404; `household_id ≠ :h` (moved meanwhile) → retry from step 2.
+  3. **L4** `GuestQueries.lockSeatRequirement(guestId)`: `SELECT household_id, needs_seat FROM guest.guest WHERE wedding_id = :w AND id = :g FOR SHARE`. Missing → 404; `household_id ≠ :h` (moved meanwhile) → retry from step 2, *as built in slice 7.8* by re-running the whole transaction (`ConcurrentMoveDetected`, LLD §7.2), so no attempt takes L2 after L4.
   4. **L6** `SELECT capacity, plan_id FROM seating.seating_table WHERE wedding_id = :w AND id = :t FOR NO KEY UPDATE`. Missing → 404.
   5. `SELECT count(*) FILTER (WHERE takes_seat) FROM seating.seat_assignment WHERE table_id = :t`. If `needs_seat` and `count + 1 > capacity` → 409 `capacity-exceeded`.
   6. **L7** `INSERT INTO seating.seat_assignment (…, takes_seat) VALUES (…, :needs_seat)`. `23505` on `(plan_id, guest_id)` → 409 `guest-already-seated` (§3).

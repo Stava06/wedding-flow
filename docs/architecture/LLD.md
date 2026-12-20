@@ -405,6 +405,14 @@ public record SeatingProgress(int attendingSeated, int attendingUnseated, int ne
 ```
 Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTION`; the badge's ref is the guest's table, G-8). `listSeatingAttention` adds `guestName` from `GuestQueries.names` and `tableName` from its own table rows (G-8, slice 7.8). Publishes no events.
 
+**As built in slice 7.8 (backend, V10).**
+- **Guest side.** Seating reads guests through a dedicated `guest` API, `GuestSeating`, instead of growing `GuestQueries`/`GuestLocks` (as 7.5 did with `GuestRsvp`). It has `householdOf` (unlocked), `lockSeatRequirement` (L4 `FOR SHARE`, `MANDATORY`) and `seatingGuests` (name, household, age group, `needsSeat`, tags; it also gives the attention list's `guestName`). Its SQL lives in `GuestSeatingSql`, and only `guest.*` is read.
+- **RSVP side.** The answers are read through a seating port, `SeatingAttendance` (`lockForSeating` = `RsvpQueries.lockAttendanceForSeating`, `statuses`, `attendingGuestIds`). Until `invitation` exposes `RsvpQueries` (slice 7.5), the bean is `NoAnswersYet`: nobody has answered, so nobody can be newly seated. The adapter onto `RsvpQueries` and the durable `RsvpSubmitted` consumer, which calls `AttentionReconciler.reconcile` (CONC §6), are wired once 7.5 has merged. The ITs script the answers with a test double that takes the real L2 `FOR SHARE` on the household's invitation (V8).
+- **A household change between the unlocked read and L4** throws `ConcurrentMoveDetected`, so the whole transaction re-runs (LLD §7.2: 3 attempts, then 503). The §6.5 restart inside the transaction would take L2 again after L4 and invert the D-29 order.
+- **Listeners** (`SeatingGuestListeners`): `GuestDeleted` (`@Order(2)`, L7 delete), `GuestSeatRequirementChanged` (CONC §13) and `WeddingDeleted` (`@Order(3)`, which deletes the plan in end-phase order 2, cascading tables and assignments). `GuestErased`, `HouseholdAnonymized` and `GuestHouseholdChanged` need nothing: the guest row stays, seating holds no PII, and a moved guest keeps the seat (§6.6).
+- **Guest-list facet.** `SEATED` = seated and not flagged, `NEEDS_ATTENTION` = flagged, `UNSEATED` = `Exclude(seated)`. The badge's ref is the table (id and name).
+- `SeatingQueries` (`progress`, `seatedGuestIds`) ships now for slice 7.7.
+
 ### 3.6 `notification`
 
 **Domain**
@@ -888,7 +896,7 @@ sequenceDiagram
     end
     S->>GQ: [L4] lockSeatRequirement(g): guest FOR SHARE
     alt household changed meanwhile
-        S->>S: restart from householdOf (at most 2 times, then 409 stale-version)
+        S->>S: ConcurrentMoveDetected: the transaction re-runs (LLD §7.2; 3 attempts, then 503)
     end
     S->>DB: [L6] SELECT seating_table FOR NO KEY UPDATE
     S->>DB: count takes_seat at t, reject if needs_seat and count + 1 > capacity (409 capacity-exceeded)
@@ -1257,7 +1265,7 @@ All responses are `application/problem+json` (ADR-005 §3) with `type = https://
 | `MethodArgumentNotValidException`, `HandlerMethodValidationException`, `HttpMessageNotReadableException`, missing header | | `validation-failed` | 400 | `errors[]` with JSON pointers; missing `Idempotency-Key` → `errors[].code = IDEMPOTENCY_KEY_REQUIRED` (the top-level `code` stays `VALIDATION_FAILED`, PROBLEM_TYPES §1) (D-33) |
 | `MaxUploadSizeExceededException` | CSV > 1 MB | `payload-too-large` *new* | 413 | GST-5 |
 | `ObjectOptimisticLockingFailureException` / `OptimisticLockException` | flush-time version race | `stale-version` | 409 | `currentVersion` when known |
-| SQLSTATE `23505` | by constraint name: `seat_assignment_plan_id_guest_id_key` → `guest-already-seated`; the `(wedding_id, lower(name))` indexes and `seating_table`'s D-46 index `(wedding_id, plan_id, lower(name))` → `name-taken` *new*; `member_invite` pending index → `invite-pending` *new*; anything else | as listed; else `conflict` | 409 | A `ConstraintProblemMap` in each module registers its own constraint names; unknown names are logged as bugs |
+| SQLSTATE `23505` | by constraint name: `uq_seat_assignment_plan_guest` → `guest-already-seated`; the `(wedding_id, lower(name))` indexes and `seating_table`'s D-46 index `(wedding_id, plan_id, lower(name))` → `name-taken` *new*; `member_invite` pending index → `invite-pending` *new*; anything else | as listed; else `conflict` | 409 | A `ConstraintProblemMap` in each module registers its own constraint names; unknown names are logged as bugs |
 | SQLSTATE `23503` | deferred FK at commit | `not-found` (public path: `stale-rsvp`) | 404 / 409 | CONC §0.3 |
 | SQLSTATE `23514` | CHECK missed by validation | `validation-failed` | 400 | logged at ERROR as a bug |
 | SQLSTATE `42501` | RLS `WITH CHECK` / missing privilege | `not-found` | 404 | security log event |
