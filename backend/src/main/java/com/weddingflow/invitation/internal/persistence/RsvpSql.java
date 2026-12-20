@@ -189,6 +189,63 @@ public class RsvpSql {
                 .list();
     }
 
+    /**
+     * L2 {@code FOR SHARE} on the household's invitation (seating, CONCURRENCY §2 step 2, §6).
+     * {@code false} when the household has no invitation.
+     */
+    public boolean shareLockInvitation(UUID wedding, UUID household) {
+        return jdbc.sql("""
+                SELECT 1 FROM invitation.invitation WHERE wedding_id = :wedding AND household_id = :household
+                   FOR SHARE
+                """)
+                .param("wedding", wedding)
+                .param("household", household)
+                .query(Integer.class)
+                .optional()
+                .isPresent();
+    }
+
+    /** One guest's current answer, {@code null} without one (a new statement after the L2 lock). */
+    public Boolean attending(UUID wedding, UUID guest) {
+        return jdbc.sql("SELECT attending FROM invitation.rsvp_response WHERE wedding_id = :wedding AND guest_id = :guest")
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .query(Boolean.class)
+                .optional()
+                .orElse(null);
+    }
+
+    /** The listed guests' answers ({@code guest_id → attending}); guests without one are absent. */
+    public Map<UUID, Boolean> attendingOf(UUID wedding, Collection<UUID> guests) {
+        Map<UUID, Boolean> answers = new HashMap<>();
+        if (guests.isEmpty()) {
+            return answers;
+        }
+        jdbc.sql("SELECT guest_id, attending FROM invitation.rsvp_response "
+                        + "WHERE wedding_id = :wedding AND guest_id = ANY (:guests)")
+                .param("wedding", wedding)
+                .param("guests", guests.toArray(UUID[]::new))
+                .query(rs -> {
+                    answers.put(rs.getObject(1, UUID.class), rs.getBoolean(2));
+                });
+        return answers;
+    }
+
+    /** One group of answers: attending or not, and the meal option (attending only). */
+    public record AnswerCount(boolean attending, UUID mealOptionId, int guests) {
+    }
+
+    /** DSH-1/DSH-2: the wedding's answers grouped by attendance and meal option (primary key scan). */
+    public List<AnswerCount> answerCounts(UUID wedding) {
+        return jdbc.sql("""
+                SELECT attending, meal_option_id, count(*) FROM invitation.rsvp_response
+                 WHERE wedding_id = :wedding GROUP BY attending, meal_option_id
+                """)
+                .param("wedding", wedding)
+                .query((rs, n) -> new AnswerCount(rs.getBoolean(1), rs.getObject(2, UUID.class), rs.getInt(3)))
+                .list();
+    }
+
     /** The guests who answered this way. */
     public List<UUID> guestsAnswered(UUID wedding, boolean attending) {
         return jdbc.sql("SELECT guest_id FROM invitation.rsvp_response WHERE wedding_id = :wedding AND attending = :attending")

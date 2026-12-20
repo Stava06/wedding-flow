@@ -198,6 +198,8 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 .content(api.write(Map.of("tableId", otherTable.id(), "fromTableId", seatingTable.id()))))));
         actual.put("getSeatingPlan", api.get(owner, seating));
         actual.put("listSeatingAttention", api.get(owner, seating + "/attention"));
+        // Slice 7.7: the dashboard (API.md §B8), while tables, seats and invitations exist.
+        actual.put("getDashboard", api.get(owner, path + "/dashboard"));
         actual.put("unassignSeat", api.delete(owner, seating + "/assignments/" + seatedGuest));
         actual.put("deleteTable", api.delete(owner, seating + "/tables/" + seatingTable.id()));
 

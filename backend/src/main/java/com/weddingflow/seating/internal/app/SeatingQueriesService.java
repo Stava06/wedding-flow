@@ -1,6 +1,5 @@
 package com.weddingflow.seating.internal.app;
 
-import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -26,14 +25,7 @@ class SeatingQueriesService implements SeatingQueries {
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public SeatingProgress progress(WeddingId wedding, Set<GuestId> attendingGuests) {
-        List<SeatingSql.TableRow> tables = sql.tables(wedding.value());
-        List<SeatingSql.AssignmentRow> seats = sql.assignments(wedding.value());
-        Set<GuestId> seated = seats.stream().map(a -> GuestId.of(a.guestId())).collect(Collectors.toSet());
-        int attendingSeated = (int) attendingGuests.stream().filter(seated::contains).count();
-        return new SeatingProgress(attendingSeated, attendingGuests.size() - attendingSeated,
-                (int) seats.stream().filter(SeatingSql.AssignmentRow::needsAttention).count(),
-                tables.stream().mapToInt(SeatingSql.TableRow::seatsTaken).sum(),
-                tables.stream().mapToInt(SeatingSql.TableRow::capacity).sum());
+        return sql.progress(wedding.value(), attendingGuests.stream().map(GuestId::value).toList());
     }
 
     @Override

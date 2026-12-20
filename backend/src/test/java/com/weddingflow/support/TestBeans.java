@@ -3,8 +3,8 @@ package com.weddingflow.support;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
+import com.weddingflow.invitation.RsvpQueries;
 import com.weddingflow.seating.internal.app.ScriptedAttendance;
 
 /** Test-only beans shared by every integration test context. */
@@ -17,10 +17,10 @@ public class TestBeans {
         return new MutableClock();
     }
 
-    /** Scripted RSVP answers for seating until invitation exposes RsvpQueries (see the class). */
+    /** Scripted RSVP answers for seating tests over the stored ones (see the class). */
     @Bean
     @Primary
-    ScriptedAttendance scriptedAttendance(JdbcClient jdbc) {
-        return new ScriptedAttendance(jdbc);
+    ScriptedAttendance scriptedAttendance(RsvpQueries rsvp) {
+        return new ScriptedAttendance(rsvp);
     }
 }

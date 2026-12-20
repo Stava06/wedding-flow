@@ -465,7 +465,15 @@ type Dashboard = {
              seatsTaken: number; totalCapacity: number };                                         // DSH-4
 };
 ```
-"Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1). Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4). Its response shape is **deferred** with DSH-5 (UX gap G-6, §B10).
+"Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1).
+
+**As built in slice 7.7.** The `invitations` member is the schema `InvitationStateCounts`, an object with one required integer per display state (`NOT_SENT` … `REVOKED`), so the TypeScript type is the `Record` above with every key present; it is the invitation list's filter-chip count source (UX §6.7). Other notes:
+- Erased guests (PRV-3) stay in `invited` and in the answer counts, because their answers stay for the aggregates; `noAnswer = invited − attending − declined`.
+- `households.invited` counts every invitation (one per household), revoked and anonymized ones included. `households.responded` counts the invitations with `last_responded_at` set, so a household that answered and was later revoked still counts (D-44 "submitted at least once").
+- `meals` lists every meal option in display order, retired ones included and options nobody chose with `0`.
+- `daysUntilDeadline` counts from today in the wedding's zone.
+- The figures come from one `REPEATABLE READ`, read-only snapshot, so they agree with each other (LLD §3.8). There is no cache (§A13 `no-store`, DSH-6): the SPA polls every 15 s (UX §6.4).
+- Problems: 401, 404 (not a member, unknown wedding), 503, 500. Every role and every status may read it. Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4). Its response shape is **deferred** with DSH-5 (UX gap G-6, §B10).
 
 ### B9. Seating (SEAT-1…9, D-15, D-19, D-29)
 
