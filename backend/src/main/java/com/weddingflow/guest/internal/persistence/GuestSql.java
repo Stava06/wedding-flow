@@ -209,6 +209,32 @@ public class GuestSql {
                 .single();
     }
 
+    /**
+     * D-80: the households, ascending, that deleting {@code deleted} would leave with no un-erased
+     * member although they have (or had, among {@code deleted}) an erased one, and that aren't
+     * anonymized yet. A household emptied of live members only is left alone. Read once unlocked,
+     * to choose the invitations to lock first (L2), and again under L3 as the decision.
+     */
+    public List<UUID> householdsLeftWithOnlyErasedMembers(UUID wedding, Collection<UUID> households,
+                                                          Collection<UUID> deleted) {
+        return jdbc.sql("""
+                SELECT h.id FROM guest.household h
+                 WHERE h.wedding_id = :wedding AND h.id = ANY (:households) AND h.anonymized_at IS NULL
+                   AND EXISTS (SELECT 1 FROM guest.guest g
+                                WHERE g.wedding_id = h.wedding_id AND g.household_id = h.id
+                                  AND g.anonymized_at IS NOT NULL)
+                   AND NOT EXISTS (SELECT 1 FROM guest.guest g
+                                    WHERE g.wedding_id = h.wedding_id AND g.household_id = h.id
+                                      AND g.anonymized_at IS NULL AND g.id <> ALL (:deleted))
+                 ORDER BY h.id
+                """)
+                .param("wedding", wedding)
+                .param("households", ids(households))
+                .param("deleted", ids(deleted))
+                .query(UUID.class)
+                .list();
+    }
+
     public int deleteHousehold(UUID wedding, UUID household) {
         return jdbc.sql("DELETE FROM guest.household WHERE wedding_id = :wedding AND id = :household")
                 .param("wedding", wedding)

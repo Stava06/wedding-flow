@@ -105,6 +105,21 @@ public class InvitationSql {
     }
 
     /**
+     * L2 {@code FOR NO KEY UPDATE} on several households' invitations, ascending id (guest deletion,
+     * D-80): their links may be revoked later in the transaction.
+     */
+    public List<UUID> lockForUpdate(UUID wedding, Collection<UUID> households) {
+        return jdbc.sql("""
+                SELECT id FROM invitation.invitation WHERE wedding_id = :wedding AND household_id = ANY (:households)
+                 ORDER BY id FOR NO KEY UPDATE
+                """)
+                .param("wedding", wedding)
+                .param("households", households.stream().sorted().toArray(UUID[]::new))
+                .query(UUID.class)
+                .list();
+    }
+
+    /**
      * D-77: the household's link stops working for good, as retention does it (PRV-2): the token
      * columns nulled and {@code anonymized_at} set, which a later regeneration (slice 7.4) must
      * refuse. Guarded, so a repeat changes nothing. Returns the invitation id when it changed.

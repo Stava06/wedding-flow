@@ -11,9 +11,10 @@ import org.springframework.core.annotation.Order;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 
-import com.weddingflow.guest.GuestErased;
+import com.weddingflow.guest.GuestDeletionStarting;
 import com.weddingflow.guest.GuestErasureStarting;
 import com.weddingflow.guest.GuestHouseholdChanged;
+import com.weddingflow.guest.HouseholdAnonymized;
 import com.weddingflow.guest.HouseholdCreated;
 import com.weddingflow.guest.HouseholdDeleted;
 import com.weddingflow.invitation.internal.persistence.InvitationSql;
@@ -21,6 +22,7 @@ import com.weddingflow.notification.EmailKind;
 import com.weddingflow.notification.OutboundEmails;
 import com.weddingflow.platform.crypto.TokenCodec;
 import com.weddingflow.platform.tx.EndOfTransaction;
+import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.Ids;
 import com.weddingflow.shared.TenantContext;
 import com.weddingflow.wedding.WeddingDeleted;
@@ -43,8 +45,8 @@ class InvitationGuestListeners {
     static final int FIRST = 1;
 
     /**
-     * End-of-transaction order of the queued invitation email's cancellation after an erasure
-     * (D-78). The same position as household deletion's end-phase action (1): after this module's
+     * End-of-transaction order of the queued invitation email's cancellation after a household is
+     * anonymized (D-78, D-80). The same position as household deletion's end-phase action (1): after this module's
      * own answer and history work in the immediate phase, before {@code wedding}'s actions.
      */
     static final int ERASURE_END_PHASE_ORDER = 1;
@@ -113,19 +115,26 @@ class InvitationGuestListeners {
         sql.lockForUpdate(event.weddingId().value(), event.householdId().value());                // L2
     }
 
+    /** D-80: L2 on the invitations of the households a guest deletion may anonymize, before {@code guest} takes L3. */
+    @EventListener
+    @Order(FIRST)
+    void on(GuestDeletionStarting event) {
+        sql.lockForUpdate(event.weddingId().value(),
+                event.householdIds().stream().map(HouseholdId::value).toList());                // L2 asc
+    }
+
     /**
-     * PRV-3, D-77, D-78: once the household has no un-erased member, its link is revoked for good
-     * now (L2 is already held), and its queued invitation email is cancelled (L8) in the end phase,
-     * as household deletion does, after the answer and history work slice 7.5 adds here.
+     * PRV-3, D-77, D-78, D-80: the household has no un-erased member left (after an erasure or a
+     * deletion), so its link is revoked for good now (L2 is already held, through
+     * {@link GuestErasureStarting} or {@link GuestDeletionStarting}), and its queued invitation
+     * email is cancelled (L8) in the end phase, as household deletion does.
      */
     @EventListener
     @Order(FIRST)
-    void on(GuestErased event) {
-        if (event.householdAnonymized()) {
-            sql.anonymize(event.weddingId().value(), event.householdId().value(), event.occurredAt())
-                    .ifPresent(id -> endOfTransaction.run(ERASURE_END_PHASE_ORDER,
-                            () -> emails.cancel(event.weddingId(), EmailKind.INVITATION, id)));       // L8
-        }
+    void on(HouseholdAnonymized event) {
+        sql.anonymize(event.weddingId().value(), event.householdId().value(), event.occurredAt())
+                .ifPresent(id -> endOfTransaction.run(ERASURE_END_PHASE_ORDER,
+                        () -> emails.cancel(event.weddingId(), EmailKind.INVITATION, id)));           // L8
     }
 
     /**

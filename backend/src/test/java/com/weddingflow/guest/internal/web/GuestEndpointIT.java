@@ -550,6 +550,74 @@ class GuestEndpointIT extends AbstractPostgresIT {
         assertThat(resolves(hash)).as("the old link no longer resolves").isFalse();
     }
 
+    /** D-80: deleting the last un-erased member anonymizes the household and revokes its link, as an erasure does. */
+    @Test
+    void deletingTheLastUnerasedMemberAnonymizesTheHouseholdAndRevokesItsLink() throws Exception {
+        UUID id = household("Levis", Map.of("contactEmail", "levis@example.test"));
+        UUID dana = guest(id, "Dana", Map.of());
+        UUID ori = guest(id, "Ori", Map.of());
+        String hash = tokenHash(id);
+        assertThat(api.postJson(editor, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+        assertThat(resolves(hash)).isTrue();
+
+        assertThat(api.delete(editor, path + "/guests/" + ori).status()).isEqualTo(204);
+        Response household = api.get(viewer, path + "/households/" + id);
+        assertThat(household.body().get("anonymized").asBoolean()).isTrue();
+        assertThat(household.body().get("contactEmail").isNull()).isTrue();
+        assertThat(household.text("displayName")).isNotEqualTo("Levis");
+        assertThat(resolves(hash)).as("the old link no longer resolves").isFalse();
+        assertThat(rows("SELECT (token_hash IS NULL AND token_ciphertext IS NULL AND anonymized_at IS NOT NULL)::text "
+                + "AS revoked FROM invitation.invitation WHERE household_id = ?", id))
+                .containsExactly(Map.of("revoked", "true"));
+        assertThat(count("SELECT count(*) FROM guest.guest WHERE id = ?", dana)).as("the erased member stays").isOne();
+        assertThat(auditActions(wedding)).containsExactly("GUEST_ERASED", "GUEST_DELETED");
+    }
+
+    /** D-80: a deletion that leaves an un-erased member, or empties a household that never had an erased one, anonymizes nothing. */
+    @Test
+    void deletingAMemberWhileAnUnerasedOneRemainsLeavesTheHousehold() throws Exception {
+        UUID id = household("Levis", Map.of("contactEmail", "levis@example.test"));
+        UUID dana = guest(id, "Dana", Map.of());
+        UUID ori = guest(id, "Ori", Map.of());
+        guest(id, "Noa", Map.of());
+        UUID live = household("Cohens");
+        UUID only = guest(live, "Tal", Map.of());
+        String hash = tokenHash(id);
+        String liveHash = tokenHash(live);
+        assertThat(api.postJson(editor, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+
+        assertThat(api.delete(editor, path + "/guests/" + ori).status()).isEqualTo(204);
+        assertThat(api.delete(editor, path + "/guests/" + only).status()).isEqualTo(204);
+        Response household = api.get(viewer, path + "/households/" + id);
+        assertThat(household.body().get("anonymized").asBoolean()).isFalse();
+        assertThat(household.text("contactEmail")).isEqualTo("levis@example.test");
+        assertThat(resolves(hash)).as("the household's link still works").isTrue();
+        assertThat(api.get(viewer, path + "/households/" + live).body().get("anonymized").asBoolean()).isFalse();
+        assertThat(resolves(liveHash)).as("an emptied live household keeps its link").isTrue();
+    }
+
+    /** D-80: a bulk deletion of every member of a household with an erased one (none remain) anonymizes it too. */
+    @Test
+    void bulkDeletingEveryMemberOfAHouseholdWithAnErasedOneAnonymizesIt() throws Exception {
+        UUID id = household("Levis", Map.of("contactEmail", "levis@example.test"));
+        UUID dana = guest(id, "Dana", Map.of());
+        UUID ori = guest(id, "Ori", Map.of());
+        UUID other = household("Cohens");
+        UUID tal = guest(other, "Tal", Map.of());
+        guest(other, "Gal", Map.of());
+        String hash = tokenHash(id);
+        String otherHash = tokenHash(other);
+        assertThat(api.postJson(editor, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+
+        Response deleted = api.postJson(editor, path + "/guests/bulk-delete",
+                Map.of("guestIds", List.of(dana, ori, tal)));
+        assertThat(deleted.status()).isEqualTo(200);
+        assertThat(api.get(viewer, path + "/households/" + id).body().get("anonymized").asBoolean()).isTrue();
+        assertThat(resolves(hash)).isFalse();
+        assertThat(api.get(viewer, path + "/households/" + other).body().get("anonymized").asBoolean()).isFalse();
+        assertThat(resolves(otherHash)).isTrue();
+    }
+
     /** API.md §B4 (D-78, #39 review): an anonymized household takes no new members, by add or by move. */
     @Test
     void anAnonymizedHouseholdTakesNoNewMembers() throws Exception {

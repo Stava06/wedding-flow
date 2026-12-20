@@ -16,7 +16,7 @@ Define the migration pipeline and the role model so that the schema is reproduci
 | Topic | Options | Choice |
 |---|---|---|
 | Who creates roles and databases | (a) **A superuser bootstrap script** (Docker `initdb.d`, the same script in Testcontainers and on the VM); (b) Flyway with a `CREATEROLE` owner; (c) manual SQL per environment | **(a)**. (b) can't create a `BYPASSRLS` role and puts cluster-global objects into a per-database history; (c) drifts |
-| Where migrations run in the demo | (a) Flyway at app startup with owner credentials; (b) **a one-shot `migrate` container (same image, `migrate` profile) before the app starts**; (c) the Flyway CLI image | **(b)**. (a) leaves the `BYPASSRLS` owner password in the internet-facing runtime; (c) adds a second artifact whose Flyway version can drift from the app's BOM. Locally and in tests, (a) is kept for convenience |
+| Where migrations run in the demo | (a) Flyway at app startup with owner credentials; (b) **a one-shot `migrate` container (same image, `migrate` command; amended, see Status) before the app starts**; (c) the Flyway CLI image | **(b)**. (a) leaves the `BYPASSRLS` owner password in the internet-facing runtime; (c) adds a second artifact whose Flyway version can drift from the app's BOM. Locally and in tests, (a) is kept for convenience |
 | Version organization | (a) **One global sequence, per-module folders**; (b) one Flyway instance and history per module schema | **(a)**. (b) allows cross-module FKs (D-20) to be created before their target exists, and gives N histories to reason about. CLAUDE.md already requires orchestrator-assigned global numbers |
 | Grants | (a) **Explicit `GRANT` per object in the migration that creates it**, checked by a privilege-matrix test; (b) `ALTER DEFAULT PRIVILEGES` | **(a)**. (b) would silently grant `UPDATE/DELETE` on append-only tables such as `audit_entry` |
 | Owner role shape | (a) **One `wf_owner` LOGIN role with `BYPASSRLS`, owning everything**; (b) a NOLOGIN owner plus a LOGIN migrator that `SET ROLE`s | **(a)**. Role attributes aren't inherited through membership (PG `CREATE ROLE`), so (b) adds a `SET ROLE` step for no gain at this scale |
@@ -43,3 +43,5 @@ The bootstrap/migration split follows from what PostgreSQL allows (only superuse
 
 ## Status
 Accepted — Phase 2 initial-schema gate approved by the owner on 2026-12-16 (with decisions D-26…D-34).
+
+*Amendment (2026-12-18, PR #40 as built; recorded by the post-stack follow-up PR).* The one-shot step runs the app image with the `migrate` **command** (the container's argument), not a Spring `migrate` profile: the command runs Flyway as `wf_owner` and exits, so no profile can switch it on by accident in the long-running app, whose own Flyway stays off (`SPRING_FLYWAY_ENABLED=false`). The decision (b) and its rationale are unchanged.
