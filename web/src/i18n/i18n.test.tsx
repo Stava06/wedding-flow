@@ -127,6 +127,8 @@ const SAMPLE_VALUES = {
   when: 'Jun 5, 2027, 2:02 PM',
   from: 'Fish',
   to: 'Vegetarian',
+  details: 'child',
+  free: 3,
   n: 118,
   minutes: 3,
   rate: 0.62,

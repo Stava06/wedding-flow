@@ -31,6 +31,7 @@ const InvitationsPage = lazy(() => import('../pages/invitations/InvitationsPage'
 const InvitationDetailPage = lazy(() =>
   import('../pages/invitations/InvitationDetailPage').then((m) => ({ default: m.InvitationDetailPage })),
 );
+const SeatingPage = lazy(() => import('../pages/seating/SeatingPage').then((m) => ({ default: m.SeatingPage })));
 const DangerPage = lazy(() => import('../pages/settings/DangerPage').then((m) => ({ default: m.DangerPage })));
 
 /** A lazily loaded page: a Suspense skeleton, and a friendly error if its chunk can't be loaded. */
@@ -89,7 +90,7 @@ export const routes: RouteObject[] = [
               lazyRoute('import/:importId', ImportPreviewPage),
               lazyRoute('invitations', InvitationsPage),
               lazyRoute('invitations/:invitationId', InvitationDetailPage),
-              { path: 'seating', element: <PlaceholderPage titleKey="seating.title" /> },
+              lazyRoute('seating', SeatingPage),
               { path: 'seating/print', element: <PlaceholderPage titleKey="seatingPrint.title" /> },
               lazyRoute('settings', SettingsPage),
               lazyRoute('settings/members', MembersPage),

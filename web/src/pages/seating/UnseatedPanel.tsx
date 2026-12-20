@@ -1,0 +1,165 @@
+import { useId, useMemo, useState } from 'react';
+import { Button, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover } from 'react-aria-components';
+import type { SeatingGuest } from '../../api/generated/model';
+import { normalizeSearch } from '../../api/seating';
+import { rowButton } from '../../components/buttons';
+import { TextInput } from '../../components/fields';
+import { useI18n } from '../../i18n/I18nProvider';
+import { GuestChip, menuHeader, menuItem, popover, useTableChoice } from './GuestChip';
+import { useSeating } from './seatingContext';
+import { useGuestDrop } from './useGuestDrop';
+
+const SEARCH_MAX = 100;
+
+/** "Seat household together…" (UX.md §6.10): the same table menu, for all the household's unseated members. */
+function SeatTogether({ householdName, members }: { householdName: string; members: SeatingGuest[] }) {
+  const { t } = useI18n();
+  const { tables, placeAll, setBusy } = useSeating();
+  const tableChoice = useTableChoice();
+  const label = t('seating.household.seatTogetherFor', { household: householdName });
+  return (
+    <MenuTrigger
+      onOpenChange={(open) => {
+        setBusy(`household:${householdName}`, open);
+      }}
+    >
+      <Button aria-label={label} className={rowButton}>
+        {t('seating.household.seatTogether')}
+      </Button>
+      <Popover placement="bottom end" className={popover}>
+        <Menu
+          className="outline-none"
+          aria-label={label}
+          onAction={(key) => {
+            const id = String(key);
+            if (id.startsWith('table:')) {
+              placeAll(
+                members.map((member) => member.guestId),
+                id.slice('table:'.length),
+              );
+            }
+          }}
+        >
+          <MenuSection>
+            <Header className={menuHeader}>{t('seating.household.seatAt', { household: householdName, count: members.length })}</Header>
+            {tables.map((table) => {
+              const choice = tableChoice(table, members);
+              return (
+                <MenuItem key={table.id} id={`table:${table.id}`} isDisabled={!choice.available} textValue={choice.label} className={menuItem}>
+                  {choice.label}
+                </MenuItem>
+              );
+            })}
+            {tables.length === 0 ? (
+              <MenuItem id="none" isDisabled className={menuItem}>
+                {t('seating.menu.noTables')}
+              </MenuItem>
+            ) : null}
+          </MenuSection>
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
+/**
+ * The unseated attending guests (UX.md §6.10): search (case- and accent-insensitive, in memory),
+ * a tag filter, grouped by household with "Seat household together…". Dropping a seated guest's
+ * chip here unseats them.
+ */
+export function UnseatedPanel() {
+  const { t, locale } = useI18n();
+  const { plan, canEdit, guestName, place } = useSeating();
+  const headingId = useId();
+  const [query, setQuery] = useState('');
+  const [tagId, setTagId] = useState('');
+  const { ref, dropProps, isDropTarget } = useGuestDrop<HTMLElement>((guestId) => {
+    if (plan.guests.find((guest) => guest.guestId === guestId)?.tableId != null) place(guestId, null);
+  }, !canEdit);
+
+  const unseated = plan.guests.filter((guest) => guest.tableId === null);
+  const tags = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const guest of plan.guests) for (const tag of guest.tags) byId.set(tag.id, tag.name);
+    const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
+    return [...byId].sort((a, b) => collator.compare(a[1], b[1]));
+  }, [plan.guests, locale]);
+
+  const needle = normalizeSearch(query, locale);
+  const shown = unseated.filter(
+    (guest) =>
+      (tagId === '' || guest.tags.some((tag) => tag.id === tagId)) &&
+      (needle === '' || normalizeSearch(`${guestName(guest)} ${guest.householdName}`, locale).includes(needle)),
+  );
+  const households = new Map<string, { name: string; members: SeatingGuest[] }>();
+  for (const guest of shown) {
+    const entry = households.get(guest.householdId) ?? { name: guest.householdName, members: [] };
+    entry.members.push(guest);
+    households.set(guest.householdId, entry);
+  }
+  const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
+  const groups = [...households].sort((a, b) => collator.compare(a[1].name, b[1].name));
+  const filtered = needle !== '' || tagId !== '';
+
+  return (
+    <section
+      ref={ref}
+      {...dropProps}
+      aria-labelledby={headingId}
+      className={`flex flex-col gap-3 rounded-md border p-3 ${isDropTarget ? 'border-accent bg-selected' : 'border-line-subtle bg-surface'}`}
+    >
+      <h2 id={headingId} className="text-lg font-semibold">
+        {t('seating.unseated.heading', { count: unseated.length })}
+      </h2>
+      <TextInput id="seating-search" label={t('seating.unseated.search')} value={query} maxLength={SEARCH_MAX} onChange={setQuery} />
+      {tags.length > 0 && (
+        <label className="flex flex-col gap-1">
+          <span className="font-medium">{t('seating.unseated.tag')}</span>
+          <select
+            className="min-h-control rounded-md border border-line-strong bg-canvas px-3 text-fg"
+            value={tagId}
+            onChange={(event) => {
+              setTagId(event.target.value);
+            }}
+          >
+            <option value="">{t('seating.unseated.anyTag')}</option>
+            {tags.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {filtered && (
+        <p className="text-sm text-fg-muted" aria-live="polite">
+          {t('seating.unseated.shown', { count: shown.length })}
+        </p>
+      )}
+      {groups.length === 0 ? (
+        <p className="text-fg-muted">{unseated.length === 0 ? t('seating.unseated.none') : t('seating.unseated.noMatch')}</p>
+      ) : (
+        <ul className="flex flex-col gap-3" aria-label={t('seating.unseated.listLabel')}>
+          {groups.map(([householdId, { name, members }]) => (
+            <li key={householdId} className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="min-w-0 flex-1 text-sm font-semibold">
+                  <bdi>{name}</bdi>
+                </h3>
+                {canEdit && members.length > 1 && <SeatTogether householdName={name} members={members} />}
+              </div>
+              <ul className="flex flex-wrap gap-1" aria-label={t('seating.unseated.householdLabel', { household: name })}>
+                {members.map((guest) => (
+                  <li key={guest.guestId} className="max-w-full">
+                    <GuestChip guest={guest} />
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-sm text-fg-muted">{t('seating.unseated.footer')}</p>
+    </section>
+  );
+}
