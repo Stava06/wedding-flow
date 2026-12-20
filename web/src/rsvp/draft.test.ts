@@ -97,7 +97,8 @@ describe('the RSVP draft', () => {
       expect(merge.draft.plusOnes[0]?.existingId).toBe(PLUS);
       expect(merge.identical).toBe(true);
 
-      // A different new guest of the guest's is still kept (within the allowance, here none left).
+      // A different new guest isn't mistaken for Sam. With the allowance used up by Sam it can't be
+      // added (pre-existing `room` rule), so the merge reports a change instead of being identical.
       const other = { ...mine, plusOnes: [{ ...newPlusOne(), firstName: 'Noa' }] };
       const second = mergeStale(before, other, latest);
       expect(second.draft.plusOnes.map((plusOne) => plusOne.firstName)).toEqual(['Sam']);
