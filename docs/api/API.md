@@ -467,7 +467,7 @@ type Dashboard = {
 ```
 "Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1).
 
-**As built in slice 7.7.** The `invitations` member is the schema `InvitationStateCounts`, an object with one required integer per display state (`NOT_SENT` … `REVOKED`), so the TypeScript type is the `Record` above with every key present; it is the invitation list's filter-chip count source (UX §6.7). Other notes:
+**As built in slice 7.7.** The `invitations` member is the schema `InvitationStateCounts`, an object with one required integer per display state (`NOT_SENT` … `REVOKED`), so the TypeScript type is the `Record` above with every key present; it is the invitation list's filter-chip count source (UX §6.9). Other notes:
 - Erased guests (PRV-3) stay in `invited` and in the answer counts, because their answers stay for the aggregates; `noAnswer = invited − attending − declined`.
 - `households.invited` counts every invitation (one per household), revoked and anonymized ones included. `households.responded` counts the invitations with `last_responded_at` set, so a household that answered and was later revoked still counts (D-44 "submitted at least once").
 - `meals` lists every meal option in display order, retired ones included and options nobody chose with `0`.

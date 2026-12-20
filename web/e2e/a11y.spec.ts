@@ -1,4 +1,4 @@
-// axe-core on every slice 7.2, 7.3 and 7.4 route, in the light and the dark theme (D-70), in a real browser so
+// axe-core on every slice 7.2, 7.3, 7.4 and 7.7 route, in the light and the dark theme (D-70), in a real browser so
 // colour contrast is checked too (jsdom can't compute it; src/test/weddings.a11y.test.tsx covers
 // the rest without contrast).
 import AxeBuilder from '@axe-core/playwright';
@@ -30,6 +30,35 @@ function withGuests(bff: FakeBff, overrides: Parameters<FakeBff['addWedding']>[0
 }
 
 const SCREENS: Screen[] = [
+  {
+    name: 'dashboard',
+    path: `/weddings/${WEDDING_ID}`,
+    setup: (bff) => {
+      withGuests(bff);
+      bff.meals.set(WEDDING_ID, [{ id: '0190a1b2-0000-7000-8000-0000000000m1', name: 'Fish', sortOrder: 10, retired: true, version: 2 }]);
+      bff.dashboards.set(WEDDING_ID, {
+        guests: { invited: 3, attending: 2, declined: 1, noAnswer: 0 },
+        attendingByAgeGroup: { adult: 2, child: 0, infant: 0 },
+        meals: [{ mealOptionId: '0190a1b2-0000-7000-8000-0000000000m1', name: 'Fish', retired: true, count: 1 }],
+        attendingWithoutMeal: 1,
+        invitations: { NOT_SENT: 0, SENDING: 0, SENT: 0, OPENED: 0, RESPONDED: 1, FAILED: 1, REVOKED: 0 },
+        // No tables yet, so the getting-started checklist still shows (4 of 5 done).
+        seating: { attendingSeated: 0, attendingUnseated: 2, needsAttention: 1, seatsTaken: 0, totalCapacity: 0 },
+      });
+    },
+    ready: async (page) => {
+      await expect(page.getByRole('region', { name: 'Getting started (4 of 5)' })).toBeVisible();
+      await expect(page.getByRole('link', { name: '1 attending guest without a meal choice' })).toBeVisible();
+    },
+  },
+  {
+    name: 'dashboard (empty, viewer)',
+    path: `/weddings/${WEDDING_ID}`,
+    setup: (bff) => {
+      bff.addWedding({ myRole: 'VIEWER' });
+    },
+    ready: (page) => expect(page.getByText('No guests yet.')).toBeVisible(),
+  },
   {
     name: 'guest list',
     path: `/weddings/${WEDDING_ID}/guests`,

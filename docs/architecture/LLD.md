@@ -1089,7 +1089,7 @@ sequenceDiagram
 - **One application-service method = one use case = one transaction.** `@Transactional` sits on internal app services and on durable listeners (through `@ApplicationModuleListener`). Controllers carry none. In-transaction listeners and module API implementations join the caller's transaction; the lock and write APIs (`GuestLocks`, `GuestCommands`, `RsvpQueries.lockAttendanceForSeating`, `OutboundEmails`, `AuditLog`, `IdempotentExecutor`) declare `Propagation.MANDATORY`, so a missing transaction is a loud error instead of an autocommit statement whose locks vanish at once.
 - Read-only use cases use `@Transactional(readOnly = true)`, except the two audited reads (GST-7 export, INV-5 reveal), which are read-write (HLD §4.2).
 - No `REQUIRES_NEW` in business code. The email worker's phases are separate top-level transactions (§7.5).
-- Isolation: READ COMMITTED everywhere (CONC §0.1).
+- Isolation: READ COMMITTED everywhere (CONC §0.1), except the read-only `REPEATABLE READ` dashboard read (§3.8, D-94).
 
 ### 7.2 Retry (CONC §0.3)
 

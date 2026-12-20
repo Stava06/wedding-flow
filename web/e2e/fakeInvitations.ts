@@ -3,7 +3,7 @@
 // Idempotency-Key (202, skips reported), reveal, revoke and regenerate, and INV-7 on COMPLETED.
 // Synthetic data only; delivery outcomes are applied by the test (`deliver`).
 import type { Request } from '@playwright/test';
-import type { Invitation, SearchRequest, SendInvitationsRequest, SendInvitationsResponse, Wedding } from '../src/api/generated/model';
+import type { Invitation, InvitationStateCounts, SearchRequest, SendInvitationsRequest, SendInvitationsResponse, Wedding } from '../src/api/generated/model';
 import type { FakeGuests } from './fakeGuests';
 import { invalidBody, newId, problem, type Reply, type Shape } from './fakeBff';
 
@@ -76,6 +76,13 @@ export class FakeInvitations {
     const found = this.all().find((invitation) => invitation.householdId === householdId);
     if (found === undefined) throw new Error(`no household ${householdId}`);
     return found;
+  }
+
+  /** Invitations per display state (the dashboard's `invitations`, API.md §B8). */
+  stateCounts(): InvitationStateCounts {
+    const counts: InvitationStateCounts = { NOT_SENT: 0, SENDING: 0, SENT: 0, OPENED: 0, RESPONDED: 0, FAILED: 0, REVOKED: 0 };
+    for (const stored of this.all()) counts[this.view(stored).displayState] += 1;
+    return counts;
   }
 
   /** The delivery outcome of a SENDING invitation (EmailDispatched / EmailFailed). */

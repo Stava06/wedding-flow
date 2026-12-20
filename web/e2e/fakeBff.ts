@@ -9,6 +9,7 @@ import type {
   CreateMealOptionRequest,
   CreateMemberInviteRequest,
   CreateWeddingRequest,
+  Dashboard,
   DeleteWeddingRequest,
   MealOption,
   Me,
@@ -25,6 +26,8 @@ import { FakeRsvp } from './fakeRsvp';
 import { FakeSeating } from './fakeSeating';
 
 export const CSRF_TOKEN = 'e2e-csrf-token';
+/** The tests' fixed "today" (fixtures.ts NOW), for `daysUntilDeadline`. */
+const TODAY = '2026-12-17';
 export const ME_ID = '0190a1b2-0000-7000-8000-0000000000aa';
 export const PARTNER_ID = '0190a1b2-0000-7000-8000-0000000000cc';
 export const WEDDING_ID = '0190a1b2-0000-7000-8000-000000000001';
@@ -164,6 +167,13 @@ export class FakeBff {
   readonly rsvp = new FakeRsvp();
   /** The seating module of each wedding (slice 7.8), with its own seeded guests. */
   readonly seating = new Map<string, FakeSeating>();
+  /**
+   * getDashboard (slice 7.7): computed from the guest and invitation stores (guests, households,
+   * invitation states, meal options at 0); a test sets the figures those stores don't model (RSVP
+   * answers, meals chosen, seating) here, and makes the next request fail with `dashboardFailure`.
+   */
+  readonly dashboards = new Map<string, Partial<Dashboard>>();
+  dashboardFailure: Reply | undefined;
   /** Invite token → the wedding and role it grants. */
   readonly inviteTokens = new Map<string, { weddingId: string; role: 'OWNER' | 'EDITOR' }>();
   readonly requests: RecordedRequest[] = [];
@@ -319,6 +329,10 @@ export class FakeBff {
       this.weddings.delete(weddingId);
       return { status: 204 };
     }
+    if (rest === 'dashboard' && method === 'GET') {
+      if (this.dashboardFailure !== undefined) return this.dashboardFailure;
+      return { status: 200, body: this.dashboard(wedding) };
+    }
     if (rest === 'members' && method === 'GET') return { status: 200, body: this.members.get(weddingId) ?? [] };
     const memberMatch = /^members\/([^/]+)$/.exec(rest);
     if (memberMatch !== null) return this.member(method, wedding, memberMatch[1] ?? '', body);
@@ -404,6 +418,28 @@ export class FakeBff {
       return reply ?? this.unknown(method, path);
     }
     return this.unknown(method, path);
+  }
+
+  private dashboard(wedding: Wedding): Dashboard {
+    const guests = this.guests.get(wedding.id);
+    const invitations = this.invitations.get(wedding.id)?.stateCounts() ?? { NOT_SENT: 0, SENDING: 0, SENT: 0, OPENED: 0, RESPONDED: 0, FAILED: 0, REVOKED: 0 };
+    const invited = guests?.guests.size ?? 0;
+    const households = guests?.households.size ?? 0;
+    const meals = [...(this.meals.get(wedding.id) ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
+    return {
+      generatedAt: new Date().toISOString(),
+      guests: { invited, attending: 0, declined: 0, noAnswer: invited },
+      attendingByAgeGroup: { adult: 0, child: 0, infant: 0 },
+      meals: meals.map((meal) => ({ mealOptionId: meal.id, name: meal.name, retired: meal.retired, count: 0 })),
+      attendingWithoutMeal: 0,
+      households: { invited: households, responded: invitations.RESPONDED },
+      responseRate: households === 0 ? 0 : invitations.RESPONDED / households,
+      rsvpDeadline: wedding.rsvpDeadline,
+      daysUntilDeadline: wedding.rsvpDeadline === null ? null : Math.round((Date.parse(wedding.rsvpDeadline) - Date.parse(TODAY)) / 86_400_000),
+      invitations,
+      seating: { attendingSeated: 0, attendingUnseated: 0, needsAttention: 0, seatsTaken: 0, totalCapacity: 0 },
+      ...this.dashboards.get(wedding.id),
+    };
   }
 
   private nameTaken(meals: MealOption[], name: string): boolean {
