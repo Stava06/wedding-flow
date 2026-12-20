@@ -618,6 +618,58 @@ class GuestEndpointIT extends AbstractPostgresIT {
         assertThat(resolves(otherHash)).isTrue();
     }
 
+    /** D-83: moving the last un-erased member out anonymizes the source household and revokes its link. */
+    @Test
+    void movingTheLastUnerasedMemberOutAnonymizesTheSourceHousehold() throws Exception {
+        UUID id = household("Levis", Map.of("contactEmail", "levis@example.test"));
+        UUID dana = guest(id, "Dana", Map.of());
+        UUID ori = guest(id, "Ori", Map.of());
+        UUID to = household("Cohens");
+        String hash = tokenHash(id);
+        String toHash = tokenHash(to);
+        assertThat(api.postJson(editor, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+
+        Response moved = api.postJson(editor, path + "/guests/move", Map.of("targetHouseholdId", to, "guests",
+                List.of(Map.of("id", ori, "version", 0, "fromHouseholdId", id))));
+        assertThat(moved.status()).as(String.valueOf(moved.body())).isEqualTo(200);
+        Response household = api.get(viewer, path + "/households/" + id);
+        assertThat(household.body().get("anonymized").asBoolean()).isTrue();
+        assertThat(household.body().get("contactEmail").isNull()).isTrue();
+        assertThat(resolves(hash)).as("the source's old link no longer resolves").isFalse();
+        assertThat(rows("SELECT (token_hash IS NULL AND token_ciphertext IS NULL AND anonymized_at IS NOT NULL)::text "
+                + "AS revoked FROM invitation.invitation WHERE household_id = ?", id))
+                .containsExactly(Map.of("revoked", "true"));
+        assertThat(api.get(viewer, path + "/households/" + to).body().get("anonymized").asBoolean()).isFalse();
+        assertThat(resolves(toHash)).as("the target keeps its link").isTrue();
+        assertThat(auditActions(wedding)).containsExactly("GUEST_ERASED", "GUESTS_MOVED");
+    }
+
+    /** D-83: a move out that leaves an un-erased member, or empties a live-only household, changes nothing. */
+    @Test
+    void movingOutWhileAnUnerasedMemberRemainsLeavesTheSourceHousehold() throws Exception {
+        UUID id = household("Levis", Map.of("contactEmail", "levis@example.test"));
+        UUID dana = guest(id, "Dana", Map.of());
+        UUID ori = guest(id, "Ori", Map.of());
+        guest(id, "Noa", Map.of());
+        UUID live = household("Abadis");
+        UUID tal = guest(live, "Tal", Map.of());
+        UUID to = household("Cohens");
+        String hash = tokenHash(id);
+        String liveHash = tokenHash(live);
+        assertThat(api.postJson(editor, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+
+        Response moved = api.postJson(editor, path + "/guests/move", Map.of("targetHouseholdId", to, "guests", List.of(
+                Map.of("id", ori, "version", 0, "fromHouseholdId", id),
+                Map.of("id", tal, "version", 0, "fromHouseholdId", live))));
+        assertThat(moved.status()).as(String.valueOf(moved.body())).isEqualTo(200);
+        Response household = api.get(viewer, path + "/households/" + id);
+        assertThat(household.body().get("anonymized").asBoolean()).isFalse();
+        assertThat(household.text("contactEmail")).isEqualTo("levis@example.test");
+        assertThat(resolves(hash)).as("the source's link still works").isTrue();
+        assertThat(api.get(viewer, path + "/households/" + live).body().get("anonymized").asBoolean()).isFalse();
+        assertThat(resolves(liveHash)).as("an emptied live household keeps its link").isTrue();
+    }
+
     /** API.md §B4 (D-78, #39 review): an anonymized household takes no new members, by add or by move. */
     @Test
     void anAnonymizedHouseholdTakesNoNewMembers() throws Exception {

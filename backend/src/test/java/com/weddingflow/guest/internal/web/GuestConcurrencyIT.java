@@ -30,6 +30,8 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.web.servlet.MockMvc;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 import tools.jackson.databind.json.JsonMapper;
 
 import com.weddingflow.support.AbstractPostgresIT;
@@ -51,6 +53,9 @@ class GuestConcurrencyIT extends AbstractPostgresIT {
 
     @Autowired
     JsonMapper json;
+
+    @Autowired
+    MeterRegistry meters;
 
     WeddingApi api;
     User alice;
@@ -206,6 +211,74 @@ class GuestConcurrencyIT extends AbstractPostgresIT {
                 .isEqualTo("stale-version");
         assertThat(count("SELECT count(*) FROM guest.guest WHERE id = ? AND version = 1", guest)).isEqualTo(1);
         assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
+    /**
+     * D-80 retry (#44 review): the deletion reads the household unlocked while another member is
+     * still live, so it pre-locks no invitation, then waits for L3. Meanwhile that member is erased,
+     * so under L3 the household qualifies without its L2: ConcurrentMoveDetected, exactly one
+     * retry, which pre-locks the invitation and anonymizes the household and revokes its link.
+     */
+    @Test
+    void aDeletionRetriesWhenItsHouseholdQualifiesOnlyUnderL3(CapturedOutput output) throws Exception {
+        UUID id = household("Levis");
+        UUID dana = guest(id, "Dana");
+        UUID ori = guest(id, "Ori");
+        UUID noa = guest(id, "Noa");
+        assertThat(api.postJson(alice, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+        double retriesBefore = concurrentMoveRetries();
+
+        List<Response> results = whileRowIsHeld("guest.household", id, "FOR UPDATE", holder -> {
+            try (PreparedStatement erase = holder.prepareStatement(
+                    "UPDATE guest.guest SET anonymized_at = now() WHERE id = ?")) {
+                erase.setObject(1, noa);
+                assertThat(erase.executeUpdate()).isEqualTo(1);
+            }
+        }, () -> api.delete(alice, path + "/guests/" + ori));
+
+        assertThat(results.getFirst().status()).isEqualTo(204);
+        assertThat(concurrentMoveRetries() - retriesBefore).as("one concurrent-move retry").isEqualTo(1.0);
+        assertThat(count("SELECT count(*) FROM guest.household WHERE id = ? AND anonymized_at IS NOT NULL", id))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM invitation.invitation WHERE household_id = ? AND token_hash IS NULL "
+                + "AND anonymized_at IS NOT NULL", id)).isEqualTo(1);
+        assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
+    /**
+     * D-83 (#44 review): a deletion and a move out of the same household serialize on its L3, so
+     * the move can't commit after the deletion's re-check unseen. The deletion runs first and
+     * leaves Ori live; the move then takes Ori out, leaving only the erased member, and anonymizes
+     * the household and revokes its link.
+     */
+    @Test
+    void aMoveOutQueuedBehindADeletionAnonymizesTheHousehold(CapturedOutput output) throws Exception {
+        UUID id = household("Levis");
+        UUID to = household("Cohens");
+        UUID dana = guest(id, "Dana");
+        UUID ori = guest(id, "Ori");
+        UUID noa = guest(id, "Noa");
+        assertThat(api.postJson(alice, path + "/guests/" + dana + "/erasure", Map.of()).status()).isEqualTo(200);
+
+        List<Response> results = whileRowIsHeld("guest.household", id, "FOR UPDATE", holder -> {
+                },
+                () -> api.delete(alice, path + "/guests/" + noa),
+                () -> api.postJson(bob, path + "/guests/move", Map.of("targetHouseholdId", to, "guests",
+                        List.of(Map.of("id", ori, "version", 0, "fromHouseholdId", id)))));
+
+        assertThat(results.get(0).status()).isEqualTo(204);
+        assertThat(results.get(1).status()).as(String.valueOf(results.get(1).body())).isEqualTo(200);
+        assertThat(count("SELECT count(*) FROM guest.household WHERE id = ? AND anonymized_at IS NOT NULL", id))
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM invitation.invitation WHERE household_id = ? AND token_hash IS NULL "
+                + "AND anonymized_at IS NOT NULL", id)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM guest.household WHERE id = ? AND anonymized_at IS NULL", to))
+                .isEqualTo(1);
+        assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
+    private double concurrentMoveRetries() {
+        return meters.counter("db.retries", "cause", "concurrent-move", "sqlstate", "none").count();
     }
 
     /**

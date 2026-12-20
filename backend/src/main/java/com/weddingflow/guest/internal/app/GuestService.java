@@ -226,21 +226,22 @@ public class GuestService {
     }
 
     /**
-     * D-80, under L3: the decision, re-read now that no member can be erased, added or moved in.
+     * D-80, D-83, under L3: the decision, re-read now that no member can be erased, added, moved
+     * in or moved out ({@code guests} are the ones leaving: deleted or moved).
      * A household that qualifies only now (a member erased or moved out after the unlocked read)
      * has no L2 yet, and taking it now would go back up the lock order: {@link ConcurrentMoveDetected},
      * and the retry pre-locks it.
      */
-    private List<UUID> householdsToAnonymize(WeddingId wedding, Set<UUID> households, Set<UUID> deleted,
+    private List<UUID> householdsToAnonymize(WeddingId wedding, Set<UUID> households, Set<UUID> leaving,
                                              Set<UUID> preLocked) {
-        List<UUID> qualifying = sql.householdsLeftWithOnlyErasedMembers(wedding.value(), households, deleted);
+        List<UUID> qualifying = sql.householdsLeftWithOnlyErasedMembers(wedding.value(), households, leaving);
         if (!preLocked.containsAll(qualifying)) {
             throw new ConcurrentMoveDetected();
         }
         return qualifying;
     }
 
-    /** D-80: after the delete, the same anonymization and link revocation as an erasure (D-77, D-78). */
+    /** D-80, D-83: after the delete or move, the same anonymization and link revocation as an erasure (D-77, D-78). */
     private void anonymize(WeddingId wedding, List<UUID> households, Instant now) {
         for (UUID household : households) {
             anonymization.anonymizeIfNoUnerasedMember(wedding, household, now);
@@ -284,8 +285,11 @@ public class GuestService {
     /**
      * {@code moveGuests} (GST-8, D-27, D-38; LLD §6.6): {@link GuestHouseholdChanged} first
      * ({@code invitation} takes L2 on every involved invitation and bumps {@code rsvp_version}),
-     * then L4 ascending, the version and household of every item checked (any mismatch → 409
-     * {@code stale-version} with {@code staleIds}), the move, and one audit entry.
+     * then L3 on the target and every source household ascending (D-83), L4 ascending, the
+     * version and household of every item checked (any mismatch → 409 {@code stale-version} with
+     * {@code staleIds}), the move, and one audit entry. D-83: a source household the move leaves
+     * with erased members and no un-erased one is anonymized and its link revoked, as after an
+     * erasure (D-78) or a deletion (D-80); an emptied live-only household stays usable.
      */
     @RetryOnTransientDbError
     @Transactional
@@ -320,7 +324,12 @@ public class GuestService {
                 .map(i -> new GuestHouseholdChanged.Move(GuestId.of(i.guestId()), HouseholdId.of(i.fromHouseholdId())))
                 .toList();
         events.publishEvent(new GuestHouseholdChanged(wedding, target, moves, now));       // L2 in invitation
-        requireOpenHousehold(wedding, target.value());                                      // L3 target
+        Set<UUID> sources = new TreeSet<>();
+        byGuest.values().forEach(i -> sources.add(i.fromHouseholdId()));
+        Set<UUID> households = new TreeSet<>(sources);
+        households.add(target.value());
+        sql.lockHouseholds(wedding.value(), households);                                    // L3 ascending
+        requireOpenHousehold(wedding, target.value());                                      // (L3 held) open?
         List<MoveCandidate> locked = sql.lockGuestsForMove(wedding.value(), byGuest.keySet()); // L4 ascending
         if (locked.size() != byGuest.size()) {
             throw GuestProblems.notFound();
@@ -338,7 +347,11 @@ public class GuestService {
         if (locked.stream().anyMatch(MoveCandidate::anonymized)) {
             throw GuestProblems.anonymized();
         }
+        // D-83: every source's invitation is already L2-locked through GuestHouseholdChanged (a
+        // source other than the declared one is 409 stale above), so all of them count as pre-locked.
+        List<UUID> toAnonymize = householdsToAnonymize(wedding, sources, byGuest.keySet(), sources);
         sql.moveGuests(wedding.value(), byGuest.keySet(), target.value(), now);
+        anonymize(wedding, toAnonymize, now);
         audit.record(wedding, ctx.userId(), AuditAction.GUESTS_MOVED, GuestAudit.HOUSEHOLD, target.value(),
                 Map.of(), Map.of("guests", byGuest.size()));
         return views(wedding, byGuest.keySet());
