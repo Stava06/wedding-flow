@@ -4,7 +4,7 @@ import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-compone
 import { Link, useSearchParams } from 'react-router';
 import { getListInvitationsQueryKey, listInvitations, searchInvitations } from '../../api/generated/endpoints/invitation/invitation';
 import type { Invitation, ListInvitationsParams } from '../../api/generated/model';
-import { DISPLAY_STATES, INVITATION_PAGE_SIZE, INVITATION_POLL_MS, pendingSend, type PendingSend } from '../../api/invitations';
+import { canRegenerate, DISPLAY_STATES, INVITATION_PAGE_SIZE, INVITATION_POLL_MS, linkUnreadable, pendingSend, type PendingSend } from '../../api/invitations';
 import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
 import { linkClass, rowButton, secondaryButton } from '../../components/buttons';
@@ -62,6 +62,7 @@ export function InvitationMenu({ invitation, open }: { invitation: Invitation; o
             else if (key === 'send') open({ kind: 'send', invitations: [invitation] });
             else if (key === 'regenerate') open({ kind: 'regenerate', invitation });
             else if (key === 'revoke') open({ kind: 'revoke', invitation });
+            // 'addEmail', 'history' and 'household' are links (href).
           }}
         >
           {links && !revoked && (
@@ -69,7 +70,7 @@ export function InvitationMenu({ invitation, open }: { invitation: Invitation; o
               {t('invitations.action.copy')}
             </MenuItem>
           )}
-          {links && !revoked && invitation.hasContactEmail && (
+          {links && !revoked && invitation.hasContactEmail && !linkUnreadable(invitation) && (
             <MenuItem id="send" className={menuItem}>
               {t('invitations.action.sendEllipsis')}
             </MenuItem>
@@ -79,7 +80,7 @@ export function InvitationMenu({ invitation, open }: { invitation: Invitation; o
               {t('invitations.action.addEmail')}
             </MenuItem>
           )}
-          {links && (
+          {links && canRegenerate(invitation) && (
             <MenuItem id="regenerate" className={menuItem}>
               {t('invitations.action.regenerateEllipsis')}
             </MenuItem>
@@ -89,6 +90,9 @@ export function InvitationMenu({ invitation, open }: { invitation: Invitation; o
               {t('invitations.action.revokeEllipsis')}
             </MenuItem>
           )}
+          <MenuItem id="history" href={weddingPath(wedding.id, `invitations/${invitation.id}`)} className={menuItem}>
+            {t('invitations.action.history')}
+          </MenuItem>
           <MenuItem id="household" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItem}>
             {t('invitations.action.household')}
           </MenuItem>
@@ -407,7 +411,12 @@ export function InvitationsPage() {
                     </th>
                     <td className="p-2">
                       <InvitationStateBadge state={invitation.displayState} />
-                      <FailureNote invitation={invitation} />
+                      <FailureNote
+                        invitation={invitation}
+                        onRegenerate={() => {
+                          actions.open({ kind: 'regenerate', invitation });
+                        }}
+                      />
                     </td>
                     <td className="p-2">
                       {invitation.hasContactEmail ? (
@@ -425,7 +434,19 @@ export function InvitationsPage() {
                         : t('invitations.members', { count: invitation.memberCount })}
                     </td>
                     <td className="p-2">{instantDate(invitation.lastSentAt)}</td>
-                    <td className="p-2">{instantDate(invitation.lastRespondedAt)}</td>
+                    <td className="p-2">
+                      {instantDate(invitation.lastRespondedAt)}
+                      {invitation.lastRespondedAt !== null && (
+                        // The RSVP history (UX.md §6.9 detail panel); every role may read it.
+                        <Link
+                          to={weddingPath(wedding.id, `invitations/${invitation.id}`)}
+                          aria-label={t('invitations.historyFor', { name: invitation.householdName })}
+                          className={`${linkClass} ms-2 text-sm`}
+                        >
+                          {t('invitations.history')}
+                        </Link>
+                      )}
+                    </td>
                     {permissions.canManageInvitations && (
                       <td className="p-2">
                         <InvitationMenu invitation={invitation} open={actions.open} />

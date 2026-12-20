@@ -201,7 +201,15 @@ async function main() {
     await send('Page.navigate', { url: PREVIEW + ROUTE });
     await sleep(1500);
 
-    const heading = await evaluate("document.querySelector('h1')?.textContent ?? ''");
+    // The SPA renders after its chunks and the two mocked API calls; on a slow runner that can take
+    // longer than the fixed pause, so poll for the heading (bounded at 10 s) before failing.
+    const readHeading = () => evaluate("document.querySelector('h1')?.textContent ?? ''");
+    const deadline = Date.now() + 10_000;
+    let heading = await readHeading();
+    while (heading !== 'Guests' && Date.now() < deadline) {
+      await sleep(200);
+      heading = await readHeading();
+    }
     if (heading !== 'Guests') throw new Error(`${pass.name}: the app did not render (h1 = "${heading}")`);
     console.log('    ok: rendered under the production CSP');
     const shownName = await evaluate("document.querySelector('header bdi')?.textContent ?? ''");

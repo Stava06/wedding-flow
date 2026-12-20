@@ -19,7 +19,21 @@ export const DISPLAY_STATES = ['NOT_SENT', 'SENDING', 'SENT', 'OPENED', 'RESPOND
 export type DisplayState = (typeof DISPLAY_STATES)[number];
 
 /** The `lastFailureCode` values with their own text (PROBLEM_TYPES §6); others get the generic one. */
-export const FAILURE_CODES = ['INVALID_RECIPIENT', 'REJECTED', 'PROVIDER_ERROR', 'MAX_ATTEMPTS', 'BOUNCED'] as const;
+export const FAILURE_CODES = ['INVALID_RECIPIENT', 'REJECTED', 'PROVIDER_ERROR', 'MAX_ATTEMPTS', 'BOUNCED', 'LINK_UNREADABLE'] as const;
+
+/**
+ * D-86: the stored link can't be decrypted, so the email was cancelled. Resending can't help; only
+ * Regenerate does. Checked on `deliveryStatus`, so it shows even when OPENED or RESPONDED hide the
+ * FAILED display state. A revoked link has its own remedy.
+ */
+export function linkUnreadable(invitation: Invitation): boolean {
+  return invitation.deliveryStatus === 'FAILED' && invitation.lastFailureCode === 'LINK_UNREADABLE' && invitation.displayState !== 'REVOKED';
+}
+
+/** Regenerate is offered unless the link was removed for good (erasure, deletion, retention; D-86). */
+export function canRegenerate(invitation: Invitation): boolean {
+  return !invitation.anonymized;
+}
 
 /** The send preflight (UX.md §10.3), computed from the list data the user is looking at. */
 export interface SendPreflight {

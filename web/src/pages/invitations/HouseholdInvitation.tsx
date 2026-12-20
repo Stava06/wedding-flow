@@ -1,8 +1,10 @@
 import { Button } from 'react-aria-components';
+import { Link } from 'react-router';
 import { useListInvitations } from '../../api/generated/endpoints/invitation/invitation';
 import { FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, type InvitationAction } from './InvitationActions';
-import { INVITATION_POLL_MS } from '../../api/invitations';
-import { rowButton } from '../../components/buttons';
+import { canRegenerate, INVITATION_POLL_MS, linkUnreadable } from '../../api/invitations';
+import { weddingPath } from '../../api/weddings';
+import { linkClass, rowButton } from '../../components/buttons';
 import { useI18n } from '../../i18n/I18nProvider';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 
@@ -44,7 +46,10 @@ export function HouseholdInvitation({
             <InvitationStateBadge state={invitation.displayState} />
             {!invitation.hasContactEmail && invitation.displayState !== 'REVOKED' && <span className="text-sm">{t('household.invitationNoEmail')}</span>}
           </div>
-          <FailureNote invitation={invitation} />
+          <FailureNote
+            invitation={invitation}
+            {...(permissions.canManageInvitations && !anonymized ? { onRegenerate: () => { open({ kind: 'regenerate', invitation }); } } : {})}
+          />
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
             <dt className="font-medium">{t('invitations.col.lastSent')}</dt>
             <dd>{instantDate(invitation.lastSentAt)}</dd>
@@ -61,6 +66,11 @@ export function HouseholdInvitation({
             <dt className="font-medium">{t('invitation.generation')}</dt>
             <dd>{t('invitation.generationValue', { generation: invitation.tokenGeneration })}</dd>
           </dl>
+          <p>
+            <Link to={weddingPath(wedding.id, `invitations/${invitation.id}`)} className={linkClass}>
+              {t('invitations.action.history')}
+            </Link>
+          </p>
           {permissions.canManageInvitations && !anonymized && (
             <div className="flex flex-wrap gap-2">
               {permissions.canUseInvitationLinks && invitation.displayState !== 'REVOKED' && (
@@ -68,12 +78,12 @@ export function HouseholdInvitation({
                   {t('invitations.action.copy')}
                 </Button>
               )}
-              {permissions.canUseInvitationLinks && invitation.displayState !== 'REVOKED' && invitation.hasContactEmail && (
+              {permissions.canUseInvitationLinks && invitation.displayState !== 'REVOKED' && invitation.hasContactEmail && !linkUnreadable(invitation) && (
                 <Button onPress={() => { open({ kind: 'send', invitations: [invitation] }); }} className={rowButton}>
                   {t('invitations.action.sendEllipsis')}
                 </Button>
               )}
-              {permissions.canUseInvitationLinks && (
+              {permissions.canUseInvitationLinks && canRegenerate(invitation) && (
                 <Button onPress={() => { open({ kind: 'regenerate', invitation }); }} className={rowButton}>
                   {t('invitations.action.regenerateEllipsis')}
                 </Button>

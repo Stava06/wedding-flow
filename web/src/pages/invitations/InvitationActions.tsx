@@ -10,11 +10,14 @@ import type { Invitation, SendInvitationsResponse, SkippedInvitationReason } fro
 import { ApiProblemError } from '../../api/http/problem';
 import { isTerminalCommitProblem } from '../../api/imports';
 import {
+  canRegenerate,
   copyToClipboard,
   ExpiredSendError,
   FAILURE_CODES,
   forgetSend,
   idsToSend,
+  INVITATION_POLL_MS,
+  linkUnreadable,
   preflight,
   sameIds,
   SEND_ATTEMPTS,
@@ -168,10 +171,24 @@ const NAMES_SHOWN = 5;
  * Household names, isolated for bidi (ACCESSIBILITY_AND_I18N §3.4), at most five then "and N more".
  * `total` counts households beyond `names` too (those whose name couldn't be loaded).
  */
-function NameList({ names, total = names.length }: { names: string[]; total?: number }) {
+function NameList({ names, total = names.length, pending = false }: { names: string[]; total?: number; pending?: boolean }) {
   const { t } = useI18n();
   if (total === 0) return null;
   const shown = names.slice(0, NAMES_SHOWN);
+  // While names are still loading, "and N more" would count them and then shrink as they arrive:
+  // a neutral placeholder keeps the list from jumping (PR #58 review).
+  if (pending) {
+    return (
+      <ul className="ms-5 list-disc text-sm" aria-busy="true">
+        {shown.map((name, index) => (
+          <li key={`${name}-${String(index)}`}>
+            <bdi>{name}</bdi>
+          </li>
+        ))}
+        <li className="list-none text-fg-muted">{t('invitations.namesLoading')}</li>
+      </ul>
+    );
+  }
   return (
     <ul className="ms-5 list-disc text-sm">
       {shown.map((name, index) => (
@@ -194,14 +211,16 @@ function SkippedNames({ ids, names }: { ids: string[]; names: Map<string, string
   const shownIds = ids.slice(0, NAMES_SHOWN);
   const missing = shownIds.filter((id) => !names.has(id));
   const loaded = useQueries({
-    queries: missing.map((id) => getGetInvitationQueryOptions(wedding.id, id, { query: { staleTime: Infinity, retry: false } })),
+    // The poll interval, not forever: a household renamed in this session shows its new name.
+    queries: missing.map((id) => getGetInvitationQueryOptions(wedding.id, id, { query: { staleTime: INVITATION_POLL_MS, retry: false } })),
   });
+  const pending = loaded.some((query) => query.isPending);
   const found = new Map(names);
   missing.forEach((id, index) => {
     const name = loaded[index]?.data?.householdName;
     if (name !== undefined) found.set(id, name);
   });
-  return <NameList names={shownIds.flatMap((id) => (found.has(id) ? [found.get(id) ?? ''] : []))} total={ids.length} />;
+  return <NameList names={shownIds.flatMap((id) => (found.has(id) ? [found.get(id) ?? ''] : []))} total={ids.length} pending={pending} />;
 }
 
 const SKIP_REASONS: { reason: SkippedInvitationReason; key: MessageKey }[] = [
@@ -367,6 +386,7 @@ function SendDialog({
             onPress={() => void send(toSend)}
             isPending={sending}
             isDisabled={count === 0 || count > SEND_MAX || blocked !== undefined || phase === 'expired'}
+            aria-describedby={phase === 'expired' ? 'send-expired-hint' : undefined}
             className={primaryButton}
           >
             {sending
@@ -444,6 +464,12 @@ function SendDialog({
       {error !== undefined && (
         <p role="alert" className="text-danger-fg">
           {error}
+        </p>
+      )}
+      {phase === 'expired' && (
+        // Send stays disabled after an expired key (§10.3: check the states first); say what to do.
+        <p id="send-expired-hint" className="text-sm text-fg-muted">
+          {t('invitations.send.expiredHint')}
         </p>
       )}
       {blocked !== undefined && (
@@ -739,11 +765,29 @@ export function useInstantDate() {
   return (instant: string | null) => (instant === null ? '—' : formatInstantDate(locale, instant, wedding.timeZone));
 }
 
-/** A FAILED row's reason and remedies (UX.md §6.9; PROBLEM_TYPES §6). */
-export function FailureNote({ invitation }: { invitation: Invitation }) {
+/**
+ * A FAILED row's reason and remedies (UX.md §6.9; PROBLEM_TYPES §6). D-86: "Failed: link needs
+ * regenerating" offers Regenerate right here, unless the link was removed for good (`anonymized`).
+ */
+export function FailureNote({ invitation, onRegenerate }: { invitation: Invitation; onRegenerate?: () => void }) {
   const { t } = useI18n();
-  if (invitation.displayState !== 'FAILED') return null;
-  return <p className="text-sm text-warning-fg">{t(failureMessageKey(invitation.lastFailureCode))}</p>;
+  const { permissions } = useCurrentWedding();
+  const unreadable = linkUnreadable(invitation);
+  if (invitation.displayState !== 'FAILED' && !unreadable) return null;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <p className="text-sm text-warning-fg">{t(failureMessageKey(invitation.lastFailureCode))}</p>
+      {unreadable && onRegenerate !== undefined && permissions.canUseInvitationLinks && canRegenerate(invitation) && (
+        <Button
+          onPress={onRegenerate}
+          aria-label={t('invitations.action.regenerateFor', { name: invitation.householdName })}
+          className={rowButton}
+        >
+          {t('invitations.action.regenerateEllipsis')}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 /** The completed-wedding notice (UX.md §5.2): links are dead, so send, copy and regenerate are hidden. */

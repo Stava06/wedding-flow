@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import { applyChoice, draftFromPage, mergeStale, newPlusOne, toSubmission, validate } from './draft';
+import { DAN, FISH, PLUS, RUTH, rsvpPage } from './fixtures';
+
+describe('the RSVP draft', () => {
+  it('starts from the saved answers; plus-ones are listed apart, with their ids', () => {
+    const page = rsvpPage({
+      members: [
+        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: { attending: true, mealOptionId: FISH, dietaryNotes: 'No nuts' } },
+        { guestId: PLUS, firstName: 'Sam', lastName: null, ageGroup: 'CHILD', origin: 'PLUS_ONE', answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
+      ],
+    });
+    const draft = draftFromPage(page);
+    expect(draft.members).toEqual([{ guestId: RUTH, attending: true, mealOptionId: FISH, dietaryNotes: 'No nuts' }]);
+    expect(draft.plusOnes).toEqual([
+      { key: PLUS, existingId: PLUS, firstName: 'Sam', lastName: '', ageGroup: 'CHILD', attending: false, mealOptionId: '', dietaryNotes: '' },
+    ]);
+  });
+
+  it('sends meal and notes only when attending, trimmed, and leaves blanks out', () => {
+    const draft = {
+      members: [
+        { guestId: RUTH, attending: true, mealOptionId: FISH, dietaryNotes: '  No nuts ' },
+        { guestId: DAN, attending: false, mealOptionId: FISH, dietaryNotes: 'kept locally' },
+      ],
+      plusOnes: [{ ...newPlusOne(), firstName: ' Sam ', lastName: ' ', mealOptionId: '' }],
+    };
+    expect(toSubmission(draft, 7)).toEqual({
+      rsvpVersion: 7,
+      answers: [
+        { guestId: RUTH, attending: true, mealOptionId: FISH, dietaryNotes: 'No nuts' },
+        { guestId: DAN, attending: false },
+      ],
+      plusOnes: [{ firstName: 'Sam', ageGroup: 'ADULT', attending: true }],
+    });
+  });
+
+  it('validates with the server codes and pointers', () => {
+    const draft = draftFromPage(rsvpPage());
+    draft.members[1] = { guestId: DAN, attending: true, mealOptionId: '', dietaryNotes: 'x'.repeat(501) };
+    draft.plusOnes = [{ ...newPlusOne(), firstName: ' ' }, newPlusOne()];
+    expect(validate(draft, 1)).toEqual({
+      '/answers/0/attending': 'REQUIRED',
+      '/answers/1/dietaryNotes': 'TOO_LONG',
+      '/plusOnes': 'TOO_MANY_PLUS_ONES',
+      '/plusOnes/0/firstName': 'REQUIRED',
+      '/plusOnes/1/firstName': 'REQUIRED',
+    });
+  });
+
+  describe('after a stale-rsvp', () => {
+    it("takes the saved answers and keeps the guest's differing choices beside them", () => {
+      const before = rsvpPage();
+      const mine = draftFromPage(before);
+      mine.members[0] = { guestId: RUTH, attending: true, mealOptionId: FISH, dietaryNotes: '' };
+      mine.members[1] = { guestId: DAN, attending: false, mealOptionId: '', dietaryNotes: '' };
+      const latest = rsvpPage({
+        rsvpVersion: 4,
+        members: [
+          { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
+          { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
+        ],
+      });
+      const merge = mergeStale(before, mine, latest);
+      expect(merge.draft.members[0]?.attending).toBe(false);
+      expect(merge.unsaved).toEqual({ [RUTH]: { guestId: RUTH, attending: true, mealOptionId: FISH, dietaryNotes: '' } });
+      expect(merge.gone).toEqual([]);
+      expect(merge.identical).toBe(false);
+      expect(applyChoice(merge.draft, RUTH, { attending: true, mealOptionId: FISH, dietaryNotes: '' }).members[0]).toMatchObject({ attending: true, mealOptionId: FISH });
+    });
+
+    it('names a member the couple moved out, and keeps a new plus-one within the allowance', () => {
+      const before = rsvpPage();
+      const mine = draftFromPage(before);
+      mine.members = mine.members.map((member) => ({ ...member, attending: true }));
+      mine.plusOnes = [{ ...newPlusOne(), firstName: 'Sam' }];
+      const latest = rsvpPage({ members: [{ guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null }] });
+      const merge = mergeStale(before, mine, latest);
+      expect(merge.gone).toEqual(['Dan Levi']);
+      expect(merge.draft.plusOnes.map((plusOne) => plusOne.firstName)).toEqual(['Sam']);
+    });
+
+    it('is identical when the saved state already is what the guest sent (a replayed save)', () => {
+      const before = rsvpPage();
+      const mine = draftFromPage(before);
+      mine.members = mine.members.map((member) => ({ ...member, attending: false }));
+      const latest = rsvpPage({
+        rsvpVersion: 4,
+        members: before.members.map((member) => ({ ...member, answer: { attending: false, mealOptionId: null, dietaryNotes: null } })),
+      });
+      expect(mergeStale(before, mine, latest).identical).toBe(true);
+    });
+  });
+});

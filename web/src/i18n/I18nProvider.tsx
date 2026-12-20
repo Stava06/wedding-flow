@@ -1,79 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { I18nProvider as AriaI18nProvider } from 'react-aria-components';
-import { IntlProvider, useIntl, type IntlConfig } from 'react-intl';
-import {
-  applyDocumentLocale,
-  catalogFor,
-  DEFAULT_LOCALE,
-  directionOf,
-  readLocaleOverride,
-  resolveLocale,
-  storeLocaleOverride,
-  type MessageKey,
-} from './locale';
-import { PLAIN_TAGS, RICH_TAGS, type MessageValues, type RichValues } from './richTags';
+import { IntlProvider } from 'react-intl';
+import { I18nBridge, onIntlError } from './core';
+import { applyDocumentLocale, catalogFor, DEFAULT_LOCALE, readLocaleOverride, resolveLocale, storeLocaleOverride } from './locale';
 
-export interface I18nContextValue {
-  locale: string;
-  direction: 'ltr' | 'rtl';
-  /** The browser-local override (D-55), or undefined when following the account/browser. */
-  override: string | undefined;
-  setOverride: (locale: string | undefined) => void;
-  /**
-   * A plain-text message (document title, aria-label, …). Tags are always supplied (`<bdi>` → Unicode
-   * isolates), so a tagged message never renders as raw ICU source.
-   */
-  t: (key: MessageKey, values?: MessageValues) => string;
-  /**
-   * A message with rich-text tags mapped to React elements: `<bdi>` around every interpolated user
-   * value (ACCESSIBILITY_AND_I18N §3.4) and `<b>`. Never HTML strings (TM-I6).
-   */
-  rich: (key: MessageKey, values?: RichValues) => ReactNode;
-}
-
-const I18nContext = createContext<I18nContextValue | null>(null);
+export { intlErrorsInTests, useI18n, type I18nContextValue } from './core';
 
 /**
- * Formatting errors (react-intl renders the raw message source for them) seen in tests. The test
- * setup fails any test that leaves one here, so a missing argument or a malformed message can't
- * reach production unnoticed.
- */
-export const intlErrorsInTests: string[] = [];
-
-/** Missing messages or arguments are bugs: they fail tests, are logged in development, silent in production. */
-const onIntlError: IntlConfig['onError'] = (error) => {
-  if (import.meta.env.MODE === 'test') intlErrorsInTests.push(`${error.code}: ${error.message}`);
-  else if (import.meta.env.DEV) console.error(error);
-};
-
-function I18nBridge({
-  children,
-  override,
-  setOverride,
-}: {
-  children: ReactNode;
-  override: string | undefined;
-  setOverride: (locale: string | undefined) => void;
-}) {
-  const intl = useIntl();
-  const value = useMemo<I18nContextValue>(
-    () => ({
-      locale: intl.locale,
-      direction: directionOf(intl.locale),
-      override,
-      setOverride,
-      t: (key, values) => intl.formatMessage({ id: key }, { ...PLAIN_TAGS, ...values }),
-      rich: (key, values) => intl.formatMessage({ id: key }, { ...RICH_TAGS, ...values }),
-    }),
-    [intl, override, setOverride],
-  );
-  return <I18nContext value={value}>{children}</I18nContext>;
-}
-
-/**
- * react-intl (D-60) with the English catalog; the locale follows D-55. The account's locale comes in
- * as a prop, so this provider doesn't depend on TanStack Query or the generated client: the separate
- * RSVP entry (D-63) can use it without them.
+ * The portal's react-intl provider (D-60) with both bundled catalogs; the locale follows D-55. The
+ * account's locale comes in as a prop, so this provider doesn't depend on TanStack Query. The RSVP
+ * entry (D-63) doesn't use it: it has its own provider over `core.tsx` that loads one locale's keys.
  */
 export function I18nProvider({ children, accountLocale }: { children: ReactNode; accountLocale?: string | undefined }) {
   const [override, setOverrideState] = useState(readLocaleOverride);
@@ -100,10 +36,4 @@ export function I18nProvider({ children, accountLocale }: { children: ReactNode;
       </AriaI18nProvider>
     </IntlProvider>
   );
-}
-
-export function useI18n(): I18nContextValue {
-  const context = useContext(I18nContext);
-  if (context === null) throw new Error('useI18n must be used inside <I18nProvider>');
-  return context;
 }

@@ -118,6 +118,15 @@ const SAMPLE_VALUES = {
   columns: 'household, first_name',
   generation: 2,
   attending: 1,
+  partner1: 'Dana',
+  partner2: 'Alex',
+  household: 'The Levi family',
+  answer: 'Attending, Fish',
+  meal: 'Fish',
+  couple: 'Dana & Alex',
+  when: 'Jun 5, 2027, 2:02 PM',
+  from: 'Fish',
+  to: 'Vegetarian',
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */

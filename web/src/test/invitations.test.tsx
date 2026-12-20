@@ -275,6 +275,10 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
       expect(callsTo(`POST ${BASE}/invitations/send`)).toBe(3);
       expect(sessionStorage.getItem(`wf.send.${WEDDING_ID}`)).toBeNull();
       expect(within(dialog).getByRole('button', { name: 'Send 1 email' })).toBeDisabled();
+      // PR #58 review: the disabled Send says what to do instead.
+      expect(within(dialog).getByRole('button', { name: 'Send 1 email' })).toHaveAccessibleDescription(
+        'Close this dialog and check the states in the list. Then send again only where needed.',
+      );
     } finally {
       clock.mockRestore();
     }
@@ -301,6 +305,54 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     // A name that can't be loaded still counts.
     expect(within(result).getByText(/1 has no email/)).toBeInTheDocument();
     expect(await within(result).findByText('and 1 more')).toBeInTheDocument();
+  });
+
+  it('keeps "and N more" steady while skipped names are still loading (PR #58 review)', async () => {
+    const user = userEvent.setup();
+    withInvitations([cohens()]);
+    sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1, I3], createdAt: Date.now() - 60_000 }));
+    api.routes.set(`POST ${BASE}/invitations/send`, () =>
+      json({ requestId: 'r1', queued: [], skipped: [{ invitationId: I1, reason: 'NO_CONTACT_EMAIL' }, { invitationId: I3, reason: 'NO_CONTACT_EMAIL' }] }, 202),
+    );
+    let release: (response: Response) => void = () => undefined;
+    api.routes.set(`GET ${BASE}/invitations/${I1}`, () => new Promise<Response>((resolve) => { release = resolve; }));
+    api.routes.set(`GET ${BASE}/invitations/${I3}`, () => json(smiths()));
+    renderApp(PAGE_PATH);
+    await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Cohens') }));
+    await user.click(screen.getByRole('button', { name: 'Send email…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
+    await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
+    await user.click(await within(dialog).findByRole('button', { name: 'Check the last send' }));
+    const result = await screen.findByRole('dialog', { name: 'Invitations queued' });
+    expect(await within(result).findByText('Loading names…')).toBeInTheDocument();
+    expect(within(result).queryByText(/and \d+ more/)).not.toBeInTheDocument();
+    release(json(levi()));
+    expect(await within(result).findByText('The Levi family')).toBeInTheDocument();
+    expect(within(result).getByText('The Smiths')).toBeInTheDocument();
+    expect(within(result).queryByText('Loading names…')).not.toBeInTheDocument();
+    expect(within(result).queryByText(/and \d+ more/)).not.toBeInTheDocument();
+  });
+
+  it('D-86: "Failed: link needs regenerating" offers Regenerate, not Send; an anonymized link offers neither', async () => {
+    const user = userEvent.setup();
+    const unreadable = invitation(I1, 'The Levi family', { displayState: 'FAILED', deliveryStatus: 'FAILED', lastFailureCode: 'LINK_UNREADABLE', lastSentAt: '2027-06-03T09:00:00Z' });
+    const erased = invitation(I4, 'Grandma Esther', { displayState: 'REVOKED', deliveryStatus: 'SENT', revokedAt: '2027-06-04T09:00:00Z', anonymized: true });
+    withInvitations([unreadable, erased]);
+    renderApp(PAGE_PATH);
+    const row = await screen.findByRole('row', { name: isolated('The Levi family') });
+    expect(within(row).getByText(/Failed: link needs regenerating/)).toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: isolated('Regenerate link for The Levi family') }));
+    expect(await screen.findByRole('alertdialog', { name: isolated('Regenerate the link for The Levi family?') })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    await user.click(within(row).getByRole('button', { name: isolated('Actions for The Levi family') }));
+    expect(screen.queryByRole('menuitem', { name: 'Send email…' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Regenerate link…' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: isolated('Actions for Grandma Esther') }));
+    expect(screen.queryByRole('menuitem', { name: 'Regenerate link…' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'RSVP history' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/invitations/${I4}`);
   });
 
   it('discards a pending send of 23 h or older without a request', async () => {
