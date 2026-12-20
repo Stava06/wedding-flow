@@ -19,8 +19,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
@@ -29,8 +27,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import com.weddingflow.notification.internal.app.EmailDispatcher;
-import com.weddingflow.notification.internal.app.RecordingTransport;
 import com.weddingflow.seating.internal.app.RsvpStatus;
 import com.weddingflow.seating.internal.app.ScriptedAttendance;
 import com.weddingflow.shared.TenantContext;
@@ -65,21 +61,9 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
             "seating.seating_plan", "seating.seating_table", "seating.seat_assignment",
             "notification.email_message", "notification.email_attempt", "platform.idempotency_key", "audit.audit_entry");
 
-    /** A transport, so that one worker pass sends the queued invitations and records their attempts. */
-    @TestConfiguration(proxyBeanMethods = false)
-    static class Transport {
-
-        @Bean
-        RecordingTransport recordingTransport() {
-            return new RecordingTransport();
-        }
-    }
-
     @Autowired
     MockMvc mvc;
 
-    @Autowired
-    EmailDispatcher dispatcher;
 
     @Autowired
     JsonMapper json;
@@ -106,8 +90,6 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
         ownerA = api.signIn("rls-a");
         weddingA = fill(api, ownerA, "10.251.0.1");
         weddingB = fill(api, api.signIn("rls-b"), "10.251.0.2");
-        // One worker pass sends both weddings' invitations (notification.email_attempt).
-        assertThat(dispatcher.dispatchDue()).isPositive();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -309,6 +291,7 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
                 .body().get("items").get(0).get("id").asString();
         assertThat(api.postJson(owner, invitations + "/send", Map.of("invitationIds", List.of(invitation)),
                 Map.of("Idempotency-Key", "rls-" + wedding)).status()).isLessThan(300);
+        recordSendAttempt(owner, wedding);
         Response link = api.postJson(owner, invitations + "/" + invitation + "/link", Map.of());
         String token = link.text("url").substring(link.text("url").indexOf('#') + 1);
         MockHttpServletResponse form = mvc.perform(MockMvcRequestBuilders.get("/api/v1/public/rsvp")
@@ -336,6 +319,23 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
         assertThat(api.postJson(owner, seating + "/assignments", Map.of("guestId", guest, "tableId", table)).status())
                 .isLessThan(300);
         return wedding;
+    }
+
+    /**
+     * The attempt the email worker would record for the queued invitation, written as {@code wf_app}
+     * under the wedding's context. Not a worker pass: the worker claims the oldest due messages of
+     * the whole shared test database within the daily quota, so whether this wedding's message is
+     * among them depends on which test classes ran before (EmailWorkerIT covers the worker under RLS).
+     */
+    private static void recordSendAttempt(User owner, UUID wedding) throws SQLException {
+        try (Connection su = PostgresTestContainer.connectAsSuperuser();
+             Connection app = PostgresTestContainer.connectAsApp()) {
+            String message = strings(su, "SELECT id::text FROM notification.email_message WHERE wedding_id = ?::uuid",
+                    wedding.toString()).getFirst();
+            actAs(app, owner.id(), wedding);
+            assertThat(update(app, "INSERT INTO notification.email_attempt (wedding_id, message_id, attempt_no, outcome)"
+                    + " VALUES ('" + wedding + "', '" + message + "', 1, 'TRANSIENT_FAILURE')")).isEqualTo(1);
+        }
     }
 
     private static UUID created(Response response) {

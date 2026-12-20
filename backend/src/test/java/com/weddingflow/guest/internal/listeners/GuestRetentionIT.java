@@ -30,6 +30,11 @@ import com.weddingflow.support.WeddingApi.User;
  */
 class GuestRetentionIT extends AbstractPostgresIT {
 
+    /** The wedding's retention publications that a listener hasn't completed yet. */
+    private static final String PENDING_RETENTION = """
+            SELECT count(*) FROM platform.event_publication
+             WHERE event_type LIKE '%WeddingRetentionDue' AND serialized_event LIKE ? AND completion_date IS NULL""";
+
     @Autowired
     MockMvc mvc;
 
@@ -55,11 +60,15 @@ class GuestRetentionIT extends AbstractPostgresIT {
         Object jobs = context.getBean(Class.forName("com.weddingflow.wedding.internal.jobs.WeddingJobs"));
         ReflectionTestUtils.invokeMethod(jobs, "runRetention");
 
+        // Wait for every durable listener (guest and invitation run in parallel), not only one of them.
         Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
-        while (count("SELECT count(*) FROM invitation.invitation WHERE wedding_id = ? AND anonymized_at IS NULL",
-                wedding) > 0 && Instant.now().isBefore(deadline)) {
+        while (count(PENDING_RETENTION, "%" + wedding + "%") > 0 && Instant.now().isBefore(deadline)) {
             Thread.sleep(50);
         }
+        assertThat(count("""
+                SELECT count(*) FROM platform.event_publication
+                 WHERE event_type LIKE '%WeddingRetentionDue' AND serialized_event LIKE ?""", "%" + wedding + "%"))
+                .as("guest and invitation retention publications").isGreaterThanOrEqualTo(2);
         assertThat(rows("SELECT first_name, last_name, phone, name_key, anonymized_at IS NOT NULL AS done "
                 + "FROM guest.guest WHERE wedding_id = ?", wedding)).singleElement().satisfies(g -> assertThat(g)
                 .containsEntry("first_name", "Guest").containsEntry("last_name", null).containsEntry("phone", null)
@@ -71,9 +80,6 @@ class GuestRetentionIT extends AbstractPostgresIT {
         assertThat(rows("SELECT token_hash IS NULL AND token_ciphertext IS NULL AND token_kid IS NULL AS gone, "
                 + "anonymized_at IS NOT NULL AS done FROM invitation.invitation WHERE wedding_id = ?", wedding))
                 .singleElement().satisfies(i -> assertThat(i).containsEntry("gone", "t").containsEntry("done", "t"));
-        assertThat(count("""
-                SELECT count(*) FROM platform.event_publication
-                 WHERE event_type LIKE '%WeddingRetentionDue' AND serialized_event LIKE ? AND completion_date IS NULL""",
-                "%" + wedding + "%")).as("every listener completed").isZero();
+        assertThat(count(PENDING_RETENTION, "%" + wedding + "%")).as("every listener completed").isZero();
     }
 }
