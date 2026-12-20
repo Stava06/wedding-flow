@@ -195,6 +195,31 @@ public class InvitationSql {
                 .list();
     }
 
+    /** One display state's invitations and how many of them were ever answered (D-44). */
+    public record StateCount(String state, int invitations, int everResponded) {
+    }
+
+    /**
+     * J3, DSH-3: the wedding's invitations grouped by display state, derived in SQL exactly as
+     * {@code DisplayState.of} does ({@code REVOKED > RESPONDED > OPENED > delivery_status}, INV-3).
+     * States with no invitation are absent.
+     */
+    public List<StateCount> displayStateCounts(UUID wedding) {
+        return jdbc.sql("""
+                SELECT CASE WHEN revoked_at IS NOT NULL OR anonymized_at IS NOT NULL THEN 'REVOKED'
+                            WHEN last_responded_at IS NOT NULL THEN 'RESPONDED'
+                            WHEN first_opened_at IS NOT NULL THEN 'OPENED'
+                            ELSE delivery_status END AS state,
+                       count(*),
+                       count(*) FILTER (WHERE last_responded_at IS NOT NULL)
+                  FROM invitation.invitation WHERE wedding_id = :wedding
+                 GROUP BY 1
+                """)
+                .param("wedding", wedding)
+                .query((rs, n) -> new StateCount(rs.getString(1), rs.getInt(2), rs.getInt(3)))
+                .list();
+    }
+
     public Optional<InvitationRow> find(UUID wedding, UUID id) {
         return jdbc.sql(ROW + " WHERE wedding_id = :wedding AND id = :id")
                 .param("wedding", wedding)
