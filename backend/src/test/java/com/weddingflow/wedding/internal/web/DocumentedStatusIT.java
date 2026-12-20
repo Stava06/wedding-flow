@@ -148,7 +148,7 @@ class DocumentedStatusIT extends AbstractPostgresIT {
 
         // Slice 7.4: invitations (API.md §B6).
         api.postJson(owner, path + "/households", Map.of("displayName", "The Peretz",
-                "contactEmail", "peretz@example.test"));
+                "contactEmail", "peretz@example.test"));   // no members: an empty answer set is a valid save
         String invitations = path + "/invitations";
         Response invitationList = api.get(owner, invitations);
         actual.put("listInvitations", invitationList);
@@ -158,7 +158,18 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         actual.put("getInvitation", api.get(owner, invitations + "/" + invitation));
         actual.put("sendInvitations", api.postJson(owner, invitations + "/send",
                 Map.of("invitationIds", List.of(invitation)), Map.of("Idempotency-Key", "documented-status-2")));
-        actual.put("revealInvitationLink", api.postJson(owner, invitations + "/" + invitation + "/link", Map.of()));
+        Response link = api.postJson(owner, invitations + "/" + invitation + "/link", Map.of());
+        actual.put("revealInvitationLink", link);
+
+        // Slice 7.5: the public RSVP (API.md §B7) and the history (§B6).
+        String guestToken = link.text("url").substring(link.text("url").indexOf('#') + 1);
+        Response rsvpPage = publicRsvp(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .get("/api/v1/public/rsvp"), guestToken);
+        actual.put("getPublicRsvp", rsvpPage);
+        actual.put("submitPublicRsvp", publicRsvp(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .put("/api/v1/public/rsvp").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("rsvpVersion", 0, "answers", List.of()))), guestToken));
+        actual.put("listRsvpSubmissions", api.get(owner, invitations + "/" + invitation + "/submissions"));
         actual.put("regenerateInvitationLink",
                 api.postJson(owner, invitations + "/" + invitation + "/regenerate", Map.of()));
         actual.put("revokeInvitationLink", api.postJson(owner, invitations + "/" + invitation + "/revoke", Map.of()));
@@ -220,5 +231,18 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         String text = ((RenderOutcome.Render) outcome).text();
         int at = text.indexOf("/invite#") + "/invite#".length();
         return text.substring(at, at + 43);
+    }
+
+    /** A public RSVP request with the guest's token (D-22), from its own client address. */
+    private Response publicRsvp(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,
+                                String token) throws Exception {
+        org.springframework.mock.web.MockHttpServletResponse response = mvc.perform(request
+                .header("Authorization", "Invitation " + token)
+                .with(r -> {
+                    r.setRemoteAddr("10.250.0.1");
+                    return r;
+                })).andReturn().getResponse();
+        String content = response.getContentAsString();
+        return new Response(response.getStatus(), content.isEmpty() ? null : json.readTree(content), response);
     }
 }
