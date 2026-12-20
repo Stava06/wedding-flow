@@ -229,9 +229,9 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
   });
 
   it.each([
-    ['gone', () => { sessionStorage.removeItem(`wf.send.${WEDDING_ID}`); }],
-    ['aged past 23 h', () => { sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1], createdAt: Date.now() - 23 * 3600_000 })); }],
-  ])('sends nothing on "Check again" when the stored key is %s since the page loaded; refreshes the list', async (_case, change) => {
+    ['gone', false, () => { sessionStorage.removeItem(`wf.send.${WEDDING_ID}`); }],
+    ['aged past 23 h', true, () => { sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1], createdAt: Date.now() - 23 * 3600_000 })); }],
+  ])('sends nothing on "Check again" when the stored key is %s since the page loaded; refreshes the list', async (_case, expired, change) => {
     const user = userEvent.setup();
     withInvitations([levi()]);
     sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1], createdAt: Date.now() - 60_000 }));
@@ -247,6 +247,59 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     });
     expect(callsTo(`POST ${BASE}/invitations/send`)).toBe(0);
     expect(sessionStorage.getItem(`wf.send.${WEDDING_ID}`)).toBeNull();
+    // UX.md §10.3: an expired key is never replayed, and the user is told to check the states.
+    if (expired) expect(screen.getByText(/Check the states below; send again only where needed/)).toBeInTheDocument();
+    else expect(screen.queryByText(/Check the states below/)).not.toBeInTheDocument();
+  });
+
+  it('does not replay a key that aged past 23 h while the dialog was open; "Try again" sends nothing', async () => {
+    const user = userEvent.setup();
+    withInvitations([levi()]);
+    api.routes.set(`POST ${BASE}/invitations/send`, () => {
+      throw new TypeError('Failed to fetch');
+    });
+    renderApp(PAGE_PATH);
+    await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Levi family') }));
+    await user.click(screen.getByRole('button', { name: 'Send email…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
+    await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
+    expect(await within(dialog).findByText(/We couldn't confirm the send/)).toBeInTheDocument();
+    expect(callsTo(`POST ${BASE}/invitations/send`)).toBe(3);
+
+    const later = Date.now() + 23 * 3600_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      await user.click(within(dialog).getByRole('button', { name: 'Try again' }));
+      expect(await within(dialog).findByText(/Check the states below; send again only where needed/)).toBeInTheDocument();
+      expect(callsTo(`POST ${BASE}/invitations/send`)).toBe(3);
+      expect(sessionStorage.getItem(`wf.send.${WEDDING_ID}`)).toBeNull();
+      expect(within(dialog).getByRole('button', { name: 'Send 1 email' })).toBeDisabled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('names the skipped households of a checked send even when they are not in the selection', async () => {
+    const user = userEvent.setup();
+    withInvitations([levi(), cohens()]);
+    sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1, I3], createdAt: Date.now() - 60_000 }));
+    api.routes.set(`POST ${BASE}/invitations/send`, () =>
+      json({ requestId: 'r1', queued: [], skipped: [{ invitationId: I1, reason: 'ALREADY_SENDING' }, { invitationId: I3, reason: 'NO_CONTACT_EMAIL' }] }, 202),
+    );
+    api.routes.set(`GET ${BASE}/invitations/${I1}`, () => json(levi()));
+    api.routes.set(`GET ${BASE}/invitations/${I3}`, () => problem(404, 'NOT_FOUND'));
+    renderApp(PAGE_PATH);
+    await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Cohens') }));
+    await user.click(screen.getByRole('button', { name: 'Send email…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
+    await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
+    await user.click(await within(dialog).findByRole('button', { name: 'Check the last send' }));
+    const result = await screen.findByRole('dialog', { name: 'Invitations queued' });
+    expect(within(result).getByText('1 was already being sent.')).toBeInTheDocument();
+    expect(await within(result).findByText('The Levi family')).toBeInTheDocument();
+    // A name that can't be loaded still counts.
+    expect(within(result).getByText(/1 has no email/)).toBeInTheDocument();
+    expect(await within(result).findByText('and 1 more')).toBeInTheDocument();
   });
 
   it('discards a pending send of 23 h or older without a request', async () => {
