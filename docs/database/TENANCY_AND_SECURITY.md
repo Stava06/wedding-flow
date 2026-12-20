@@ -69,9 +69,9 @@ Rule for future tables: **no global unique constraint on a client-controlled val
 
 ---
 
-## 3. RLS policies (draft for slice 7.6)
+## 3. RLS policies (switched on in V11, slice 7.6)
 
-D-10: policies are switched on in slice 7.6; the schema and the context plumbing are ready from V1. From 7.6 onwards, every new wedding-owned table ships with RLS **in the migration that creates it**, and a catalog test enforces this (§7).
+D-10: policies are switched on in slice 7.6; the schema and the context plumbing are ready from V1. **Shipped as `platform/V11__row_level_security.sql`**, exactly the policies below (one migration, one transaction; seating's V10 tables included). From 7.6 onwards, every new wedding-owned table ships with RLS **in the migration that creates it**, and a catalog test enforces this (§7, `RowLevelSecurityIT`).
 
 ### 3.1 Context functions
 ```sql
@@ -332,7 +332,7 @@ No `CREATE` on any schema for `wf_app` or `wf_readonly`. No `ALTER DEFAULT PRIVI
 | `wedding.member_invite` | S I U | S | deleted only by the purge function |
 | `guest.household`, `guest.guest`, `guest.tag` | S I U D | S | |
 | `guest.guest_tag` | S I D | S | link rows are never updated |
-| `guest.import_batch` | S I U **D** | S | D: a wedding's batches with the wedding (WED-6) and at retention (PRV-2), in the guest module's own transaction (the wedding FK is `NO ACTION`); the cross-wedding expiry purge stays a function. *Amended in slice 7.3 (V7), approved by the owner as **D-76** (2026-12-18, "Approve (Recommended)"); the design listed S I U. Why a plain `DELETE`: the wedding FK is `NO ACTION DEFERRABLE` with no cascade (D-20), so the guest module must remove the rows itself; a definer function taking a wedding id would be a cross-tenant capability callable for any wedding and would bypass RLS (V10), while a plain `DELETE` stays scoped by the tenant policy* |
+| `guest.import_batch` | S I U **D** | S | D: a wedding's batches with the wedding (WED-6) and at retention (PRV-2), in the guest module's own transaction (the wedding FK is `NO ACTION`); the cross-wedding expiry purge stays a function. *Amended in slice 7.3 (V7), approved by the owner as **D-76** (2026-12-18, "Approve (Recommended)"); the design listed S I U. Why a plain `DELETE`: the wedding FK is `NO ACTION DEFERRABLE` with no cascade (D-20), so the guest module must remove the rows itself; a definer function taking a wedding id would be a cross-tenant capability callable for any wedding and would bypass RLS (V11), while a plain `DELETE` stays scoped by the tenant policy* |
 | `invitation.invitation` | S I U D | S | |
 | `invitation.rsvp_response` | S I U D | S | |
 | `invitation.rsvp_submission` | S I U D | S | U: scrub (PRV-3); D: retention |
@@ -362,7 +362,7 @@ Functions: `EXECUTE` on `platform.ctx_*` to `wf_app, wf_readonly`; on every `SEC
    ```
    with `''` for an absent value. `is_local = true`: "the new value will only apply during the current transaction" [PG: functions-admin]. Bind parameters are allowed, which `SET LOCAL` doesn't support (HLD §8).
 2. **When the context is bound inside an open transaction** (provisioning learns `app.user_id` after the upsert; the public RSVP learns `app.wedding_id` from the token lookup; wedding creation binds the new id), the binder calls the same `set_config(…, true)` immediately (HLD §13, Phase 3).
-3. **Every transaction is covered:** `REQUIRES_NEW` gets its own connection and `BEGIN`, and async `@ApplicationModuleListener` transactions bind `WeddingContext` from the event's `weddingId` first. `JdbcClient` queries in a JPA transaction use the same connection (Spring exposes the JPA transaction's connection to JDBC access through `HibernateJpaDialect`), so they see the same settings.
+3. **Every transaction is covered:** `REQUIRES_NEW` gets its own connection and `BEGIN`, and async `@ApplicationModuleListener` transactions bind `WeddingContext` from the event's `weddingId` first. *(Slice 7.6: the listeners do this with `TenantContext.callAs(event.weddingId(), …)`. Their transaction is already open when the body runs, so `callAs` applies the wedding with `set_config(…, true)` at once and sets the previous value back after the work, flushing pending JPA writes before each switch. Before 7.6 it only set the thread-local, which the begin hook had already read, so these listeners would have seen no rows under RLS.)* `JdbcClient` queries in a JPA transaction use the same connection (Spring exposes the JPA transaction's connection to JDBC access through `HibernateJpaDialect`), so they see the same settings.
 4. **Pool safety.** A transaction-local setting reverts at `COMMIT` or `ROLLBACK`, so a pooled connection never carries a context into the next borrower. Code outside a transaction runs in autocommit: no hook, no context, **zero rows** (fail closed). `open-in-view: false` keeps lazy loading from happening outside the transaction. Banned in application code: `SET app.…`, `set_config(…, false)`, `SET ROLE`, `SET SESSION AUTHORIZATION`. An ArchUnit/grep check covers the code, and test T8 covers the pool.
 5. **Read-only transactions** may call `set_config`. It changes a setting, not data, so it isn't blocked by `default_transaction_read_only` (expected behaviour, pinned by test T13, which runs as `wf_readonly`).
 
@@ -371,6 +371,8 @@ Functions: `EXECUTE` on `platform.ctx_*` to `wf_app, wf_readonly`; on every `SEC
 ## 7. Tests that prove isolation
 
 All run against PostgreSQL 18 in Testcontainers with the real roles. The app under test connects as `wf_app`, never as the container superuser; a startup assertion in the test profile checks `current_user = 'wf_app'` (otherwise every RLS test would pass vacuously).
+
+Slice 7.6 status: T2, T5 (RLS part), T8 (rows) and T9 are in `backend/src/test/java/com/weddingflow/platform/db/RowLevelSecurityIT.java`. Two weddings are filled through the real API, and every check loops over the catalog's tenant tables (a `wedding_id` column, plus `wedding.wedding`), so a new table is covered without editing the test. Besides T2's reads and inserts, it checks that under context A an `UPDATE`/`DELETE` of B's rows touches 0 rows and that moving A's rows to B fails with `42501`. Schema tests that write directly as `wf_app` set the context with the test-only `PostgresTestContainer.actAs`. Assertions that read across users or weddings use the superuser.
 
 | # | Test | Proves | Slice |
 |---|---|---|---|
