@@ -169,6 +169,8 @@ Playwright visual snapshots of the six wireframed screens in `he` (pseudo-conten
 - **Error texts come from the catalog keyed by the Problem `code`** (and sub-codes such as `PREVIEW_CHANGED`, field `errors[].code` from the closed list of [PROBLEM_TYPES §5](../api/PROBLEM_TYPES.md#5-field-error-codes-g-2), `Invitation.lastFailureCode` from §6), never from the Problem's `title`/`detail`, which are fixed English for developers (PROBLEM_TYPES §1). Unknown codes fall back to a per-status generic message (UX §7).
 - Enum values (RSVP status, invitation state, age group, role, wedding status) are translated through catalog keys; unknown enum values from a newer API (API.md §A2) render as the neutral "Other" label.
 - Missing keys: a CI check fails when `he.json` lacks a key in `en.json`, unless the key is listed in an allowlist during development (Hebrew translation can lag the first slices; the RSVP page's keys can't).
+- **Every new English key gets its Hebrew translation in the same PR** (PR #57): `pnpm check:i18n` fails when `he.json` lacks a key of `en.json` or a message doesn't parse (it uses `@formatjs/icu-messageformat-parser`, D-89). Hebrew is live before the native-speaker proofread (D-88), which is a pre-deploy blocker.
+- **A button's accessible name contains its visible text in both languages** (WCAG 2.5.3 Label in Name): an `aria-label` may add context ("Copy link for The Levis") but must start with, or at least contain, the translated visible label, so voice-control users can say what they see in English and in Hebrew.
 - The catalogs are bundled (no runtime fetch from another origin, CSP `connect-src 'self'`); code-split per route so the RSVP page loads only its own keys.
 
 ### 4.2 ICU MessageFormat

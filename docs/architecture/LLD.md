@@ -617,6 +617,7 @@ stateDiagram-v2
     SENDING --> SENT: EmailDispatched(r) [send_request_id = r]
     SENDING --> FAILED: EmailFailed(r, permanent) [send_request_id = r]
     SENDING --> NOT_SENT: revoke or regenerate, wedding left PLANNING, or EmailCancelled(r) [send_request_id = r]
+    SENDING --> FAILED: EmailCancelled(r) and the link can't be decrypted (D-86, LINK_UNREADABLE)
 ```
 
 | Fact | Written by | Rule |
@@ -1230,6 +1231,8 @@ Why the default isn't used: the internal POST would have to carry `__Host-SESSIO
 2. `resolve_invitation_token(sha256(bytes))`; no row → generic 404, and the IP's failed-lookup bucket is charged.
 3. Charge the per-token bucket (keyed by the hash); exceeded → 429 `rate-limited` with `Retry-After`.
 4. `SecurityContext` (request attribute only) gets `InvitationAuthentication(InvitationPrincipal(weddingId, invitationId, householdId, tokenGeneration))`. The token bytes are dropped; `InvitationPrincipal.toString()` prints ids only.
+
+*As built (slice 7.5):* the public chain is declared in `invitation.internal.publicweb` (`PublicRsvpSecurityConfiguration`, order 1), so `identity` doesn't depend on `invitation`; both chains share `platform.web.ApiSecurityHeaders`. Rate limiting and the token check are one filter (`InvitationTokenFilter`, API.md §B7 "Built"), with the buckets in `platform.ratelimit` (named interface `platform::ratelimit`). The guest side is `GuestRsvp` (household read, L3 lock, plus-one add/update/remove).
 
 `RsvpService` then binds the wedding (`bindWedding` inside its transaction) and re-checks revocation and generation under L2 (CONC §5 step 2). Spike S8: with STATELESS and the request-attribute repository, no `spring_session` row is read or written for `/api/v1/public/**`, even when the browser sends `__Host-SESSION` (Spring Session's `SessionRepositoryFilter` runs before Spring Security, but loads lazily).
 
