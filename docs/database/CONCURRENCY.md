@@ -13,11 +13,12 @@ PostgreSQL behaviour cited as `[PG: page]` = `https://www.postgresql.org/docs/18
 
 ## 0. Global rules
 
-### 0.1 Isolation level: READ COMMITTED everywhere
+### 0.1 Isolation level: READ COMMITTED everywhere (one read-only exception, D-94)
 Every transaction runs at PostgreSQL's default, READ COMMITTED. Each invariant that spans rows is protected by an **explicit row lock** taken before the read it depends on. Under READ COMMITTED, "each command [starts] with a new snapshot that includes all transactions committed up to that instant" [PG: transaction-iso], so a `SELECT` that runs *after* a lock is acquired sees everything the previous lock holder committed. That property is what every protocol below relies on.
 
 - **Why not REPEATABLE READ:** its snapshot is taken at the first statement of the transaction, so a count taken after waiting for a lock would miss the previous holder's commit, and a conflicting update raises "could not serialize access", which must be retried [PG: transaction-iso]. It adds retries and protects nothing that our locks don't already protect.
 - **Why not SERIALIZABLE:** it would detect the SEAT-5 and D-15 write skews without explicit locks, but every transaction then needs a retry loop for `40001`, and predicate locks plus false positives make failures harder to reason about and test. With a few well-defined lock points, explicit locking is simpler and deterministic.
+- **The one exception (D-94): the dashboard read.** `getDashboard` runs its aggregates in one read-only `REPEATABLE READ` transaction, so every figure comes from the same snapshot (`attending + declined ≤ invited`, and the invitation-state counts match the list) even while RSVPs arrive (LLD §3.8, API.md §B8). The reasons above don't apply to it: it takes no lock, so there is no lock wait before a stale snapshot, and it writes nothing, so it can't raise a serialization failure.
 - Consequence: `40001` (`serialization_failure`) is **not expected** in the MVP. It is still treated as retryable, so that raising one transaction's level later stays safe.
 
 ### 0.2 The lock hierarchy (deadlock freedom)
