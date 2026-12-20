@@ -191,6 +191,58 @@ describe('guest list /guests (UX.md §6.5)', () => {
     });
   });
 
+  it('reuses an inline-created tag when tagging fails (400 keeps the dialog, 500 closes it)', async () => {
+    const user = userEvent.setup();
+    const T2 = '0190a1b2-0000-7000-8000-0000000000t2';
+    const created = tag({ id: T2, name: 'Choir', guestCount: 0 });
+    let tags = [tag()];
+    withGuests([guest(G1, 'Ruth')], tags);
+    api.routes.set(`GET ${BASE}/tags`, () => json(tags));
+    api.routes.set(`POST ${BASE}/tags`, () => {
+      tags = [tag(), created];
+      return json(created, 201);
+    });
+    let bulkCalls = 0;
+    api.routes.set(`POST ${BASE}/guests/bulk-tag`, () => {
+      bulkCalls += 1;
+      if (bulkCalls === 1) return problem(400, 'VALIDATION_FAILED', { errors: [] });
+      if (bulkCalls === 2) return problem(500, 'INTERNAL_ERROR');
+      return json({ updated: 1 });
+    });
+    renderApp(`/weddings/${WEDDING_ID}/guests`);
+    await screen.findByRole('row', { name: isolated('Levi, Ruth') });
+    await user.click(screen.getByRole('checkbox', { name: 'Select all 1 on this page' }));
+    const tagsFetched = callsTo(`GET ${BASE}/tags`);
+
+    // 400: the dialog stays open; the retry reuses the tag it created.
+    await user.click(screen.getByRole('button', { name: 'Add tag' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Add a tag to 1 guest' });
+    await user.type(within(dialog).getByRole('textbox', { name: /Or create a new tag/ }), 'Choir');
+    await user.click(within(dialog).getByRole('button', { name: 'Add tag' }));
+    expect(await within(dialog).findByText("Some information isn't valid. Check the highlighted fields.")).toBeInTheDocument();
+    // The create refetched the tag list, so the new tag is known outside the dialog too.
+    await waitFor(() => {
+      expect(callsTo(`GET ${BASE}/tags`)).toBeGreaterThan(tagsFetched);
+    });
+    // 500: the dialog closes.
+    await user.click(within(dialog).getByRole('button', { name: 'Add tag' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Add a tag to 1 guest' })).toBeNull();
+    });
+
+    // Reopened with the same name: no second create (which would answer NAME_TAKEN).
+    await user.click(screen.getByRole('button', { name: 'Add tag' }));
+    dialog = await screen.findByRole('dialog', { name: 'Add a tag to 1 guest' });
+    await within(dialog).findByRole('checkbox', { name: 'Choir' });
+    await user.type(within(dialog).getByRole('textbox', { name: /Or create a new tag/ }), 'choir');
+    await user.click(within(dialog).getByRole('button', { name: 'Add tag' }));
+    await waitFor(() => {
+      expect(bulkCalls).toBe(3);
+    });
+    expect(callsTo(`POST ${BASE}/tags`)).toBe(1);
+    for (const index of [0, 1, 2]) expect(bodyOf(`POST ${BASE}/guests/bulk-tag`, index)).toEqual({ guestIds: [G1], addTagIds: [T2] });
+  });
+
   it('moves guests with their versions, and on stale-version highlights the changed ones', async () => {
     const user = userEvent.setup();
     withGuests([guest(G1, 'Ruth', { version: 4 }), guest(G2, 'Dan', { version: 2 })]);
@@ -443,6 +495,32 @@ describe('CSV import (UX.md §6.7, §10.2)', () => {
     const keys = requestsTo(`POST ${BASE}/imports/${IMPORT_ID}/commit`).map(({ init }) => new Headers(init.headers).get('Idempotency-Key'));
     expect(keys).toHaveLength(4);
     expect(new Set(keys).size).toBe(1);
+  });
+
+  it('drops the Idempotency-Key on a terminal 4xx but keeps the excluded rows', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem(`wf.import.${IMPORT_ID}.excluded`, '[2]');
+    let calls = 0;
+    api.routes.set(`POST ${BASE}/imports/${IMPORT_ID}/commit`, () => {
+      calls += 1;
+      return calls === 1 ? problem(400, 'VALIDATION_FAILED', { errors: [] }) : json({ householdsCreated: 1, guestsCreated: 1, tagsCreated: 0, rowsImported: 1, rowsExcluded: 2 });
+    });
+    renderApp(`/weddings/${WEDDING_ID}/import/${IMPORT_ID}`);
+    await user.click(await screen.findByRole('button', { name: 'Import 1 row' }));
+    await waitFor(() => {
+      expect(calls).toBe(1);
+    });
+    await waitFor(() => {
+      expect(sessionStorage.getItem(`wf.import.${IMPORT_ID}.commit`)).toBeNull();
+    });
+    expect(sessionStorage.getItem(`wf.import.${IMPORT_ID}.excluded`)).toBe('[2]');
+
+    await user.click(screen.getByRole('button', { name: 'Import 1 row' }));
+    expect(await screen.findByText(/Imported 1 guest in 1 household\./)).toBeInTheDocument();
+    const keys = requestsTo(`POST ${BASE}/imports/${IMPORT_ID}/commit`).map(({ init }) => new Headers(init.headers).get('Idempotency-Key'));
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(bodyOf(`POST ${BASE}/imports/${IMPORT_ID}/commit`, 1)).toEqual({ version: 1, excludedRows: [2] });
   });
 
   it('shows the result of a committed batch and "upload again" for an expired one', async () => {

@@ -13,7 +13,10 @@ export const MOVE_MAX = 100;
 /** A UTF-8 byte-order mark (D-72): `Response.text()` drops the server's, so the Blob gets it back. */
 const BOM = '\uFEFF';
 
-/** Saves text as a file through a temporary `<a download>` (same origin; a Blob URL, revoked at once). */
+/** How long a download's Blob URL lives after the click. */
+export const REVOKE_AFTER_MS = 10_000;
+
+/** Saves text as a file through a temporary `<a download>` (same origin; a Blob URL, revoked soon after). */
 export function saveTextFile(text: string, fileName: string, type = 'text/csv;charset=utf-8'): void {
   const url = URL.createObjectURL(new Blob([text.startsWith(BOM) ? text : `${BOM}${text}`], { type }));
   const link = document.createElement('a');
@@ -24,10 +27,10 @@ export function saveTextFile(text: string, fileName: string, type = 'text/csv;ch
   document.body.append(link);
   link.click();
   link.remove();
-  // Revoked after the click has started the download.
+  // Revoked a few seconds later: some browsers cancel a Blob download revoked right after the click.
   setTimeout(() => {
     URL.revokeObjectURL(url);
-  }, 0);
+  }, REVOKE_AFTER_MS);
 }
 
 /**
@@ -37,7 +40,10 @@ export function saveTextFile(text: string, fileName: string, type = 'text/csv;ch
  */
 export async function downloadGuestExport(weddingId: string, timeZone: string): Promise<void> {
   const csv = await exportGuests(weddingId, { headers: { Accept: 'text/csv, application/problem+json' } });
-  saveTextFile(typeof csv === 'string' ? csv : '', `guests-${todayIn(timeZone)}.csv`);
+  // A non-string means the generated client parsed the body (a wrong Content-Type): a bug to surface,
+  // not an empty file to save.
+  if (typeof csv !== 'string') throw new TypeError(`Guest export: expected CSV text, got ${typeof csv}`);
+  saveTextFile(csv, `guests-${todayIn(timeZone)}.csv`);
 }
 
 /** A person's name for display; "Erased guest" for anonymized records (UX.md §6.6). */

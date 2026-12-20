@@ -96,7 +96,7 @@ export function commitKeyFor(importId: string, version: number, excludedRows: re
   return key;
 }
 
-/** A terminal outcome (result, expired, cancelled, 422): forget the key and the choices. */
+/** A terminal outcome (result, expired, cancelled, any non-retryable 4xx): forget the key and the choices. */
 export function forgetImport(importId: string, { keepExcluded = false }: { keepExcluded?: boolean } = {}): void {
   write(commitKey(importId), undefined);
   if (!keepExcluded) write(excludedKey(importId), undefined);
@@ -105,6 +105,16 @@ export function forgetImport(importId: string, { keepExcluded = false }: { keepE
 /** Network errors and 503 are retried with the same key (API.md §A7, UX.md §8.2). */
 export function isRetryableCommitError(error: unknown): boolean {
   return error instanceof ApiNetworkError || (error instanceof ApiProblemError && error.code === 'TEMPORARILY_UNAVAILABLE');
+}
+
+/**
+ * A terminal 4xx Problem on commit (400, 403, 404, 409, 422, 429; not 401, which is a sign-in round
+ * trip): the server stores only successes under a key (API.md §A6), so nothing was stored and the
+ * key is dropped; the next click gets a new one. 5xx and network errors keep it (the outcome may be
+ * unknown, so "Try again" must replay the same key).
+ */
+export function isTerminalCommitProblem(error: unknown): error is ApiProblemError {
+  return error instanceof ApiProblemError && error.status >= 400 && error.status < 500 && error.status !== 401;
 }
 
 /**

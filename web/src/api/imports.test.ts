@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { api, json, problem, WEDDING_ID } from '../test/api';
-import { checkImportFile, commitKeyFor, commitWithRetries, forgetImport, IMPORT_MAX_BYTES, loadExcluded, saveExcluded } from './imports';
+import { ApiNetworkError, ApiProblemError } from './http/problem';
+import { checkImportFile, commitKeyFor, commitWithRetries, forgetImport, IMPORT_MAX_BYTES, isTerminalCommitProblem, loadExcluded, saveExcluded } from './imports';
 
 const IMPORT_ID = '0190a1b2-0000-7000-8000-0000000000f1';
 const COMMIT = `POST /api/v1/weddings/${WEDDING_ID}/imports/${IMPORT_ID}/commit`;
@@ -64,5 +65,22 @@ describe('commitWithRetries (API.md §A7, UX.md §8.2)', () => {
     await expect(commitWithRetries(WEDDING_ID, IMPORT_ID, { version: 1, excludedRows: [] }, { newKey: () => 'k-2' })).rejects.toMatchObject({ code: 'IMPORT_NOT_COMMITTABLE' });
     expect(keysSent()).toEqual(['k-2']);
     expect(commitKeyFor(IMPORT_ID, 1, [], () => 'other')).toBe('k-2');
+  });
+});
+
+describe('isTerminalCommitProblem (which failures drop the key)', () => {
+  const problemOf = (status: number, code: string) => new ApiProblemError({ type: 'about:blank', title: code, status, code, extensions: {} });
+
+  it('is true for a non-retryable 4xx other than 401', () => {
+    for (const [status, code] of [[400, 'VALIDATION_FAILED'], [403, 'FORBIDDEN'], [409, 'WEDDING_ARCHIVED'], [422, 'IDEMPOTENCY_KEY_REUSED'], [429, 'RATE_LIMITED']] as const) {
+      expect(isTerminalCommitProblem(problemOf(status, code))).toBe(true);
+    }
+  });
+
+  it('is false for 401, a 5xx and a network error, so the key stays for the same body', () => {
+    expect(isTerminalCommitProblem(problemOf(401, 'UNAUTHENTICATED'))).toBe(false);
+    expect(isTerminalCommitProblem(problemOf(500, 'INTERNAL_ERROR'))).toBe(false);
+    expect(isTerminalCommitProblem(problemOf(503, 'TEMPORARILY_UNAVAILABLE'))).toBe(false);
+    expect(isTerminalCommitProblem(new ApiNetworkError({ cause: new TypeError('Failed to fetch') }))).toBe(false);
   });
 });

@@ -12,7 +12,7 @@ import {
 import type { ImportBatch, ImportResult, ImportRow, ListImportRowsFilter } from '../../api/generated/model';
 import { usePersonName } from '../../api/guests';
 import { ApiProblemError } from '../../api/http/problem';
-import { commitWithRetries, COMMIT_ATTEMPTS, forgetImport, loadExcluded, saveExcluded } from '../../api/imports';
+import { commitWithRetries, COMMIT_ATTEMPTS, forgetImport, isTerminalCommitProblem, loadExcluded, saveExcluded } from '../../api/imports';
 import { fieldErrorMessage } from '../../api/problemMessages';
 import { useRefresh, weddingPath } from '../../api/weddings';
 import { primaryButton, primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
@@ -176,11 +176,13 @@ function Preview({ batch }: { batch: ImportBatch }) {
         } catch (refetch) {
           onActionError(refetch);
         }
-      } else if (error instanceof ApiProblemError && error.code === 'IDEMPOTENCY_KEY_REUSED') {
-        // A client bug (§7): drop the key so the next click uses a new one.
+      } else if (isTerminalCommitProblem(error)) {
+        // Any other terminal 4xx (422 key reused, 400, 403, 409 archived, 429 …): nothing was
+        // stored under the key, so drop it and keep the excluded rows; the next click uses a new key.
         forgetImport(batch.id, { keepExcluded: true });
         onActionError(error);
       } else if (error instanceof ApiProblemError && error.code !== 'TEMPORARILY_UNAVAILABLE') {
+        // 401 (sign-in round trip) or a 5xx other than 503: the key stays for the same body.
         onActionError(error);
       } else {
         // Network or 503 after three attempts: the key stays, so "Try again" can't import twice.
