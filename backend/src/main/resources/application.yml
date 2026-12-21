@@ -186,6 +186,18 @@ weddingflow:
   # (rotation). From the environment only; the app does not start without it.
   tokens:
     keys: ${WF_TOKEN_KEYS}
+  # AI seating suggestion (D-101…D-104, SEAT-18…23; LLD §3.5). The Claude API key comes from the
+  # environment only (ANTHROPIC_API_KEY, a paid key, D-101); without it the feature is off
+  # (aiSuggestionsAvailable: false) and nothing is ever sent. Never put a key in this file.
+  seating:
+    ai:
+      api-key: ${ANTHROPIC_API_KEY:}
+      model: claude-opus-5-5
+      effort: high                        # output_config.effort; thinking is always on for this model
+      max-tokens: 32000                   # thinking + the plan's JSON (~15 tokens per guest)
+      timeout: 4m                         # one streamed attempt; 2 attempts (1 retry) must end before stale-after
+      max-concurrent: 2                   # suggestions generated at once on this instance
+      stale-after: 10m                    # a PENDING/RUNNING suggestion older than this fails as TIMED_OUT
   # wedding jobs (LLD §4.5), UTC Spring cron; "-" disables one.
   wedding:
     jobs:
