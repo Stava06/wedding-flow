@@ -103,6 +103,25 @@ export function familyAt(plan: Pick<SeatingPlan, 'guests'>, guest: Pick<SeatingG
 }
 
 /**
+ * D-111 attention ("Move to family's table"): the table, other than the infant's own, where an
+ * attending non-infant member of its household sits and the infant fits, with the most such family
+ * members (then the lowest number). Undefined when there is none.
+ */
+export function familyTableFor(plan: Pick<SeatingPlan, 'guests' | 'tables'>, infantId: string): SeatingTable | undefined {
+  const infant = plan.guests.find((candidate) => candidate.guestId === infantId);
+  if (infant === undefined) return undefined;
+  const family = new Map<string, number>();
+  for (const member of plan.guests) {
+    if (member.householdId !== infant.householdId || member.ageGroup === 'INFANT' || member.rsvpStatus !== 'ATTENDING') continue;
+    if (member.tableId === null || member.tableId === infant.tableId) continue;
+    family.set(member.tableId, (family.get(member.tableId) ?? 0) + 1);
+  }
+  return plan.tables
+    .filter((table) => family.has(table.id) && fits(table, [infant]))
+    .sort((a, b) => (family.get(b.id) ?? 0) - (family.get(a.id) ?? 0) || a.number - b.number)[0];
+}
+
+/**
  * D-111: the household's infants who leave `fromTableId` with `guestId`, because no other
  * non-infant member of the household stays there. They move along (or are unseated) with them.
  */

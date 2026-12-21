@@ -111,7 +111,7 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
           {guests.map(({ assignment, guest }) =>
             guest === undefined ? null : (
               <li key={guest.guestId} className="max-w-full">
-                <GuestChip guest={guest} needsAttention={assignment.needsAttention} />
+                <GuestChip guest={guest} needsAttention={assignment.needsAttention} attentionReason={assignment.attentionReason} />
               </li>
             ),
           )}

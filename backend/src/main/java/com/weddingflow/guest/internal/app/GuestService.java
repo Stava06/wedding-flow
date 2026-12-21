@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.audit.AuditAction;
+import com.weddingflow.guest.AgeGroup;
 import com.weddingflow.guest.GuestDeleted;
 import com.weddingflow.guest.GuestDeletionStarting;
 import com.weddingflow.guest.GuestHouseholdChanged;
@@ -113,8 +114,8 @@ public class GuestService {
 
     /**
      * {@code updateGuest}: L4 {@code FOR NO KEY UPDATE}, version check, then
-     * {@link GuestSeatRequirementChanged} when {@code needsSeat} changes (CONCURRENCY §13; the
-     * seating listener arrives with slice 7.8). {@code tagIds} replaces the guest's tags; a tag
+     * {@link GuestSeatRequirementChanged} when {@code needsSeat} changes or the guest becomes or
+     * stops being an infant (CONCURRENCY §13; D-111's attention flag). {@code tagIds} replaces the guest's tags; a tag
      * change moves the guest's version too.
      * <p>
      * D-112: L3 on the guest's household comes first (read unlocked, then re-checked under L4, as
@@ -163,8 +164,10 @@ public class GuestService {
             throw GuestProblems.allowanceBelowPlusOnes();
         }
         Instant now = clock.instant();
-        if (fields.needsSeat() != current.needsSeat()) {
-            events.publishEvent(new GuestSeatRequirementChanged(wedding, id, fields.needsSeat(), now));
+        boolean infant = fields.ageGroup() == AgeGroup.INFANT;
+        if (fields.needsSeat() != current.needsSeat() || infant != (current.ageGroup() == AgeGroup.INFANT)) {
+            events.publishEvent(new GuestSeatRequirementChanged(wedding, HouseholdId.of(household), id,
+                    fields.needsSeat(), infant, now));
         }
         boolean changed = guest.update(fields, now);
         changed |= guest.updatePlusOneAllowance(allowance, now);
@@ -451,7 +454,7 @@ public class GuestService {
         int value = raw == null ? current : raw;
         if (value < 0 || value > 10) {
             errors.add(prefix + "/plusOneAllowance", FieldErrorCode.OUT_OF_RANGE);
-        } else if (value > 0 && (fields == null || fields.ageGroup() != com.weddingflow.guest.AgeGroup.ADULT
+        } else if (value > 0 && (fields == null || fields.ageGroup() != AgeGroup.ADULT
                 || origin == GuestOrigin.PLUS_ONE)) {
             errors.add(prefix + "/plusOneAllowance", FieldErrorCode.ADULTS_ONLY);
         }

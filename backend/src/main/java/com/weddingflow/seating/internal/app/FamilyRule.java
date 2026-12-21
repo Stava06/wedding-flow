@@ -21,7 +21,8 @@ import com.weddingflow.shared.WeddingId;
 /**
  * D-111 (PRD SEAT-24) for every seating write path: an infant sits only where a non-infant member
  * of its household sits ({@link FamilySeating}). The one place assign, move, unassign, group
- * seating and the AI suggestion's apply ask; later bulk paths (reset/undo) should ask here too.
+ * seating and the AI suggestion's apply ask; later bulk paths (reset/undo) should ask here too,
+ * and call {@link #flagInfantsAt} on the tables they changed (the D-111 attention flag).
  * Reads the household through {@code guest}'s public {@link GuestSeating} and the seats from
  * {@code seating} itself; the caller holds L6 on every table the answer is about (CONCURRENCY §2a).
  */
@@ -30,10 +31,20 @@ public class FamilyRule {
 
     private final GuestSeating guests;
     private final SeatingSql sql;
+    private final InfantAttention attention;
 
-    FamilyRule(GuestSeating guests, SeatingSql sql) {
+    FamilyRule(GuestSeating guests, SeatingSql sql, InfantAttention attention) {
         this.guests = guests;
         this.sql = sql;
+        this.attention = attention;
+    }
+
+    /**
+     * The D-111 attention flag (amendment, 2026-12-21): re-checks the infants at the listed tables
+     * after a write there ({@link InfantAttention#reconcileAt}). Under L6 on each of them.
+     */
+    public void flagInfantsAt(WeddingId wedding, Collection<UUID> tables) {
+        attention.reconcileAt(wedding, tables);
     }
 
     /** The household's live members, unlocked; empty when the household is gone. */
