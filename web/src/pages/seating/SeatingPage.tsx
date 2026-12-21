@@ -17,7 +17,7 @@ import {
 import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingTable, VenueItem } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
-import { applyPlacement, infantsFollowing, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
+import { applyPlacement, familyTableFor, infantsFollowing, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
 import { primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -111,9 +111,11 @@ function useMediaQuery(query: string): boolean {
 }
 
 /**
- * Needs attention (D-15, SEAT-7; UX.md §6.10): seated guests who then declined. "Unseat" resolves the
- * flag; "Keep for now" only hides the line on this page, because the flag clears by itself if the
- * guest says yes again. There is no dismiss (API.md §B9).
+ * Needs attention (UX.md §6.10): seated guests who then declined (D-15, SEAT-7), and infants seated
+ * without family (D-111: no attending non-infant member of the household at the table). "Unseat"
+ * resolves either flag, and an infant can be moved to a table where its family sits; "Keep for now"
+ * only hides the line on this page, because each flag clears by itself (the guest says yes again,
+ * or family sits at the table). There is no dismiss (API.md §B9).
  */
 function AttentionSection({ items }: { items: AttentionItem[] }) {
   const { t, locale } = useI18n();
@@ -128,6 +130,8 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
   const keepKey = (item: AttentionItem) => `${item.guestId}|${item.since}`;
   const shown = items.filter((item) => !kept.has(keepKey(item)));
   if (shown.length === 0) return null;
+  const infants = shown.some((item) => item.reason === 'INFANT_WITHOUT_FAMILY');
+  const declined = shown.some((item) => item.reason !== 'INFANT_WITHOUT_FAMILY');
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2 rounded-md border border-warning-fg bg-warning-subtle p-3">
       <h2 id={headingId} className="text-lg font-semibold text-warning-fg">
@@ -138,17 +142,34 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
         {shown.map((item) => {
           const name = personName(item.guestName);
           const seatedAt = context.plan.tables.find((table) => table.id === item.tableId);
+          const table = seatedAt === undefined ? labels.reference(item.tableNumber, item.tableName) : labels.label(seatedAt);
+          const infant = item.reason === 'INFANT_WITHOUT_FAMILY';
+          const guest = context.plan.guests.find((candidate) => candidate.guestId === item.guestId);
+          const familyTable = infant ? familyTableFor(context.plan, item.guestId) : undefined;
           return (
             <li key={item.guestId} className="flex flex-col gap-1">
               <p>
-                {t('seating.attention.line', {
-                  guest: name,
-                  date: formatInstantDate(locale, item.since, wedding.timeZone),
-                  table: seatedAt === undefined ? labels.reference(item.tableNumber, item.tableName) : labels.label(seatedAt),
-                })}
+                {infant
+                  ? t('seating.attention.infantLine', { guest: name, table, household: guest?.householdName ?? '' })
+                  : t('seating.attention.line', {
+                      guest: name,
+                      date: formatInstantDate(locale, item.since, wedding.timeZone),
+                      table,
+                    })}
               </p>
               {context.canEdit && (
                 <div className="flex flex-wrap gap-2">
+                  {familyTable !== undefined && (
+                    <Button
+                      aria-label={t('seating.attention.moveToFamilyLabel', { guest: name, table: labels.label(familyTable) })}
+                      onPress={() => {
+                        context.place(item.guestId, familyTable.id);
+                      }}
+                      className={rowButton}
+                    >
+                      {t('seating.attention.moveToFamily')}
+                    </Button>
+                  )}
                   <Button
                     aria-label={t('seating.attention.unseatLabel', { guest: name })}
                     onPress={() => {
@@ -173,7 +194,8 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
           );
         })}
       </ul>
-      <p className="text-sm">{t('seating.attention.help')}</p>
+      {declined && <p className="text-sm">{t('seating.attention.help')}</p>}
+      {infants && <p className="text-sm">{t('seating.attention.infantHelp')}</p>}
     </section>
   );
 }

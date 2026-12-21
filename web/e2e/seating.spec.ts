@@ -180,6 +180,23 @@ test('needs attention: a seated guest who declined can be unseated', async ({ pa
   await expect(table(page, 'Garden')).toContainText('0 / 10');
 });
 
+test('needs attention: an infant seated without family moves to its family\'s table (D-111)', async ({ page, bff }) => {
+  const { seating, ruth, table2, table4 } = seed(bff);
+  seating.seat(ruth, table2);
+  const tal = seating.addGuest('Tal', 'Levi', 'The Levi family', { ageGroup: 'INFANT', needsSeat: false });
+  seating.seat(tal, table4);
+  seating.flagged.set(tal, '2027-06-05T09:00:00Z');
+  seating.flagReason.set(tal, 'INFANT_WITHOUT_FAMILY');
+  await page.goto(SEATING);
+  const section = page.getByRole('region', { name: /Needs attention/ });
+  await expect(section).toContainText(isolated('Infant seated without family: Tal Levi is at Table 4 · Terrace, but no one from The Levi family who is coming sits there.'));
+  await expect(table(page, 'Terrace').getByRole('button', { name: /Tal.*Levi.*without family/ })).toBeVisible();
+  await section.getByRole('button', { name: isolated('Move Tal Levi to Table 2 · Garden, where their family sits') }).click();
+  await expect(section).toHaveCount(0);
+  await expect(table(page, 'Garden').getByRole('button', { name: isolated('Tal Levi') })).toBeVisible();
+  expect(seating.guests.get(tal)?.tableId).toBe(table2);
+});
+
 test('a VIEWER sees the plan without edit controls', async ({ page, bff }) => {
   seed(bff, { myRole: 'VIEWER' });
   await page.goto(SEATING);

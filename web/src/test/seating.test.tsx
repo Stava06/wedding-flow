@@ -353,6 +353,43 @@ describe('seating follow-ups', () => {
     expect(section).toHaveTextContent(isolated('Dan Levi declined on Jun 8, 2027 but is still seated at Table 2.'));
   });
 
+  it('shows an infant seated without family and moves it to its family\'s table (D-111)', async () => {
+    const user = userEvent.setup();
+    const ruth = guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family', { tableId: T4 });
+    const baby = guest(DAN, 'Noa', 'Levi', 'h1', 'The Levi family', { ageGroup: 'INFANT', needsSeat: false, tableId: T2 });
+    current = twoTables([ruth, baby], [DAN]);
+    const seat = current.tables[0]?.assignments[0];
+    if (seat !== undefined) seat.attentionReason = 'INFANT_WITHOUT_FAMILY';
+    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Noa', lastName: 'Levi' }, reason: 'INFANT_WITHOUT_FAMILY', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2 };
+    api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
+    let moved: unknown = null;
+    api.routes.set(`PUT ${BASE}/seating/assignments/${DAN}`, ({ init }) => {
+      moved = JSON.parse(init.body as string);
+      return json({ guestId: DAN, tableId: T4, tableNumber: 4, takesSeat: false, needsAttention: false, attentionReason: null, attentionSince: null });
+    });
+    renderApp(PAGE);
+    const section = await screen.findByRole('region', { name: /Needs attention/ });
+    expect(section).toHaveTextContent(isolated('Infant seated without family: Noa Levi is at Table 2, but no one from The Levi family who is coming sits there.'));
+    expect(section).toHaveTextContent('An infant sits with their family.');
+    expect(within(section).queryByText(/says yes again/)).toBeNull();
+    expect(within(screen.getByRole('region', { name: isolated('Table 2') })).getByRole('button', { name: /Noa.*Levi.*without family/ })).toBeInTheDocument();
+    await user.click(within(section).getByRole('button', { name: isolated('Move Noa Levi to Table 4, where their family sits') }));
+    await waitFor(() => {
+      expect(moved).toEqual({ tableId: T4, fromTableId: T2 });
+    });
+  });
+
+  it('offers no move when the infant\'s family is not seated elsewhere', async () => {
+    const baby = guest(DAN, 'Noa', 'Levi', 'h1', 'The Levi family', { ageGroup: 'INFANT', needsSeat: false, tableId: T2 });
+    current = twoTables([guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T4 }), baby], [DAN]);
+    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Noa', lastName: 'Levi' }, reason: 'INFANT_WITHOUT_FAMILY', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2 };
+    api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
+    renderApp(PAGE);
+    const section = await screen.findByRole('region', { name: /Needs attention/ });
+    expect(within(section).getByRole('button', { name: isolated('Unseat Noa Levi') })).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: /where their family sits/ })).toBeNull();
+  });
+
   it('switches between the canvas and list views with ?view=', async () => {
     const user = userEvent.setup();
     current = twoTables([guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family', { tableId: T4 })]);

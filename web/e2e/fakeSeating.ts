@@ -3,7 +3,7 @@
 // names (D-97: after the households seated there, or the tag a group table was made from), the
 // couple's table (D-99), capacity (SEAT-2, SEAT-8), assignments with the capacity and one-seat rules
 // (SEAT-4, SEAT-5, D-19), moves with the `fromTableId` precondition, unassign, the D-15 attention
-// flags, the plan's default table size and the suggestion (D-95), the inventory wizard and batch
+// flags (and D-111's infant flag, cleared when the infant is moved to its family), the plan's default table size and the suggestion (D-95), the inventory wizard and batch
 // delete of empty tables, group tables (D-96), renumbering by position, and venue items (D-99).
 // Its guests are seeded by the test (`addGuest`), with their RSVP status. Synthetic data only.
 import type {
@@ -70,8 +70,10 @@ export class FakeSeating {
   readonly guests = new Map<string, SeatingGuest>();
   readonly tables = new Map<string, StoredTable>();
   readonly venueItems = new Map<string, VenueItem>();
-  /** Guest id → the D-15 flag's start, for seated guests who then declined. */
+  /** Guest id → the attention flag's start: a seated guest who then declined (D-15), or an infant without family (D-111). */
   readonly flagged = new Map<string, string>();
+  /** Guest id → the flag's reason when it isn't DECLINED (the default). */
+  readonly flagReason = new Map<string, 'INFANT_WITHOUT_FAMILY'>();
   planId: string | null = null;
   defaultTableCapacity = 10;
   planVersion = 0;
@@ -175,7 +177,7 @@ export class FakeSeating {
       .filter((guest) => guest.tableId === table.id)
       .map((guest) => {
         const since = this.flagged.get(guest.guestId) ?? null;
-        return { guestId: guest.guestId, tableId: table.id, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: since !== null, attentionReason: since === null ? null : ('DECLINED' as const), attentionSince: since };
+        return { guestId: guest.guestId, tableId: table.id, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: since !== null, attentionReason: since === null ? null : this.reason(guest.guestId), attentionSince: since };
       });
     const { id, number, coupleTable, capacity, shape, posX, posY, version } = table;
     return { id, number, coupleTable, capacity, shape, posX, posY, version, ...this.naming(table), seatsTaken: this.seatsTaken(table.id), assignments };
@@ -206,12 +208,30 @@ export class FakeSeating {
     );
   }
 
+  private reason(guestId: string): 'DECLINED' | 'INFANT_WITHOUT_FAMILY' {
+    return this.flagReason.get(guestId) ?? 'DECLINED';
+  }
+
+  /** D-111: an infant's flag clears once an attending non-infant of its household sits at its table (the server re-checks after every change). */
+  private clearInfantFlags(): void {
+    for (const guestId of this.flagReason.keys()) {
+      const infant = this.guests.get(guestId);
+      const withFamily = [...this.guests.values()].some(
+        (other) => other.householdId === infant?.householdId && other.ageGroup !== 'INFANT' && other.rsvpStatus === 'ATTENDING' && other.tableId !== null && other.tableId === infant.tableId,
+      );
+      if (infant?.tableId == null || withFamily) {
+        this.flagged.delete(guestId);
+        this.flagReason.delete(guestId);
+      }
+    }
+  }
+
   attention(): AttentionItem[] {
     return [...this.flagged].flatMap(([guestId, since]) => {
       const guest = this.guests.get(guestId);
       const table = guest?.tableId == null ? undefined : this.tables.get(guest.tableId);
       if (guest === undefined || table === undefined) return [];
-      return [{ guestId, tableId: table.id, reason: 'DECLINED' as const, since, guestName: { firstName: guest.firstName, lastName: guest.lastName }, tableName: this.naming(table).name, tableNumber: table.number }];
+      return [{ guestId, tableId: table.id, reason: this.reason(guestId), since, guestName: { firstName: guest.firstName, lastName: guest.lastName }, tableName: this.naming(table).name, tableNumber: table.number }];
     });
   }
 
@@ -469,6 +489,7 @@ export class FakeSeating {
         const followers = this.followers(guestId);
         this.seat(guestId, null);
         this.flagged.delete(guestId);
+        this.flagReason.delete(guestId);
         for (const follower of followers) this.seat(follower.guestId, null);
         return { status: 204 };
       }
@@ -500,6 +521,7 @@ export class FakeSeating {
     }
     this.seat(guestId, tableId);
     for (const follower of followers) this.seat(follower.guestId, tableId);
+    this.clearInfantFlags();
     return { status, body: { guestId, tableId, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: false, attentionReason: null, attentionSince: null } };
   }
 }
