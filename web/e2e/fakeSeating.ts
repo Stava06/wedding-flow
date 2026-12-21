@@ -92,6 +92,8 @@ export class FakeSeating {
       tableId: null,
       tableNumber: null,
       tags: [],
+      broughtByGuestId: null,
+      broughtByName: null,
       ...overrides,
     });
     return guestId;

@@ -42,7 +42,7 @@ function table(id: string, number: number, overrides: Partial<SeatingTable> = {}
 }
 
 function guest(guestId: string, firstName: string, lastName: string, householdId: string, householdName: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {
-  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], ...extra };
+  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], broughtByGuestId: null, broughtByName: null, ...extra };
 }
 
 function plan(tables: SeatingTable[], guests: SeatingGuest[] = [], venueItems: VenueItem[] = []): SeatingPlan {

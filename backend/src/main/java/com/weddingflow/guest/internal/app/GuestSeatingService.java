@@ -58,7 +58,8 @@ class GuestSeatingService implements GuestSeating {
             out.put(GuestId.of(r.id()), new SeatingGuest(GuestId.of(r.id()), r.firstName(),
                     Optional.ofNullable(r.lastName()), HouseholdId.of(r.householdId()), r.householdName(),
                     r.ageGroup(), r.needsSeat(), tags.getOrDefault(r.id(), List.of()).stream()
-                    .map(t -> new TagRef(t.id(), t.name())).toList()));
+                    .map(t -> new TagRef(t.id(), t.name())).toList(),
+                    Optional.ofNullable(r.broughtByGuestId()).map(GuestId::of), Optional.ofNullable(r.broughtByName())));
         }
         return out;
     }

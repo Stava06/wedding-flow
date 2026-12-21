@@ -76,13 +76,23 @@ public interface GuestSeating {
         }
     }
 
-    /** A guest as the seating canvas shows them (API.md §B9 {@code SeatingGuest}). PII: never logged. */
+    /**
+     * A guest as the seating canvas shows them (API.md §B9 {@code SeatingGuest}). PII: never logged.
+     * {@code broughtBy} and {@code broughtByName}: D-106, a plus-one's bringer ("Dana Levi +1").
+     */
     record SeatingGuest(GuestId id, String firstName, Optional<String> lastName, HouseholdId householdId,
-                        String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags) {
+                        String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags,
+                        Optional<GuestId> broughtBy, Optional<String> broughtByName) {
 
         public SeatingGuest {
             Objects.requireNonNull(id, "id");
             tags = List.copyOf(tags);
+        }
+
+        public SeatingGuest(GuestId id, String firstName, Optional<String> lastName, HouseholdId householdId,
+                            String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags) {
+            this(id, firstName, lastName, householdId, householdName, ageGroup, needsSeat, tags, Optional.empty(),
+                    Optional.empty());
         }
 
         @Override

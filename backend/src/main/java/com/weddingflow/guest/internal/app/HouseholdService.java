@@ -114,11 +114,15 @@ public class HouseholdService {
         FieldErrors errors = new FieldErrors();
         HouseholdFields fields = fields(input, errors);
         List<GuestFields> memberFields = new ArrayList<>();
+        List<Integer> allowances = new ArrayList<>();
         if (members.size() > MAX_NEW_MEMBERS) {
             errors.add("/guests", FieldErrorCode.TOO_MANY_ITEMS);
         } else {
             for (int i = 0; i < members.size(); i++) {
-                memberFields.add(GuestService.fields(members.get(i), "/guests/" + i, errors));
+                GuestFields f = GuestService.fields(members.get(i), "/guests/" + i, errors);
+                memberFields.add(f);
+                allowances.add(GuestService.plusOneAllowance(members.get(i).plusOneAllowance(), 0, f,
+                        GuestOrigin.MANUAL, "/guests/" + i, errors));
             }
         }
         errors.throwIfAny();
@@ -133,7 +137,7 @@ public class HouseholdService {
         for (int i = 0; i < memberFields.size(); i++) {
             UUID guestId = Ids.newId();
             guests.saveAndFlush(Guest.create(guestId, wedding.value(), id, memberFields.get(i), GuestOrigin.MANUAL,
-                    now));
+                    allowances.get(i), null, now));
             sql.addTags(wedding.value(), List.of(guestId), tagIds(members.get(i)));
         }
         return detail(wedding, id, ctx.role());

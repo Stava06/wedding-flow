@@ -32,7 +32,8 @@ import com.weddingflow.support.WeddingApi.User;
 class GuestExportIT extends AbstractPostgresIT {
 
     private static final String HEADER = "household,first_name,last_name,age_group,needs_seat,email,phone,tags,"
-            + "household_email,household_phone,plus_one_allowance,notes,rsvp_status,meal,dietary_notes,table,origin";
+            + "household_email,household_phone,plus_one_allowance,notes,rsvp_status,meal,dietary_notes,table,origin,"
+            + "guest_plus_one_allowance,brought_by";
 
     @Autowired
     MockMvc mvc;
@@ -76,10 +77,10 @@ class GuestExportIT extends AbstractPostgresIT {
         List<String> lines = export();
         assertThat(lines.getFirst()).isEqualTo("\uFEFF" + HEADER);   // the BOM stays (D-72)
         assertThat(lines.subList(1, lines.size())).containsExactly(
-                "The Cohens,Avi,,ADULT,,,,,,,0,,NO_ANSWER,,,Table 2 · -Garden,MANUAL",
-                "The Levis,Dana,,ADULT,,,,,,,0,,ATTENDING,Fish,No nuts,Table 1 · Head table,MANUAL",
-                "The Levis,Maya,,ADULT,,,,,,,0,,ATTENDING,Beef,'=1+2,Table 3 · The Levis,MANUAL",
-                "The Levis,Ori,,ADULT,,,,,,,0,,DECLINED,,,,MANUAL");
+                "The Cohens,Avi,,ADULT,,,,,,,0,,NO_ANSWER,,,Table 2 · -Garden,MANUAL,0,",
+                "The Levis,Dana,,ADULT,,,,,,,0,,ATTENDING,Fish,No nuts,Table 1 · Head table,MANUAL,0,",
+                "The Levis,Maya,,ADULT,,,,,,,0,,ATTENDING,Beef,'=1+2,Table 3 · The Levis,MANUAL,0,",
+                "The Levis,Ori,,ADULT,,,,,,,0,,DECLINED,,,,MANUAL,0,");
     }
 
     /** PRV-3: an erased guest keeps attendance and meal (aggregates) but not the notes or the name. */
@@ -96,7 +97,7 @@ class GuestExportIT extends AbstractPostgresIT {
 
         List<String> lines = export();
         assertThat(String.join("\n", lines)).doesNotContain("sesame", "Dana");
-        assertThat(lines).contains("The Levis,Guest,,ADULT,,,,,,,0,,ATTENDING,Fish,,Table 1 · Window,MANUAL");
+        assertThat(lines).contains("The Levis,Guest,,ADULT,,,,,,,0,,ATTENDING,Fish,,Table 1 · Window,MANUAL,0,");
     }
 
     @Test
@@ -121,7 +122,7 @@ class GuestExportIT extends AbstractPostgresIT {
 
         List<String> lines = export();
         assertThat(lines).hasSize(2);
-        assertThat(lines.get(1)).isEqualTo("The Levis,Dana,,ADULT,,,,,,,0,,NO_ANSWER,,,,MANUAL");
+        assertThat(lines.get(1)).isEqualTo("The Levis,Dana,,ADULT,,,,,,,0,,NO_ANSWER,,,,MANUAL,0,");
         assertThat(String.join("\n", lines)).doesNotContain("Secret", "Zed", "Strangers");
     }
 

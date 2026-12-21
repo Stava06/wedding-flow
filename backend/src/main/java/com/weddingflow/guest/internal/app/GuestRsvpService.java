@@ -65,9 +65,17 @@ class GuestRsvpService implements GuestRsvp {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public GuestId addPlusOne(WeddingId wedding, HouseholdId household, PlusOneDetails details) {
+        return addPlusOne(wedding, household, details, Optional.empty());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public GuestId addPlusOne(WeddingId wedding, HouseholdId household, PlusOneDetails details,
+                              Optional<GuestId> broughtBy) {
         UUID id = Ids.newId();
+        // The bringer FK (V15) keeps the bringer in this household; the caller holds L3.
         guests.saveAndFlush(Guest.create(id, wedding.value(), household.value(), fields(details, null),
-                GuestOrigin.PLUS_ONE, clock.instant()));
+                GuestOrigin.PLUS_ONE, 0, broughtBy.map(GuestId::value).orElse(null), clock.instant()));
         return GuestId.of(id);
     }
 
@@ -102,6 +110,14 @@ class GuestRsvpService implements GuestRsvp {
         return true;
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Optional<String> contactOf(WeddingId wedding, GuestId guest) {
+        return sql.guestsById(wedding.value(), List.of(guest.value())).stream().findFirst()
+                .filter(g -> !g.anonymized())
+                .flatMap(g -> Optional.ofNullable(g.email()));
+    }
+
     private Optional<RsvpHousehold> read(WeddingId wedding, HouseholdId household) {
         Optional<HouseholdRow> row = sql.household(wedding.value(), household.value());
         if (row.isEmpty()) {
@@ -117,7 +133,8 @@ class GuestRsvpService implements GuestRsvp {
 
     private static RsvpMember member(GuestRow g) {
         return new RsvpMember(GuestId.of(g.id()), g.firstName(), Optional.ofNullable(g.lastName()), g.ageGroup(),
-                g.origin(), g.anonymized());
+                g.origin(), g.anonymized(), g.plusOneAllowance(),
+                Optional.ofNullable(g.broughtByGuestId()).map(GuestId::of));
     }
 
     /**

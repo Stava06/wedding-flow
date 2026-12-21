@@ -142,6 +142,21 @@ class RateLimitsIT extends AbstractPostgresIT {
         assertRateLimited(api.postJson(owner, reveal, Map.of()), 12);
     }
 
+    /** W5 (D-106): personal link reveals share the user's bucket with household link reveals. */
+    @Test
+    void personalRevealsShareTheRevealBucket() throws Exception {
+        api.postJson(owner, path + "/households", Map.of("displayName", "The Peretz",
+                "guests", java.util.List.of(Map.of("firstName", "Noa"))));
+        String invitation = api.get(owner, path + "/invitations").body().get("items").get(0).get("id").asString();
+        String noa = api.get(owner, path + "/guests").body().get("items").get(0).get("id").asString();
+        assertThat(api.putJson(owner, path + "/invitations/" + invitation + "/personal-links",
+                Map.of("enabled", true)).status()).isEqualTo(200);
+        String reveal = path + "/invitations/" + invitation + "/personal/" + noa + "/link";
+        assertThat(api.postJson(owner, reveal, Map.of()).status()).isEqualTo(200);
+        drain(RateLimit.W5, owner.id().toString(), 299);
+        assertRateLimited(api.postJson(owner, reveal, Map.of()), 12);
+    }
+
     /**
      * U2: 10 failed acceptances per user and per IP, then every attempt from that user or that
      * address gets 429, so the generic invalid-invite can't be used as an oracle.

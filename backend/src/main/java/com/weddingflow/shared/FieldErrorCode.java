@@ -29,6 +29,8 @@ public enum FieldErrorCode {
     MOVE_TARGET_IS_SOURCE,
     LIMIT_REACHED,
     TOO_MANY_PLUS_ONES,
+    /** D-106: only an adult who isn't a plus-one may bring plus-ones. */
+    ADULTS_ONLY,
     MEAL_NOT_ACTIVE,
     ONLY_WHEN_ATTENDING,
     VERSION_REQUIRED,

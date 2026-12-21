@@ -164,7 +164,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | ID | Requirement | P |
 |---|---|---|
 | GST-1 | Create, read, update and delete households: display name, contact email, contact phone (optional, E.164), number of allowed extra guests (0–10), notes | M |
-| GST-2 | Create, read, update and delete guests within a household: first and last name, age group (`ADULT`/`CHILD`/`INFANT`), `needs_seat` (always true for adults and children; default false for infants), email and phone (optional), tags, notes | M |
+| GST-2 | Create, read, update and delete guests within a household: first and last name, age group (`ADULT`/`CHILD`/`INFANT`), `needs_seat` (always true for adults and children; default false for infants), email and phone (optional), tags, notes. **D-106:** an adult who isn't a plus-one may have an own plus-one allowance (0–10, "Dana +1"); each plus-one records who brought them, shown as "Dana +1" in the guest list, RSVP history, export and seating | M |
 | GST-3 | A guest list page with server-side pagination, search by name, and filters by RSVP status, tag and seated/unseated | M |
 | GST-4 | Tags per wedding (create, rename, delete), assignable to many guests | M |
 | GST-5 | CSV import: upload, then a preview with errors per row and duplicate warnings, then commit or cancel. All-or-nothing commit. At most 2,000 rows or 1 MB per file. Defensive parsing (encoding, injection) | M |
@@ -185,6 +185,10 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | INV-7 | Tokens expire automatically once the wedding is `COMPLETED`, `CANCELLED` or `ARCHIVED` | M |
 | INV-8 | Basic invitation template: wedding details plus an optional message from the couple. No visual designer | M |
 | INV-9 | Reminder email to households that haven't answered (manual trigger) | S |
+| INV-10 | D-106: a per-household switch "each adult answers separately" (off by default; nothing changes while it's off). While it's on, every adult of the household who isn't a plus-one can get a personal link | M |
+| INV-11 | D-106: personal links follow the household link's rules: hashed at rest, copy link (owners and editors, audited), revoke and regenerate, expiry with the wedding (INV-7), "link needs regenerating" (D-86). Switching off stops every personal link of the household at once | M |
+| INV-12 | D-106: send personal links by email to each adult's own address (copy link when they have none), alone or in the bulk send with households; the send preflight counts them | M |
+| INV-13 | D-106: the household counts as responded (D-44) once any of its links, household or personal, saved an answer | M |
 
 ### 5.5 Public RSVP (RSVP)
 | ID | Requirement | P |
@@ -199,6 +203,9 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | RSVP-8 | The token is never logged and never sent in a Referer header (`Referrer-Policy: no-referrer`). No third-party scripts on the page | M |
 | RSVP-9 | Every submission is recorded in RSVP history: who answered, when, and what changed | M |
 | RSVP-10 | The page is available in English and Hebrew (chosen per wedding, with a guest-side toggle) | M |
+| RSVP-11 | D-106: a personal link answers only for its person and the plus-ones they bring, within the person's own allowance. The page shows only them: no other member's name or answer | M |
+| RSVP-12 | D-106: the household link still answers for everyone, including plus-ones brought by a member. Concurrent saves through the household link and a personal link never silently overwrite each other (RSVP-6) | M |
+| RSVP-13 | D-106: the RSVP history records which personal link saved an answer; the confirmation email after a personal answer goes to that person's own address | M |
 
 ### 5.6 Dashboard (DSH)
 | ID | Requirement | P |
@@ -281,7 +288,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 ## 7. MVP scope
 
 ### In scope
-IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), SEAT-18…22 (the AI seating suggestion, added by the owner on 2026-12-21, D-101…D-104), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
+IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8 and INV-10…13, RSVP-1…13 (INV-10…13 and RSVP-11…13 added by the owner on 2026-12-21, D-106), DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), SEAT-18…22 (the AI seating suggestion, added by the owner on 2026-12-21, D-101…D-104), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
 
 ### "Should" items, in the MVP if time allows
 WED-6, GST-8, INV-9, DSH-5, SEAT-10, SEAT-23 (designed, a follow-up PR), NTF-3, PRV-4.

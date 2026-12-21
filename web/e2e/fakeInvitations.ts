@@ -7,7 +7,7 @@ import type { Invitation, InvitationStateCounts, SearchRequest, SendInvitationsR
 import type { FakeGuests } from './fakeGuests';
 import { invalidBody, newId, problem, type Reply, type Shape } from './fakeBff';
 
-const SEND: Shape<SendInvitationsRequest> = { invitationIds: 'required' };
+const SEND: Shape<SendInvitationsRequest> = { invitationIds: 'optional', guestIds: 'optional' };
 const SEARCH: Shape<SearchRequest> = { q: 'required' };
 const NOW = '2026-12-17T10:00:00Z';
 
@@ -114,6 +114,8 @@ export class FakeInvitations {
       memberCount: members.length,
       attendingCount: 0,
       anonymized: household?.anonymized ?? false,
+      personalLinks: false,
+      personalInvitations: [],
     };
   }
 
@@ -193,15 +195,15 @@ export class FakeInvitations {
     const replay = this.sendKeys.get(key);
     if (replay !== undefined) return replay;
     const all = this.all();
-    const response: SendInvitationsResponse = { requestId: newId(), queued: [], skipped: [] };
-    for (const id of request.invitationIds) {
+    const response: SendInvitationsResponse = { requestId: newId(), queued: [], skipped: [], queuedGuests: [] };
+    for (const id of request.invitationIds ?? []) {
       const stored = all.find((invitation) => invitation.id === id);
       if (stored === undefined) return problem(404, 'NOT_FOUND');
       const view = this.view(stored);
-      if (stored.revokedAt !== null) response.skipped.push({ invitationId: id, reason: 'REVOKED' });
-      else if (stored.deliveryStatus === 'FAILED' && stored.lastFailureCode === 'LINK_UNREADABLE') response.skipped.push({ invitationId: id, reason: 'LINK_UNREADABLE' });
-      else if (!view.hasContactEmail) response.skipped.push({ invitationId: id, reason: 'NO_CONTACT_EMAIL' });
-      else if (stored.deliveryStatus === 'SENDING') response.skipped.push({ invitationId: id, reason: 'ALREADY_SENDING' });
+      if (stored.revokedAt !== null) response.skipped.push({ invitationId: id, reason: 'REVOKED', guestId: null });
+      else if (stored.deliveryStatus === 'FAILED' && stored.lastFailureCode === 'LINK_UNREADABLE') response.skipped.push({ invitationId: id, reason: 'LINK_UNREADABLE', guestId: null });
+      else if (!view.hasContactEmail) response.skipped.push({ invitationId: id, reason: 'NO_CONTACT_EMAIL', guestId: null });
+      else if (stored.deliveryStatus === 'SENDING') response.skipped.push({ invitationId: id, reason: 'ALREADY_SENDING', guestId: null });
       else {
         stored.deliveryStatus = 'SENDING';
         stored.lastSentAt = NOW;
