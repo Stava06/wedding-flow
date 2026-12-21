@@ -32,6 +32,7 @@ const NEW_GUEST: Shape<NewGuest> = {
   needsSeat: 'optional',
   notes: 'optional',
   phone: 'optional',
+  plusOneAllowance: 'optional',
   tagIds: 'optional',
 };
 const CREATE_HOUSEHOLD: Shape<CreateHouseholdRequest> = {
@@ -242,6 +243,9 @@ export class FakeGuests {
       tags: [],
       tagIds: input.tagIds ?? [],
       anonymized: false,
+      plusOneAllowance: input.plusOneAllowance ?? 0,
+      broughtByGuestId: null,
+      broughtByName: null,
       version: 1,
       createdAt: NOW,
       updatedAt: NOW,

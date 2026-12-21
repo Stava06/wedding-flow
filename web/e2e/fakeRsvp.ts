@@ -27,11 +27,12 @@ export function rsvpPageFixture(overrides: Partial<RsvpPage> = {}): RsvpPage {
     closed: false,
     deadline: '2027-04-30',
     householdName: 'The Levi family',
+    scope: 'HOUSEHOLD',
     plusOneAllowance: 1,
     rsvpVersion: 1,
     members: [
-      { guestId: '0190a1b2-0000-7000-8000-00000000a001', firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null },
-      { guestId: '0190a1b2-0000-7000-8000-00000000a002', firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null },
+      { guestId: '0190a1b2-0000-7000-8000-00000000a001', firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
+      { guestId: '0190a1b2-0000-7000-8000-00000000a002', firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
     ],
     mealOptions: [
       { id: '0190a1b2-0000-7000-8000-00000000b001', name: 'Fish' },
@@ -69,6 +70,8 @@ export class FakeRsvp {
       lastName: input.lastName ?? null,
       ageGroup: input.ageGroup,
       origin: 'PLUS_ONE' as const,
+      plusOneAllowance: 0,
+      broughtByGuestId: input.broughtByGuestId ?? null,
       answer: { attending: input.attending, mealOptionId: input.mealOptionId ?? null, dietaryNotes: input.dietaryNotes ?? null },
     }));
     const saved: RsvpPage = {
