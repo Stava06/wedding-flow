@@ -175,10 +175,11 @@ public class PersonalInvitationSql {
                    SET token_hash = :hash, token_ciphertext = :ciphertext, token_kid = :kid,
                        token_generation = token_generation + 1, token_issued_at = :now, revoked_at = NULL,
                        send_request_id = CASE WHEN delivery_status = 'SENDING' THEN NULL ELSE send_request_id END,
-                       delivery_status = CASE WHEN delivery_status = 'SENDING' OR last_failure_code = 'LINK_UNREADABLE'
+                       delivery_status = CASE WHEN delivery_status = 'SENDING'
+                                                   OR (delivery_status = 'FAILED' AND last_failure_code = 'LINK_UNREADABLE')
                                               THEN 'NOT_SENT' ELSE delivery_status END,
-                       last_failure_code = CASE WHEN last_failure_code = 'LINK_UNREADABLE' THEN NULL
-                                                ELSE last_failure_code END,
+                       last_failure_code = CASE WHEN delivery_status = 'FAILED' AND last_failure_code = 'LINK_UNREADABLE'
+                                                THEN NULL ELSE last_failure_code END,
                        updated_at = :now
                  WHERE wedding_id = :wedding AND id = :id AND anonymized_at IS NULL
                 """)
