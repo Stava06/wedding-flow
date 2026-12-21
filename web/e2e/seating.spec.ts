@@ -16,8 +16,8 @@ const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 function seed(bff: FakeBff, overrides: Parameters<FakeBff['addWedding']>[0] = {}) {
   bff.addWedding(overrides);
   const seating = bff.seating.get(WEDDING_ID) as FakeSeating;
-  const table2 = seating.addTable('Table 2', 10);
-  const table4 = seating.addTable('Table 4', 2, 'RECT');
+  const table2 = seating.addTable('Garden', 10, 'ROUND', { number: 2 });
+  const table4 = seating.addTable('Terrace', 2, 'RECT', { number: 4 });
   const ruth = seating.addGuest('Ruth', 'Levi', 'The Levi family', { tags: [{ id: 'tag-family', name: 'Family' }] });
   const noa = seating.addGuest('Noa', 'Levi', 'The Levi family', { ageGroup: 'CHILD' });
   const dan = seating.addGuest('Dan', 'Levi', 'The Levi family');
@@ -36,57 +36,57 @@ test('seats by drag and drop and by the keyboard menu, moves and unseats', async
   await expect(page.getByRole('heading', { name: 'Unseated (3)' })).toBeVisible();
 
   // Drag and drop (pointer).
-  await chip(page, 'Ruth Levi').dragTo(table(page, 'Table 2'));
-  await expect(table(page, 'Table 2').getByRole('button', { name: isolated('Ruth Levi') })).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'seated at' })).toHaveText(isolated('Ruth Levi seated at Table 2. 2 of 10 seats taken.'));
+  await chip(page, 'Ruth Levi').dragTo(table(page, 'Garden'));
+  await expect(table(page, 'Garden').getByRole('button', { name: isolated('Ruth Levi') })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'seated at' })).toHaveText(isolated('Ruth Levi seated at Table 2 · Garden. 2 of 10 seats taken.'));
   expect(seating.guests.get(ruth)?.tableId).toBe(table2);
 
   // The keyboard: Enter on a guest opens "Seat at…"; full tables would be unavailable.
   await chip(page, 'Noa Levi').focus();
   await page.keyboard.press('Enter');
   const menu = page.getByRole('menu', { name: isolated('Seat Noa Levi at…') });
-  await expect(menu.getByRole('menuitem', { name: isolated('Table 4 · 2 of 2 free') })).toBeVisible();
-  await menu.getByRole('menuitem', { name: isolated('Table 4 · 2 of 2 free') }).press('Enter');
-  await expect(table(page, 'Table 4')).toContainText('1 / 2');
+  await expect(menu.getByRole('menuitem', { name: isolated('Table 4 · Terrace · 2 of 2 free') })).toBeVisible();
+  await menu.getByRole('menuitem', { name: isolated('Table 4 · Terrace · 2 of 2 free') }).press('Enter');
+  await expect(table(page, 'Terrace')).toContainText('1 / 2');
   expect(seating.guests.get(noa)?.tableId).toBe(table4);
 
   // Move (menu) sends the precondition; unseat by dropping on the unseated panel.
-  await table(page, 'Table 4').getByRole('button', { name: isolated('Noa Levi') }).click();
-  await page.getByRole('menuitem', { name: isolated('Table 2 · 8 of 10 free') }).click();
-  await expect(table(page, 'Table 2')).toContainText('3 / 10');
+  await table(page, 'Terrace').getByRole('button', { name: isolated('Noa Levi') }).click();
+  await page.getByRole('menuitem', { name: isolated('Table 2 · Garden · 8 of 10 free') }).click();
+  await expect(table(page, 'Garden')).toContainText('3 / 10');
   const moves = bff.calls('PUT', `/api/v1/weddings/${WEDDING_ID}/seating/assignments/${noa}`);
   expect(moves[0]?.body).toEqual({ tableId: table2, fromTableId: table4 });
 
-  await table(page, 'Table 2').getByRole('button', { name: isolated('Ruth Levi') }).dragTo(page.getByRole('region', { name: /^Unseated/ }));
+  await table(page, 'Garden').getByRole('button', { name: isolated('Ruth Levi') }).dragTo(page.getByRole('region', { name: /^Unseated/ }));
   await expect(page.getByRole('heading', { name: 'Unseated (2)' })).toBeVisible();
   expect(seating.guests.get(ruth)?.tableId).toBeNull();
 
   // Unseat from the menu.
-  await table(page, 'Table 2').getByRole('button', { name: isolated('Noa Levi') }).click();
+  await table(page, 'Garden').getByRole('button', { name: isolated('Noa Levi') }).click();
   await page.getByRole('menuitem', { name: 'Unseat' }).click();
   await expect(page.getByRole('heading', { name: 'Unseated (3)' })).toBeVisible();
 
   // Seat household together.
   await page.getByRole('button', { name: isolated('Seat The Levi family together…') }).click();
-  await page.getByRole('menuitem', { name: isolated('Table 2 · 9 of 10 free') }).click();
-  await expect(table(page, 'Table 2')).toContainText('4 / 10');
+  await page.getByRole('menuitem', { name: isolated('Table 2 · Garden · 9 of 10 free') }).click();
+  await expect(table(page, 'Garden')).toContainText('4 / 10');
   await expect(page.getByText('Everyone who said yes has a seat.')).toBeVisible();
 });
 
 test('shows a rejected placement inline, snaps back and refetches the plan', async ({ page, bff }) => {
   const { seating, ruth, dan, table4 } = seed(bff);
   await page.goto(SEATING);
-  await expect(table(page, 'Table 4')).toContainText('0 / 2');
+  await expect(table(page, 'Terrace')).toContainText('0 / 2');
   // Another user fills Table 4 meanwhile; this page hasn't polled yet.
   const other1 = seating.addGuest('Tamar', 'Cohen', 'The Cohens');
   const other2 = seating.addGuest('Moshe', 'Cohen', 'The Cohens');
   seating.seat(other1, table4);
   seating.seat(other2, table4);
 
-  await chip(page, 'Ruth Levi').dragTo(table(page, 'Table 4'));
-  await expect(page.getByRole('alert').filter({ hasText: 'is full' })).toContainText(isolated('Table 4 is full (2 of 2). Ruth Levi was not seated.'));
-  await expect(table(page, 'Table 4')).toContainText('2 / 2');
-  await expect(table(page, 'Table 4')).toContainText('Full');
+  await chip(page, 'Ruth Levi').dragTo(table(page, 'Terrace'));
+  await expect(page.getByRole('alert').filter({ hasText: 'is full' })).toContainText(isolated('Table 4 · Terrace is full (2 of 2). Ruth Levi was not seated.'));
+  await expect(table(page, 'Terrace')).toContainText('2 / 2');
+  await expect(table(page, 'Terrace')).toContainText('Full');
   await expect(page.getByRole('region', { name: /^Unseated/ }).getByRole('button', { name: isolated('Ruth Levi') })).toBeVisible();
   expect(seating.guests.get(ruth)?.tableId).toBeNull();
 
@@ -94,7 +94,7 @@ test('shows a rejected placement inline, snaps back and refetches the plan', asy
   const stored = seating.guests.get(dan);
   if (stored !== undefined) seating.guests.set(dan, { ...stored, rsvpStatus: 'DECLINED' });
   await chip(page, 'Dan Levi').click();
-  await page.getByRole('menuitem', { name: isolated('Table 2 · 9 of 10 free') }).click();
+  await page.getByRole('menuitem', { name: isolated('Table 2 · Garden · 9 of 10 free') }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'attending' })).toContainText(isolated("Only guests who RSVP'd attending can be seated. Dan Levi hasn't said yes."));
   await expect(page.getByRole('region', { name: /^Unseated/ }).getByRole('button', { name: isolated('Dan Levi') })).toHaveCount(0);
 });
@@ -123,14 +123,14 @@ test('creates, edits and deletes tables with their conflicts', async ({ page, bf
   await expect(dialog.getByText(/2 guests are seated here\. Move some first or keep the seats at 2 or more\./)).toBeVisible();
   await dialog.getByRole('spinbutton', { name: /^Seats/ }).fill('6');
   await dialog.getByRole('button', { name: 'Save table' }).click();
-  await expect(table(page, 'Table 2')).toContainText('2 / 6');
+  await expect(table(page, 'Garden')).toContainText('2 / 6');
 
   await page.getByRole('button', { name: isolated('Actions for Table 2') }).click();
   await page.getByRole('menuitem', { name: 'Delete table…' }).click();
-  const confirm = page.getByRole('alertdialog', { name: isolated('Delete Table 2?') });
+  const confirm = page.getByRole('alertdialog', { name: isolated('Delete Table 2 · Garden?') });
   await expect(confirm).toContainText('Its 2 guests will become unseated.');
   await confirm.getByRole('button', { name: 'Delete table' }).click();
-  await expect(table(page, 'Table 2')).toHaveCount(0);
+  await expect(table(page, 'Garden')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Unseated (5)' })).toBeVisible();
 });
 
@@ -141,21 +141,21 @@ test('needs attention: a seated guest who declined can be unseated', async ({ pa
   seating.flagged.set(avi, '2027-06-05T09:00:00Z');
   await page.goto(SEATING);
   const section = page.getByRole('region', { name: /Needs attention/ });
-  await expect(section).toContainText(isolated('Avi Cohen declined on Jun 5, 2027 but is still seated at Table 2.'));
-  await expect(table(page, 'Table 2').getByRole('button', { name: /Avi.*Cohen.*declined/ })).toBeVisible();
+  await expect(section).toContainText(isolated('Avi Cohen declined on Jun 5, 2027 but is still seated at Table 2 · Garden.'));
+  await expect(table(page, 'Garden').getByRole('button', { name: /Avi.*Cohen.*declined/ })).toBeVisible();
   await section.getByRole('button', { name: isolated('Unseat Avi Cohen') }).click();
   await expect(section).toHaveCount(0);
-  await expect(table(page, 'Table 2')).toContainText('0 / 10');
+  await expect(table(page, 'Garden')).toContainText('0 / 10');
 });
 
 test('a VIEWER sees the plan without edit controls', async ({ page, bff }) => {
   seed(bff, { myRole: 'VIEWER' });
   await page.goto(SEATING);
-  await expect(table(page, 'Table 2')).toContainText(isolated('Avi Cohen'));
+  await expect(table(page, 'Garden')).toContainText(isolated('Avi Cohen'));
   await expect(page.getByRole('button', { name: 'Add table' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Actions for/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: isolated('Ruth Levi') })).toHaveCount(0);
-  await expect(page.getByText('Tables are listed by name.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Tables are listed by number.', { exact: true })).toBeVisible();
 });
 
 /** Puts the table in the canvas's second grid column (the seed leaves every table at 0, 0). */
@@ -173,26 +173,26 @@ test('canvas and list views; a change by someone else to the focused table is an
   // The canvas places tables by position: Table 2 (first grid spot) left of Table 4.
   const canvas = page.getByRole('region', { name: 'Seating canvas' });
   await expect(canvas).toBeVisible();
-  const [left, right] = [await table(page, 'Table 2').boundingBox(), await table(page, 'Table 4').boundingBox()];
+  const [left, right] = [await table(page, 'Garden').boundingBox(), await table(page, 'Terrace').boundingBox()];
   expect(left !== null && right !== null && left.x < right.x).toBe(true);
 
   // Another user seats Ruth at Table 2 while it has focus; the next poll announces it.
   await page.getByRole('button', { name: isolated('Actions for Table 2') }).focus();
   seating.seat(ruth, table2);
   await page.clock.fastForward(10_000);
-  await expect(table(page, 'Table 2')).toContainText('2 / 10');
-  await expect(page.getByRole('status').filter({ hasText: 'someone else' })).toHaveText(isolated('Table 2 was updated by someone else.'));
+  await expect(table(page, 'Garden')).toContainText('2 / 10');
+  await expect(page.getByRole('status').filter({ hasText: 'someone else' })).toHaveText(isolated('Table 2 · Garden was updated by someone else.'));
 
   // The list view, by the switch and in the URL.
   await page.getByRole('radio', { name: 'List' }).click();
   await expect(page).toHaveURL(/\?view=list$/);
   await expect(canvas).toHaveCount(0);
-  await expect(table(page, 'Table 4')).toBeVisible();
+  await expect(table(page, 'Terrace')).toBeVisible();
 
   // Below 1024 px the list is the only view.
   await page.setViewportSize({ width: 900, height: 800 });
   await page.goto(`${SEATING}?view=canvas`);
-  await expect(table(page, 'Table 4')).toBeVisible();
+  await expect(table(page, 'Terrace')).toBeVisible();
   await expect(page.getByRole('radiogroup', { name: 'View' })).toHaveCount(0);
   await expect(canvas).toHaveCount(0);
 });
@@ -206,7 +206,7 @@ test('the canvas is not mirrored in Hebrew', async ({ page, bff }) => {
   await page.goto(SEATING);
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.getByRole('radio', { name: 'מפה' })).toBeChecked();
-  const [left, right] = [await table(page, 'Table 2').boundingBox(), await table(page, 'Table 4').boundingBox()];
+  const [left, right] = [await table(page, 'Garden').boundingBox(), await table(page, 'Terrace').boundingBox()];
   expect(left !== null && right !== null && left.x < right.x).toBe(true);
   await expect(page.getByRole('region', { name: 'מפת הושבה' }).locator('[dir="rtl"]').first()).toBeVisible();
 });
@@ -225,7 +225,7 @@ for (const locale of ['en', 'he'] as const) {
       );
       await page.goto(SEATING);
       await expect(page.locator('html')).toHaveAttribute('dir', locale === 'he' ? 'rtl' : 'ltr');
-      await expect(table(page, 'Table 4')).toBeVisible();
+      await expect(table(page, 'Terrace')).toBeVisible();
 
       // The unseated panel sits on the inline-start side: left in English, right in Hebrew.
       const panel = await page.getByRole('region', { name: locale === 'he' ? /^ללא מקום/ : /^Unseated/ }).boundingBox();
