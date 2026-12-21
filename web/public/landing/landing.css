@@ -1,0 +1,142 @@
+/*
+ * The landing page's own CSS (docs/ux/landing/PLAN.md). The kit in /landing/assets is copied unchanged;
+ * this file holds what the kit's starter keeps in its <style> blocks, which the CSP forbids
+ * (style-src 'self'): the dealt :root block exactly as `start.mjs css` printed it, and page CSS only
+ * inside visuals (the collage pieces, the app frame, the floor map, the phone, the print sheet) and one
+ * --p-h per card group. Geist and Geist Mono are self-hosted by the app (src/styles/fonts.css).
+ */
+
+/* <html lang="en" data-radius="round">; keep this block after the links: layout.css resets --ly-scale */
+:root {
+  --p-bg: #f3f1ec; --p-surface: #e6e2d9; --p-ink: #1d2530; --p-muted: #5a6270;
+  --p-accent: #2c5877; --p-accent-ink: #ffffff; --p-action: #2c5877; --p-action-ink: #ffffff;
+  --p-inv-bg: #1d2530; --p-inv-surface: #29313b; --p-inv-ink: #f3f1ec; --p-inv-muted: #9a9d9f;
+  --p-inv-accent: #f3f1ec; --p-inv-accent-ink: #1d2530; --p-inv-action: #f3f1ec; --p-inv-action-ink: #1d2530;
+  --font-display: "Geist", system-ui, sans-serif;
+  --font-text: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.045em;
+}
+
+/* ---------------------------------------------------------------- the hero's collage pieces */
+/* sized in % of the collage, their text in container units, so the phone shows the same picture smaller */
+.ly-collage { container-type: inline-size; }
+.ly-collage .ly-piece { box-shadow: 0 1px 2px rgb(29 37 48 / .1), 0 22px 48px -22px rgb(29 37 48 / .35); }
+.ly-collage .pc { background: #ffffff; color: var(--p-ink); padding: 3.2cqw 3.6cqw; display: grid; align-content: start; gap: 1.8cqw; font: 400 max(13px, 2cqw)/1.35 var(--font-text); }
+.pc .pc__label { color: var(--p-muted); font-size: max(13px, 1.8cqw); font-weight: 500; }
+.pc .pc__title { font: 500 max(16px, 3.4cqw)/1.15 var(--font-display); letter-spacing: -0.02em; margin: 0; }
+.pc .pc__row { display: flex; align-items: baseline; justify-content: space-between; gap: 2cqw; padding-top: 1.4cqw; border-top: 1px solid rgb(29 37 48 / .1); }
+.pc .pc__row b { font-weight: 500; }
+.pc .pc__num { font: 500 max(22px, 7cqw)/1 var(--font-display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.pc .pc__chip { font-size: max(13px, 1.7cqw); font-weight: 500; padding: .3cqw 1.2cqw; border-radius: 99px; background: rgb(29 37 48 / .07); white-space: nowrap; }
+.pc .pc__chip--on { background: var(--p-accent); color: var(--p-accent-ink); }
+.pc .pc__bar { height: max(6px, 1.2cqw); border-radius: 99px; background: rgb(29 37 48 / .1); overflow: hidden; }
+.pc .pc__bar > i { display: block; height: 100%; width: var(--k, 50%); background: var(--p-ink); border-radius: inherit; }
+/* the small floor map: tables as circles with their numbers large (SEAT-14), the dance floor dashed */
+.pc-map { position: relative; background: #fbfaf7; }
+.pc-map .pc-map__floor { position: absolute; left: 30%; top: 34%; width: 40%; height: 30%; border: 2px dashed rgb(29 37 48 / .35); border-radius: 1.2cqw; display: grid; place-items: center; color: var(--p-muted); font-size: max(13px, 1.8cqw); }
+.pc-map .pc-map__t { position: absolute; width: 17%; aspect-ratio: 1; border: 2px solid var(--p-ink); border-radius: 50%; background: #ffffff; display: grid; place-content: center; text-align: center; font: 600 max(14px, 3.6cqw)/1 var(--font-display); }
+.pc-map .pc-map__t small { display: block; font: 400 max(13px, 1.5cqw)/1.2 var(--font-text); color: var(--p-muted); margin-top: .4cqw; }
+.pc-map .pc-map__t--on { border-color: var(--p-accent); box-shadow: 0 0 0 .6cqw rgb(44 88 119 / .18); }
+.pc-phone { background: var(--p-ink); border-radius: 4.6cqw; padding: 1.4cqw; }
+.pc-phone > div { width: 100%; height: 100%; border-radius: 3.4cqw; overflow: hidden; background: #ffffff; display: grid; align-content: start; gap: 2cqw; padding: 4cqw 3.4cqw; }
+.pc-phone .pc__title { font-size: max(16px, 4.2cqw); }
+.pc-phone .pc__ans { display: grid; grid-template-columns: 1fr auto; gap: 1cqw 2cqw; padding-top: 1.6cqw; border-top: 1px solid rgb(29 37 48 / .1); align-items: center; }
+.pc-phone .pc__send { margin-top: 1cqw; border-radius: 99px; background: var(--p-action); color: var(--p-action-ink); text-align: center; font-weight: 500; padding: 1.6cqw; }
+/* a phone keeps the collage's three pieces but drops the second lines (the 13px floor would run them past the collage) */
+@media (max-width: 639px) { .pc .pc__more { display: none; } }
+
+/* ---------------------------------------------------------------- app-frame (sections-library.md, app-frame) */
+.app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
+.app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+.app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
+.app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
+@media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+@media (max-width: 1023px) {
+  .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .app > .app__pane--list { max-height: 252px; }
+  .app > .app__pane--list::after { display: none; }
+  .app .ui-win__side { display: none; }
+  .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
+  .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+}
+@media (max-width: 639px) {
+  .app.ui { grid-template-rows: minmax(0, 1fr); }
+  .app > .app__pane--list { display: none; }
+  .app > .app__pane + .app__pane { border-top: 0; }
+}
+
+/* the open item: the seating floor map as the app draws it (FloorMap.tsx): each table's number large,
+   its automatic name and "taken / capacity" under it, venue items dashed, the couple's table with a heart */
+.wf-map { container-type: inline-size; font: 400 13px/1.3 var(--font-text); color: var(--u-ink); }
+.wf-map__bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--u-line); }
+.wf-map__bar b { font-weight: 500; }
+.wf-map__bar span { color: var(--u-muted); }
+.wf-map__btn { margin-left: auto; border: 1px solid var(--u-border); border-radius: 8px; padding: 4px 10px; font-weight: 500; white-space: nowrap; }
+.wf-map__btn + .wf-map__btn { margin-left: 0; }
+.wf-map__canvas { position: relative; height: 640px; background: var(--u-fill); }
+.wf-map__item { position: absolute; display: grid; place-items: center; border: 2px dashed var(--u-line-2); border-radius: 6px; background: var(--u-fill-2); color: var(--u-muted); font-weight: 500; }
+.wf-map__t { position: absolute; width: 15cqw; max-width: 104px; aspect-ratio: 1; border: 2px solid var(--u-ink); border-radius: 50%; background: var(--u-bg); display: grid; place-content: center; justify-items: center; text-align: center; gap: 2px; padding: 4px; }
+.wf-map__t--rect { border-radius: 6px; aspect-ratio: 2.2; width: 26cqw; max-width: 184px; }
+.wf-map__t strong { font: 600 clamp(18px, 4.4cqw, 30px)/1 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.wf-map__t em { font-style: normal; font-size: 12px; font-weight: 500; line-height: 1.15; max-width: 12ch; }
+.wf-map__t small { font-size: 12px; color: var(--u-muted); font-variant-numeric: tabular-nums; }
+.wf-map__t--on { border-color: var(--u-accent); outline: 2px solid var(--u-accent); outline-offset: 3px; }
+@container (max-width: 520px) { .wf-map__t em { display: none; } .wf-map__bar span { display: none; } }
+
+/* the seating figures under the window (the counter-rolls moment) */
+.figures { margin-top: var(--s-7); }
+.figures .t-stat { margin: 0; font: var(--display-weight) var(--t-stat)/1 var(--font-display); letter-spacing: var(--display-tracking); font-variant-numeric: tabular-nums; }
+.figures .t-small { margin: var(--s-2) 0 0; }
+
+/* ---------------------------------------------------------------- #rsvp: the guest's phone (sections-library.md: a .device 280x570, an 8px bezel, radius 32) */
+.device { width: 280px; height: 570px; border-radius: 32px; padding: 8px; background: #1d2530; box-shadow: 0 1px 2px rgb(29 37 48 / .12), 0 30px 60px -30px rgb(29 37 48 / .45); }
+.device__screen { height: 100%; border-radius: 24px; overflow: hidden; background: #ffffff; color: #1d2530; padding: 28px 18px; display: grid; align-content: start; gap: 12px; font: 400 13px/1.35 var(--font-text); }
+.device__couple { font: 500 24px/1.1 var(--font-display); letter-spacing: -0.02em; margin: 0; }
+.device__meta { color: #5a6270; margin: 0; }
+.device__household { font-weight: 500; margin: 6px 0 0; }
+.device__guest { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid rgb(29 37 48 / .1); }
+.device__guest b { font-weight: 500; font-size: 14px; }
+.device__seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid rgb(29 37 48 / .2); border-radius: 10px; overflow: hidden; }
+.device__seg span { text-align: center; padding: 6px 0; font-weight: 500; }
+.device__seg .is-on { background: #1d2530; color: #ffffff; }
+.device__field { display: flex; justify-content: space-between; border: 1px solid rgb(29 37 48 / .2); border-radius: 10px; padding: 6px 10px; }
+.device__field i { font-style: normal; color: #5a6270; }
+.device__send { border-radius: 99px; background: #2c5877; color: #ffffff; text-align: center; font-weight: 500; padding: 10px; }
+
+/* ---------------------------------------------------------------- #guests: the card group's panels */
+#guests .panel { --p-h: 336px; }
+@media (max-width: 639px) { #guests .panel { --p-h: 220px; } }
+/* the printed chart: one landscape page with the map's numbers and names (SEAT-17) */
+.wf-print { width: 100%; max-width: 480px; aspect-ratio: 1.414; background: #ffffff; color: #1d2530; border: 1px solid rgb(29 37 48 / .12); border-radius: 6px; padding: 14px 16px; display: grid; grid-template-rows: auto 1fr; gap: 8px; font: 400 12px/1.3 var(--font-text); container-type: inline-size; }
+.wf-print__head { display: flex; justify-content: space-between; font-weight: 500; font-size: 13px; }
+.wf-print__map { position: relative; }
+.wf-print__map > span { position: absolute; width: 13cqw; aspect-ratio: 1; border: 1.5px solid #1d2530; border-radius: 50%; display: grid; place-content: center; text-align: center; font: 600 4.2cqw/1 var(--font-display); }
+.wf-print__map > span small { display: block; font: 400 max(12px, 2.6cqw)/1.1 var(--font-text); margin-top: 1px; }
+.wf-print__map > .wf-print__floor { width: 30%; aspect-ratio: auto; height: 34%; border: 1.5px dashed rgb(29 37 48 / .4); border-radius: 4px; font: 500 12px/1 var(--font-text); color: #5a6270; }
+
+/* the name set across the .wrap in the close (close-word) */
+.close__word { white-space: nowrap; }
+
+/* A dealt ground (mist, band) centres a free-height section; here every section is one screen, so the
+   ground keeps the system's screen padding and lets the .wrap take the whole screen (its .fill grows) */
+main > .section:is(.bg-mist, .bg-band):not(.section--hero, .section--flush-top) {
+  align-content: stretch; grid-template-rows: minmax(0, 1fr);
+  --g-screen: calc(var(--hm, var(--h, 1)) * 100lvh);
+  padding: var(--padt) 0 calc(var(--padb) + var(--bar));
+}
+
+/* narrow screens: the map tables keep their numbers only, so a circle stays a circle */
+@media (max-width: 1023px) { .pc-map .pc-map__t small { display: none; } }
+@container (max-width: 400px) { .wf-print__map > span small { display: none; } }
+/* stacked on a tablet or a phone, the app frame keeps a floor map's height */
+@media (max-width: 1023px) { main > section > .wrap > .app.ui.fill { flex: 1 1 0; min-height: 420px; } }
+@media (max-width: 639px) { main > section > .wrap > .app.ui.fill { min-height: 296px; } .close__word { font-size: 13.5vw; } }
+@media (max-width: 639px) {
+  .figures { margin-top: var(--s-6); }
+  main > section > .wrap > .figures > * { grid-column: span 4; }
+  .figures .t-stat { font-size: 40px; }
+}

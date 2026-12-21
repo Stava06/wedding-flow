@@ -10,42 +10,68 @@
 :root {
   color-scheme: light dark;
 
+  /*
+   * Color primitives (§1.1, D-105): the dealt palette "linen-harbour" (docs/ux/landing/PLAN.md).
+   * Only the semantic tokens below reference them.
+   */
+  --wf-linen-050: #f3f1ec;
+  --wf-linen-100: #ebe8e1;
+  --wf-linen-200: #e3dfd5;
+  --wf-linen-300: #d8d3c8;
+  --wf-slate-500: #767b84;
+  --wf-slate-600: #535b68;
+  --wf-ink-900: #1d2530;
+  --wf-harbour-100: #dce5ec;
+  --wf-harbour-700: #2c5877;
+  --wf-harbour-800: #223f56;
+  --wf-night-950: #151b22;
+  --wf-night-900: #1d2530;
+  --wf-night-850: #27303b;
+  --wf-night-800: #2e3843;
+  --wf-night-500: #7a828d;
+  --wf-night-200: #aab0b8;
+  --wf-harbour-d-900: #22394b;
+  --wf-harbour-d-300: #9cc3e0;
+  --wf-harbour-d-200: #bcd7ec;
+  --wf-harbour-d-ink: #0f1d29;
+
   /* Color: semantic (§1.2), light values */
-  --wf-color-bg-canvas: #ffffff;
-  --wf-color-bg-surface: #f6f5f7;
-  --wf-color-bg-sunken: #edebf0;
-  --wf-color-bg-selected: #f6e7ef;
-  --wf-color-text-primary: #1b1a1f;
-  --wf-color-text-secondary: #55525c;
-  --wf-color-text-accent: #8a2c5a;
+  --wf-color-bg-canvas: var(--wf-linen-050);
+  --wf-color-bg-surface: var(--wf-linen-100);
+  --wf-color-bg-sunken: var(--wf-linen-200);
+  --wf-color-bg-selected: var(--wf-harbour-100);
+  --wf-color-text-primary: var(--wf-ink-900);
+  --wf-color-text-secondary: var(--wf-slate-600);
+  --wf-color-text-accent: var(--wf-harbour-700);
   --wf-color-text-on-accent: #ffffff;
   --wf-color-text-on-danger: #ffffff;
-  --wf-color-action-primary: #8a2c5a;
-  --wf-color-action-primary-hover: #6f2148;
+  --wf-color-action-primary: var(--wf-harbour-700);
+  --wf-color-action-primary-hover: var(--wf-harbour-800);
   --wf-color-action-danger: #b3261e;
   --wf-color-status-success-text: #1e6b45;
   --wf-color-status-warning-text: #8a4b00;
   --wf-color-status-danger-text: #b3261e;
   --wf-color-status-info-text: #1f5ca8;
-  --wf-color-status-success-subtle: #e6f4ec;
-  --wf-color-status-warning-subtle: #fdf1dc;
-  --wf-color-status-danger-subtle: #fce9e7;
-  --wf-color-status-info-subtle: #e7f0fb;
-  --wf-color-border-subtle: #dedbe3;
-  --wf-color-border-strong: #84808d;
-  --wf-color-focus-ring: #1f5ca8;
+  --wf-color-status-success-subtle: #e2efe5;
+  --wf-color-status-warning-subtle: #f8ecd6;
+  --wf-color-status-danger-subtle: #f7e3df;
+  --wf-color-status-info-subtle: #e1eaf3;
+  --wf-color-border-subtle: var(--wf-linen-300);
+  --wf-color-border-strong: var(--wf-slate-500);
+  --wf-color-focus-ring: var(--wf-harbour-700);
   --wf-color-readonly-banner-text: #5b3a00;
-  --wf-color-readonly-banner-bg: #fdf1dc;
+  --wf-color-readonly-banner-bg: #f8ecd6;
 
   /* Elevation (§5), light values */
   --wf-elevation-0: none;
-  --wf-elevation-1: 0 1px 2px rgb(27 26 31 / 0.08);
-  --wf-elevation-2: 0 4px 12px rgb(27 26 31 / 0.12);
-  --wf-elevation-3: 0 12px 32px rgb(27 26 31 / 0.18);
+  --wf-elevation-1: 0 1px 2px rgb(29 37 48 / 0.08);
+  --wf-elevation-2: 0 4px 12px rgb(29 37 48 / 0.12);
+  --wf-elevation-3: 0 12px 32px rgb(29 37 48 / 0.18);
 
   /* Typography (§2) */
-  --wf-font-family-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Noto Sans Hebrew', Arial, sans-serif;
-  --wf-font-family-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  /* Geist and Geist Mono, self-hosted (fonts.css, D-105); Latin only, so Hebrew falls through to the system faces. */
+  --wf-font-family-sans: 'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Noto Sans Hebrew', Arial, sans-serif;
+  --wf-font-family-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --wf-font-weight-regular: 400;
   --wf-font-weight-medium: 500;
   --wf-font-weight-semibold: 600;
@@ -86,10 +112,10 @@
   --wf-size-content-narrow: 36rem;
   --wf-size-topbar: 3.5rem;
 
-  /* Radius (§4) */
-  --wf-radius-sm: 4px;
-  --wf-radius-md: 8px;
-  --wf-radius-lg: 12px;
+  /* Radius (§4): the dealt "round" scale (D-105) */
+  --wf-radius-sm: 10px;
+  --wf-radius-md: 16px;
+  --wf-radius-lg: 24px;
   --wf-radius-full: 9999px;
 
   /* Motion (§6) */
@@ -119,17 +145,17 @@
 /* dark-theme:begin (explicit choice) */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --wf-color-bg-canvas: #141317;
-  --wf-color-bg-surface: #1d1b22;
-  --wf-color-bg-sunken: #26232c;
-  --wf-color-bg-selected: #3a1d2c;
-  --wf-color-text-primary: #eeedf2;
-  --wf-color-text-secondary: #aba7b5;
-  --wf-color-text-accent: #f09ac2;
-  --wf-color-text-on-accent: #1f0a15;
+  --wf-color-bg-canvas: var(--wf-night-950);
+  --wf-color-bg-surface: var(--wf-night-900);
+  --wf-color-bg-sunken: var(--wf-night-850);
+  --wf-color-bg-selected: var(--wf-harbour-d-900);
+  --wf-color-text-primary: var(--wf-linen-050);
+  --wf-color-text-secondary: var(--wf-night-200);
+  --wf-color-text-accent: var(--wf-harbour-d-300);
+  --wf-color-text-on-accent: var(--wf-harbour-d-ink);
   --wf-color-text-on-danger: #1f0a0a;
-  --wf-color-action-primary: #f09ac2;
-  --wf-color-action-primary-hover: #f6b8d4;
+  --wf-color-action-primary: var(--wf-harbour-d-300);
+  --wf-color-action-primary-hover: var(--wf-harbour-d-200);
   --wf-color-action-danger: #ff9c93;
   --wf-color-status-success-text: #7fd3a6;
   --wf-color-status-warning-text: #f2c46b;
@@ -139,14 +165,14 @@
   --wf-color-status-warning-subtle: #2e2410;
   --wf-color-status-danger-subtle: #351816;
   --wf-color-status-info-subtle: #15233a;
-  --wf-color-border-subtle: #2f2c36;
-  --wf-color-border-strong: #77727f;
-  --wf-color-focus-ring: #8dbbf5;
+  --wf-color-border-subtle: var(--wf-night-800);
+  --wf-color-border-strong: var(--wf-night-500);
+  --wf-color-focus-ring: var(--wf-harbour-d-300);
   --wf-color-readonly-banner-text: #f2c46b;
   --wf-color-readonly-banner-bg: #2e2410;
-  --wf-elevation-1: 0 0 0 1px #2f2c36;
-  --wf-elevation-2: 0 0 0 1px #3a3642, 0 4px 12px rgb(0 0 0 / 0.5);
-  --wf-elevation-3: 0 0 0 1px #3a3642, 0 12px 32px rgb(0 0 0 / 0.6);
+  --wf-elevation-1: 0 0 0 1px var(--wf-night-800);
+  --wf-elevation-2: 0 0 0 1px #3a4552, 0 4px 12px rgb(0 0 0 / 0.5);
+  --wf-elevation-3: 0 0 0 1px #3a4552, 0 12px 32px rgb(0 0 0 / 0.6);
 }
 /* dark-theme:end */
 
@@ -154,17 +180,17 @@
   /* dark-theme:begin (follow the OS unless the user chose light) */
   :root:not([data-theme='light']) {
     color-scheme: dark;
-    --wf-color-bg-canvas: #141317;
-    --wf-color-bg-surface: #1d1b22;
-    --wf-color-bg-sunken: #26232c;
-    --wf-color-bg-selected: #3a1d2c;
-    --wf-color-text-primary: #eeedf2;
-    --wf-color-text-secondary: #aba7b5;
-    --wf-color-text-accent: #f09ac2;
-    --wf-color-text-on-accent: #1f0a15;
+    --wf-color-bg-canvas: var(--wf-night-950);
+    --wf-color-bg-surface: var(--wf-night-900);
+    --wf-color-bg-sunken: var(--wf-night-850);
+    --wf-color-bg-selected: var(--wf-harbour-d-900);
+    --wf-color-text-primary: var(--wf-linen-050);
+    --wf-color-text-secondary: var(--wf-night-200);
+    --wf-color-text-accent: var(--wf-harbour-d-300);
+    --wf-color-text-on-accent: var(--wf-harbour-d-ink);
     --wf-color-text-on-danger: #1f0a0a;
-    --wf-color-action-primary: #f09ac2;
-    --wf-color-action-primary-hover: #f6b8d4;
+    --wf-color-action-primary: var(--wf-harbour-d-300);
+    --wf-color-action-primary-hover: var(--wf-harbour-d-200);
     --wf-color-action-danger: #ff9c93;
     --wf-color-status-success-text: #7fd3a6;
     --wf-color-status-warning-text: #f2c46b;
@@ -174,14 +200,14 @@
     --wf-color-status-warning-subtle: #2e2410;
     --wf-color-status-danger-subtle: #351816;
     --wf-color-status-info-subtle: #15233a;
-    --wf-color-border-subtle: #2f2c36;
-    --wf-color-border-strong: #77727f;
-    --wf-color-focus-ring: #8dbbf5;
+    --wf-color-border-subtle: var(--wf-night-800);
+    --wf-color-border-strong: var(--wf-night-500);
+    --wf-color-focus-ring: var(--wf-harbour-d-300);
     --wf-color-readonly-banner-text: #f2c46b;
     --wf-color-readonly-banner-bg: #2e2410;
-    --wf-elevation-1: 0 0 0 1px #2f2c36;
-    --wf-elevation-2: 0 0 0 1px #3a3642, 0 4px 12px rgb(0 0 0 / 0.5);
-    --wf-elevation-3: 0 0 0 1px #3a3642, 0 12px 32px rgb(0 0 0 / 0.6);
+    --wf-elevation-1: 0 0 0 1px var(--wf-night-800);
+    --wf-elevation-2: 0 0 0 1px #3a4552, 0 4px 12px rgb(0 0 0 / 0.5);
+    --wf-elevation-3: 0 0 0 1px #3a4552, 0 12px 32px rgb(0 0 0 / 0.6);
   }
   /* dark-theme:end */
 }

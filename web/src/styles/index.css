@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import './tokens.css';
+@import './fonts.css';
 
 /*
  * Tailwind theme = the design tokens only (DESIGN_TOKENS §9). Every default namespace is reset,

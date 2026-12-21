@@ -1,0 +1,11 @@
+{
+ "page": null,
+ "url": "http://localhost:4319/",
+ "root": null,
+ "kind": "software",
+ "category": "wedding planning software",
+ "primary": "Start planning",
+ "rounds": 3,
+ "start": "2026-12-21T18:04:45.473Z",
+ "by": "gate.mjs --start"
+}

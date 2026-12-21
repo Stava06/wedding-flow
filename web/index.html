@@ -7,6 +7,9 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="light dark" />
     <title>WeddingFlow</title>
+    <!-- On `/` only: the landing page's stylesheets before the first paint, and the kit's head lines
+         (public/landing/boot.js; an external file, so CSP script-src 'self' holds). -->
+    <script src="/landing/boot.js"></script>
   </head>
   <body>
     <div id="root"></div>

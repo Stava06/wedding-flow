@@ -1,0 +1,6 @@
+# Browser profiles, screenshots and check output are local and large; the deal histories are kept.
+chrome-*/
+shots/
+consistency/
+gate/
+cons*.txt

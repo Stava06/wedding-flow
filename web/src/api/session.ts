@@ -29,6 +29,10 @@ export const topLevelNavigation = {
   assign: (url: string): void => {
     window.location.assign(url);
   },
+  /** Like `assign`, without a history entry (the landing page sending a signed-in user to `/app`). */
+  replace: (url: string): void => {
+    window.location.replace(url);
+  },
 };
 
 /** C0 controls and DEL: URL parsers strip tabs and newlines, so `/\t/evil` could become `//evil`. */

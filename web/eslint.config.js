@@ -10,7 +10,8 @@ const PHYSICAL_CLASS =
   '/(^|\\s|:)-?(ml|mr|pl|pr|left|right|border-l|border-r|rounded-l|rounded-r|rounded-tl|rounded-tr|rounded-bl|rounded-br|scroll-ml|scroll-mr|scroll-pl|scroll-pr)-|(^|\\s|:)(text-left|text-right|float-left|float-right|clear-left|clear-right|border-l|border-r)(\\s|$)/';
 
 export default tseslint.config(
-  { ignores: ['dist/', 'coverage/', 'src/api/generated/', 'playwright-report/', 'test-results/'] },
+  // public/landing/assets: the tasteskill kit, copied unchanged from the skill (D-105); never edited here.
+  { ignores: ['dist/', 'coverage/', 'src/api/generated/', 'playwright-report/', 'test-results/', 'public/landing/assets/'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.strictTypeChecked],
@@ -49,5 +50,10 @@ export default tseslint.config(
     files: ['**/*.{js,mjs}'],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
+  },
+  {
+    // Browser scripts served as plain files (the landing page's head line).
+    files: ['public/**/*.js'],
+    languageOptions: { globals: globals.browser },
   },
 );

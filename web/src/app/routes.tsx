@@ -54,6 +54,9 @@ function lazyRoute(path: string, Component: ComponentType): RouteObject {
  * `/rsvp` isn't here: it is its own entry, rsvp.html (D-63; src/rsvp/).
  */
 export const routes: RouteObject[] = [
+  // The landing page draws its own header, main and footer (the tasteskill kit, docs/ux/landing/), so it
+  // sits outside the app's layouts: nothing but its own markup is rendered into #root.
+  { index: true, element: <LandingPage />, errorElement: <RootRouteError /> },
   {
     element: <RootLayout />,
     errorElement: <RootRouteError />,
@@ -61,7 +64,6 @@ export const routes: RouteObject[] = [
       {
         element: <PublicLayout />,
         children: [
-          { index: true, element: <LandingPage /> },
           { path: 'invite', element: <InvitePage /> },
           { path: 'signed-out', element: <SignedOutPage /> },
           { path: '*', element: <NotFoundPage /> },
