@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 4; the owner approved the combined Phase 3 + 4 API gate on 2026-12-16) |
-| Last updated | 2026-12-21 (AI seating suggestion, D-101…D-104: [§B9a](#b9a-ai-seating-suggestion-seat-1823-d-101d-104), W6 in §A8) |
+| Last updated | 2026-12-21 (AI seating suggestion, D-101…D-104: [§B9a](#b9a-ai-seating-suggestion-seat-1823-d-101d-104), W6 in §A8; provider-neutral wording for the local Ollama provider, D-113) |
 | Scope | Every MVP endpoint ([PRD §7](../product/PRD.md#7-mvp-scope)) plus the should-haves the LLD already designs (WED-6, GST-8, PRV-4). Standards in Part A, endpoints in Part B |
 | Binding inputs | [PRD](../product/PRD.md); D-01…D-40 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); **D-41…D-47**, the owner's answers to this document's questions (2026-12-16, [Decisions](#decisions-raised-by-the-api-design-d-41d-47); recorded in OPEN_QUESTIONS by the Phase 4 bookkeeping PR); ADR-001…009 (esp. [ADR-004](../adr/ADR-004-authentication.md), [ADR-005](../adr/ADR-005-api-design.md)); [HLD](../architecture/HLD.md) §13 "Phase 4"; [LLD](../architecture/LLD.md) §3, §9, §10; `docs/database/*` |
 | Companions | [PROBLEM_TYPES](PROBLEM_TYPES.md) (error catalog) · [THREAT_MODEL](../security/THREAT_MODEL.md) (STRIDE, authorization matrix, privacy) |
@@ -552,7 +552,8 @@ type SeatingPlan = { planId: UUID | null; defaultTableCapacity: number /* 10 bef
 type SeatingTable = { id: UUID; number: number /* 1–9999, unique per plan, D-98 */;
                       name: string /* effective: custom, or automatic (D-97) */;
                       nameSource: 'CUSTOM' | 'GROUPS' | 'NUMBER'; nameGroups: string[];
-                      capacity: number; shape: 'ROUND' | 'RECT'; posX: number; posY: number; coupleTable: boolean;
+                      capacity: number; shape: 'ROUND' | 'RECT'; posX: number; posY: number;
+                      rotation: number /* 0–359, D-108 */; coupleTable: boolean;
                       seatsTaken: number; version: number; assignments: Assignment[] };
 type Assignment = { guestId: UUID; tableId: UUID; tableNumber: number; takesSeat: boolean; needsAttention: boolean;
                     attentionReason: 'DECLINED' | 'INFANT_WITHOUT_FAMILY' | null; attentionSince: Instant | null };
@@ -564,10 +565,11 @@ type AttentionItem = { guestId: UUID; tableId: UUID; tableNumber: number; reason
                        guestName: PersonName; tableName: string };   // G-8, D-98
 type CreateTableRequest = { name?: string | null /* absent or null = automatic */; capacity: number;
                             shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number;
-                            number?: number /* absent = smallest free */; coupleTable?: boolean };
+                            number?: number /* absent = smallest free */; coupleTable?: boolean;
+                            rotation?: number /* default 0 */ };
 type UpdateTableRequest = { name?: string | null /* null = reset to automatic */; number?: number; capacity?: number;
                             shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number; coupleTable?: boolean;
-                            version: number };   // merge patch
+                            rotation?: number; version: number };   // merge patch
 type SeatingPlanSettings = { planId: UUID; defaultTableCapacity: number; version: number };
 type UpdateSeatingPlanRequest = { defaultTableCapacity?: number; version: number };   // merge patch
 type TableSuggestion = { tableCapacity: number; attendingGuests: number; awaitingGuests: number;
@@ -586,24 +588,25 @@ type RenumberTablesRequest = { readingDirection?: 'LTR' | 'RTL'; rowTolerance?: 
 type TableNumberList = { tables: { id: UUID; number: number; version: number }[] };
 type VenueItemKind = 'DANCE_FLOOR' | 'STAGE' | 'BAR' | 'ENTRANCE';
 type VenueItem = { id: UUID; kind: VenueItemKind; label: string | null; posX: number; posY: number;
-                   width: number; height: number; version: number };
+                   width: number; height: number; rotation: number /* 0–359, D-108 */; version: number };
 type CreateVenueItemRequest = { kind: VenueItemKind; label?: string; posX?: number; posY?: number;
-                                width?: number; height?: number };
+                                width?: number; height?: number; rotation?: number /* default 0 */ };
 type UpdateVenueItemRequest = Partial<CreateVenueItemRequest> & { label?: string | null; version: number };
 type AssignSeatRequest = { guestId: UUID; tableId: UUID };
 type MoveSeatRequest = { tableId: UUID; fromTableId: UUID };
 ```
-Validation (DBD §4.5): `name` 1–50 when given (names may repeat since D-97; V13 dropped D-46's index), `number` 1–9,999, `capacity` and `defaultTableCapacity` 1–30, `posX`/`posY` −100,000…100,000, venue-item `width`/`height` 10–5,000 and `label` ≤ 50, `rowTolerance` 0–10,000; inventory `rows` 1–10 with `count` 1–150; `tableIds` 1–150 and `householdIds` 1–100, distinct; at most 150 tables and 30 venue items per plan (400 `LIMIT_REACHED`); `tableId ≠ fromTableId`. SEAT-10's CSV (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+Validation (DBD §4.5): `name` 1–50 when given (names may repeat since D-97; V13 dropped D-46's index), `number` 1–9,999, `capacity` and `defaultTableCapacity` 1–30, `posX`/`posY` −100,000…100,000, venue-item `width`/`height` 10–5,000 and `label` ≤ 50, `rotation` 0–359 for tables and venue items (D-108; a whole number, never wrapped by the server: 360 or −15 is 400 `OUT_OF_RANGE`, `null` in a patch is `REQUIRED`), `rowTolerance` 0–10,000; inventory `rows` 1–10 with `count` 1–150; `tableIds` 1–150 and `householdIds` 1–100, distinct; at most 150 tables and 30 venue items per plan (400 `LIMIT_REACHED`); `tableId ≠ fromTableId`. SEAT-10's CSV (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
 
 **Seating v2 (D-95…D-99, V13).**
 - **Numbers are visible everywhere (D-98).** Every response that returns a table carries `number`, and every seat reference carries it next to the table id: `Assignment.tableNumber`, `SeatingGuest.tableNumber`, `AttentionItem.tableNumber` and the guest list's `GuestListItem.tableNumber` (the `SEATING` facet badge's ref, §B4), so the SPA never needs an extra lookup. The guest-list export's `table` column is "Table <number> · <name>" (§B5).
 - **Automatic names (D-97)** are computed on every read from the seated guests' households, and from the tag a table was created from (`group_tag_id`, with its index when the group was split): one group "Cohen", two "Cohen & Levi", more "Cohen, Levi +2"; an empty table without a group is "Table <number>" with `nameSource: 'NUMBER'`, which the SPA localizes. Nothing is written when guests move, so moves take no extra lock and no table's version changes. `nameGroups` lets the SPA re-join the labels in the user's language.
 - **Group seating (D-96)** seats only guests who are attending and not seated yet; the others are counted in `skippedNotAttending`/`skippedAlreadySeated`. An infant is seated only with a non-infant member of its household who is seated with it (D-111); the others are counted in `skippedInfantsWithoutFamily`. Packing is first-fit decreasing by seats needed; a household larger than the table size but ≤ 30 gets a table of its own sized to it. A concurrent `assignSeat` of one of the guests that commits first makes the whole request fail with `guest-already-seated` (all or nothing); a retry leaves that guest out.
+- **Rotation (D-108, V17).** `rotation` is whole degrees clockwise about the shape's centre; `posX`/`posY` stay the unrotated shape's top-left corner, so a turn never moves the centre and a move never changes the angle. It is stored for every shape; the SPA draws `ROUND` tables unrotated. Edited with `updateTable`/`updateVenueItem` under the same `version` check as a move (409 `stale-version`); an unchanged angle doesn't bump the version.
 - **Action endpoints answer 200** (`createTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `renumberTables`) like the other `POST …/<action>` operations (`moveGuests`, `bulkTagGuests`): they return a result for several resources, so there is no single `Location`.
 
 ### B9a. AI seating suggestion (SEAT-18…23, D-101…D-104)
 
-The couple asks an AI (Claude, D-101) for a first seating, previews it, and applies it or throws it away; the couple's **hard constraints** (keep-together / keep-apart rules and pins, D-104) are enforced by a rule checker on the server, never left to the AI. The AI sees aliases only (D-102). Without `ANTHROPIC_API_KEY` on the server the feature is off: `aiSuggestionsAvailable: false`, and `createSeatingSuggestion` → 409 `ai-suggestions-unavailable`; rules, pins and instructions still work.
+The couple asks an AI for a first seating, previews it, and applies it or throws it away; the couple's **hard constraints** (keep-together / keep-apart rules and pins, D-104) are enforced by a rule checker on the server, never left to the AI. The AI sees aliases only (D-102), whichever provider runs it. The server's `weddingflow.seating.ai.provider` picks the AI: the Claude API (D-101, the production provider), a local Ollama model for development (D-113), or `off`; unset, it is Claude when `ANTHROPIC_API_KEY` is set and off otherwise. The API is the same for every provider. With no provider configured the feature is off: `aiSuggestionsAvailable: false`, and `createSeatingSuggestion` → 409 `ai-suggestions-unavailable`; rules, pins and instructions still work. A provider that is configured but unreachable (for example Ollama not running) doesn't change `aiSuggestionsAvailable`; the suggestion fails with `AI_UNAVAILABLE`.
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
@@ -649,7 +652,7 @@ type AppliedSeatingSuggestion = { suggestionId: UUID; seated: number; unseated: 
                                   skipped: { guestId: UUID; reason: UnplacedReason }[]; planChanged: boolean };
 ```
 
-- **Life cycle.** `PENDING` (created) → `RUNNING` (the run read the plan) → `READY` (a checked draft) or `FAILED` (`errorCode`: `NO_TABLES`, `NOTHING_TO_SEAT`, `AI_REFUSED`, `AI_INCOMPLETE`, `AI_INVALID_OUTPUT`, `AI_UNAVAILABLE`, `TIMED_OUT`, `INTERNAL_ERROR`); `READY` → `APPLIED`. A run older than 10 minutes reads as `FAILED`/`TIMED_OUT` (lazily: no cross-tenant job) and its late result is dropped. Finished suggestions are deleted 30 days after creation, at the wedding's next create.
+- **Life cycle.** `PENDING` (created) → `RUNNING` (the run read the plan) → `READY` (a checked draft) or `FAILED` (`errorCode`: `NO_TABLES`, `NOTHING_TO_SEAT`, `AI_REFUSED`, `AI_INCOMPLETE`, `AI_INVALID_OUTPUT`, `AI_UNAVAILABLE`, `TIMED_OUT`, `INTERNAL_ERROR`; `AI_REFUSED` comes from Claude only, since Ollama has no refusal signal); `READY` → `APPLIED`. A run older than 10 minutes reads as `FAILED`/`TIMED_OUT` (lazily: no cross-tenant job) and its late result is dropped. Finished suggestions are deleted 30 days after creation, at the wedding's next create.
 - **What the AI gets (D-102).** Aliases created for the request (G1…, H1…, T1…, K1…, V1…; never real ids), households, tag names, age groups, takes-a-seat, tables (number, capacity, free seats, shape, position, couple table), venue items, the seated guests (`FILL_EMPTY`), the rules, the pins (with the tables near a venue item), and the instructions. Never names, emails, phones, notes, dietary notes, meals or RSVP data.
 - **The checker (SEAT-20).** Unknown or repeated aliases are dropped (`droppedAliases`, logged). Then, in order: households together (at the table of a member already seated, else where most of them are; a household larger than every table may split), pins, `TOGETHER`, `APART`, capacity; violators are removed as whole household units and a greedy pass re-seats the unplaced (most constrained first, tag affinity, then the lowest number). Every hard rule holds on the result; a table already over capacity (D-107) is never given anyone. `repaired` counts the guests the checker changed.
 - **Modes.** `FILL_EMPTY`: unseated attending guests around the current seats, which stay. `START_OVER`: every attending guest; the seats flagged needs-attention (D-15) and those of guests not attending stay where they are.

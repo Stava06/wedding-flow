@@ -2,8 +2,8 @@
 -- 2026-12-21; PRD SEAT-24, SEAT-7).
 -- Design: docs/database/DATABASE_DESIGN.md §4.5 (seating.seat_assignment);
 --         docs/database/CONCURRENCY.md §2a, §6; docs/architecture/LLD.md §6.5.
--- Version assigned by the orchestrator (MIGRATIONS §3). V17 is reserved for the floor-map rotation
--- (D-108): under outOfOrder=false this file must merge after V17.
+-- Version assigned by the orchestrator (MIGRATIONS §3). V17 is the floor-map rotation
+-- (D-108), merged first as outOfOrder=false requires.
 --
 -- A seated infant whose table no longer holds an attending non-infant member of its household
 -- (an adult changed to an infant, a parent moved to another household, deleted or erased, or every

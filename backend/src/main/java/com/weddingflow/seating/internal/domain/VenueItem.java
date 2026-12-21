@@ -50,6 +50,9 @@ public class VenueItem {
     @Column(name = "height", nullable = false)
     private int height;
 
+    @Column(name = "rotation", nullable = false)
+    private short rotation;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
@@ -90,10 +93,11 @@ public class VenueItem {
         posY = fields.posY();
         width = fields.width();
         height = fields.height();
+        rotation = (short) fields.rotation();
     }
 
     public VenueItemFields fields() {
-        return new VenueItemFields(kind, label, posX, posY, width, height);
+        return new VenueItemFields(kind, label, posX, posY, width, height, rotation);
     }
 
     public UUID id() {

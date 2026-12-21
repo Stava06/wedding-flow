@@ -26,6 +26,7 @@ import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
+import { AiAssistantButton } from './ai/AiAssistantButton';
 import { FloorMap, type FloorMapEditing } from './FloorMap';
 import { GroupTablesDialog, type GroupRequest } from './GroupTablesDialog';
 import { DeleteVenueItemDialog, RenumberDialog, VenueItemDialog } from './LayoutDialogs';
@@ -378,7 +379,7 @@ export function SeatingPage() {
   }, []);
 
   /**
-   * Saves a moved table or venue item on the floor map (D-99): optimistic, then the versioned
+   * Saves a moved or rotated table or venue item on the floor map (D-99, D-108): optimistic, then the versioned
    * PATCH; `stale-version` (someone changed it meanwhile) snaps it back with an explanation. Saves
    * of one node run one after another, and each reads the node's version from the cache when it
    * starts, where the previous save's response has put it, so quick moves never collide with
@@ -468,7 +469,7 @@ export function SeatingPage() {
                         ? candidate
                         : keepPosition
                           ? { ...candidate, version: saved.version }
-                          : { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY },
+                          : { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY, rotation: saved.rotation },
                     ),
                   });
                 },
@@ -484,7 +485,11 @@ export function SeatingPage() {
                   return (latest, keepPosition) => ({
                     ...latest,
                     venueItems: latest.venueItems.map((candidate) =>
-                      candidate.id !== saved.id ? candidate : keepPosition ? { ...saved, posX: candidate.posX, posY: candidate.posY } : saved,
+                      candidate.id !== saved.id
+                        ? candidate
+                        : keepPosition
+                          ? { ...saved, posX: candidate.posX, posY: candidate.posY, rotation: candidate.rotation }
+                          : saved,
                     ),
                   });
                 },
@@ -593,6 +598,7 @@ export function SeatingPage() {
               {t('seating.print.link')}
             </Link>
           )}
+          <AiAssistantButton />
         </div>
         {canvasFits && (
           <ToggleButtonGroup

@@ -120,8 +120,16 @@ services:
       # X-Forwarded-* are trusted from Caddy's fixed address only (HLD §9.2, TM-S6). The /32 is
       # required: Tomcat reads a value without "/" as a regex, not as an address.
       WF_TRUSTED_PROXIES: ${WF_CADDY_IP:-10.231.88.10}/32
-      # Optional, paid (D-101): the AI seating suggestion is off when this is empty.
+      # Optional (D-101, D-113): the AI seating suggestion. Provider unset = Claude when the key is
+      # set, else off. `ollama` calls a local Ollama on the host (Colima and Docker Desktop forward
+      # host.docker.internal to the Mac's localhost; see backend/README.md for Linux).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      WF_SEATING_AI_PROVIDER: ${WF_SEATING_AI_PROVIDER:-}
+      WF_OLLAMA_BASE_URL: ${WF_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      WF_OLLAMA_MODEL: ${WF_OLLAMA_MODEL:-qwen3:8b}
+    # Makes host.docker.internal resolve on a Linux Docker Engine too (Colima and Docker Desktop
+    # already define it).
+    extra_hosts: ["host.docker.internal:host-gateway"]
     networks:
       default: {}
       edge: {}

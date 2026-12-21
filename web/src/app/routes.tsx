@@ -34,6 +34,7 @@ const InvitationDetailPage = lazy(() =>
 );
 const SeatingPage = lazy(() => import('../pages/seating/SeatingPage').then((m) => ({ default: m.SeatingPage })));
 const SeatingSetupPage = lazy(() => import('../pages/seating/SeatingSetupPage').then((m) => ({ default: m.SeatingSetupPage })));
+const SeatingSuggestPage = lazy(() => import('../pages/seating/ai/SeatingSuggestPage').then((m) => ({ default: m.SeatingSuggestPage })));
 const SeatingPrintPage = lazy(() => import('../pages/seating/SeatingPrintPage').then((m) => ({ default: m.SeatingPrintPage })));
 const DangerPage = lazy(() => import('../pages/settings/DangerPage').then((m) => ({ default: m.DangerPage })));
 
@@ -97,6 +98,7 @@ export const routes: RouteObject[] = [
               lazyRoute('seating', SeatingPage),
               lazyRoute('seating/setup', SeatingSetupPage),
               lazyRoute('seating/print', SeatingPrintPage),
+              lazyRoute('seating/suggest', SeatingSuggestPage),
               lazyRoute('settings', SettingsPage),
               lazyRoute('settings/members', MembersPage),
               lazyRoute('settings/danger', DangerPage),

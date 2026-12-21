@@ -316,6 +316,61 @@ class SeatingLayoutEndpointIT extends AbstractPostgresIT {
         assertThat(api.delete(alice, path + "/venue-items/" + floor.id()).problem()).isEqualTo("not-found");
     }
 
+    // ---- D-108: rotation ----------------------------------------------------------------------
+
+    @Test
+    void tablesAndVenueItemsRotateWithinZeroTo359AndKeepTheirPosition() throws Exception {
+        Response rect = table(Map.of("capacity", 12, "shape", "RECT", "posX", 400, "posY", 200));
+        assertThat(rect.body().get("rotation").asInt()).isZero();
+        Response turned = api.patchJson(alice, path + "/tables/" + rect.id(), Map.of("rotation", 90, "version", 0));
+        assertThat(turned.status()).isEqualTo(200);
+        assertThat(turned.body().get("rotation").asInt()).isEqualTo(90);
+        assertThat(turned.body().get("posX").asInt()).isEqualTo(400);
+        assertThat(turned.body().get("version").asLong()).isEqualTo(1);
+        // the same angle again changes nothing, so the version stays
+        assertThat(api.patchJson(alice, path + "/tables/" + rect.id(), Map.of("rotation", 90, "version", 1))
+                .body().get("version").asLong()).isEqualTo(1);
+        // an old version is refused, the angle is not lost
+        assertThat(api.patchJson(alice, path + "/tables/" + rect.id(), Map.of("rotation", 0, "version", 0))
+                .problem()).isEqualTo("stale-version");
+        // a shape change keeps the angle (the SPA draws ROUND unrotated)
+        Response round = api.patchJson(alice, path + "/tables/" + rect.id(), Map.of("shape", "ROUND", "version", 1));
+        assertThat(round.body().get("rotation").asInt()).isEqualTo(90);
+
+        Map<String, Object> outOfRange = new HashMap<>(Map.of("rotation", 360, "version", 2));
+        assertThat(api.patchJson(alice, path + "/tables/" + rect.id(), outOfRange).fieldErrors())
+                .containsEntry("/rotation", "OUT_OF_RANGE");
+        outOfRange.put("rotation", -15);
+        assertThat(api.patchJson(alice, path + "/tables/" + rect.id(), outOfRange).fieldErrors())
+                .containsEntry("/rotation", "OUT_OF_RANGE");
+        Map<String, Object> cleared = new HashMap<>();
+        cleared.put("rotation", null);
+        cleared.put("version", 2);
+        assertThat(api.patchJson(alice, path + "/tables/" + rect.id(), cleared).fieldErrors())
+                .containsEntry("/rotation", "REQUIRED");
+        assertThat(table(Map.of("capacity", 8, "shape", "RECT", "rotation", 359)).body().get("rotation").asInt())
+                .isEqualTo(359);
+        assertThat(table(Map.of("capacity", 8, "rotation", 400)).fieldErrors())
+                .containsEntry("/rotation", "OUT_OF_RANGE");
+
+        Response stage = api.postJson(alice, path + "/venue-items", Map.of("kind", "STAGE", "rotation", 270));
+        assertThat(stage.body().get("rotation").asInt()).isEqualTo(270);
+        Response resized = api.patchJson(alice, path + "/venue-items/" + stage.id(),
+                Map.of("rotation", 15, "width", 600, "height", 200, "version", 0));
+        assertThat(resized.body().get("rotation").asInt()).isEqualTo(15);
+        assertThat(resized.body().get("width").asInt()).isEqualTo(600);
+        assertThat(api.patchJson(alice, path + "/venue-items/" + stage.id(), Map.of("rotation", 360, "version", 1))
+                .fieldErrors()).containsEntry("/rotation", "OUT_OF_RANGE");
+        assertThat(api.patchJson(alice, path + "/venue-items/" + stage.id(), Map.of("rotation", 30, "version", 0))
+                .problem()).isEqualTo("stale-version");
+
+        JsonNode plan = api.get(viewer, path).body();
+        assertThat(plan.get("tables").get(0).get("rotation").asInt()).isEqualTo(90);
+        assertThat(plan.get("venueItems").get(0).get("rotation").asInt()).isEqualTo(15);
+        assertThat(count("SELECT count(*) FROM seating.venue_item WHERE id = ? AND rotation = 15", stage.id()))
+                .isEqualTo(1);
+    }
+
     @Test
     void anotherWeddingsVenueItemIsNotFound() throws Exception {
         User bob = api.signIn("bob");
