@@ -216,7 +216,8 @@ export function SearchableSelect({
   help,
   required,
   readOnly = false,
-}: Omit<CommonProps, 'maxLength'> & { options: readonly Choice[] }) {
+  dir = 'ltr',
+}: Omit<CommonProps, 'maxLength'> & { options: readonly Choice[]; dir?: 'auto' | 'ltr' }) {
   const { t } = useI18n();
   return (
     <ComboBox
@@ -235,7 +236,7 @@ export function SearchableSelect({
     >
       <FieldLabel label={label} required={required} />
       <div className="flex gap-1">
-        <Input dir="ltr" className={inputClass} />
+        <Input dir={dir} className={inputClass} />
         <Button aria-label={t('form.showOptions')} className="inline-flex size-control shrink-0 items-center justify-center rounded-md border border-line-strong">
           <span aria-hidden="true">▾</span>
         </Button>

@@ -139,6 +139,8 @@ export function installMockApi(): void {
     // The seating plan (slice 7.8): no tables yet by default.
     [`GET /api/v1/weddings/${WEDDING_ID}/seating`, () => json({ planId: null, defaultTableCapacity: 10, planVersion: 0, tables: [], guests: [], venueItems: [] })],
     [`GET /api/v1/weddings/${WEDDING_ID}/seating/attention`, () => json([])],
+    // The AI seating assistant's preferences (the toolbar button reads `aiSuggestionsAvailable`): off by default.
+    [`GET /api/v1/weddings/${WEDDING_ID}/seating/preferences`, () => json({ instructions: null, version: 0, rules: [], pins: [], aiSuggestionsAvailable: false })],
     // The dashboard (slice 7.7, the wedding's index route) and the invitations' filter-chip counts.
     [`GET /api/v1/weddings/${WEDDING_ID}/dashboard`, () => json(dashboard())],
     // The read-only banner lists members (ownerless line); by default the caller is the owner.
