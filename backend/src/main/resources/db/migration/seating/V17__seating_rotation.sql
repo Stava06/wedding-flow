@@ -1,6 +1,6 @@
--- V16: rotation of tables and venue items on the floor map (D-108, SEAT-16/17).
+-- V17: rotation of tables and venue items on the floor map (D-108, SEAT-16/17).
 -- Design: docs/database/DATABASE_DESIGN.md §4.5. Version assigned by the orchestrator
--- (MIGRATIONS §3; V14 and V15 are taken by other slices).
+-- (MIGRATIONS §3; V14–V16 are taken by other slices).
 --
 -- rotation: degrees clockwise about the shape's centre, 0–359, a whole number. The SPA rotates in
 -- 15° steps but any whole angle is valid (the couple can type one). Stored for every shape: a
