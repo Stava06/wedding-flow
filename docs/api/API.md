@@ -266,6 +266,7 @@ type Wedding = {
   eventDate: LocalDate; startTime: LocalTime | null; timeZone: string; venueName: string | null;
   venueAddress: string | null; currency: string; rsvpDeadline: LocalDate | null;
   expectedGuestCount: number | null; locale: Locale; invitationMessage: string | null;
+  contactEmail: string | null;   // slice 7.9 (D-85): the couple's address, Reply-To of guest emails
   status: WeddingStatus; completedAt: Instant | null; archivedAt: Instant | null; cancelledAt: Instant | null;
   myRole: WeddingRole; version: number; createdAt: Instant; updatedAt: Instant;
 };
@@ -279,6 +280,8 @@ type CreateMealOptionRequest = { name: string; sortOrder?: number };
 type UpdateMealOptionRequest = { name?: string; sortOrder?: number; version: number }; // merge patch
 ```
 Validation (DBD §4.2): `displayName` 1–200; partner names ≤ 200 (`partner1Name` required); `venueName` ≤ 200; `venueAddress` ≤ 500; `invitationMessage` ≤ 2,000 (plain text, rendered escaped and never auto-linked, TM-A5); `expectedGuestCount` 0–5,000; `rsvpDeadline ≤ eventDate`; on create `eventDate ≥ today` in `timeZone`; meal `name` 1–100, `sortOrder` 0–1,000.
+
+**Contact email (slice 7.9, A-09, D-85).** `contactEmail` is optional on create and in the merge patch (`null` or blank clears it), trimmed, case kept, and refused with `INVALID_EMAIL` unless it is one ASCII address in the HTML Standard's "valid email address" shape (the `<input type="email">` rule; no leading, trailing or doubled dot in the local part; at most 320 characters). That is stricter than §A4's general rule because it becomes a `Reply-To` header, which the SMTP transport parses strictly: a typo must fail the save, not the guests' emails. Every member reads it (it's in `Wedding`); `EDITOR`+ set it, like the other details. When set, `INVITATION` and `RSVP_CONFIRMATION` emails carry it as `Reply-To`, read at render time (so a change applies to every email not yet sent); when not set they have none. The RSVP page never shows it (UX.md §6.15), and co-owner invite emails (`MEMBER_INVITE`) don't use it.
 
 ### B4. Households, guests, tags, bulk actions, erasure (GST-1…4, GST-8/9, PRV-3, D-27, D-38)
 
@@ -443,7 +446,7 @@ Validation: `mealOptionId` and `dietaryNotes` only when `attending` (DB CHECKs),
 - Every invalid-link cause is byte-identical: the exception handler now writes the Problem members in the same order as the filters' writer (AT-03).
 - Erased members (PRV-3) aren't on the form and aren't touched by it; an erased plus-one keeps its slot, so `plusOneAllowance` is the allowance minus erased plus-ones. A plus-one listed with `existingId` is updated (name, age group); one left out is removed (CONC §7).
 - `PUT` validation codes: `REQUIRED`, `DUPLICATE_VALUE`, `ONLY_WHEN_ATTENDING`, `TOO_LONG` (notes > 500), `INVALID_CHARACTERS`, `MEAL_NOT_ACTIVE`, `TOO_MANY_PLUS_ONES`; `stale-rsvp` carries `currentRsvpVersion`, `rsvp-closed` carries `deadline`. A deferred FK failing at commit on the public path is `stale-rsvp`.
-- The `RSVP_CONFIRMATION` summary (D-18) lists each member's answer and meal; it has no link and no dietary notes.
+- The `RSVP_CONFIRMATION` summary (D-18) lists each member's answer and meal; it has no link and no dietary notes. It is written in the wedding's language (A-09) and, from slice 7.9, carries the couple's `contactEmail` as `Reply-To` when set (D-85).
 
 ### B8. Dashboard (DSH-1…4, DSH-6)
 

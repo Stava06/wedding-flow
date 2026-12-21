@@ -211,6 +211,7 @@ public interface WeddingAccess {
 public interface WeddingQueries {
     WeddingSummary summary(WeddingId id);                          // context wedding only (RLS)
     Optional<PublicWeddingDetails> publicDetails(WeddingId id);    // RSVP page, invitation email (built in 7.4; empty if deleted)
+    Optional<String> guestReplyTo(WeddingId id);                   // the couple's contact email, Reply-To of guest emails (7.9, A-09, D-85)
     RsvpWindow rsvpWindow(WeddingId id);
     List<MealOptionView> mealOptions(WeddingId id, boolean includeRetired);
     boolean isActiveMealOption(WeddingId id, MealOptionId option);
@@ -219,6 +220,9 @@ public record PublicWeddingDetails(String displayName, String partner1, Optional
         LocalDate eventDate, Optional<LocalTime> startTime, ZoneId zone,
         Optional<String> venueName, Optional<String> venueAddress, Locale locale,
         Optional<String> invitationMessage, WeddingStatus status) { }   // status added in 7.4: INV-7 checks
+// The couple's contact email isn't in PublicWeddingDetails on purpose: the RSVP page never shows it
+// (UX.md §6.15). Only the two guest-email renderers read it, through guestReplyTo, at render time,
+// so a change applies to every email not yet sent (slice 7.9).
 
 // Events published by wedding (records in com.weddingflow.wedding)
 public record WeddingStatusChanged(WeddingId weddingId, WeddingStatus from, WeddingStatus to,
@@ -367,7 +371,7 @@ public record RsvpSubmitted(WeddingId weddingId, InvitationId invitationId, Hous
 - `totals`, returning `RsvpTotals(attending, declined, attendingByMeal, attendingWithoutMeal)`.
 
 `answersForExport` and `attendingCounts` arrive with their consumers. `Attendance` is an enum nested in `RsvpQueries`. One internal service, `InvitationReadQueries`, implements both interfaces.
-It implements `GuestFacetProvider` (`RSVP_STATUS`, and `MEAL` for G-1), `GuestAnswerProvider` (G-1, D-57) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`). **RSVP history for a `VIEWER` (D-57, D-67).** The diff builder (`HouseholdRsvp`) writes one `changes` entry per changed field, plus-ones included (a plus-one added or removed is a set of per-field entries), so dietary text only ever appears in entries with `field = 'dietaryNotes'`. For a `VIEWER` caller `listRsvpSubmissions` selects `jsonb_path_query_array(changes, '$[*] ? (@.field != "dietaryNotes")') AS changes` instead of `changes`, so the note text is never read from the database (a scrubbed `NULL` stays `NULL`, the function being strict); `EDITOR`+ select the column. Every accepted `PUT` inserts exactly one `rsvp_submission`, also when nothing changed (CONC §5 step 7), so a `VIEWER`'s empty `changes: []` looks the same for a notes-only edit and for a save without changes. The invitation list fills `memberCount` from `GuestQueries.householdSummaries` (one query for the wedding, which also gives the names to filter and sort by in memory, slice 7.4) and `attendingCount` from `attendingCounts` (slice 7.5; 0 until then) (G-5).
+It implements `GuestFacetProvider` (`RSVP_STATUS`, and `MEAL` for G-1), `GuestAnswerProvider` (G-1, D-57) and `EmailContentProvider` (`INVITATION`, `RSVP_CONFIRMATION`). Both renderers write in the wedding's language (A-09) and set `Reply-To` to `WeddingQueries.guestReplyTo` when the wedding has a contact email (D-85, slice 7.9); without one the email has no `Reply-To`. Every user value in the HTML part is escaped and wrapped in `<bdi>`. **RSVP history for a `VIEWER` (D-57, D-67).** The diff builder (`HouseholdRsvp`) writes one `changes` entry per changed field, plus-ones included (a plus-one added or removed is a set of per-field entries), so dietary text only ever appears in entries with `field = 'dietaryNotes'`. For a `VIEWER` caller `listRsvpSubmissions` selects `jsonb_path_query_array(changes, '$[*] ? (@.field != "dietaryNotes")') AS changes` instead of `changes`, so the note text is never read from the database (a scrubbed `NULL` stays `NULL`, the function being strict); `EDITOR`+ select the column. Every accepted `PUT` inserts exactly one `rsvp_submission`, also when nothing changed (CONC §5 step 7), so a `VIEWER`'s empty `changes: []` looks the same for a notes-only edit and for a save without changes. The invitation list fills `memberCount` from `GuestQueries.householdSummaries` (one query for the wedding, which also gives the names to filter and sort by in memory, slice 7.4) and `attendingCount` from `attendingCounts` (slice 7.5; 0 until then) (G-5).
 
 **Public RSVP surface** (`/api/v1/public/rsvp`, `Authorization: Invitation <token>`, §9.3):
 ```java

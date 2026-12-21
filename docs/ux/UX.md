@@ -278,7 +278,7 @@ Covered in §6.5–6.6; export is also on the read-only banner for E+.
 - VIEWER and read-only: canvas without drag, menus or "Add table".
 
 ### 6.11 Settings: details, meal options, tags (`/weddings/:wid/settings`)
-- **Details:** the create form's fields, edited with `updateWedding` (merge patch with `version`). Changing `eventDate`, `timeZone` or `rsvpDeadline` shows an inline note: "Guests' deadline and the archive date will follow the new values."
+- **Details:** the create form's fields, edited with `updateWedding` (merge patch with `version`). Changing `eventDate`, `timeZone` or `rsvpDeadline` shows an inline note: "Guests' deadline and the archive date will follow the new values." The fields include "Your contact email" (slice 7.9, D-85; optional, also on create step 2 "Details for guests"): an `email` input, `dir="ltr"`, with the help text "Optional. When guests reply to their invitation or RSVP confirmation email, the reply comes to this address. It isn't shown on the guests' RSVP page." Client-side check `INVALID_EMAIL` with the server's rule; emptying it clears it (`null`).
 - **Meal options:** an ordered list (`sortOrder`), add (≤ 20 active), rename, reorder (up/down buttons; drag is an enhancement), "Retire" (not delete): "Guests who chose it keep their choice; it won't be offered any more." Retired options are listed under "Retired" with their counts from the dashboard. `name-taken` → field error.
 - **Tags:** list with `guestCount`, rename, delete ("Removes the tag from 23 guests"). `name-taken` → field error.
 - VIEWER: all read-only.

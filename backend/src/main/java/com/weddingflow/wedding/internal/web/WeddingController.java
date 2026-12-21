@@ -100,7 +100,8 @@ class WeddingController {
                 patch.has("rsvpDeadline") ? p.rsvpDeadline() : d.rsvpDeadline(),
                 patch.has("expectedGuestCount") ? p.expectedGuestCount() : d.expectedGuestCount(),
                 patch.has("locale") ? p.locale() : d.locale(),
-                patch.has("invitationMessage") ? p.invitationMessage() : d.invitationMessage());
+                patch.has("invitationMessage") ? p.invitationMessage() : d.invitationMessage(),
+                patch.has("contactEmail") ? p.contactEmail() : d.contactEmail());
         return WeddingResponse.of(weddings.update(WeddingId.of(weddingId),
                 new WeddingChanges(apply, p.version())));
     }

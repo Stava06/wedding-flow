@@ -51,6 +51,7 @@ export type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? ne
 export type Shape<T> = { [K in keyof T]-?: K extends RequiredKeys<T> ? 'required' : 'optional' };
 
 const CREATE_WEDDING: Shape<CreateWeddingRequest> = {
+  contactEmail: 'optional',
   currency: 'required',
   displayName: 'required',
   eventDate: 'required',
@@ -66,6 +67,7 @@ const CREATE_WEDDING: Shape<CreateWeddingRequest> = {
   venueName: 'optional',
 };
 const UPDATE_WEDDING: Shape<UpdateWeddingRequest> = {
+  contactEmail: 'optional',
   currency: 'optional',
   displayName: 'optional',
   eventDate: 'optional',
@@ -140,6 +142,7 @@ export function weddingFixture(overrides: Partial<Wedding> = {}): Wedding {
     expectedGuestCount: 120,
     locale: 'en',
     invitationMessage: null,
+    contactEmail: null,
     status: 'PLANNING',
     completedAt: null,
     archivedAt: null,
@@ -462,6 +465,7 @@ export class FakeBff {
       rsvpDeadline: request.rsvpDeadline ?? null,
       expectedGuestCount: request.expectedGuestCount ?? null,
       invitationMessage: request.invitationMessage ?? null,
+      contactEmail: request.contactEmail ?? null,
       locale: request.locale ?? 'en',
       version: 0,
     });

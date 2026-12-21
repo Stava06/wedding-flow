@@ -26,13 +26,13 @@ class WeddingDetailsTest {
 
     private static WeddingDetails valid() {
         return new WeddingDetails("Dana & Noa", "Dana", "Noa", LocalDate.parse("2027-06-01"), LocalTime.of(19, 30),
-                "Asia/Jerusalem", "Venue", "Address", "ILS", LocalDate.parse("2027-05-01"), 120, "he", "Hi");
+                "Asia/Jerusalem", "Venue", "Address", "ILS", LocalDate.parse("2027-05-01"), 120, "he", "Hi", "dana.noa@example.test");
     }
 
     private static WeddingDetails with(String displayName, LocalDate eventDate, String timeZone, String currency,
                                        LocalDate rsvpDeadline, Integer count, String locale, String message) {
         return new WeddingDetails(displayName, "Dana", null, eventDate, null, timeZone, null, null, currency,
-                rsvpDeadline, count, locale, message);
+                rsvpDeadline, count, locale, message, null);
     }
 
     @Test
@@ -43,7 +43,7 @@ class WeddingDetailsTest {
     @Test
     void textIsTrimmedNfcNormalizedAndBlankOptionalsBecomeNull() {
         WeddingDetails d = new WeddingDetails("  Cafe\u0301 \r\n", " Dana ", "  ", LocalDate.parse("2027-06-01"),
-                LocalTime.of(19, 30, 42, 5), " UTC ", "", " ", " ILS ", null, null, " en ", "line1\r\nline2 ");
+                LocalTime.of(19, 30, 42, 5), " UTC ", "", " ", " ILS ", null, null, " en ", "line1\r\nline2 ", "  ");
         assertThat(d.displayName()).isEqualTo("Caf\u00e9");
         assertThat(d.partner1Name()).isEqualTo("Dana");
         assertThat(d.partner2Name()).isNull();
@@ -54,12 +54,13 @@ class WeddingDetailsTest {
         assertThat(d.locale()).isEqualTo("en");
         assertThat(d.invitationMessage()).isEqualTo("line1\nline2");
         assertThat(d.startTime()).isEqualTo(LocalTime.of(19, 30));
+        assertThat(d.contactEmail()).isNull();
     }
 
     @Test
     void requiredFieldsAreReportedTogether() {
         WeddingDetails d = new WeddingDetails(" ", null, null, null, null, null, null, null, null, null, null, null,
-                null);
+                null, null);
         assertThat(codes(d, true)).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "/displayName", "REQUIRED", "/partner1Name", "REQUIRED", "/eventDate", "REQUIRED",
                 "/timeZone", "REQUIRED", "/currency", "REQUIRED", "/locale", "REQUIRED"));
@@ -111,6 +112,18 @@ class WeddingDetailsTest {
                 .containsExactly(Map.entry("/eventDate", "DATE_IN_PAST"));
         // An edit may keep a past date.
         assertThat(codes(with("W", march1.minusYears(1), "UTC", "ILS", null, null, "en", null), false)).isEmpty();
+    }
+
+    /** D-85: the couple's contact email is optional, trimmed, keeps its case, and must be one address. */
+    @Test
+    void theContactEmailIsOptionalAndMustBeOneAddress() {
+        WeddingDetails ok = new WeddingDetails("W", "Dana", null, LocalDate.parse("2027-06-01"), null, "UTC", null, null,
+                "ILS", null, null, "en", null, " Dana@Example.test ");
+        assertThat(ok.contactEmail()).isEqualTo("Dana@Example.test");
+        assertThat(codes(ok, true)).isEmpty();
+        WeddingDetails bad = new WeddingDetails("W", "Dana", null, LocalDate.parse("2027-06-01"), null, "UTC", null,
+                null, "ILS", null, null, "en", null, "a@example.test, b@example.test");
+        assertThat(codes(bad, true)).containsExactly(Map.entry("/contactEmail", "INVALID_EMAIL"));
     }
 
     @Test

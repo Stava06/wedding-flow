@@ -72,6 +72,15 @@ describe('wedding form validation (API.md §B3, PROBLEM_TYPES §5)', () => {
     expect(validateWedding(valid({ eventDate: '2026-12-17', timeZone: 'America/New_York' }), { creating: true, now: late })).toEqual({});
   });
 
+  it('checks the couple contact email like the server (D-85: a Reply-To header)', () => {
+    for (const ok of ['couple@example.test', ' Dana.Noa@Example.test ', "o'brien+wedding@mail.example.co.il"]) {
+      expect(validateWedding(valid({ contactEmail: ok }), { creating: true, now: NOW })).toEqual({});
+    }
+    for (const bad of ['couple', 'couple@localhost', 'a b@example.test', 'x@example.test, y@example.test', 'a..b@example.test', 'x(y)@example.test', 'dana@דוגמה.test']) {
+      expect(validateWedding(valid({ contactEmail: bad }), { creating: true, now: NOW }), bad).toEqual({ contactEmail: 'INVALID_EMAIL' });
+    }
+  });
+
   it('keeps line breaks in the invitation message only', () => {
     expect(validateWedding(valid({ invitationMessage: 'Line 1\nLine 2' }), { creating: true, now: NOW })).toEqual({});
     expect(validateWedding(valid({ venueName: 'A\nB' }), { creating: true, now: NOW })).toEqual({ venueName: 'INVALID_CHARACTERS' });
@@ -97,6 +106,16 @@ describe('request bodies', () => {
     expect(toPatch(base, mine, 3)).toEqual({ version: 3, venueName: null, displayName: 'Dana & Noa Levi' });
     expect(toPatch(base, base, 3)).toEqual({ version: 3 });
     expect(changedFields(base, { ...base, venueName: ' Quinta do Mar ' })).toEqual([]);
+  });
+
+  it('sets, trims and clears the contact email', () => {
+    const base = valuesOf(weddingDetail());
+    expect(base.contactEmail).toBe('');
+    expect(toPatch(base, { ...base, contactEmail: ' couple@example.test ' }, 3)).toEqual({ version: 3, contactEmail: 'couple@example.test' });
+    const set = valuesOf(weddingDetail({ contactEmail: 'couple@example.test' }));
+    expect(toPatch(set, { ...set, contactEmail: '' }, 4)).toEqual({ version: 4, contactEmail: null });
+    expect(toCreateRequest(valid({ contactEmail: 'couple@example.test' }))).toMatchObject({ contactEmail: 'couple@example.test' });
+    expect(toCreateRequest(valid())).not.toHaveProperty('contactEmail');
   });
 
   it('suggests the display name from the partner names', () => {

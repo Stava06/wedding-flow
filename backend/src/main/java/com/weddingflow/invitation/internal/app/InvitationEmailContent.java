@@ -98,12 +98,14 @@ class InvitationEmailContent implements EmailContentProvider {
             return new RenderOutcome.Cancel(LINK_UNREADABLE);
         }
         String link = appBaseUrl + "/rsvp#" + token.get().encoded();
+        Optional<String> replyTo = weddings.guestReplyTo(wedding);   // A-09, D-85
         return "he".equals(request.locale().getLanguage())
-                ? hebrew(details.get(), household.displayName(), link)
-                : english(details.get(), household.displayName(), link);
+                ? hebrew(details.get(), household.displayName(), link, replyTo)
+                : english(details.get(), household.displayName(), link, replyTo);
     }
 
-    private static RenderOutcome.Render english(PublicWeddingDetails w, String household, String link) {
+    private static RenderOutcome.Render english(PublicWeddingDetails w, String household, String link,
+                                                Optional<String> replyTo) {
         String couple = couple(w, " & ");
         String when = date(w, Locale.ENGLISH) + w.startTime().map(t -> " at " + t).orElse("");
         String where = venue(w);
@@ -128,10 +130,11 @@ class InvitationEmailContent implements EmailContentProvider {
         w.invitationMessage().ifPresent(m -> html.append("<p>").append(paragraph(m)).append("</p>\n"));
         html.append("<p><a href=\"").append(escape(link)).append("\">Reply to the invitation</a></p>\n")
                 .append("<p>This link is personal to your household. Please don't forward it.</p>\n");
-        return new RenderOutcome.Render(subject, text.toString(), html.toString(), Optional.empty());
+        return new RenderOutcome.Render(subject, text.toString(), html.toString(), replyTo);
     }
 
-    private static RenderOutcome.Render hebrew(PublicWeddingDetails w, String household, String link) {
+    private static RenderOutcome.Render hebrew(PublicWeddingDetails w, String household, String link,
+                                               Optional<String> replyTo) {
         String couple = couple(w, " ו");
         String when = date(w, Locale.forLanguageTag("he")) + w.startTime().map(t -> " בשעה " + t).orElse("");
         String where = venue(w);
@@ -156,7 +159,7 @@ class InvitationEmailContent implements EmailContentProvider {
         w.invitationMessage().ifPresent(m -> html.append("<p><bdi>").append(paragraph(m)).append("</bdi></p>\n"));
         html.append("<p><a href=\"").append(escape(link)).append("\">למענה על ההזמנה</a></p>\n")
                 .append("<p>הקישור אישי למשק הבית שלכם. אנא אל תעבירו אותו הלאה.</p>\n</div>\n");
-        return new RenderOutcome.Render(subject, text.toString(), html.toString(), Optional.empty());
+        return new RenderOutcome.Render(subject, text.toString(), html.toString(), replyTo);
     }
 
     private static String couple(PublicWeddingDetails w, String and) {

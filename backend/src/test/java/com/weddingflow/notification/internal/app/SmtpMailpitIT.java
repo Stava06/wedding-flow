@@ -58,12 +58,12 @@ class SmtpMailpitIT extends AbstractPostgresIT {
 
     /** Same tag as compose.yaml (ADR-002). */
     private static final String MAILPIT_IMAGE = "axllent/mailpit:v1.35.1";
-    private static final int SMTP_PORT = 1025;
-    private static final int HTTP_PORT = 8025;
+    static final int SMTP_PORT = 1025;
+    static final int HTTP_PORT = 8025;
     private static final String FROM = "WeddingFlow <no-reply@weddingflow.invalid>";
 
     @SuppressWarnings("resource") // lives for the JVM; Testcontainers' reaper removes it
-    private static final GenericContainer<?> MAILPIT = startMailpit();
+    static final GenericContainer<?> MAILPIT = startMailpit();
 
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 

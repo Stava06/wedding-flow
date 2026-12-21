@@ -70,6 +70,33 @@ test('edits the details, and on 409 merges with a co-owner’s change', async ({
   expect(bff.weddings.get(WEDDING_ID)).toMatchObject({ venueName: 'Casa Azul', startTime: '17:00', version: 3 });
 });
 
+test('sets and clears the couple contact email used as the guest emails’ Reply-To (D-85)', async ({ page, bff }) => {
+  bff.addWedding();
+  await page.goto(`/weddings/${WEDDING_ID}/settings`);
+  const email = page.getByRole('textbox', { name: /^Your contact email/ });
+  await expect(email).toHaveValue('');
+  await expect(email).toHaveAttribute('dir', 'ltr');
+  await expect(page.getByText(/the reply comes to this address/)).toBeVisible();
+
+  await email.fill('not an email');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Enter an email address like name@example.com.').first()).toBeVisible();
+  expect(bff.calls('PATCH', `/api/v1/weddings/${WEDDING_ID}`)).toHaveLength(0);
+
+  await email.fill(' dana.noa@example.test ');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText(/^Saved · /).first()).toBeVisible();
+  expect(bff.weddings.get(WEDDING_ID)).toMatchObject({ contactEmail: 'dana.noa@example.test', version: 2 });
+
+  await email.fill('');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText(/^Saved · /).first()).toBeVisible();
+  expect(bff.calls('PATCH', `/api/v1/weddings/${WEDDING_ID}`).map((p) => p.body)).toEqual([
+    { version: 1, contactEmail: 'dana.noa@example.test' },
+    { version: 2, contactEmail: null },
+  ]);
+});
+
 test('invites a co-owner and revokes the invite', async ({ page, bff }) => {
   bff.addWedding();
   await page.goto(`/weddings/${WEDDING_ID}/settings/members`);

@@ -16,12 +16,13 @@ import com.weddingflow.shared.TextInput;
 /**
  * The editable details of a wedding (WED-1, API.md §B3), normalized per API.md §A4 (trimmed,
  * NFC). {@link #validate} applies the domain rules that Bean Validation can't express; the
- * limits repeat the V6 CHECKs, so a {@code 23514} can only mean a bug (LLD §10).
+ * limits repeat the V6 and V12 CHECKs, so a {@code 23514} can only mean a bug (LLD §10).
+ * {@code contactEmail} is the couple's address, the {@code Reply-To} of guest emails (A-09, D-85).
  */
 public record WeddingDetails(String displayName, String partner1Name, String partner2Name, LocalDate eventDate,
                              LocalTime startTime, String timeZone, String venueName, String venueAddress,
                              String currency, LocalDate rsvpDeadline, Integer expectedGuestCount, String locale,
-                             String invitationMessage) {
+                             String invitationMessage, String contactEmail) {
 
     public static final Set<String> LOCALES = Set.of("en", "he");
 
@@ -35,6 +36,7 @@ public record WeddingDetails(String displayName, String partner1Name, String par
         currency = TextInput.normalize(currency);
         locale = TextInput.normalize(locale);
         invitationMessage = emptyToNull(TextInput.normalize(invitationMessage));
+        contactEmail = emptyToNull(TextInput.normalize(contactEmail));
         startTime = startTime == null ? null : startTime.withSecond(0).withNano(0);
     }
 
@@ -50,6 +52,9 @@ public record WeddingDetails(String displayName, String partner1Name, String par
         text(errors, "/venueName", venueName, false, 200, false);
         text(errors, "/venueAddress", venueAddress, false, 500, false);
         text(errors, "/invitationMessage", invitationMessage, false, 2000, true);
+        if (contactEmail != null && !ContactEmailAddress.isValid(contactEmail)) {
+            errors.add("/contactEmail", FieldErrorCode.INVALID_EMAIL);
+        }
         if (eventDate == null) {
             errors.add("/eventDate", FieldErrorCode.REQUIRED);
         }
