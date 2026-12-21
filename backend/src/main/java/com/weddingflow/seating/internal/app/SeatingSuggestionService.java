@@ -315,6 +315,7 @@ public class SeatingSuggestionService {
                 throw SeatingProblems.alreadySeated(seat.getKey());   // SEAT-4 backstop; can't happen under L6
             }
         }
+        family.flagInfantsAt(wedding, tables.stream().map(TableRow::id).toList());                 // D-111 flag, L6 held
         if (suggestions.markApplied(wedding.value(), id, ctx.userId().value(), now) == 0) {
             throw notReady(row.status());
         }

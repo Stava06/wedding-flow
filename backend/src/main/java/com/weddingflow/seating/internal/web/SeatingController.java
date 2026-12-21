@@ -118,7 +118,9 @@ class SeatingController {
 
     @GetMapping(path = "/attention", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(operationId = "listSeatingAttention",
-            summary = "Seated guests who then declined (D-15), oldest first; unassign to resolve")
+            summary = "Seats that need attention, oldest first: guests who declined after being seated (D-15; "
+                    + "unassign to resolve) and infants seated without family (D-111; seat a parent there or "
+                    + "move the infant)")
     @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.NOT_FOUND, ProblemType.TEMPORARILY_UNAVAILABLE,
             ProblemType.INTERNAL_ERROR})
     List<AttentionItemResponse> listSeatingAttention(@PathVariable UUID weddingId) {
