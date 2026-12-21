@@ -324,15 +324,20 @@ export function rotatedBounds(
 }
 
 /**
- * The upright box for a rotated shape's label (D-108: the shape turns, its number and name don't):
- * the shape's horizontal and vertical chords through its centre. 0° gives the shape itself, 90°
- * swaps width and height, a diagonal gives the narrower of the two edges' reach.
+ * The upright box for a rotated shape's label (D-108: the shape turns, its number and name don't).
+ * Its proportions are those of the shape's horizontal and vertical chords through the centre (0°
+ * gives the shape itself, 90° swaps width and height), scaled down until all four corners lie
+ * inside the turned shape: on a diagonal the chords alone reach past its edges (a square at 45°
+ * would get its bounding box, PR #94 review). FloorMap also clips the label to this box.
  */
 export function uprightLabelBox(size: { width: number; height: number }, rotation: number): { width: number; height: number } {
   const { cos, sin } = trig(rotation);
   const chord = (along: number, across: number, c: number, s: number) =>
     Math.min(c === 0 ? Infinity : along / c, s === 0 ? Infinity : across / s);
-  return { width: chord(size.width, size.height, cos, sin), height: chord(size.height, size.width, cos, sin) };
+  const ratio = chord(size.width, size.height, cos, sin) / chord(size.height, size.width, cos, sin);
+  // An upright w × h box turned into the shape's frame spans w·cos + h·sin by w·sin + h·cos.
+  const height = Math.min(size.width / (ratio * cos + sin), size.height / (ratio * sin + cos));
+  return { width: ratio * height, height };
 }
 
 /** The grid cell of a position as announced ("row 3, column 5"), counted from 1 at the origin. */

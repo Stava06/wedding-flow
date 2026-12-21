@@ -341,7 +341,7 @@ export function FloorMap({
                 : 'z-0 border-2 border-dashed border-line-strong bg-sunken';
             const common = `absolute overflow-hidden text-center ${shapeClass}`;
             const label = (
-              <span aria-hidden="true" style={labelStyle} className="absolute flex flex-col items-center justify-center">
+              <span aria-hidden="true" style={labelStyle} className="absolute flex flex-col items-center justify-center overflow-hidden">
                 {content}
               </span>
             );
