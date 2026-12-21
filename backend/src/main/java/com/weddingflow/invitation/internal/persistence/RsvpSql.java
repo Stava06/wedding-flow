@@ -112,9 +112,19 @@ public class RsvpSql {
                 .update();
     }
 
-    /** D-27: the answers of guests who moved to another household (the D-32 FK would fail at commit). */
-    public int deleteResponses(UUID wedding, Collection<UUID> guests) {
-        return jdbc.sql("DELETE FROM invitation.rsvp_response WHERE wedding_id = :wedding AND guest_id = ANY (:guests)")
+    /**
+     * D-100 (amends D-27): the answers of guests who moved to another household go with them. The
+     * rows are re-attached to the target household (and so to its invitation), so the D-32 FK holds
+     * at commit; attendance, meal, notes, {@code answered_at} and {@code submission_id} are kept
+     * (the submission stays in the source household's history, which has no FK to the answer).
+     */
+    public int moveResponses(UUID wedding, Collection<UUID> guests, UUID targetHousehold, Instant now) {
+        return jdbc.sql("""
+                UPDATE invitation.rsvp_response SET household_id = :target, updated_at = :now
+                 WHERE wedding_id = :wedding AND guest_id = ANY (:guests) AND household_id <> :target
+                """)
+                .param("target", targetHousehold)
+                .param("now", utc(now))
                 .param("wedding", wedding)
                 .param("guests", guests.toArray(UUID[]::new))
                 .update();

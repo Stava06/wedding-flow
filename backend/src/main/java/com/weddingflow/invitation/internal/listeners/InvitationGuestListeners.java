@@ -34,8 +34,8 @@ import com.weddingflow.wedding.WeddingRetentionDue;
 
 /**
  * The invitation's life with its household (D-34; LLD §4.2): created with the household (INV-1),
- * versioned when guests move (D-27), deleted with the household or the wedding (D-35), and its
- * token destroyed by retention (PRV-2). All in-transaction listeners run in the producer's
+ * versioned when guests move (D-27; the answers go with the guests, D-100), deleted with the
+ * household or the wedding (D-35), and its token destroyed by retention (PRV-2). All in-transaction listeners run in the producer's
  * transaction; locks follow CONCURRENCY §0.2 (L2 before the producer's L3/L4).
  */
 @Component
@@ -103,8 +103,9 @@ class InvitationGuestListeners {
 
     /**
      * D-27 (LLD §6.6): every source household's invitation and the target's, L2 ascending,
-     * {@code rsvp_version + 1}. The moved guests' answers are deleted in the end phase (L5, after
-     * the move's L3/L4), before the D-32 FK is checked at commit.
+     * {@code rsvp_version + 1}, so open RSVP forms of both get {@code stale-rsvp}. D-100: the moved
+     * guests' answers go with them, re-attached to the target household in the end phase (L5,
+     * after the move's L3/L4), so the D-32 FK holds at commit. The source's history stays as is.
      */
     @EventListener
     @Order(FIRST)
@@ -115,7 +116,8 @@ class InvitationGuestListeners {
         sql.bumpRsvpVersions(event.weddingId().value(), households, event.occurredAt());       // L2
         List<UUID> moved = event.moves().stream().map(m -> m.guestId().value()).toList();
         endOfTransaction.run(GuestHouseholdChanged.INVITATION_END_PHASE_ORDER,
-                () -> rsvp.deleteResponses(event.weddingId().value(), moved));                  // L5
+                () -> rsvp.moveResponses(event.weddingId().value(), moved,
+                        event.targetHouseholdId().value(), event.occurredAt()));               // L5
     }
 
     /**

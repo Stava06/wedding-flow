@@ -9080,7 +9080,9 @@ components:
           minimum: 1
         guests:
           type: array
-          description: Attending or seated guests; the others aren't placeable
+          description: "Attending or seated guests, plus the members without an answer\
+            \ of a household with an attending guest (D-100: shown, not placeable);\
+            \ unseated declined guests are left out"
           items:
             $ref: "#/components/schemas/SeatingGuest"
         planId:
