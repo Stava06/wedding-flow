@@ -17,5 +17,10 @@ public record SendSummary(UUID requestId, List<UUID> queued, List<Skipped> skipp
     public record Skipped(UUID invitationId, SkipReason reason) {
     }
 
-    public enum SkipReason { REVOKED, NO_CONTACT_EMAIL, ALREADY_SENDING }
+    /**
+     * Why an invitation wasn't queued. {@code LINK_UNREADABLE} (D-86): its last email was cancelled
+     * because the stored link can't be decrypted, so another send would fail the same way; only a
+     * regenerate helps (which clears the state, LLD §5.2).
+     */
+    public enum SkipReason { REVOKED, LINK_UNREADABLE, NO_CONTACT_EMAIL, ALREADY_SENDING }
 }

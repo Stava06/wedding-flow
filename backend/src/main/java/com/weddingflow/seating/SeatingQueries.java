@@ -1,5 +1,6 @@
 package com.weddingflow.seating;
 
+import java.util.Map;
 import java.util.Set;
 
 import com.weddingflow.shared.GuestId;
@@ -7,7 +8,7 @@ import com.weddingflow.shared.WeddingId;
 
 /**
  * Read API of the seating module for other modules (LLD §3.5): the dashboard's seating progress
- * (DSH-4, slice 7.7) and who is seated. Joins the caller's transaction and reads only the given
+ * (DSH-4, slice 7.7), who is seated, and at which table for the guest-list export (GST-7). Joins the caller's transaction and reads only the given
  * wedding.
  */
 public interface SeatingQueries {
@@ -16,6 +17,9 @@ public interface SeatingQueries {
     SeatingProgress progress(WeddingId wedding, Set<GuestId> attendingGuests);
 
     Set<GuestId> seatedGuestIds(WeddingId wedding);
+
+    /** GST-7, the export's {@code table} column: each seated guest's table name, in one statement. */
+    Map<GuestId, String> tableNames(WeddingId wedding);
 
     /**
      * @param attendingSeated   attending guests with a seat

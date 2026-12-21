@@ -513,6 +513,7 @@ flowchart TD
     C --> E["Already sent, opened or answered: excluded unless re-send is ticked"]
     C --> F["No contact email: listed, offer Copy link"]
     C --> G["Revoked: listed, cannot send"]
+    C --> G2["Link unreadable (D-86): listed, regenerate first"]
     D --> H{"Confirm Send N emails?"}
     H -- "Cancel" --> A
     H -- "Confirm" --> I["Create Idempotency-Key for this confirmation"]
@@ -536,7 +537,7 @@ flowchart TD
 - **One unconfirmed send per wedding and tab (D-87, PR #56).** While a stored send is unconfirmed, the page keeps it: Send email for a **different** selection doesn't start a new request but opens the blocked-send dialog, "Your last send to N households isn't confirmed yet. Check it before sending again, so no household gets the email twice." with the action **"Check the last send"**, which re-sends the stored ids with the stored key (a finished request is replayed, never sent twice). Only once that check reaches a terminal outcome can a new selection be sent, with a new key. After a reload the banner reads "Your last send may not have finished." with **"Check again"**; its dialog ("Check your last send") says "Checking the send to N households. A send that already finished is not repeated." "Check again" never re-sends under a new key.
 - **Stale key:** a stored send **older than 23 h** is discarded without a request, as above, and the page shows "An earlier send couldn't be confirmed. Check the states below; send again only where needed."
 - Preflight wording for answered households: `RESPONDED` rows are in the "already sent" group, with the extra note "N have already answered; they usually don't need the email again."
-- `ALREADY_SENDING` skips are explained: "3 were already being sent." `NO_CONTACT_EMAIL`: "Add an email or copy their link." `REVOKED`: "Regenerate their link first."
+- `ALREADY_SENDING` skips are explained: "3 were already being sent." `NO_CONTACT_EMAIL`: "Add an email or copy their link." `REVOKED`: "Regenerate their link first." `LINK_UNREADABLE` (D-86; in the preflight too, for rows whose `deliveryStatus` is `FAILED` with that code, whatever their display state or email): "N skipped: its link must be regenerated. The stored link can't be read, so sending won't help." These rows are never in the ids sent; after Regenerate the row is `NOT_SENT` and can be sent.
 - The provider's daily quota (ADR-006: 100/day on the demo) means a large batch stays `SENDING` for hours; the result says "Emails go out gradually; large batches can take more than a day." (no ETA is available or invented).
 
 ### 10.4 Guest RSVP on mobile (J4, RSVP-1…6, D-22)

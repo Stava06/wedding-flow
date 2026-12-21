@@ -5,11 +5,13 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import de.siegmar.fastcsv.writer.CsvWriter;
 
 import com.weddingflow.guest.AgeGroup;
 import com.weddingflow.guest.GuestQueries.GuestExportRow;
+import com.weddingflow.shared.GuestId;
 
 /**
  * The GST-7 guest export (API.md §B5): the import template's columns, so a round trip works, plus
@@ -24,28 +26,48 @@ public final class GuestCsv {
             "needs_seat", "email", "phone", "tags", "household_email", "household_phone", "plus_one_allowance",
             "notes", "rsvp_status", "meal", "dietary_notes", "table", "origin");
 
-    /** Until answers exist (slice 7.5) every guest is unanswered. */
-    static final String NO_ANSWER = "NO_ANSWER";
+    /**
+     * The read-only columns other modules own (GST-7): {@code rsvp_status} ({@code ATTENDING},
+     * {@code DECLINED} or {@code NO_ANSWER}), the meal option's name, the dietary notes and the
+     * table's name. Empty strings where there is nothing to say.
+     */
+    public record Answers(String rsvpStatus, String meal, String dietaryNotes, String table) {
+
+        /** A guest with no stored answer and no seat. */
+        public static final Answers NONE = new Answers("NO_ANSWER", "", "", "");
+
+        @Override
+        public String toString() {   // never the notes (PII, PRV-1)
+            return "Answers[rsvpStatus=" + rsvpStatus + "]";
+        }
+    }
 
     private static final String BOM = "\uFEFF";
 
     private GuestCsv() {
     }
 
+    /** Every guest unanswered and unseated (a wedding with no answers yet). */
     public static byte[] write(List<GuestExportRow> rows) {
+        return write(rows, Map.of());
+    }
+
+    /** {@code answers} per guest; a guest without an entry gets {@link Answers#NONE}. */
+    public static byte[] write(List<GuestExportRow> rows, Map<GuestId, Answers> answers) {
         StringWriter out = new StringWriter();
         out.write(BOM);
         try (CsvWriter csv = CsvWriter.builder().build(out)) {
-            write(csv, rows);
+            write(csv, rows, answers);
         } catch (IOException e) {
             throw new UncheckedIOException(e);   // a StringWriter doesn't fail
         }
         return out.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private static void write(CsvWriter csv, List<GuestExportRow> rows) {
+    private static void write(CsvWriter csv, List<GuestExportRow> rows, Map<GuestId, Answers> answers) {
         csv.writeRecord(COLUMNS);
         for (GuestExportRow row : rows) {
+            Answers answer = answers.getOrDefault(row.guestId(), Answers.NONE);
             csv.writeRecord(List.of(
                     cell(row.household()),
                     cell(row.firstName()),
@@ -60,10 +82,10 @@ public final class GuestCsv {
                     cell(row.householdPhone().orElse("")),
                     Integer.toString(row.plusOneAllowance()),
                     cell(row.notes().orElse("")),
-                    NO_ANSWER,
-                    "",
-                    "",
-                    "",
+                    answer.rsvpStatus(),
+                    cell(answer.meal()),
+                    cell(answer.dietaryNotes()),
+                    cell(answer.table()),
                     row.origin().name()));
         }
     }

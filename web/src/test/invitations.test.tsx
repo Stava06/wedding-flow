@@ -362,6 +362,27 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     expect(screen.getByRole('menuitem', { name: 'RSVP history' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/invitations/${I4}`);
   });
 
+  it('D-86: the bulk send leaves out links that must be regenerated and says why', async () => {
+    const user = userEvent.setup();
+    const unreadable = invitation(I2, 'The Cohens', { displayState: 'FAILED', deliveryStatus: 'FAILED', lastFailureCode: 'LINK_UNREADABLE', lastSentAt: '2027-06-03T09:00:00Z' });
+    withInvitations([levi(), unreadable]);
+    api.routes.set(`POST ${BASE}/invitations/send`, () => json({ requestId: 'r1', queued: [I1], skipped: [{ invitationId: I2, reason: 'LINK_UNREADABLE' }] }, 202));
+    renderApp(PAGE_PATH);
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Select all 2 on this page' }));
+    await user.click(screen.getByRole('button', { name: 'Send email…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
+    expect(within(dialog).getByText('1 household will get the invitation email.')).toBeInTheDocument();
+    expect(within(dialog).getByText(/^1 skipped: its link must be regenerated\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(plain('The Cohens'))).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
+
+    const result = await screen.findByRole('dialog', { name: 'Invitations queued' });
+    expect(within(result).getByText(/^1 skipped: its link must be regenerated\./)).toBeInTheDocument();
+    const sends = requestsTo(`POST ${BASE}/invitations/send`);
+    expect(JSON.parse(sends[0]?.init.body as string)).toEqual({ invitationIds: [I1] });
+  });
+
   it('discards a pending send of 23 h or older without a request', async () => {
     withInvitations([levi()]);
     sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'old', ids: [I1], createdAt: Date.now() - 23 * 3600_000 }));

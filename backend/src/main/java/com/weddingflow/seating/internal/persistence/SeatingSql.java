@@ -6,7 +6,9 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -232,6 +234,22 @@ public class SeatingSql {
                 .param("wedding", wedding)
                 .query(UUID.class)
                 .list().stream().collect(Collectors.toSet());
+    }
+
+    /** GST-7: seated guest → the table's name, for the export. */
+    public Map<UUID, String> tableNamesBySeatedGuest(UUID wedding) {
+        Map<UUID, String> result = new HashMap<>();
+        jdbc.sql("""
+                SELECT a.guest_id, t.name
+                  FROM seating.seat_assignment a
+                  JOIN seating.seating_table t ON t.wedding_id = a.wedding_id AND t.id = a.table_id
+                 WHERE a.wedding_id = :wedding
+                """)
+                .param("wedding", wedding)
+                .query(rs -> {
+                    result.put(rs.getObject(1, UUID.class), rs.getString(2));
+                });
+        return result;
     }
 
     public Set<UUID> flaggedGuestIds(UUID wedding) {

@@ -227,6 +227,7 @@ const SKIP_REASONS: { reason: SkippedInvitationReason; key: MessageKey }[] = [
   { reason: 'ALREADY_SENDING', key: 'invitations.send.skipped.ALREADY_SENDING' },
   { reason: 'NO_CONTACT_EMAIL', key: 'invitations.send.skipped.NO_CONTACT_EMAIL' },
   { reason: 'REVOKED', key: 'invitations.send.skipped.REVOKED' },
+  { reason: 'LINK_UNREADABLE', key: 'invitations.send.skipped.LINK_UNREADABLE' },
 ];
 
 /**
@@ -456,6 +457,12 @@ function SendDialog({
             <div>
               <p>{t('invitations.send.skipped.REVOKED', { count: check.revoked.length })}</p>
               <NameList names={check.revoked.map((invitation) => invitation.householdName)} />
+            </div>
+          )}
+          {check.unreadable.length > 0 && (
+            <div>
+              <p>{t('invitations.send.skipped.LINK_UNREADABLE', { count: check.unreadable.length })}</p>
+              <NameList names={check.unreadable.map((invitation) => invitation.householdName)} />
             </div>
           )}
           {count > SEND_MAX && <p className="text-danger-fg">{t('invitations.send.tooMany', { max: SEND_MAX })}</p>}

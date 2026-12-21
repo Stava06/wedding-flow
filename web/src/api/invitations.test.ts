@@ -55,6 +55,27 @@ describe('send preflight (UX.md §10.3)', () => {
     expect(idsToSend(check, false)).toEqual(['a', 'b']);
     expect(idsToSend(check, true)).toEqual(['a', 'b', 'c', 'd']);
   });
+
+  it('D-86: leaves out links that must be regenerated, whatever the email or display state', () => {
+    const unreadable = (id: string, displayState: Invitation['displayState'], hasContactEmail = true): Invitation => ({
+      ...invitation(id, displayState, hasContactEmail),
+      deliveryStatus: 'FAILED',
+      lastFailureCode: 'LINK_UNREADABLE',
+    });
+    const check = preflight([
+      invitation('a', 'NOT_SENT'),
+      unreadable('b', 'FAILED'),
+      unreadable('c', 'RESPONDED'),
+      unreadable('d', 'FAILED', false),
+      { ...invitation('e', 'FAILED'), lastFailureCode: 'INVALID_RECIPIENT' },
+      { ...unreadable('f', 'REVOKED'), revokedAt: '2027-06-04T09:00:00Z' },
+    ]);
+    expect(check.unreadable.map((i) => i.id)).toEqual(['b', 'c', 'd']);
+    expect(check.fresh.map((i) => i.id)).toEqual(['a', 'e']);
+    expect(check.noEmail).toEqual([]);
+    expect(check.revoked.map((i) => i.id)).toEqual(['f']);
+    expect(idsToSend(check, true)).toEqual(['a', 'e']);
+  });
 });
 
 describe('the send Idempotency-Key in sessionStorage (§10.3, §12)', () => {

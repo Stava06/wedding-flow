@@ -291,7 +291,8 @@ class InvitationEndpointIT extends AbstractPostgresIT {
      * CONCURRENCY §15.3, D-86: the renderer cancels the email of an invitation whose stored link
      * can't be decrypted (a retired key); {@code EmailCancelled} for the request that queued it
      * moves the invitation to {@code FAILED} with {@code LINK_UNREADABLE} ("link needs
-     * regenerating"), not back to {@code NOT_SENT}. Regenerating fixes it.
+     * regenerating"), not back to {@code NOT_SENT}. A bulk send skips it as {@code LINK_UNREADABLE}
+     * (another email would fail the same way); regenerating clears the state, and then it sends.
      */
     @Test
     void anUnreadableLinkCancelsTheEmailAndTheInvitationFails() throws Exception {
@@ -313,7 +314,20 @@ class InvitationEndpointIT extends AbstractPostgresIT {
         assertThat(view.get("lastFailureCode").asString()).isEqualTo("LINK_UNREADABLE");
         assertThat(view.get("anonymized").asBoolean()).isFalse();
 
-        assertThat(api.postJson(editor, path + "/" + levis + "/regenerate", Map.of()).status()).isEqualTo(200);
+        household("The Cohens", "cohens@example.test", "Avi");
+        UUID cohens = invitationOf("The Cohens");
+        Response bulk = send(editor, Map.of("invitationIds", List.of(levis, cohens)), "k-bulk");
+        assertThat(bulk.status()).isEqualTo(202);
+        assertThat(skipped(bulk)).containsExactly(Map.entry(levis.toString(), "LINK_UNREADABLE"));
+        assertThat(bulk.body().get("queued").values().stream().map(JsonNode::asString).toList())
+                .containsExactly(cohens.toString());
+        assertThat(state(levis)).as("not re-queued").isEqualTo("FAILED");
+        assertThat(count("SELECT count(*) FROM notification.email_message WHERE content_ref = ?", levis)).isEqualTo(1);
+
+        Response regenerated = api.postJson(editor, path + "/" + levis + "/regenerate", Map.of());
+        assertThat(regenerated.status()).isEqualTo(200);
+        assertThat(regenerated.text("deliveryStatus")).isEqualTo("NOT_SENT");
+        assertThat(regenerated.body().get("lastFailureCode").isNull()).isTrue();
         assertThat(skipped(send(editor, Map.of("invitationIds", List.of(levis)), "k2"))).isEmpty();
         assertThat(state(levis)).isEqualTo("SENDING");
         assertThat(api.get(viewer, path + "/" + levis).body().get("lastFailureCode").isNull()).isTrue();

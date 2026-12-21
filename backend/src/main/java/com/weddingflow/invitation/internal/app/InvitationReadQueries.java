@@ -3,6 +3,7 @@ package com.weddingflow.invitation.internal.app;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -20,8 +21,8 @@ import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.WeddingId;
 
 /**
- * {@link InvitationQueries} and {@link RsvpQueries} (LLD §3.4): seating's attendance reads and
- * the dashboard's aggregates (slice 7.7). Join the caller's transaction ({@code MANDATORY}, LLD §7.1).
+ * {@link InvitationQueries} and {@link RsvpQueries} (LLD §3.4): seating's attendance reads, the
+ * dashboard's aggregates (slice 7.7) and the export's answers (GST-7). Join the caller's transaction ({@code MANDATORY}, LLD §7.1).
  */
 @Service
 class InvitationReadQueries implements InvitationQueries, RsvpQueries {
@@ -95,6 +96,17 @@ class InvitationReadQueries implements InvitationQueries, RsvpQueries {
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Set<GuestId> attendingGuestIds(WeddingId wedding) {
         return rsvp.guestsAnswered(wedding.value(), true).stream().map(GuestId::of).collect(Collectors.toSet());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<GuestId, RsvpExportAnswer> answersForExport(WeddingId wedding) {
+        Map<GuestId, RsvpExportAnswer> result = new HashMap<>();
+        for (RsvpSql.ResponseRow r : rsvp.allResponses(wedding.value())) {
+            result.put(GuestId.of(r.guestId()), new RsvpExportAnswer(of(r.attending()),
+                    Optional.ofNullable(r.mealOptionId()), Optional.ofNullable(r.dietaryNotes())));
+        }
+        return result;
     }
 
     private static Attendance of(Boolean attending) {

@@ -153,6 +153,11 @@ export class FakeInvitations {
     stored.revokedAt = null;
     stored.tokenGeneration += 1;
     if (stored.deliveryStatus === 'SENDING') stored.deliveryStatus = 'NOT_SENT';
+    // D-86: the new link can be sent again (LLD §5.2).
+    if (stored.lastFailureCode === 'LINK_UNREADABLE') {
+      stored.deliveryStatus = 'NOT_SENT';
+      stored.lastFailureCode = null;
+    }
     return { status: 200, body: this.view(stored) };
   }
 
@@ -194,6 +199,7 @@ export class FakeInvitations {
       if (stored === undefined) return problem(404, 'NOT_FOUND');
       const view = this.view(stored);
       if (stored.revokedAt !== null) response.skipped.push({ invitationId: id, reason: 'REVOKED' });
+      else if (stored.deliveryStatus === 'FAILED' && stored.lastFailureCode === 'LINK_UNREADABLE') response.skipped.push({ invitationId: id, reason: 'LINK_UNREADABLE' });
       else if (!view.hasContactEmail) response.skipped.push({ invitationId: id, reason: 'NO_CONTACT_EMAIL' });
       else if (stored.deliveryStatus === 'SENDING') response.skipped.push({ invitationId: id, reason: 'ALREADY_SENDING' });
       else {

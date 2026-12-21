@@ -130,8 +130,9 @@ class InvitationController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     @Operation(operationId = "sendInvitations", summary = "Queue invitation emails for the selected households",
             description = "Asynchronous (INV-4): each queued invitation is SENDING until its email's outcome moves "
-                    + "it to SENT or FAILED. Revoked invitations, households without a contact email and invitations "
-                    + "already SENDING are skipped and reported, not errors. Idempotency-Key is required (D-33): a "
+                    + "it to SENT or FAILED. Revoked invitations, invitations FAILED with LINK_UNREADABLE (they need a "
+                    + "regenerate, D-86), households without a contact email and invitations already SENDING are "
+                    + "skipped and reported, not errors. Idempotency-Key is required (D-33): a "
                     + "retry with the same key and body replays the first response without sending again; the same "
                     + "key with another body → 422. Keys expire after 24 h; a key reused after that is a new request, "
                     + "which re-sends SENT and FAILED invitations.",

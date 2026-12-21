@@ -1,5 +1,7 @@
 package com.weddingflow.seating.internal.app;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -32,5 +34,13 @@ class SeatingQueriesService implements SeatingQueries {
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Set<GuestId> seatedGuestIds(WeddingId wedding) {
         return sql.seatedGuestIds(wedding.value()).stream().map(GuestId::of).collect(Collectors.toSet());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<GuestId, String> tableNames(WeddingId wedding) {
+        Map<GuestId, String> result = new HashMap<>();
+        sql.tableNamesBySeatedGuest(wedding.value()).forEach((guest, table) -> result.put(GuestId.of(guest), table));
+        return result;
     }
 }

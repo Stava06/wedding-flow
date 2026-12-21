@@ -106,6 +106,11 @@ Health (D-65): Actuator runs on a separate management port, `http://127.0.0.1:80
 and `/actuator/health/readiness`. Responses carry the status only (no details or components).
 `health` is the only endpoint; everything else on the management port is 403, and `/actuator/**`
 on the application port stays blocked (401, the BFF chain). `ManagementPortIT` pins this.
+Readiness includes the database (`readinessState,db`): when the database can't be reached it is
+`DOWN` (503), so Compose's `app` healthcheck (which asks `/readiness`) fails and nothing waiting on
+it starts. Liveness is `livenessState` only, so a database outage never gets the app restarted.
+Flyway, when it runs in the app, finishes before the context is ready, so readiness implies it.
+`ReadinessProbeIT` pins this. Caddy proxies only the application port and never `/actuator`.
 
 Email: the `local` profile sends through Mailpit's SMTP port (`spring.mail.host: localhost`,
 `spring.mail.port: 1025`; D-69). The email worker polls every 5 s and is also woken after each
