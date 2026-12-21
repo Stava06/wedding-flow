@@ -208,7 +208,7 @@ weddingflow:
         base-url: ${WF_OLLAMA_BASE_URL:http://localhost:11434}
         model: ${WF_OLLAMA_MODEL:qwen3:8b} # must already be pulled (ollama pull qwen3:8b)
         timeout: 8m                       # the whole call, one attempt; must be shorter than stale-after
-        think: false                      # qwen3's thinking mode: slower, no better here (backend README)
+        think: false                      # qwen3's thinking: rule-perfect but ~10 min and ~15k tokens (backend README)
         temperature: 0.2
         num-ctx: 16384                    # Ollama cuts a longer prompt silently; ~60 tokens per guest
         max-tokens: 8192                  # num_predict: the reply (and thinking, when on)
