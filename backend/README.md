@@ -180,7 +180,10 @@ Re-importing the whole file means dropping the realm in the admin console and re
 | `WF_MANAGEMENT_PORT` | Port of the Actuator management server (health only, D-65). Bound to `127.0.0.1` in the `local` profile; all interfaces otherwise, for container health checks | no (`8081`) |
 | `WF_APP_BASE_URL` | Public origin of the SPA, for emailed links such as `<base>/invite#<token>` (API.md §B2; the token stays in the fragment) | no (`http://localhost:5173`) |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | SMTP server of the email worker (Boot's `spring.mail.*`); set by the `local` profile to Mailpit, by the environment for the demo's provider (Q-08) | for sending (no host = no transport) |
-| `ANTHROPIC_API_KEY` | Claude API key for the AI seating suggestion (D-101; `weddingflow.seating.ai.api-key`). Paid; environment only, never committed or logged. Unset = the feature is off (`aiSuggestionsAvailable: false`). Tests never call the API (a fake advisor). The model, effort, max tokens, timeout, concurrency and stale-after are `weddingflow.seating.ai.*` in `application.yml` | no (empty: off) |
+| `ANTHROPIC_API_KEY` | Claude API key for the AI seating suggestion (D-101; `weddingflow.seating.ai.api-key`). Paid; environment only, never committed or logged. With no `WF_SEATING_AI_PROVIDER`, set = Claude and unset = the feature is off (`aiSuggestionsAvailable: false`). Tests never call the API (a fake advisor). The model, effort, max tokens, timeout, concurrency and stale-after are `weddingflow.seating.ai.*` in `application.yml`. A local model instead: see [AI seating suggestion with a local model](#ai-seating-suggestion-with-a-local-model-ollama-d-113) | no (empty: off) |
+| `WF_SEATING_AI_PROVIDER` | Who proposes the AI seating (`weddingflow.seating.ai.provider`, D-113): `off`, `claude` or `ollama`. Unset = `claude` when `ANTHROPIC_API_KEY` is set, otherwise `off`, so a deployment with only the key behaves as before. `off` wins over a key; `claude` without a key is off (with a warning) | no (unset) |
+| `WF_OLLAMA_BASE_URL` | The Ollama server when the provider is `ollama` (`weddingflow.seating.ai.ollama.base-url`). Keep it on this machine: the plan goes wherever it points | no (`http://localhost:11434`; the Compose stack: `http://host.docker.internal:11434`) |
+| `WF_OLLAMA_MODEL` | The Ollama model; it must already be pulled (`ollama pull qwen3:8b`) | no (`qwen3:8b`) |
 
 Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns off
 every `@Scheduled`/`SchedulingConfigurer` task (all of the jobs below). It does not cover Spring
@@ -196,3 +199,71 @@ once at start-up (`run-on-startup`, LLD §6.9). A cron of `"-"` disables one job
 scheduling off and call the services directly; `ScheduledJobsIT` checks the registrations.
 
 Values for local development are in the repository's `.env.example`. Never commit `.env`.
+
+### AI seating suggestion with a local model (Ollama, D-113)
+
+To try the AI seating suggestion without spending Claude API tokens, run a model locally with
+[Ollama](https://ollama.com). It is an optional developer runtime, not a dependency: the backend
+calls Ollama's HTTP API (`POST /api/chat`) with Spring's `RestClient`, and nothing in the build,
+the tests or CI needs it. The request is the same aliased plan the Claude provider sends (D-102:
+no names, contacts, notes, meals or real ids), and the same rule checker repairs whatever the model
+returns, so the couple's hard rules always hold.
+
+```bash
+ollama pull qwen3:8b                         # once, about 5 GB
+WF_SEATING_AI_PROVIDER=ollama ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
+```
+
+In the Compose stack, set `WF_SEATING_AI_PROVIDER=ollama` in `.env`; the app container reaches
+the host's Ollama at `http://host.docker.internal:11434` (`WF_OLLAMA_BASE_URL`).
+
+- **Colima and Docker Desktop (macOS)** forward `host.docker.internal` to the Mac's own
+  `localhost`, so Ollama's default bind (`127.0.0.1:11434`) works as is. Checked on Colima with
+  user-mode networking: `host.docker.internal` and `host.lima.internal` both resolve to
+  `192.168.5.2` and reach the host's Ollama.
+- **Docker Engine on Linux** maps `host.docker.internal` to the bridge gateway (Compose's
+  `extra_hosts: host-gateway`), which Ollama's default bind doesn't listen on: start Ollama with
+  `OLLAMA_HOST=0.0.0.0` (and keep port 11434 firewalled from other machines), or point
+  `WF_OLLAMA_BASE_URL` at an address it does listen on. The same applies to a Colima VM whose
+  network setup doesn't forward the host's loopback.
+
+The app starts whether or not Ollama is running; it never contacts it at startup.
+`aiSuggestionsAvailable` is true as soon as the provider is `ollama`, and a suggestion fails with
+`AI_UNAVAILABLE` when Ollama is down, the model isn't pulled or the call takes longer than
+`ollama.timeout` (8 minutes, one attempt, checked at startup to be shorter than `stale-after`).
+A reply cut at `ollama.max-tokens` (`num_predict`, 8,192) fails with `AI_INCOMPLETE`. The W6 daily
+limit (10 per wedding) and `max-concurrent` (2) are the same as with Claude. Two suggestions at
+once share the laptop's GPU and each takes longer; Ollama may also queue the second, so keep
+`max-concurrent` at 2 or lower it rather than raise it.
+
+Settings (`weddingflow.seating.ai.ollama.*` in `application.yml`): `base-url`, `model`, `timeout`
+(8m), `think` (false), `temperature` (0.2), `num-ctx` (16,384: Ollama cuts a longer prompt
+silently, and a plan takes about 60 tokens per guest plus a 1,000-token system prompt) and
+`max-tokens` (8,192).
+
+**One real run** (`OllamaLocalRunTest`, synthetic data only; never in CI). 62 guests in 35
+households, 8 round tables of 10, two guests already seated, a keep-apart rule between two
+households, a pin of one tag to a table and a pin of another tag near the dance floor, and a line
+of instructions. `qwen3:8b` on Ollama 0.40, Apple M4 Pro, 48 GB:
+
+| `think` | Runs | Latency | Output tokens | Schema JSON first time | Rule breaks in the model's own proposal | Placements the checker changed | Placed / unplaced after the checker |
+|---|---|---|---|---|---|---|---|
+| off (the default: `max-tokens` 8,192, `num-ctx` 16,384) | 2 | 46.0 s, 31.6 s | 1,138, 1,126 | yes, yes | 11, 11 (tables over capacity, broken pins) | 42, 42 of 60 | 58 / 2, 58 / 2 |
+| on, the same limits | 2 | failed after 281 s, 277 s | 8,192 (the cap) | no reply: `AI_INCOMPLETE` (thinking used all of `num_predict`) | n/a | n/a | n/a |
+| on, `max-tokens` 24,000, `num-ctx` 32,768, a 20-minute timeout | 1 | 562 s | 15,371 | yes | 0 | 0 | 60 / 0 |
+
+Input was 3,737 tokens (3,768 with thinking). "Changed" counts every guest the checker moved,
+removed or added compared with the model's proposal.
+
+Thinking is **off** by default (`think: false`): with thinking, `qwen3:8b` kept every rule (the checker changed nothing) but needed about 15,000
+output tokens and over 9 minutes: past the 8-minute timeout, close to the 10-minute `stale-after`,
+and the default 8,192-token cap fails it outright. Without thinking the model breaks rules (mostly
+pins and capacity) and the checker repairs them, so the couple still gets a valid draft in under a
+minute, with weaker grouping. To try thinking anyway, set `think: true`, `max-tokens: 24000`,
+`num-ctx: 32768`, `timeout: 15m` and `stale-after: 20m` (the startup check requires `timeout` to be
+shorter than `stale-after`).
+
+```bash
+./mvnw -B test -Dtest=OllamaLocalRunTest -Dweddingflow.local-llm=true \
+    [-Dweddingflow.local-llm.think=true] [-Dweddingflow.local-llm.runs=2]
+```

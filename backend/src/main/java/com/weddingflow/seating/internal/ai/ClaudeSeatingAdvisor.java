@@ -1,6 +1,5 @@
 package com.weddingflow.seating.internal.ai;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -23,8 +22,6 @@ import com.anthropic.models.beta.messages.BetaStopReason;
 import com.anthropic.models.beta.messages.BetaTextBlockParam;
 import com.anthropic.models.beta.messages.MessageCreateParams;
 
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -93,7 +90,7 @@ final class ClaudeSeatingAdvisor implements SeatingAdvisor {
         }
         StringBuilder text = new StringBuilder();
         message.content().forEach(block -> block.text().ifPresent(t -> text.append(t.text())));
-        return parse(text.toString(), usage, json);
+        return ReplyJson.parse(text.toString(), usage, json);
     }
 
     /** The Messages request; package-visible so a unit test can check every setting without a call. */
@@ -127,43 +124,5 @@ final class ClaudeSeatingAdvisor implements SeatingAdvisor {
         var u = message.usage();
         return new AdvisorReply.Usage(message.model().asString(), u.inputTokens(), u.outputTokens(),
                 u.cacheReadInputTokens().orElse(0L), u.cacheCreationInputTokens().orElse(0L));
-    }
-
-    /** The structured output as a reply; anything that doesn't fit the schema → AI_INVALID_OUTPUT. */
-    static AdvisorReply parse(String text, AdvisorReply.Usage usage, JsonMapper json) {
-        try {
-            JsonNode root = json.readTree(text);
-            if (root == null || !root.isObject()) {
-                throw new AdvisorException(AdvisorFailure.AI_INVALID_OUTPUT, usage);
-            }
-            List<AdvisorReply.Assignment> assignments = new ArrayList<>();
-            for (JsonNode a : array(root, "assignments", usage)) {
-                assignments.add(new AdvisorReply.Assignment(field(a, "guest"), field(a, "table")));
-            }
-            List<AdvisorReply.Unplaced> unplaced = new ArrayList<>();
-            for (JsonNode u : array(root, "unplaced", usage)) {
-                unplaced.add(new AdvisorReply.Unplaced(field(u, "guest"), field(u, "reason")));
-            }
-            List<AdvisorReply.TableNote> notes = new ArrayList<>();
-            for (JsonNode n : array(root, "tableNotes", usage)) {
-                notes.add(new AdvisorReply.TableNote(field(n, "table"), field(n, "why")));
-            }
-            return new AdvisorReply(assignments, unplaced, notes, field(root, "summary"), usage);
-        } catch (JacksonException e) {
-            throw new AdvisorException(AdvisorFailure.AI_INVALID_OUTPUT, usage);
-        }
-    }
-
-    private static JsonNode array(JsonNode root, String name, AdvisorReply.Usage usage) {
-        JsonNode node = root.get(name);
-        if (node == null || !node.isArray()) {
-            throw new AdvisorException(AdvisorFailure.AI_INVALID_OUTPUT, usage);
-        }
-        return node;
-    }
-
-    private static String field(JsonNode node, String name) {
-        JsonNode value = node == null ? null : node.get(name);
-        return value == null || !value.isString() ? null : value.asString();
     }
 }

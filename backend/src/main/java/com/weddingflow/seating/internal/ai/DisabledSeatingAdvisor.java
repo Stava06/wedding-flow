@@ -1,6 +1,6 @@
 package com.weddingflow.seating.internal.ai;
 
-/** The advisor when no {@code ANTHROPIC_API_KEY} is configured: the feature is off (SEAT-18). */
+/** The advisor when no provider is configured (D-113): the feature is off and nothing is sent (SEAT-18). */
 final class DisabledSeatingAdvisor implements SeatingAdvisor {
 
     @Override
