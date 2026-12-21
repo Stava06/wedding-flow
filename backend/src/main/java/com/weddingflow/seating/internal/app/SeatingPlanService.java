@@ -108,11 +108,14 @@ public class SeatingPlanService {
                 .map(SeatingGuest::householdId).collect(Collectors.toSet());
         List<GuestId> others = guests.householdMembers(wedding, households).values().stream()
                 .flatMap(List::stream).filter(id -> !details.containsKey(id)).toList();
-        Map<GuestId, RsvpStatus> otherStatuses = attendance.statuses(wedding, others);
+        // One read for the shown guests and the other members (PR #79 review); a declined member's
+        // status is read too, but only the shown guests' are used.
+        Set<GuestId> statusOf = new LinkedHashSet<>(details.keySet());
+        statusOf.addAll(others);
+        Map<GuestId, RsvpStatus> statuses = attendance.statuses(wedding, statusOf);
         details.putAll(guests.seatingGuests(wedding, others.stream()
-                .filter(id -> otherStatuses.getOrDefault(id, RsvpStatus.NO_ANSWER) == RsvpStatus.NO_ANSWER)
+                .filter(id -> statuses.getOrDefault(id, RsvpStatus.NO_ANSWER) == RsvpStatus.NO_ANSWER)
                 .toList()));
-        Map<GuestId, RsvpStatus> statuses = attendance.statuses(wedding, details.keySet());
         Map<UUID, TableNames.Name> names = naming.names(wedding, tables, seats, details);
         List<GuestView> guestViews = new ArrayList<>();
         details.forEach((id, guest) -> {
