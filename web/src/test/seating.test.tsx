@@ -345,9 +345,9 @@ describe('seating follow-ups', () => {
     current = twoTables([guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family', { tableId: T4 })]);
     const { router } = renderApp(PAGE);
     const canvas = await screen.findByRole('region', { name: 'Seating canvas' });
-    expect(canvas).toHaveAttribute('dir', 'ltr');
-    // Table 4 (posX 200) sits in the canvas's second column.
-    expect(within(canvas).getByRole('region', { name: isolated('Table 4') }).parentElement).toHaveStyle({ gridColumnStart: '2' });
+    // The canvas lists the table cards in number order and wraps them; positions are the floor map's (D-109).
+    expect(canvas).not.toHaveAttribute('dir');
+    expect(within(canvas).getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Table 2', 'Table 4']);
     const views = screen.getByRole('radiogroup', { name: 'View' });
     expect(within(views).getByRole('radio', { name: 'Canvas' })).toBeChecked();
     await user.click(within(views).getByRole('radio', { name: 'List' }));

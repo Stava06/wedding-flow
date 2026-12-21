@@ -20,7 +20,7 @@ type VenueKind = (typeof VENUE_ITEM_KINDS)[number];
 type Position = { posX: number; posY: number };
 type MapNode = { key: string; kind: 'table'; table: SeatingTable } | { key: string; kind: 'item'; item: VenueItem };
 
-const nodeSize = (node: MapNode) => (node.kind === 'table' ? tableFootprint(node.table.shape) : { width: node.item.width, height: node.item.height });
+const nodeSize = (node: MapNode) => (node.kind === 'table' ? tableFootprint(node.table.shape, node.table.capacity) : { width: node.item.width, height: node.item.height });
 const nodePosition = (node: MapNode): Position => (node.kind === 'table' ? node.table : node.item);
 
 /** The client's copy of each kind's default size (the server's `VenueItemKind`), to centre a new item. */
@@ -365,7 +365,7 @@ function TableNodeContent({ table }: { table: SeatingTable }) {
         {table.number}
       </span>
       {table.nameSource !== 'NUMBER' && (
-        <span className="line-clamp-2 max-w-full px-2 text-xs leading-tight font-semibold break-words">
+        <span className="max-w-full truncate px-2 text-xs leading-tight font-semibold">
           <bdi>{labels.name(table)}</bdi>
         </span>
       )}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SeatingGuest, SeatingPlan, SeatingTable } from './generated/model';
 import { ApiProblemError } from './http/problem';
-import { applyPlacement, fits, gridCell, inventoryGroups, nextGridSpot, normalizeSearch, nudge, packedTableCount, placementRejection, snap, sortTables, takesSeat } from './seating';
+import { applyPlacement, fits, gridCell, inventoryGroups, nextGridSpot, normalizeSearch, nudge, packedTableCount, placementRejection, snap, sortTables, tableFootprint, tableSizeStep, takesSeat, GRID_STEP } from './seating';
 
 const guest = (guestId: string, overrides: Partial<SeatingGuest> = {}): SeatingGuest => ({
   guestId,
@@ -116,5 +116,21 @@ describe('seating helpers', () => {
     // A household larger than the table size gets a table of its own.
     expect(packedTableCount([14, 2], 10)).toBe(2);
     expect(packedTableCount([0, 3], 10)).toBe(1);
+  });
+});
+
+describe('the floor-map table size (steps of 5 seats)', () => {
+  it('grows one step per 5 seats, from 1 to 6', () => {
+    expect([1, 5, 6, 10, 11, 15, 16, 30].map(tableSizeStep)).toEqual([1, 1, 2, 2, 3, 3, 4, 6]);
+  });
+
+  it('draws a 15-seat table bigger than a 10-seat one, and never wider than a grid cell', () => {
+    expect(tableFootprint('ROUND', 10)).toEqual({ width: 140, height: 140 });
+    expect(tableFootprint('ROUND', 15)).toEqual({ width: 155, height: 155 });
+    expect(tableFootprint('RECT', 15)).toEqual({ width: 155, height: 110 });
+    expect(tableFootprint('ROUND', 12)).toEqual(tableFootprint('ROUND', 15));
+    for (const capacity of [1, 30]) {
+      for (const shape of ['ROUND', 'RECT'] as const) expect(tableFootprint(shape, capacity).width).toBeLessThanOrEqual(GRID_STEP);
+    }
   });
 });
