@@ -150,6 +150,17 @@ const SAMPLE_VALUES = {
   item: 'Dance floor',
   kind: 'Stage',
   shape: 'Round',
+  type: 'household',
+  rule: 'Keep Ruth Levi and School friends together',
+  subject: 'Ruth Levi (guest)',
+  target: 'Table 1 · Family',
+  pin: 'Ruth Levi (guest) at Table 1',
+  mode: 'Fill empty seats',
+  status: 'Ready',
+  added: 12,
+  moved: 3,
+  unplaced: 4,
+  repaired: 5,
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */
