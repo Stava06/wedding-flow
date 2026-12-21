@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Header, Menu, MenuItem, MenuSection, Popover, useDrag } from 'react-aria-components';
 import type { SeatingGuest, SeatingTable } from '../../api/generated/model';
-import { fits, freeSeats } from '../../api/seating';
+import { familyAt, fits, freeSeats, infantsFollowing } from '../../api/seating';
 import { useI18n } from '../../i18n/I18nProvider';
 import { GUEST_DRAG_TYPE, usePollingPause, useSeating } from './seatingContext';
 import { useTableLabels } from './tableLabels';
@@ -14,15 +14,24 @@ const chipClass =
   'inline-flex min-h-target-min max-w-full items-center gap-1 rounded-full border border-line-strong bg-canvas px-3 text-sm text-fg data-hovered:bg-surface data-pressed:bg-sunken';
 
 /**
- * A table as a menu choice: "Table 4 · Cohen · 3 of 10 free", or "full (unavailable)" (wireframe,
- * §2.7; D-98). The menus list the tables by number.
+ * A table as a menu choice: "Table 4 · Cohen · 3 of 10 free", "full (unavailable)" (wireframe,
+ * §2.7; D-98), or, for an infant whose family isn't there, "no one from The Cohens here
+ * (unavailable)" (D-111; the server checks it too). The menus list the tables by number. `guests`
+ * are everyone the placement seats: a household, or a guest with the infants who move along.
  */
 export function useTableChoice() {
   const { t } = useI18n();
   const labels = useTableLabels();
+  const { plan } = useSeating();
   return (table: SeatingTable, guests: readonly SeatingGuest[]) => {
-    const available = fits(table, guests);
     const label = labels.label(table);
+    const withFamily = (infant: SeatingGuest) =>
+      guests.some((other) => other.householdId === infant.householdId && other.ageGroup !== 'INFANT') || familyAt(plan, infant, table.id);
+    const lonely = guests.find((guest) => !withFamily(guest));
+    if (lonely !== undefined) {
+      return { available: false, label: t('seating.menu.tableNoFamily', { table: label, household: lonely.householdName }) };
+    }
+    const available = fits(table, guests);
     return {
       available,
       label: available
@@ -52,7 +61,7 @@ function useChipDetails() {
  */
 export function GuestChip({ guest, needsAttention = false }: { guest: SeatingGuest; needsAttention?: boolean }) {
   const { t } = useI18n();
-  const { tables, canEdit, guestName, place } = useSeating();
+  const { plan, tables, canEdit, guestName, place } = useSeating();
   const tableChoice = useTableChoice();
   const details = useChipDetails()(guest, needsAttention);
   const name = guestName(guest);
@@ -131,7 +140,7 @@ export function GuestChip({ guest, needsAttention = false }: { guest: SeatingGue
             <MenuSection>
               <Header className={menuHeader}>{seated ? t('seating.menu.move', { name }) : t('seating.menu.seat', { name })}</Header>
               {others.map((table) => {
-                const choice = tableChoice(table, [guest]);
+                const choice = tableChoice(table, [guest, ...infantsFollowing(plan, guest.guestId, guest.tableId)]);
                 return (
                   <MenuItem key={table.id} id={`table:${table.id}`} isDisabled={!choice.available} textValue={choice.label} className={menuItem}>
                     {choice.label}
