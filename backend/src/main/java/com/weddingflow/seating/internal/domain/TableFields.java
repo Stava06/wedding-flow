@@ -11,7 +11,11 @@ import com.weddingflow.shared.TextInput;
  * couple's custom name, or {@code null} for an automatic one (D-97): the name then follows the
  * groups seated at the table and is computed when the table is read ({@link TableNames}).
  */
-public record TableFields(String name, int capacity, TableShape shape, int posX, int posY, boolean coupleTable) {
+public record TableFields(String name, int capacity, TableShape shape, int posX, int posY, boolean coupleTable,
+                          int rotation) {
+
+    /** Degrees clockwise about the shape's centre, 0–359 (D-108). */
+    public static final int ROTATION_MAX = 359;
 
     public TableFields {
         Objects.requireNonNull(shape, "shape");
@@ -21,10 +25,11 @@ public record TableFields(String name, int capacity, TableShape shape, int posX,
      * Validates raw input. A {@code null} name means automatic; a blank one is {@code REQUIRED}
      * (send {@code null} to reset). {@code null} for another required value is {@code REQUIRED}.
      * Every problem is collected under its JSON pointer and thrown at once (400
-     * {@code validation-failed}).
+     * {@code validation-failed}). {@code rotation} is 0–359 (D-108); a round table keeps its angle
+     * (the SPA draws it unrotated).
      */
     public static TableFields of(String rawName, Integer capacity, TableShape shape, Integer posX, Integer posY,
-                                 boolean coupleTable) {
+                                 boolean coupleTable, Integer rotation) {
         FieldErrors errors = new FieldErrors();
         String name = rawName == null ? null : TextInput.normalize(rawName);
         if (rawName != null) {
@@ -42,8 +47,9 @@ public record TableFields(String name, int capacity, TableShape shape, int posX,
         }
         checkPosition(posX, "/posX", errors);
         checkPosition(posY, "/posY", errors);
+        checkRotation(rotation, "/rotation", errors);
         errors.throwIfAny();
-        return new TableFields(name, capacity, shape, posX, posY, coupleTable);
+        return new TableFields(name, capacity, shape, posX, posY, coupleTable, rotation);
     }
 
     /** {@code number} 1–9999 (D-98). */
@@ -67,6 +73,15 @@ public record TableFields(String name, int capacity, TableShape shape, int posX,
         if (value == null) {
             errors.add(pointer, FieldErrorCode.REQUIRED);
         } else if (Math.abs((long) value) > SeatingTable.POSITION_LIMIT) {
+            errors.add(pointer, FieldErrorCode.OUT_OF_RANGE);
+        }
+    }
+
+    /** {@code rotation} 0–359 (D-108): a whole number of degrees, never normalized silently. */
+    public static void checkRotation(Integer value, String pointer, FieldErrors errors) {
+        if (value == null) {
+            errors.add(pointer, FieldErrorCode.REQUIRED);
+        } else if (value < 0 || value > ROTATION_MAX) {
             errors.add(pointer, FieldErrorCode.OUT_OF_RANGE);
         }
     }

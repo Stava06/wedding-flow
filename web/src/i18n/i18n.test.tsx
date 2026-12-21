@@ -94,6 +94,7 @@ const SAMPLE_VALUES = {
   email: 'jo@example.test',
   wedding: 'Dana & Alex',
   step: 1,
+  angle: 90,
   total: 2,
   time: '14:02',
   field: 'Wedding name',

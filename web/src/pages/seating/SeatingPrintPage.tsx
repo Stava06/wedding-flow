@@ -4,7 +4,7 @@ import { Button } from 'react-aria-components';
 import { Link } from 'react-router';
 import { getGetSeatingPlanQueryKey, getSeatingPlan } from '../../api/generated/endpoints/seating/seating';
 import { usePersonName } from '../../api/guests';
-import { sortTables, tableFootprint } from '../../api/seating';
+import { drawnRotation, rotatedBounds, sortTables, tableFootprint } from '../../api/seating';
 import { linkClass, primaryButton } from '../../components/buttons';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
@@ -20,7 +20,7 @@ const PAGE_HEIGHT = 600;
 /**
  * The printable seating chart (`/weddings/:wid/seating/print`, UX.md §6.10, SEAT-17, D-99): the
  * floor map fitted to one landscape page, every table with its number as the large label and its
- * name and seats under it, and the venue items; then, on the next page, the tables by number with
+ * name and seats under it, and the venue items, each at its angle (D-108, labels upright); then, on the next page, the tables by number with
  * their guests. Black on white in print (the app's chrome is hidden), no colour-only meaning, not
  * mirrored in Hebrew. Available to VIEWERs too.
  */
@@ -50,17 +50,18 @@ export function SeatingPrintPage() {
   }
 
   const tables = sortTables(plan.data.tables, locale);
-  // Fit the whole hall on one page: the extent of tables and items, in plan units.
+  // Fit the whole hall on one page: the extent of tables and items as drawn (rotated, D-108), in plan units.
   let width = 1;
   let height = 1;
   for (const table of tables) {
-    const size = tableFootprint(table.shape, table.capacity);
-    width = Math.max(width, table.posX + size.width);
-    height = Math.max(height, table.posY + size.height);
+    const bounds = rotatedBounds(table, tableFootprint(table.shape, table.capacity), drawnRotation(table.shape, table.rotation));
+    width = Math.max(width, bounds.maxX);
+    height = Math.max(height, bounds.maxY);
   }
   for (const item of plan.data.venueItems) {
-    width = Math.max(width, item.posX + item.width);
-    height = Math.max(height, item.posY + item.height);
+    const bounds = rotatedBounds(item, item, item.rotation);
+    width = Math.max(width, bounds.maxX);
+    height = Math.max(height, bounds.maxY);
   }
   const scale = Math.min(MAP_SCALE, PAGE_WIDTH / (width + 80), PAGE_HEIGHT / (height + 80));
   const guests = new Map(plan.data.guests.map((guest) => [guest.guestId, guest]));
