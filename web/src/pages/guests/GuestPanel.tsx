@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Button, Dialog, Form, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { createGuest, deleteGuest, eraseGuest, getGetGuestQueryKey, getGuest, updateGuest } from '../../api/generated/endpoints/guest/guest';
-import type { HouseholdMemberDetail, Tag } from '../../api/generated/model';
+import type { HouseholdMemberDetail, RelationType, Tag } from '../../api/generated/model';
 import { usePersonName } from '../../api/guests';
 import { ApiProblemError } from '../../api/http/problem';
 import { mapFieldErrors } from '../../api/problemMessages';
@@ -32,6 +32,7 @@ import {
   validateMember,
   withMemberAgeGroup,
 } from './guestForms';
+import { ApplyToFamily, GuestLinksSection } from './GuestLinks';
 import { ConflictNote } from './versionedForm';
 import { ConflictBanner, useVersionedForm } from './versionedForm';
 
@@ -51,6 +52,8 @@ export function GuestPanel({
   guest,
   solo = false,
   tags,
+  relationTypes = [],
+  memberIds = [],
   broughtCount = 0,
   onClose,
 }: {
@@ -64,6 +67,10 @@ export function GuestPanel({
    */
   solo?: boolean;
   tags: readonly Tag[];
+  /** D-116: the wedding's own relation types. */
+  relationTypes?: readonly RelationType[];
+  /** D-116: the household's members who aren't erased, for "Apply to the whole family". */
+  memberIds?: readonly string[];
   /** D-106: the plus-ones this person already named (for the "remove them first" error). */
   broughtCount?: number;
   onClose: () => void;
@@ -244,6 +251,7 @@ export function GuestPanel({
                 values={form.values}
                 errors={errors}
                 tags={tags}
+                relationTypes={relationTypes}
                 onChange={(next) => {
                   form.setValues(withMemberAgeGroup({ ...form.values, ...next }));
                 }}
@@ -284,7 +292,7 @@ export function GuestPanel({
             </Form>
           ) : (
             <>
-              {!anonymized && <GuestReadOnly values={form.values} tags={tags} />}
+              {!anonymized && <GuestReadOnly values={form.values} tags={tags} relationTypes={relationTypes} />}
               {!anonymized && ownAllowance && (
                 <dl>
                   <ReadOnlyValue label={t('guest.plusOneAllowance')} value={form.values.plusOneAllowance} />
@@ -297,6 +305,8 @@ export function GuestPanel({
               </div>
             </>
           )}
+          {guest !== undefined && editable && form.banner !== 'deleted' && !form.dirty && <ApplyToFamily memberIds={memberIds} values={form.base} />}
+          {guest !== undefined && !anonymized && <GuestLinksSection guestId={guest.id} guestName={name} canEdit={editable} />}
           {guest !== undefined && (permissions.canErase || permissions.canEdit) && (
             <div className="flex flex-wrap gap-2 border-t border-line-subtle pt-4">
               {permissions.canErase && !anonymized && (

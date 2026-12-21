@@ -1,13 +1,14 @@
 // The household and guest form fields (UX.md §6.6): visible labels, "(required)", help and errors
 // linked by React Aria; email and phone are LTR (ACCESSIBILITY_AND_I18N §3.3).
-import type { Tag } from '../../api/generated/model';
+import type { RelationType, Tag } from '../../api/generated/model';
 import { fieldErrorMessage } from '../../api/problemMessages';
 import { useEnumLabel } from '../../components/badges';
 import { CheckboxField } from '../../components/FormDialog';
-import { RadioChoice, ReadOnlyValue, TextAreaInput, TextInput } from '../../components/fields';
+import { RadioChoice, ReadOnlyValue, SelectField, type SelectOption, TextAreaInput, TextInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
 import {
   AGE_GROUPS,
+  CLOSENESS,
   DISPLAY_NAME_MAX,
   EMAIL_MAX,
   type Errors,
@@ -19,12 +20,43 @@ import {
   type HouseholdValues,
   NAME_MAX,
   NOTES_MAX,
+  RELATIONS,
+  relationTypeIdOf,
+  relationTypeValue,
+  SIDES,
   splitIds,
   withAgeGroup,
 } from './guestForms';
 import { ConflictNote } from './versionedForm';
 
 export const fieldDomId = (form: string, field: string) => `${form}-${field}`;
+
+/**
+ * D-116: the text of a guest's relation, e.g. "Bride's side · Family" or "Both sides · Army"
+ * (a relation type shows its own name). Empty when nothing is set.
+ */
+export function useRelationText() {
+  const enumLabel = useEnumLabel();
+  return (guest: { side: string | null; relation: string | null; relationTypeName?: string | null; closeness?: string | null }, withCloseness = false): string =>
+    [
+      guest.side === null ? undefined : enumLabel('side', guest.side),
+      guest.relationTypeName ?? (guest.relation === null ? undefined : enumLabel('relation', guest.relation)),
+      withCloseness && guest.closeness != null ? enumLabel('closeness', guest.closeness) : undefined,
+    ]
+      .filter((part): part is string => part !== undefined)
+      .join(' · ');
+}
+
+/** The relation choices: not set, the built-in relations, then the wedding's own relation types. */
+export function useRelationOptions(relationTypes: readonly RelationType[]): SelectOption[] {
+  const { t } = useI18n();
+  const enumLabel = useEnumLabel();
+  return [
+    { id: '', label: t('form.notSet') },
+    ...RELATIONS.map((relation) => ({ id: relation, label: enumLabel('relation', relation) })),
+    ...relationTypes.map((type) => ({ id: relationTypeValue(type.id), label: type.name, group: 'custom' })),
+  ];
+}
 
 /** The text for a field's error code, with the form's limits; screens pass their own special codes. */
 export function useFieldError() {
@@ -135,6 +167,7 @@ export function GuestFields({
   errors,
   onChange,
   tags = [],
+  relationTypes = [],
   compact = false,
   conflicts = {},
   onResolve,
@@ -145,6 +178,8 @@ export function GuestFields({
   errors: Errors<GuestField>;
   onChange: (next: GuestValues) => void;
   tags?: readonly Tag[];
+  /** D-116: the wedding's own relation types. */
+  relationTypes?: readonly RelationType[];
   compact?: boolean;
   /** "Add guest" (D-112): the person's email is where the invitation goes. */
   emailHelp?: string;
@@ -174,6 +209,9 @@ export function GuestFields({
       />
     );
   };
+  const relationOptions = useRelationOptions(relationTypes);
+  const relationLabel = (value: string) => relationOptions.find((option) => option.id === value)?.label ?? t('form.notSet');
+  const notSet = { id: '', label: t('form.notSet') };
   const chosenTags = splitIds(values.tagIds);
   const tagNames = (ids: string) =>
     splitIds(ids)
@@ -213,6 +251,37 @@ export function GuestFields({
       {conflict('email')}
       <TextInput {...props('phone')} label={t('guest.phone')} dir="ltr" help={t('form.phoneHelp')} />
       {conflict('phone')}
+      <fieldset className="flex flex-col gap-4 rounded-md border border-line-subtle p-3">
+        <legend className="px-1 font-medium">{t('guest.relationGroup')}</legend>
+        <RadioChoice
+          id={fieldDomId(form, 'side')}
+          label={t('guest.side')}
+          value={values.side}
+          onChange={set('side')}
+          choices={[notSet, ...SIDES.map((side) => ({ id: side, label: enumLabel('side', side) }))]}
+          help={t('guest.sideHelp')}
+          error={fieldError(errors.side)}
+        />
+        {conflict('side', (value) => (value === '' ? t('form.notSet') : enumLabel('side', value)))}
+        <SelectField
+          id={fieldDomId(form, 'relation')}
+          label={t('guest.relation')}
+          value={relationOptions.some((option) => option.id === values.relation) ? values.relation : ''}
+          onChange={set('relation')}
+          options={relationOptions}
+          error={fieldError(errors.relation)}
+        />
+        {conflict('relation', relationLabel)}
+        <RadioChoice
+          id={fieldDomId(form, 'closeness')}
+          label={t('guest.closeness')}
+          value={values.closeness}
+          onChange={set('closeness')}
+          choices={[notSet, ...CLOSENESS.map((closeness) => ({ id: closeness, label: enumLabel('closeness', closeness) }))]}
+          error={fieldError(errors.closeness)}
+        />
+        {conflict('closeness', (value) => (value === '' ? t('form.notSet') : enumLabel('closeness', value)))}
+      </fieldset>
       {!compact && tags.length > 0 && (
         <fieldset className="flex max-h-48 flex-col overflow-auto">
           <legend className="font-medium">{t('guest.tags')}</legend>
@@ -236,9 +305,12 @@ export function GuestFields({
   );
 }
 
-export function GuestReadOnly({ values, tags }: { values: GuestValues; tags: readonly Tag[] }) {
+export function GuestReadOnly({ values, tags, relationTypes = [] }: { values: GuestValues; tags: readonly Tag[]; relationTypes?: readonly RelationType[] }) {
   const { t } = useI18n();
   const enumLabel = useEnumLabel();
+  const typeId = relationTypeIdOf(values.relation);
+  const relation =
+    typeId !== undefined ? relationTypes.find((type) => type.id === typeId)?.name : values.relation === '' ? undefined : enumLabel('relation', values.relation);
   const tagNames = splitIds(values.tagIds)
     .map((id) => tags.find((tag) => tag.id === id)?.name)
     .filter((name): name is string => name !== undefined)
@@ -251,6 +323,9 @@ export function GuestReadOnly({ values, tags }: { values: GuestValues; tags: rea
       <ReadOnlyValue label={t('guest.needsSeat')} value={values.needsSeat === 'true' ? t('form.yes') : t('form.no')} />
       <ReadOnlyValue label={t('guest.email')} value={values.email} dir="ltr" />
       <ReadOnlyValue label={t('guest.phone')} value={values.phone} dir="ltr" />
+      <ReadOnlyValue label={t('guest.side')} value={values.side === '' ? undefined : enumLabel('side', values.side)} />
+      <ReadOnlyValue label={t('guest.relation')} value={relation} />
+      <ReadOnlyValue label={t('guest.closeness')} value={values.closeness === '' ? undefined : enumLabel('closeness', values.closeness)} />
       <ReadOnlyValue label={t('guest.tags')} value={tagNames} />
       <ReadOnlyValue label={t('guest.notes')} value={values.notes} />
     </dl>

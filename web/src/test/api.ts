@@ -134,6 +134,9 @@ export function installMockApi(): void {
     // The guest list (the shell tests' wedding page): empty by default.
     [`GET /api/v1/weddings/${WEDDING_ID}/guests`, () => json({ items: [], page: 0, size: 50, totalItems: 0 })],
     [`GET /api/v1/weddings/${WEDDING_ID}/tags`, () => json([])],
+    // D-116: no relation types and no guest links by default.
+    [`GET /api/v1/weddings/${WEDDING_ID}/relation-types`, () => json([])],
+    [`GET /api/v1/weddings/${WEDDING_ID}/guest-links`, () => json([])],
     // The household editor's invitation section (slice 7.4): none by default.
     [`GET /api/v1/weddings/${WEDDING_ID}/invitations`, () => json({ items: [], page: 0, size: 1, totalItems: 0 })],
     // The seating plan (slice 7.8): no tables yet by default.

@@ -167,6 +167,29 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: 'settings: relations (D-116)',
+    path: `/weddings/${WEDDING_ID}/settings`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      await page.getByRole('tab', { name: 'Relations' }).click();
+      await expect(page.getByRole('textbox', { name: 'New relation' })).toBeVisible();
+    },
+  },
+  {
+    name: 'guests: set relation dialog (D-116)',
+    path: `/weddings/${WEDDING_ID}/guests`,
+    setup: (bff) => {
+      withGuests(bff);
+    },
+    ready: async (page) => {
+      await page.getByRole('checkbox', { name: isolated('Select Levi, Ruth') }).check();
+      await page.getByRole('button', { name: 'Set relation' }).click();
+      await expect(page.getByRole('dialog', { name: 'Set the relation of 1 guest' })).toBeVisible();
+    },
+  },
+  {
     name: 'import: upload',
     path: `/weddings/${WEDDING_ID}/import`,
     setup: (bff) => bff.addWedding(),
