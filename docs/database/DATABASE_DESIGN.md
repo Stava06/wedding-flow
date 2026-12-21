@@ -155,6 +155,7 @@ Legend for the "Key" column: **PK**; **U** unique; **FK→** intra-module FK; **
 | `expected_guest_count` | integer | yes | | `BETWEEN 0 AND 5000` (sanity bound) | WED-1 |
 | `locale` | text | no | `'en'` | `IN ('en','he')` | RSVP-10, A-09 |
 | `invitation_message` | text | yes | | `≤ 2000` | INV-8 (optional message from the couple) |
+| `contact_email` | text | yes | | `BETWEEN 3 AND 320` (V12); the shape (one ASCII address, the HTML Standard's "valid email address") is checked by the app | A-09, D-85: the couple's address, the `Reply-To` of `INVITATION` and `RSVP_CONFIRMATION` emails; never on the RSVP page. Couple data like the partner names, not guest PII (kept with the wedding, not anonymized by PRV-2) |
 | `status` | text | no | `'PLANNING'` | `IN ('PLANNING','COMPLETED','ARCHIVED','CANCELLED')` | WED-3 |
 | `completed_at`, `archived_at`, `cancelled_at` | timestamptz | yes | | see checks | WED-3/4, D-23 |
 | `retention_published_at` | timestamptz | yes | | | HLD §10 (retention event published once) |
