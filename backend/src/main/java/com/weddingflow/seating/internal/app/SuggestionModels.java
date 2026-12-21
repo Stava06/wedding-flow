@@ -9,6 +9,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import com.weddingflow.guest.GuestSeating.GuestLink;
+import com.weddingflow.guest.GuestSeating.Relations;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
 import com.weddingflow.guest.GuestSeating.TagRef;
 import com.weddingflow.seating.internal.domain.FloorSpots;
@@ -54,6 +56,13 @@ final class SuggestionModels {
     static SeatingModel build(List<TableRow> tables, List<VenueItemRow> items, Map<GuestId, SeatingGuest> details,
                               Map<UUID, Boolean> movable, Collection<AssignmentRow> fixed, List<RuleRow> rules,
                               List<PinRow> pins, List<Table> slots) {
+        return build(tables, items, details, movable, fixed, rules, pins, slots, List.of());
+    }
+
+    /** As above, with the guest links among the involved guests (D-116 d). */
+    static SeatingModel build(List<TableRow> tables, List<VenueItemRow> items, Map<GuestId, SeatingGuest> details,
+                              Map<UUID, Boolean> movable, Collection<AssignmentRow> fixed, List<RuleRow> rules,
+                              List<PinRow> pins, List<Table> slots, List<GuestLink> links) {
         Map<UUID, Guest> guests = new LinkedHashMap<>();
         Map<UUID, UUID> fixedSeats = new LinkedHashMap<>();
         Set<UUID> tableIds = tables.stream().map(TableRow::id).collect(Collectors.toSet());
@@ -75,14 +84,17 @@ final class SuggestionModels {
                         new Subject(r.bType(), r.bId()))).toList(),
                 pins.stream().map(p -> new Pin(new Subject(p.subjectType(), p.subjectId()), p.tableId(),
                         p.venueItemId())).toList(),
-                slots);
+                slots,
+                links.stream().map(l -> new SeatingModel.Link(l.a().value(), l.b().value())).toList());
     }
 
     /**
      * D-115: up to {@code count} tables a suggestion may add, under the venue's table limit
      * ({@link TableService#MAX_TABLES}): fresh ids (the real table keeps it at apply), the smallest
      * free numbers (D-98), the plan's default size, round, and free cells of the floor map that
-     * miss every table and venue item ({@link FloorSpots}).
+     * miss every table and venue item ({@link FloorSpots}). D-116 (b): with a couple's table, the
+     * free cells nearest it come first ({@link FloorSpots#nearest}), so the tables opened first
+     * (family, by closeness) sit closest to the couple.
      */
     static List<Table> slots(List<TableRow> tables, List<VenueItemRow> items, int count, int capacity) {
         int room = Math.max(0, Math.min(count, TableService.MAX_TABLES - tables.size()));
@@ -93,7 +105,9 @@ final class SuggestionModels {
         List<FloorSpots.Box> occupied = new ArrayList<>();
         tables.forEach(t -> occupied.add(FloorSpots.Box.table(t.posX(), t.posY())));
         items.forEach(i -> occupied.add(new FloorSpots.Box(i.posX(), i.posY(), i.width(), i.height(), i.rotation())));
-        List<FloorSpots.Spot> spots = FloorSpots.free(occupied, room);
+        TableRow couple = tables.stream().filter(TableRow::coupleTable).findFirst().orElse(null);
+        List<FloorSpots.Spot> spots = couple == null ? FloorSpots.free(occupied, room)
+                : FloorSpots.nearest(occupied, couple.posX(), couple.posY(), room);
         List<Table> out = new ArrayList<>();
         for (int i = 0; i < spots.size(); i++) {
             out.add(new Table(Ids.newId(), numbers.get(i), capacity, TableShape.ROUND, spots.get(i).x(),
@@ -107,8 +121,10 @@ final class SuggestionModels {
         if (details == null) {
             return new Guest(id, id, Set.of(), null, takesSeat);
         }
+        Relations r = details.relations();
         return new Guest(id, details.householdId().value(),
-                details.tags().stream().map(TagRef::id).collect(Collectors.toSet()), details.ageGroup(), takesSeat);
+                details.tags().stream().map(TagRef::id).collect(Collectors.toSet()), details.ageGroup(), takesSeat,
+                r.side(), r.relation(), r.relationTypeId(), r.closeness());
     }
 
     /** CONCURRENCY §4d: the seating state's revision, from the same rows apply reads under its locks. */
@@ -117,6 +133,12 @@ final class SuggestionModels {
                 tables.stream().map(t -> new PlanRevision.TableState(t.id(), t.capacity())).toList(),
                 seats.stream().map(s -> new PlanRevision.SeatState(s.guestId(), s.tableId(), s.takesSeat(),
                         s.needsAttention())).toList());
+    }
+
+    /** D-116: every relation type id the model's guests carry (for their names in the prompt). */
+    static Set<UUID> relationTypeIds(SeatingModel model) {
+        return model.guests().values().stream().map(Guest::relationType).filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
     }
 
     /** Every tag id the model's guests, rules, pins and tables (D-96 "from tag") mention (for their names). */

@@ -274,6 +274,44 @@ class SeatingLayoutEndpointIT extends AbstractPostgresIT {
                 .isEqualTo("stale-version");
     }
 
+    // ---- D-116: relations group the tables, family nearest the couple ---------------------------
+
+    @Test
+    void householdsGroupBySideAndRelationAndFamilySitsNearestTheCouple() throws Exception {
+        UUID couple = table(Map.of("capacity", 2, "coupleTable", true, "posX", 2000, "posY", 2000)).id();
+        List<UUID> levi = related(guests("Levi", 3), "BRIDE", "FAMILY", "IMMEDIATE");
+        List<UUID> cohen = related(guests("Cohen", 3), "GROOM", "FRIENDS", null);
+        List<UUID> peretz = related(guests("Peretz", 3), "BRIDE", "FAMILY", "EXTENDED");
+        List<UUID> mizrahi = related(guests("Mizrahi", 3), "GROOM", "FRIENDS", null);
+        List<UUID> all = new ArrayList<>();
+        List.of(levi, cohen, peretz, mizrahi).forEach(all::addAll);
+        attendance.attending(all);
+        List<UUID> households = new ArrayList<>();
+        for (List<UUID> h : List.of(cohen, levi, mizrahi, peretz)) {
+            households.add(householdOf(h.getFirst()));
+        }
+
+        Response created = api.postJson(alice, path + "/tables/from-households",
+                Map.of("householdIds", households, "capacity", 6));
+        assertThat(created.status()).as(String.valueOf(created.body())).isEqualTo(200);
+        assertThat(created.body().get("tables")).hasSize(2);
+
+        Map<UUID, UUID> seat = new HashMap<>();
+        WeddingApi.rows("SELECT guest_id::text AS g, table_id::text AS t FROM seating.seat_assignment "
+                + "WHERE wedding_id = ?", wedding).forEach(r -> seat.put(UUID.fromString(r.get("g")),
+                UUID.fromString(r.get("t"))));
+        UUID familyTable = seat.get(levi.getFirst());
+        UUID friendsTable = seat.get(cohen.getFirst());
+        assertThat(familyTable).isNotEqualTo(friendsTable);
+        assertThat(peretz).allMatch(g -> seat.get(g).equals(familyTable));
+        assertThat(mizrahi).allMatch(g -> seat.get(g).equals(friendsTable));
+
+        JsonNode tables = api.get(viewer, path).body().get("tables");
+        assertThat(distance(find(tables, familyTable), find(tables, couple)))
+                .isLessThan(distance(find(tables, friendsTable), find(tables, couple)));
+        assertThat(find(tables, couple).get("posX").asInt()).as("the couple's table never moves").isEqualTo(2000);
+    }
+
     // ---- D-99: the couple's table and venue items ------------------------------------------
 
     @Test
@@ -429,6 +467,24 @@ class SeatingLayoutEndpointIT extends AbstractPostgresIT {
         Response tagged = api.postJson(alice, "/api/v1/weddings/" + wedding + "/guests/bulk-tag",
                 Map.of("guestIds", guests, "addTagIds", List.of(tag)));
         assertThat(tagged.status()).as(String.valueOf(tagged.body())).isLessThan(300);
+    }
+
+    private List<UUID> related(List<UUID> guests, String side, String relation, String closeness)
+            throws Exception {
+        Map<String, Object> body = new HashMap<>();
+        body.put("guestIds", guests);
+        body.put("side", side);
+        body.put("relation", relation);
+        body.put("closeness", closeness);
+        Response set = api.postJson(alice, "/api/v1/weddings/" + wedding + "/guests/bulk-relations", body);
+        assertThat(set.status()).as(String.valueOf(set.body())).isEqualTo(200);
+        return guests;
+    }
+
+    private static long distance(JsonNode a, JsonNode b) {
+        long dx = a.get("posX").asLong() - b.get("posX").asLong();
+        long dy = a.get("posY").asLong() - b.get("posY").asLong();
+        return dx * dx + dy * dy;
     }
 
     private UUID householdOf(UUID guest) throws Exception {

@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.guest.GuestSeating;
 import com.weddingflow.guest.GuestSeating.FamilyMember;
+import com.weddingflow.guest.GuestSeating.GuestLink;
 import com.weddingflow.guest.GuestSeating.SeatRequirement;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
 import com.weddingflow.guest.GuestSeating.TaggedGuests;
@@ -24,6 +25,7 @@ import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.seating.internal.app.SeatingPlanService.TableView;
 import com.weddingflow.seating.internal.domain.FamilySeating;
+import com.weddingflow.seating.internal.domain.FloorSpots;
 import com.weddingflow.seating.internal.domain.GroupPacking;
 import com.weddingflow.seating.internal.domain.GroupPacking.Bin;
 import com.weddingflow.seating.internal.domain.GroupPacking.Household;
@@ -172,12 +174,11 @@ public class GroupSeatingService {
         // Clamped rows can stack only when a table was dragged near POSITION_LIMIT (the 150-table cap
         // fills 19 grid rows of the 500 that fit); the couple then moves them apart on the map.
         int baseY = sql.nextGridRowY(wedding.value(), TableService.GRID_STEP);
+        int[][] positions = positions(wedding, bins, baseY);                                         // D-116 (b)
         for (int i = 0; i < bins.size(); i++) {
             Integer index = tag != null && bins.size() > 1 ? i + 1 : null;
-            TableFields fields = new TableFields(null, bins.get(i).capacity(), shape,
-                    (i % TableService.GRID_COLUMNS) * TableService.GRID_STEP,
-                    Math.min(baseY + (i / TableService.GRID_COLUMNS) * TableService.GRID_STEP,
-                            SeatingTable.POSITION_LIMIT), false, 0);
+            TableFields fields = new TableFields(null, bins.get(i).capacity(), shape, positions[i][0],
+                    positions[i][1], false, 0);
             created.add(SeatingTable.create(Ids.newId(), wedding.value(), plan.id(), numbers.get(i), fields, tag,
                     index, now));
         }
@@ -200,6 +201,52 @@ public class GroupSeatingService {
         familyRule.flagInfantsAt(wedding, created.stream().map(SeatingTable::id).toList());           // D-111 flag
         return new GroupResult(tableService.views(wedding, created.stream().map(SeatingTable::id).toList()),
                 seatedNow, notAttending, alreadySeated, infantsWithoutFamily);
+    }
+
+    /**
+     * The new tables' floor-map positions: the next grid row(s) below the plan, as before; and
+     * D-116 (b): with a couple's table, family tables instead take the free cells nearest it,
+     * closest family first ({@link FloorSpots#nearest}; existing tables, venue items and the new
+     * grid rows count as occupied). Tables the couple placed never move.
+     */
+    private int[][] positions(WeddingId wedding, List<Bin> bins, int baseY) {
+        int[][] out = new int[bins.size()][];
+        List<FloorSpots.Box> occupied = new ArrayList<>();
+        for (int i = 0; i < bins.size(); i++) {
+            out[i] = new int[] {(i % TableService.GRID_COLUMNS) * TableService.GRID_STEP,
+                    Math.min(baseY + (i / TableService.GRID_COLUMNS) * TableService.GRID_STEP,
+                            SeatingTable.POSITION_LIMIT)};
+        }
+        List<Integer> family = new ArrayList<>();
+        for (int i = 0; i < bins.size(); i++) {
+            if (bins.get(i).family()) {
+                family.add(i);
+            }
+        }
+        if (family.isEmpty()) {
+            return out;
+        }
+        List<SeatingSql.TableRow> existing = sql.tables(wedding.value());
+        SeatingSql.TableRow couple = existing.stream().filter(SeatingSql.TableRow::coupleTable).findFirst()
+                .orElse(null);
+        if (couple == null) {
+            return out;
+        }
+        existing.forEach(t -> occupied.add(FloorSpots.Box.table(t.posX(), t.posY())));
+        sql.venueItems(wedding.value()).forEach(v -> occupied.add(new FloorSpots.Box(v.posX(), v.posY(), v.width(),
+                v.height(), v.rotation())));
+        for (int i = 0; i < bins.size(); i++) {
+            if (!bins.get(i).family()) {
+                occupied.add(FloorSpots.Box.table(out[i][0], out[i][1]));
+            }
+        }
+        family.sort(java.util.Comparator.comparingInt((Integer i) -> bins.get(i).familyRank())
+                .thenComparingInt(i -> i));
+        List<FloorSpots.Spot> spots = FloorSpots.nearest(occupied, couple.posX(), couple.posY(), family.size());
+        for (int k = 0; k < family.size() && k < spots.size(); k++) {
+            out[family.get(k)] = new int[] {spots.get(k).x(), spots.get(k).y()};
+        }
+        return out;
     }
 
     /**
@@ -226,18 +273,36 @@ public class GroupSeatingService {
         return before - eligible.size();
     }
 
-    /** The eligible guests by household, with the household's name (from guest, for the packing's tie-break). */
+    /**
+     * The eligible guests by household, with the household's name (from guest, for the packing's
+     * tie-break) and, D-116, its seating group (side + relation of most of its guests), whether it
+     * is family and how close, and the households its guests are linked to.
+     */
     private List<Household> households(WeddingId wedding, Collection<SeatRequirement> eligible) {
-        Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding,
-                eligible.stream().map(SeatRequirement::guest).toList());
+        List<GuestId> ids = eligible.stream().map(SeatRequirement::guest).toList();
+        Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding, ids);
         Map<HouseholdId, List<SeatRequirement>> byHousehold = new LinkedHashMap<>();
         eligible.forEach(r -> byHousehold.computeIfAbsent(r.household(), h -> new ArrayList<>()).add(r));
+        Map<GuestId, HouseholdId> householdOf = new LinkedHashMap<>();
+        eligible.forEach(r -> householdOf.put(r.guest(), r.household()));
+        Map<HouseholdId, Set<UUID>> linked = new LinkedHashMap<>();
+        for (GuestLink link : guests.linksAmong(wedding, ids)) {
+            HouseholdId a = householdOf.get(link.a());
+            HouseholdId b = householdOf.get(link.b());
+            if (a != null && b != null && !a.equals(b)) {
+                linked.computeIfAbsent(a, k -> new HashSet<>()).add(b.value());
+                linked.computeIfAbsent(b, k -> new HashSet<>()).add(a.value());
+            }
+        }
         List<Household> out = new ArrayList<>();
         byHousehold.forEach((h, members) -> {
-            String name = members.stream().map(m -> details.get(m.guest())).filter(d -> d != null)
-                    .map(SeatingGuest::householdName).findFirst().orElse("");
+            List<SeatingGuest> known = members.stream().map(m -> details.get(m.guest()))
+                    .filter(java.util.Objects::nonNull).toList();
+            String name = known.stream().map(SeatingGuest::householdName).findFirst().orElse("");
+            HouseholdGroup group = HouseholdGroup.of(known.stream().map(SeatingGuest::relations).toList());
             out.add(new Household(h.value(), name, members.stream().map(m -> m.guest().value()).toList(),
-                    (int) members.stream().filter(SeatRequirement::needsSeat).count()));
+                    (int) members.stream().filter(SeatRequirement::needsSeat).count(), group.key(),
+                    group.family(), group.familyRank(), group.side(), linked.getOrDefault(h, Set.of())));
         });
         return out;
     }
