@@ -490,6 +490,9 @@ export function SeatingPage() {
             editTable: (table) => {
               setDialog({ kind: 'edit', table });
             },
+            deleteTable: (table) => {
+              setDialog({ kind: 'delete', table });
+            },
             pause,
             canAddItem: (venueItems?.length ?? 0) < VENUE_ITEMS_MAX,
           },
