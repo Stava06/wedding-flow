@@ -71,6 +71,17 @@ public class Guest {
     @Column(name = "anonymized_at")
     private Instant anonymizedAt;
 
+    /** D-106: how many plus-ones this person may bring; only an adult who isn't a plus-one (V15 CHECK). */
+    @Column(name = "plus_one_allowance", nullable = false)
+    private short plusOneAllowance;
+
+    /**
+     * D-106: the member who brought this plus-one. Written once at insert; later changes (a move
+     * that detaches a plus-one, D-38; the bringer's deletion) are set-based SQL, never this entity.
+     */
+    @Column(name = "brought_by_guest_id", updatable = false)
+    private UUID broughtByGuestId;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;   // null until persisted: Spring Data's isNew() then persists instead of merging
@@ -86,7 +97,15 @@ public class Guest {
 
     public static Guest create(UUID id, UUID weddingId, UUID householdId, GuestFields fields, GuestOrigin origin,
                                Instant now) {
+        return create(id, weddingId, householdId, fields, origin, 0, null, now);
+    }
+
+    /** D-106: with a plus-one allowance, and for a plus-one the member who brought them ({@code null} = the household's pool). */
+    public static Guest create(UUID id, UUID weddingId, UUID householdId, GuestFields fields, GuestOrigin origin,
+                               int plusOneAllowance, UUID broughtByGuestId, Instant now) {
         Guest guest = new Guest();
+        guest.plusOneAllowance = (short) plusOneAllowance;
+        guest.broughtByGuestId = broughtByGuestId;
         guest.id = id;
         guest.weddingId = weddingId;
         guest.householdId = householdId;
@@ -105,6 +124,20 @@ public class Guest {
         apply(fields);
         updatedAt = now;
         return true;
+    }
+
+    /** D-106: sets the plus-one allowance; {@code true} when it changed. */
+    public boolean updatePlusOneAllowance(int allowance, Instant now) {
+        if (allowance == plusOneAllowance) {
+            return false;
+        }
+        plusOneAllowance = (short) allowance;
+        updatedAt = now;
+        return true;
+    }
+
+    public int plusOneAllowance() {
+        return plusOneAllowance;
     }
 
     /** Marks the guest as changed (a tag edit) so its version moves too. */

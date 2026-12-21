@@ -214,7 +214,7 @@ function PendingInvites({ onRevoke }: { onRevoke: (invite: MemberInvite) => void
     <ul className="flex flex-col gap-2">
       {invites.data.map((invite) => (
         <li key={invite.id} className="flex flex-wrap items-center gap-3 rounded-md border border-line-subtle p-3">
-          <span dir="ltr" className="min-w-0 flex-1 break-all">
+          <span dir="ltr" className="min-w-0 grow basis-label-min [overflow-wrap:anywhere]">
             {invite.email}
           </span>
           <span>{label('role', invite.role)}</span>
@@ -435,12 +435,12 @@ export function MembersPage() {
               const isMe = member.userId === myId;
               return (
                 <li key={member.userId} className="flex flex-wrap items-center gap-3 rounded-md border border-line-subtle p-3">
-                  <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex min-w-0 grow basis-label-min flex-col">
                     <span dir="auto" className="font-medium">
                       {name(member)}
                     </span>
                     {member.email !== null && (
-                      <span dir="ltr" className="break-all text-sm text-fg-muted">
+                      <span dir="ltr" className="text-sm text-fg-muted [overflow-wrap:anywhere]">
                         {member.email}
                       </span>
                     )}

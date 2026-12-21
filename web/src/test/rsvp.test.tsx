@@ -111,9 +111,9 @@ describe('the public RSVP page', () => {
     saved = rsvpPage({
       householdName: 'Ruth Levi',
       members: [
-        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null },
+        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null, plusOneAllowance: 0, broughtByGuestId: null },
         // A plus-one Ruth named earlier: still Ruth's own invitation.
-        { guestId: DAN, firstName: 'Dan', lastName: null, ageGroup: 'ADULT', origin: 'PLUS_ONE', answer: { attending: true, mealOptionId: null, dietaryNotes: null } },
+        { guestId: DAN, firstName: 'Dan', lastName: null, ageGroup: 'ADULT', origin: 'PLUS_ONE', answer: { attending: true, mealOptionId: null, dietaryNotes: null }, plusOneAllowance: 0, broughtByGuestId: null },
       ],
     });
     openRsvp();

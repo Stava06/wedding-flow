@@ -16,12 +16,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.GuestSeating.FamilyMember;
 import com.weddingflow.guest.GuestSeating.SeatRequirement;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
 import com.weddingflow.guest.GuestSeating.TaggedGuests;
 import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.seating.internal.app.SeatingPlanService.TableView;
+import com.weddingflow.seating.internal.domain.FamilySeating;
 import com.weddingflow.seating.internal.domain.GroupPacking;
 import com.weddingflow.seating.internal.domain.GroupPacking.Bin;
 import com.weddingflow.seating.internal.domain.GroupPacking.Household;
@@ -55,6 +57,9 @@ import com.weddingflow.wedding.WeddingAccess;
  * same guests serialize on L5a, and the second sees the first's seats. A single {@code assignSeat}
  * of one of the guests racing it can win the unique index first: the group seating then fails as a
  * whole with 409 {@code guest-already-seated}, and a retry leaves that guest out.
+ *
+ * <p>D-111: an infant is seated only with a non-infant member of its household; infants whose
+ * family isn't seated with them are left out and counted ({@code skippedInfantsWithoutFamily}).
  */
 @Service
 public class GroupSeatingService {
@@ -65,22 +70,30 @@ public class GroupSeatingService {
     private final SeatingSql sql;
     private final SeatingTableRepository tables;
     private final TableService tableService;
+    private final FamilyRule familyRule;
     private final Clock clock;
 
     GroupSeatingService(WeddingAccess access, GuestSeating guests, SeatingAttendance attendance, SeatingSql sql,
-                        SeatingTableRepository tables, TableService tableService, Clock clock) {
+                        SeatingTableRepository tables, TableService tableService, FamilyRule familyRule,
+                        Clock clock) {
         this.access = access;
         this.guests = guests;
         this.attendance = attendance;
         this.sql = sql;
         this.tables = tables;
         this.tableService = tableService;
+        this.familyRule = familyRule;
         this.clock = clock;
     }
 
-    /** @param skippedNotAttending candidates without an attending answer; @param skippedAlreadySeated those seated already */
+    /**
+     * @param skippedNotAttending candidates without an attending answer
+     * @param skippedAlreadySeated those seated already
+     * @param skippedInfantsWithoutFamily infants left out because no non-infant member of their
+     *                                    household is among the guests seated (D-111)
+     */
     public record GroupResult(List<TableView> tables, List<UUID> seatedGuestIds, int skippedNotAttending,
-                              int skippedAlreadySeated) {
+                              int skippedAlreadySeated, int skippedInfantsWithoutFamily) {
     }
 
     /** {@code createTablesFromHouseholds}: named after the households (automatic names, D-97). */
@@ -137,6 +150,7 @@ public class GroupSeatingService {
                 eligible.add(r);
             }
         }
+        int infantsWithoutFamily = withoutLoneInfants(wedding, eligible);                           // D-111
         if (eligible.isEmpty()) {
             throw SeatingProblems.noGuestsToSeat(notAttending, alreadySeated);
         }
@@ -183,7 +197,31 @@ public class GroupSeatingService {
             }
         }
         return new GroupResult(tableService.views(wedding, created.stream().map(SeatingTable::id).toList()),
-                seatedNow, notAttending, alreadySeated);
+                seatedNow, notAttending, alreadySeated, infantsWithoutFamily);
+    }
+
+    /**
+     * D-111: an infant goes to a new table only with a non-infant member of its household who is
+     * seated there too. {@link GroupPacking} never splits a household, so that holds when such a
+     * member is among the eligible guests; any other infant (its family not in the group, not
+     * attending or seated elsewhere already) is left out, unless its household has no non-infant
+     * member at all. Removes them from {@code eligible}; returns how many.
+     */
+    private int withoutLoneInfants(WeddingId wedding, List<SeatRequirement> eligible) {
+        Set<HouseholdId> withFamilyHere = new HashSet<>();
+        Set<HouseholdId> withInfants = new HashSet<>();
+        for (SeatRequirement r : eligible) {
+            (r.infant() ? withInfants : withFamilyHere).add(r.household());
+        }
+        withInfants.removeAll(withFamilyHere);
+        if (withInfants.isEmpty()) {
+            return 0;
+        }
+        Map<HouseholdId, List<FamilyMember>> families = familyRule.families(wedding, withInfants);
+        int before = eligible.size();
+        eligible.removeIf(r -> r.infant() && withInfants.contains(r.household())
+                && FamilySeating.hasFamily(families.getOrDefault(r.household(), List.of())));
+        return before - eligible.size();
     }
 
     /** The eligible guests by household, with the household's name (from guest, for the packing's tie-break). */

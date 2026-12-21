@@ -65,6 +65,12 @@ Headers on every Problem: `Content-Type: application/problem+json`, `Cache-Contr
 | `table-not-empty` | Table has guests | `deleteEmptyTables` when any listed table has a guest seated; nothing is deleted (D-95) | `tableIds` | Show which tables; `deleteTable` deletes one with its guests | SEAT-11 |
 | `no-guests-to-seat` | No guests to seat | `createTablesFromHouseholds`/`createTablesFromTag` when none of the group's guests is attending and unseated (D-96) | `notAttending`, `alreadySeated` | Explain with the counts | SEAT-12 |
 | `household-too-large` | Household is larger than any table | `createTablesFromHouseholds`/`createTablesFromTag` when one household needs more seats than the largest table (30); nothing is created (D-96) | `householdId`, `seatsNeeded`, `maxCapacity` | Explain; seat that household by hand at several tables | SEAT-12 |
+| `seating-rule-exists` | A rule for these guests already exists | `createSeatingRule` for a pair of subjects that already has a rule (either kind; 23505 on `uq_seating_rule_pair`), or `createSeatingPin` for a subject that already has a pin (`uq_seating_pin_subject`) (D-104) | — | Show the existing rule or pin; delete it first to change it | SEAT-21 |
+| `ai-suggestions-unavailable` | AI seating suggestions are off | `createSeatingSuggestion` when the deployment has no Claude API key (D-101; `aiSuggestionsAvailable: false`) | — | Hide "Suggest seating"; this is a deployment setting, not a user error | SEAT-18 |
+| `suggestion-in-progress` | A seating suggestion is already running | `createSeatingSuggestion` while the wedding has a `PENDING` or `RUNNING` one (one at a time, D-103; 23505 on `uq_seating_suggestion_active`) | `suggestionId` (absent on the constraint backstop) | Show that one's progress instead | SEAT-23 |
+| `suggestion-not-ready` | The suggestion can't be applied | `applySeatingSuggestion` on a suggestion that isn't `READY` (still running, failed, or already applied) | `suggestionStatus` | Refetch the suggestion | SEAT-20 |
+| `suggestion-outdated` | The seating changed since the suggestion | `applySeatingSuggestion` of a `START_OVER` draft when the plan's tables or seats changed since it was generated (its `baseRevision`); nothing is changed (D-103, CONC §4d). `FILL_EMPTY` drafts never get this: they apply what still holds and report the rest | — | Offer "Suggest again" | SEAT-20 |
+| `infant-without-family` | An infant sits with their family | `assignSeat` or `moveSeat` of an `INFANT` guest to a table where no non-infant member of the infant's household is seated (D-111). A household made only of infants is exempt. (Moving or unseating the last non-infant member takes the household's infants at that table along instead of failing; a move whose destination can't hold them all is `capacity-exceeded`.) Checked under L6 on the table (CONC §2a) | `guestId`, `householdId`, `tableId` | Explain with the names: "Seat Dana with their family: no one from The Cohens is at Table 4" | SEAT-24 |
 | `invite-pending` | An invite is already pending | 23505 on the one-pending-invite-per-address index (a concurrent `createMemberInvite`) | — | Refetch invites | IAM-6 |
 | `invitation-revoked` | Link was revoked | `revealInvitationLink` on a revoked invitation | `invitationId` | Offer "regenerate" | INV-5, INV-6 |
 | `conflict` | Request conflicts with current state | Other state rules: `ALLOWANCE_BELOW_PLUS_ONES` (household allowance below its plus-ones), `ANONYMIZED` (edit of an anonymized/erased record, or `regenerateInvitationLink` on a link anonymized for good, slice 7.4); and any **unmapped** 23505 (logged as a bug) | — | Show `detail` | — |
@@ -130,7 +136,8 @@ X-Content-Type-Options: nosniff
 | `NEEDS_SEAT_REQUIRED` | `needsSeat` is `false` for an `ADULT` or `CHILD` (D-19) | `needsSeat`; CSV `needs_seat` | 7.3 |
 | `MOVE_TARGET_IS_SOURCE` | A move's target is (one of) its source(s) | `/targetHouseholdId` in `moveGuests` (target = a source household); `/tableId` in `moveSeat` (`tableId = fromTableId`) | 7.3, 7.8 |
 | `LIMIT_REACHED` | A per-wedding cap would be exceeded | ≤ 20 active meal options, ≤ 200 tags (pointer `""`; CSV `tags` when the import would pass the tag cap); ≤ 150 tables and ≤ 30 venue items per seating plan (pointer `""`, D-95, D-99) | 7.2, 7.3, seating v2 |
-| `TOO_MANY_PLUS_ONES` | More plus-ones than the household's allowance | `/plusOnes` in `submitPublicRsvp` | 7.5 |
+| `TOO_MANY_PLUS_ONES` | More plus-ones than the household's allowance, or (D-106) more than a member's own allowance | `/plusOnes` in `submitPublicRsvp` | 7.5 |
+| `ADULTS_ONLY` | D-106: a plus-one allowance above 0 for a child, an infant or a plus-one; only an adult who isn't a plus-one may bring one | `/plusOneAllowance` in `createGuest`, `updateGuest`, `createHousehold` (`/guests/{i}/plusOneAllowance`) | D-106 |
 | `MEAL_NOT_ACTIVE` | The meal option is retired, or isn't one of this wedding's | `mealOptionId` in `submitPublicRsvp` | 7.5 |
 | `ONLY_WHEN_ATTENDING` | `mealOptionId` or `dietaryNotes` sent with `attending: false` | those fields in `submitPublicRsvp` | 7.5 |
 | `VERSION_REQUIRED` | A merge patch without `version` (API.md §A5); programming error | `/version` | 7.2 |
@@ -158,3 +165,18 @@ X-Content-Type-Options: nosniff
 | `BOUNCED` | Reserved, not emitted in the MVP: a bounce reported after the provider accepted the message. The MVP has no provider webhooks, so an accepted message stays `SENT` | Provider bounce webhook (post-MVP) | Fix the email, then resend |
 
 A re-send moves the invitation to `SENDING` and clears `lastFailureCode` in the same update (LLD §5.2), so the field is non-`null` exactly while `deliveryStatus = 'FAILED'`. Slice 7.4 (invitation sending) emits these; the SMTP transport for Mailpit classifies too, so the codes can be exercised locally.
+
+## 6a. AI seating suggestion failure codes (SEAT-18, D-101)
+
+`SeatingSuggestion.errorCode` (API.md §B9a) is set when a suggestion ends `FAILED`, and is `null` otherwise. It is a closed list (V14's `ck_seating_suggestion_error_code_value`); the Claude API's own error text is never stored or shown (it can echo the request).
+
+| Code | Meaning | Suggested remedy in the UI (UX.md §6.10a) |
+|---|---|---|
+| `NOTHING_TO_SEAT` | No guest is placeable: nobody attending is unseated (`FILL_EMPTY`) or attending at all (`START_OVER`) | Explain; nothing to do until more guests answer |
+| `NO_TABLES` | The plan has no tables | "Add your tables first" with a link to the venue setup |
+| `AI_REFUSED` | The model declined (`stop_reason: refusal`), after the server-side fallback | "Try again, or rephrase your instructions" |
+| `AI_INCOMPLETE` | The reply was cut off (`max_tokens` or the context window) | "Try again"; a very large plan may need fewer instructions |
+| `AI_INVALID_OUTPUT` | The reply wasn't the schema's JSON | "Try again" |
+| `AI_UNAVAILABLE` | The Claude API failed after the SDK's retries (network, 429, 5xx, a rejected key) | "Try again later" |
+| `TIMED_OUT` | The run didn't finish within `stale-after` (10 min; for example the server restarted mid-run) | "Try again" |
+| `INTERNAL_ERROR` | Any other failure on our side (logged with the suggestion id) | "Try again later" |

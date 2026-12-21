@@ -11,6 +11,7 @@ import com.weddingflow.invitation.internal.app.DisplayState;
 import com.weddingflow.invitation.internal.app.InvitationService;
 import com.weddingflow.invitation.internal.app.InvitationService.RevealedLink;
 import com.weddingflow.invitation.internal.app.InvitationView;
+import com.weddingflow.invitation.internal.app.PersonalInvitationView;
 import com.weddingflow.invitation.internal.app.SendSummary;
 import com.weddingflow.shared.Page;
 
@@ -53,14 +54,61 @@ final class InvitationDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "The link was removed for good (erasure, deletion, a move out or retention; "
                             + "PRV-2, D-77): shown as REVOKED, and it can't be regenerated (D-86)")
-            boolean anonymized) {
+            boolean anonymized,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-106: \"each adult answers separately\" is on for this household")
+            boolean personalLinks,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-106: while personalLinks is on, one entry per member who may have a personal "
+                            + "link (an un-erased adult who isn't a plus-one); else empty")
+            List<PersonalInvitationResponse> personalInvitations) {
 
         static InvitationResponse of(InvitationView v) {
             return new InvitationResponse(v.id(), v.householdId(), v.householdName(), v.hasContactEmail(),
                     v.displayState(), DeliveryStatus.valueOf(v.deliveryStatus()), v.lastSentAt(), v.lastFailureCode(),
                     v.firstOpenedAt(), v.lastRespondedAt(), v.revokedAt(), v.tokenGeneration(), v.memberCount(),
-                    v.attendingCount(), v.anonymized());
+                    v.attendingCount(), v.anonymized(), v.personalLinks(),
+                    v.personalInvitations().stream().map(PersonalInvitationResponse::of).toList());
         }
+    }
+
+    @Schema(name = "PersonalInvitation", description = "D-106: one adult's own link. No email address, no token")
+    record PersonalInvitationResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "null until the link is first issued (by copy link, send or regenerate)") UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String firstName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String lastName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The person has an email address")
+            boolean hasEmail,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int plusOneAllowance,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "REVOKED > RESPONDED > OPENED > deliveryStatus (INV-3)") DisplayState displayState,
+            @Schema(requiredMode = RequiredMode.REQUIRED) DeliveryStatus deliveryStatus,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant lastSentAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String lastFailureCode,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant firstOpenedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant lastRespondedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant revokedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "0 while never issued") int tokenGeneration,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Removed for good (erasure, anonymization): can't be regenerated") boolean anonymized,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"boolean", "null"},
+                    description = "The person's current answer; null = none yet") Boolean attending) {
+
+        static PersonalInvitationResponse of(PersonalInvitationView v) {
+            return new PersonalInvitationResponse(v.id().orElse(null), v.guestId(), v.firstName(),
+                    v.lastName().orElse(null), v.hasEmail(), v.plusOneAllowance(), v.displayState(),
+                    DeliveryStatus.valueOf(v.deliveryStatus()), v.lastSentAt(), v.lastFailureCode(),
+                    v.firstOpenedAt(), v.lastRespondedAt(), v.revokedAt(), v.tokenGeneration(), v.anonymized(),
+                    v.attending().orElse(null));
+        }
+    }
+
+    @Schema(name = "SetPersonalLinksRequest")
+    record SetPersonalLinksRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-106: \"each adult answers separately\" on or off") Boolean enabled) {
     }
 
     @Schema(name = "RsvpSubmissionView")
@@ -72,19 +120,23 @@ final class InvitationDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"array", "null"},
                     description = "One entry per changed field, plus-ones included; null once scrubbed (PRV-3). "
                             + "For a VIEWER, dietaryNotes entries are left out (D-57, D-67)")
-            List<SubmissionChange> changes) {
+            List<SubmissionChange> changes,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-106: the person whose personal link answered; null = the household link")
+            UUID personalGuestId) {
 
         static SubmissionResponse of(InvitationService.SubmissionView v) {
             return new SubmissionResponse(v.id(), v.submittedAt(), v.tokenGeneration(),
                     v.changes().map(cs -> cs.stream().map(c -> new SubmissionChange(c.guestId(), c.field(), c.from(),
-                            c.to())).toList()).orElse(null));
+                            c.to())).toList()).orElse(null), v.personalGuestId().orElse(null));
         }
     }
 
     @Schema(name = "RsvpSubmissionChange")
     record SubmissionChange(@Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
                             @Schema(requiredMode = RequiredMode.REQUIRED,
-                                    description = "attending, mealOptionId, dietaryNotes, firstName, lastName or ageGroup")
+                                    description = "attending, mealOptionId, dietaryNotes, firstName, lastName, ageGroup "
+                                            + "or broughtByGuestId (D-106: a plus-one's bringer)")
                             String field,
                             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String from,
                             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String to) {
@@ -116,23 +168,35 @@ final class InvitationDtos {
 
     @Schema(name = "SendInvitationsRequest")
     record SendInvitationsRequest(
-            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–500 distinct ids") List<UUID> invitationIds) {
+            @Schema(description = "Household invitations; distinct. Required unless guestIds has an item; "
+                    + "1–500 ids in all") List<UUID> invitationIds,
+            @Schema(description = "D-106: personal links, by the person's guest id; distinct") List<UUID> guestIds) {
     }
 
     @Schema(name = "SendInvitationsResponse")
     record SendInvitationsResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID requestId,
-                                   @Schema(requiredMode = RequiredMode.REQUIRED) List<UUID> queued,
-                                   @Schema(requiredMode = RequiredMode.REQUIRED) List<SkippedInvitation> skipped) {
+                                   @Schema(requiredMode = RequiredMode.REQUIRED,
+                                           description = "Household invitations queued") List<UUID> queued,
+                                   @Schema(requiredMode = RequiredMode.REQUIRED) List<SkippedInvitation> skipped,
+                                   @Schema(requiredMode = RequiredMode.REQUIRED,
+                                           description = "D-106: guests whose personal link was queued")
+                                   List<UUID> queuedGuests) {
 
         static SendInvitationsResponse of(SendSummary s) {
             return new SendInvitationsResponse(s.requestId(), s.queued(),
-                    s.skipped().stream().map(k -> new SkippedInvitation(k.invitationId(), k.reason())).toList());
+                    s.skipped().stream().map(k -> new SkippedInvitation(k.invitationId(), k.reason(), k.guestId()))
+                            .toList(), s.queuedGuests());
         }
     }
 
     @Schema(name = "SkippedInvitation")
-    record SkippedInvitation(@Schema(requiredMode = RequiredMode.REQUIRED) UUID invitationId,
-                             @Schema(requiredMode = RequiredMode.REQUIRED) SendSummary.SkipReason reason) {
+    record SkippedInvitation(@Schema(requiredMode = RequiredMode.REQUIRED,
+                                     description = "The household invitation (for a personal link: its household's)")
+                             UUID invitationId,
+                             @Schema(requiredMode = RequiredMode.REQUIRED) SendSummary.SkipReason reason,
+                             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                                     description = "D-106: the person of a skipped personal link; null for a "
+                                             + "household link") UUID guestId) {
     }
 
     @Schema(name = "InvitationLink")

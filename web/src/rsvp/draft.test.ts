@@ -6,8 +6,8 @@ describe('the RSVP draft', () => {
   it('starts from the saved answers; plus-ones are listed apart, with their ids', () => {
     const page = rsvpPage({
       members: [
-        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: { attending: true, mealOptionId: FISH, dietaryNotes: 'No nuts' } },
-        { guestId: PLUS, firstName: 'Sam', lastName: null, ageGroup: 'CHILD', origin: 'PLUS_ONE', answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
+        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: { attending: true, mealOptionId: FISH, dietaryNotes: 'No nuts' } },
+        { guestId: PLUS, firstName: 'Sam', lastName: null, ageGroup: 'CHILD', origin: 'PLUS_ONE', plusOneAllowance: 0, broughtByGuestId: null, answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
       ],
     });
     const draft = draftFromPage(page);
@@ -57,8 +57,8 @@ describe('the RSVP draft', () => {
       const latest = rsvpPage({
         rsvpVersion: 4,
         members: [
-          { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
-          { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
+          { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
+          { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
         ],
       });
       const merge = mergeStale(before, mine, latest);
@@ -74,7 +74,7 @@ describe('the RSVP draft', () => {
       const mine = draftFromPage(before);
       mine.members = mine.members.map((member) => ({ ...member, attending: true }));
       mine.plusOnes = [{ ...newPlusOne(), firstName: 'Sam' }];
-      const latest = rsvpPage({ members: [{ guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null }] });
+      const latest = rsvpPage({ members: [{ guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null }] });
       const merge = mergeStale(before, mine, latest);
       expect(merge.gone).toEqual(['Dan Levi']);
       expect(merge.draft.plusOnes.map((plusOne) => plusOne.firstName)).toEqual(['Sam']);
@@ -89,7 +89,7 @@ describe('the RSVP draft', () => {
         rsvpVersion: 4,
         members: [
           ...before.members.map((member) => ({ ...member, answer: { attending: false, mealOptionId: null, dietaryNotes: null } })),
-          { guestId: PLUS, firstName: 'Sam', lastName: 'Levi', ageGroup: 'CHILD', origin: 'PLUS_ONE', answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
+          { guestId: PLUS, firstName: 'Sam', lastName: 'Levi', ageGroup: 'CHILD', origin: 'PLUS_ONE', plusOneAllowance: 0, broughtByGuestId: null, answer: { attending: false, mealOptionId: null, dietaryNotes: null } },
         ],
       });
       const merge = mergeStale(before, mine, latest);

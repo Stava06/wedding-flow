@@ -24,6 +24,12 @@ class SeatingConstraintProblems implements ConstraintProblemMap {
                 SeatingSql.COUPLE_TABLE_INDEX, new ConstraintProblem(ProblemType.COUPLE_TABLE_EXISTS,
                         "Another table is already the couple's table.", Map.of()),
                 SeatingSql.ONE_SEAT_PER_GUEST, new ConstraintProblem(ProblemType.GUEST_ALREADY_SEATED,
-                        "The guest is already seated.", Map.of()));
+                        "The guest is already seated.", Map.of()),
+                SuggestionSql.RULE_PAIR_UNIQUE, new ConstraintProblem(ProblemType.SEATING_RULE_EXISTS,
+                        "These guests already have a rule.", Map.of()),
+                SuggestionSql.PIN_SUBJECT_UNIQUE, new ConstraintProblem(ProblemType.SEATING_RULE_EXISTS,
+                        "These guests already have a pin.", Map.of()),
+                SuggestionSql.ONE_ACTIVE_SUGGESTION, new ConstraintProblem(ProblemType.SUGGESTION_IN_PROGRESS,
+                        "A seating suggestion is already running.", Map.of()));
     }
 }

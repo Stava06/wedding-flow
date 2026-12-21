@@ -138,6 +138,11 @@ public final class WeddingApi {
                 .cookie(cookie).header("X-XSRF-TOKEN", cookie.getValue()));
     }
 
+    public Response putJson(User user, String path, Object body) throws Exception {
+        return perform(user, unsafe(MockMvcRequestBuilders.put(path)).contentType(MediaType.APPLICATION_JSON)
+                .content(write(body)));
+    }
+
     public Response patchJson(User user, String path, Object body) throws Exception {
         return perform(user, unsafe(patch(path)).contentType(MERGE_PATCH).content(write(body)));
     }

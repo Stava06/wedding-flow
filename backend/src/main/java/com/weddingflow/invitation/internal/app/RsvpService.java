@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import com.weddingflow.guest.AgeGroup;
 import com.weddingflow.guest.GuestOrigin;
 import com.weddingflow.guest.GuestRsvp;
 import com.weddingflow.guest.GuestRsvp.PlusOneDetails;
@@ -33,6 +34,9 @@ import com.weddingflow.invitation.internal.app.RsvpSubmission.PlusOneInput;
 import com.weddingflow.invitation.internal.persistence.InvitationSql;
 import com.weddingflow.invitation.internal.persistence.InvitationSql.InvitationRow;
 import com.weddingflow.invitation.internal.persistence.InvitationSql.ResolvedToken;
+import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql;
+import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql.PersonalRow;
+import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql.ResolvedPersonalToken;
 import com.weddingflow.invitation.internal.persistence.RsvpSql;
 import com.weddingflow.invitation.internal.persistence.RsvpSql.ResponseRow;
 import com.weddingflow.notification.EmailKind;
@@ -77,9 +81,11 @@ public class RsvpService {
 
     static final int NOTES_MAX = 500;
     static final int MAX_ANSWERS = 200;
-    static final int MAX_PLUS_ONES = 10;
+    /** RSVP-4 with D-106: the pool (≤ 10) plus every member's own allowance (≤ 10 each). */
+    static final int MAX_PLUS_ONES = 100;
 
     private final InvitationSql invitations;
+    private final PersonalInvitationSql personal;
     private final RsvpSql rsvp;
     private final GuestRsvp guests;
     private final WeddingQueries weddings;
@@ -90,10 +96,11 @@ public class RsvpService {
     private final JsonMapper json;
     private final Clock clock;
 
-    RsvpService(InvitationSql invitations, RsvpSql rsvp, GuestRsvp guests, WeddingQueries weddings,
-                OutboundEmails emails, TokenCodec tokens, TenantContext tenant, ApplicationEventPublisher events,
-                JsonMapper json, Clock clock) {
+    RsvpService(InvitationSql invitations, PersonalInvitationSql personal, RsvpSql rsvp, GuestRsvp guests,
+                WeddingQueries weddings, OutboundEmails emails, TokenCodec tokens, TenantContext tenant,
+                ApplicationEventPublisher events, JsonMapper json, Clock clock) {
         this.invitations = invitations;
+        this.personal = personal;
         this.rsvp = rsvp;
         this.guests = guests;
         this.weddings = weddings;
@@ -107,18 +114,20 @@ public class RsvpService {
 
     /**
      * LLD §9.3 steps 1–2: the {@code Authorization} header's token, decoded (43 base64url
-     * characters → 32 bytes, else no DB lookup) and resolved by its SHA-256. Empty for every
-     * cause of an unusable link. Outside any transaction; the token is dropped here.
+     * characters → 32 bytes, else no DB lookup) and resolved by its SHA-256: a household link
+     * first, then a personal link (D-106). Empty for every cause of an unusable link. Outside any
+     * transaction; the token is dropped here.
      */
     public Optional<InvitationPrincipal> resolve(String encodedToken) {
         return tokens.decode(encodedToken)
-                .flatMap(token -> invitations.resolve(tokens.hash(token)))
-                .map(RsvpService::principal);
+                .map(tokens::hash)
+                .flatMap(hash -> invitations.resolve(hash).map(RsvpService::principal)
+                        .or(() -> personal.resolve(hash).map(RsvpService::principal)));
     }
 
     /**
      * {@code getPublicRsvp}: the page, read-only once the deadline passed (RSVP-5). The first
-     * successful load sets {@code first_opened_at} (INV-3 {@code OPENED}).
+     * successful load sets {@code first_opened_at} (INV-3 {@code OPENED}) on the link that was used.
      */
     @RetryOnTransientDbError
     @Transactional
@@ -127,17 +136,25 @@ public class RsvpService {
         InvitationRow row = invitations.find(wedding.value(), principal.invitationId())
                 .filter(r -> usable(r, principal))
                 .orElseThrow(RsvpService::invalid);
+        Optional<PersonalRow> link = personalLink(wedding, principal, row);
         PublicWeddingDetails details = planningDetails(wedding);
-        if (row.firstOpenedAt() == null) {
-            invitations.markOpened(wedding.value(), row.id(), clock.instant());
-        }
         RsvpHousehold household = guests.household(wedding, HouseholdId.of(principal.householdId()))
                 .filter(h -> !h.anonymized())
                 .orElseThrow(RsvpService::invalid);
-        return build(wedding, details, household, row.rsvpVersion());
+        Optional<RsvpMember> self = self(principal, household);
+        Instant now = clock.instant();
+        if (link.isPresent()) {
+            if (link.get().firstOpenedAt() == null) {
+                personal.markOpened(wedding.value(), link.get().id(), now);
+            }
+        } else if (row.firstOpenedAt() == null) {
+            invitations.markOpened(wedding.value(), row.id(), now);
+        }
+        return build(wedding, details, household, self,
+                link.map(PersonalRow::rsvpVersion).orElse(row.rsvpVersion()));
     }
 
-    /** {@code submitPublicRsvp} (CONCURRENCY §5, LLD §6.4). */
+    /** {@code submitPublicRsvp} (CONCURRENCY §5, §5a; LLD §6.4). */
     @RetryOnTransientDbError
     @Transactional
     public RsvpPage submit(InvitationPrincipal principal, RsvpSubmission request) {
@@ -147,26 +164,30 @@ public class RsvpService {
         InvitationRow row = invitations.lock(wedding.value(), principal.invitationId())                 // L2
                 .filter(r -> usable(r, principal))
                 .orElseThrow(RsvpService::invalid);
+        Optional<PersonalRow> link = personalLink(wedding, principal, row);       // read under the household's L2
+        long current = link.map(PersonalRow::rsvpVersion).orElse(row.rsvpVersion());
         PublicWeddingDetails details = planningDetails(wedding);
         if (closed(details)) {
             throw new DomainProblem(ProblemType.RSVP_CLOSED, "Answers can no longer be changed.",
                     Map.of("deadline", details.rsvpDeadline().orElseThrow().toString()));
         }
-        if (row.rsvpVersion() != input.rsvpVersion()) {
-            throw stale(row.rsvpVersion());
+        if (current != input.rsvpVersion()) {
+            throw stale(current);
         }
         // D-78: an anonymized household's link is revoked, and it takes no new plus-one either.
         RsvpHousehold household = guests.lockHousehold(wedding, householdId)                          // L3
                 .filter(h -> !h.anonymized())
                 .orElseThrow(RsvpService::invalid);
-        Members members = Members.of(household);
+        Optional<RsvpMember> self = self(principal, household);   // D-106: re-checked under L3
+        Members members = Members.of(household, self);
         if (!members.regular().keySet().equals(input.answers().keySet())
                 || !members.plusOnes().keySet().containsAll(input.keptPlusOnes())) {
-            throw stale(row.rsvpVersion());
+            throw stale(current);
         }
         FieldErrors errors = new FieldErrors();
-        if (input.plusOnes().size() > members.allowance()) {
-            errors.add("/plusOnes", FieldErrorCode.TOO_MANY_PLUS_ONES);
+        Map<UUID, UUID> bringerOf = bringers(input, members, self, errors);
+        if (errors.items().isEmpty()) {
+            checkAllowances(input, members, bringerOf, errors);
         }
         Set<UUID> activeMeals = weddings.mealOptions(wedding).stream().filter(MealOptionRef::active)
                 .map(MealOptionRef::id).collect(Collectors.toSet());
@@ -192,89 +213,216 @@ public class RsvpService {
             RsvpMember member = e.getValue();
             ValidPlusOne next = kept.get(id);
             if (next == null) {
-                diffPerson(changes, id, Optional.of(member), Optional.empty());
+                diffPerson(changes, id, Optional.of(member), Optional.empty(), Optional.empty());
                 diffAnswer(changes, id, Optional.ofNullable(before.get(id)), Optional.empty());
                 if (!guests.removePlusOne(wedding, householdId, GuestId.of(id))) {
-                    throw stale(row.rsvpVersion());
+                    throw stale(current);
                 }
             } else {
-                diffPerson(changes, id, Optional.of(member), Optional.of(next.details()));
+                diffPerson(changes, id, Optional.of(member), Optional.of(next.details()),
+                        member.broughtBy().map(GuestId::value));
                 diffAnswer(changes, id, Optional.ofNullable(before.get(id)), Optional.of(next.answer()));
                 if (!guests.updatePlusOne(wedding, householdId, GuestId.of(id), next.details())) {
-                    throw stale(row.rsvpVersion());
+                    throw stale(current);
                 }
                 answers.put(id, next.answer());
             }
         }
-        for (ValidPlusOne added : input.plusOnes()) {
+        for (int i = 0; i < input.plusOnes().size(); i++) {
+            ValidPlusOne added = input.plusOnes().get(i);
             if (added.existingId().isEmpty()) {
-                UUID id = guests.addPlusOne(wedding, householdId, added.details()).value();
-                diffPerson(changes, id, Optional.empty(), Optional.of(added.details()));
+                Optional<UUID> bringer = Optional.ofNullable(bringerOf.get(newKey(i)));
+                UUID id = guests.addPlusOne(wedding, householdId, added.details(), bringer.map(GuestId::of)).value();
+                diffPerson(changes, id, Optional.empty(), Optional.of(added.details()), bringer);
                 diffAnswer(changes, id, Optional.empty(), Optional.of(added.answer()));
                 answers.put(id, added.answer());
             }
         }
 
-        // L5: answers and history; then the invitation's version (L2 held).
+        // L5: answers and history; then the versions (L2 held).
         UUID submission = Ids.newId();
         answers.forEach((guest, a) -> rsvp.upsert(wedding.value(), householdId.value(), guest, a.attending(),
                 a.mealOptionId().orElse(null), a.dietaryNotes().orElse(null), submission, now));
-        long version = invitations.recordResponse(wedding.value(), row.id(), now);
+        long version;
+        if (link.isPresent()) {
+            version = personal.recordResponse(wedding.value(), link.get().id(), now);
+            invitations.recordMemberResponse(wedding.value(), row.id(), now);    // the household form is stale
+        } else {
+            version = invitations.recordResponse(wedding.value(), row.id(), now);
+            personal.bumpVersions(wedding.value(), scopesChanged(changes, members, bringerOf), now);
+        }
         rsvp.insertSubmission(submission, wedding.value(), row.id(), now, principal.tokenGeneration(), version,
-                json.writeValueAsString(changes));
+                json.writeValueAsString(changes), principal.guestId().orElse(null));
 
-        // L8 (D-18): one summary email per household, coalesced over quick edits; no link in it.
-        boolean confirmation = household.contactEmail().map(email -> emails.enqueue(new EmailRequest.Coalesced(
-                wedding, EmailKind.RSVP_CONFIRMATION, householdId.value(), email, details.locale(),
-                RsvpConfirmationEmailContent.coalesceKey(householdId.value()))))
+        // L8 (D-18): one summary email, coalesced over quick edits; no link in it. A personal link's
+        // goes to the person (their own answers only), never to the household's contact (D-106).
+        Optional<String> recipient = link.isPresent()
+                ? guests.contactOf(wedding, GuestId.of(principal.guestId().orElseThrow()))
+                : household.contactEmail();
+        UUID contentRef = link.map(PersonalRow::id).orElse(householdId.value());
+        boolean confirmation = recipient.map(email -> emails.enqueue(new EmailRequest.Coalesced(
+                wedding, EmailKind.RSVP_CONFIRMATION, contentRef, email, details.locale(),
+                RsvpConfirmationEmailContent.coalesceKey(contentRef))))
                 .map(result -> result == EnqueueResult.ENQUEUED || result == EnqueueResult.COALESCED)
                 .orElse(false);
         events.publishEvent(new RsvpSubmitted(wedding, InvitationId.of(row.id()), householdId, submission,
                 answers.keySet().stream().map(GuestId::of).collect(Collectors.toSet()), now));
 
         RsvpHousehold saved = guests.household(wedding, householdId).orElseThrow(RsvpService::invalid);
-        return build(wedding, details, saved, version).withConfirmation(confirmation);
+        return build(wedding, details, saved, self(principal, saved), version).withConfirmation(confirmation);
     }
 
     // ---- page ---------------------------------------------------------------------------------
 
-    private RsvpPage build(WeddingId wedding, PublicWeddingDetails details, RsvpHousehold household, long version) {
+    private RsvpPage build(WeddingId wedding, PublicWeddingDetails details, RsvpHousehold household,
+                           Optional<RsvpMember> self, long version) {
         Map<UUID, ResponseRow> responses = rsvp.householdResponses(wedding.value(), household.id().value()).stream()
                 .collect(Collectors.toMap(ResponseRow::guestId, r -> r));
-        Members members = Members.of(household);
+        Members members = Members.of(household, self);
         List<RsvpPage.Member> visible = household.members().stream()
                 .filter(m -> !m.erased())
+                .filter(m -> members.regular().containsKey(m.id().value()) || members.plusOnes().containsKey(m.id().value()))
                 .map(m -> new RsvpPage.Member(m.id().value(), m.firstName(), m.lastName(), m.ageGroup(), m.origin(),
                         Optional.ofNullable(responses.get(m.id().value())).map(r -> new RsvpPage.Answer(r.attending(),
-                                Optional.ofNullable(r.mealOptionId()), Optional.ofNullable(r.dietaryNotes())))))
+                                Optional.ofNullable(r.mealOptionId()), Optional.ofNullable(r.dietaryNotes()))),
+                        members.allowanceOf(m.id().value()), m.broughtBy().map(GuestId::value)))
                 .toList();
         List<RsvpPage.MealOption> meals = weddings.mealOptions(wedding).stream().filter(MealOptionRef::active)
                 .map(o -> new RsvpPage.MealOption(o.id(), o.name())).toList();
-        return new RsvpPage(details, closed(details), details.rsvpDeadline(), household.displayName(),
-                members.allowance(), version, visible, meals, Optional.empty());
+        String name = self.map(m -> m.firstName() + m.lastName().map(l -> " " + l).orElse(""))
+                .orElse(household.displayName());
+        int allowance = self.map(m -> members.allowanceOf(m.id().value())).orElse(members.pool());
+        return new RsvpPage(details, closed(details), details.rsvpDeadline(), name, allowance, version, visible, meals,
+                Optional.empty(), self.isPresent() ? RsvpPage.Scope.PERSONAL : RsvpPage.Scope.HOUSEHOLD);
     }
 
     /**
-     * The household's live members split by role. Erased members (PRV-3) aren't on the form and
-     * aren't touched by it; an erased plus-one still takes one of the allowance's slots (RSVP-4).
+     * The form's members split by role, and the plus-one slots (RSVP-4, D-106). Erased members
+     * (PRV-3) aren't on the form and aren't touched by it; an erased plus-one still takes one slot,
+     * of its bringer's allowance or of the household's pool. With {@code self} (a personal link)
+     * the form holds only that person and the plus-ones they brought.
      */
-    private record Members(Map<UUID, RsvpMember> regular, Map<UUID, RsvpMember> plusOnes, int allowance) {
+    private record Members(Map<UUID, RsvpMember> regular, Map<UUID, RsvpMember> plusOnes, int pool,
+                           Map<UUID, Integer> allowances) {
 
-        static Members of(RsvpHousehold household) {
+        static Members of(RsvpHousehold household, Optional<RsvpMember> self) {
             Map<UUID, RsvpMember> regular = new HashMap<>();
             Map<UUID, RsvpMember> plusOnes = new HashMap<>();
-            int erasedPlusOnes = 0;
+            Map<UUID, Integer> erasedOf = new HashMap<>();
+            int erasedPool = 0;
+            Optional<UUID> only = self.map(m -> m.id().value());
             for (RsvpMember m : household.members()) {
+                Optional<UUID> bringer = m.broughtBy().map(GuestId::value);
+                boolean inScope = only.isEmpty() || only.get().equals(m.id().value()) || bringer.equals(only);
                 if (m.erased()) {
-                    erasedPlusOnes += m.origin() == GuestOrigin.PLUS_ONE ? 1 : 0;
-                } else if (m.origin() == GuestOrigin.PLUS_ONE) {
+                    if (m.origin() == GuestOrigin.PLUS_ONE) {
+                        if (bringer.isPresent()) {
+                            erasedOf.merge(bringer.get(), 1, Integer::sum);
+                        } else {
+                            erasedPool++;
+                        }
+                    }
+                } else if (inScope && m.origin() == GuestOrigin.PLUS_ONE) {
                     plusOnes.put(m.id().value(), m);
-                } else {
+                } else if (inScope) {
                     regular.put(m.id().value(), m);
                 }
             }
-            return new Members(regular, plusOnes, Math.max(0, household.plusOneAllowance() - erasedPlusOnes));
+            Map<UUID, Integer> allowances = new HashMap<>();
+            for (RsvpMember m : household.members()) {
+                if (m.origin() != GuestOrigin.PLUS_ONE) {
+                    allowances.put(m.id().value(),
+                            Math.max(0, m.plusOneAllowance() - erasedOf.getOrDefault(m.id().value(), 0)));
+                }
+            }
+            int pool = only.isPresent() ? 0 : Math.max(0, household.plusOneAllowance() - erasedPool);
+            return new Members(regular, plusOnes, pool, allowances);
         }
+
+        /** The plus-ones this member may still name (erased ones counted as used); 0 for plus-ones. */
+        int allowanceOf(UUID member) {
+            return allowances.getOrDefault(member, 0);
+        }
+    }
+
+    /**
+     * D-106: each plus-one's bringer ({@code existingId} or {@link #newKey} → bringer; absent = the
+     * pool). An existing plus-one keeps its bringer; a new one is brought by the named member,
+     * which must be a non-erased member who isn't a plus-one (else the household changed under the
+     * form: {@code stale-rsvp}); a personal link's new plus-ones are always its own person's.
+     */
+    private Map<UUID, UUID> bringers(Validated input, Members members, Optional<RsvpMember> self,
+                                     FieldErrors errors) {
+        Map<UUID, UUID> out = new HashMap<>();
+        for (int i = 0; i < input.plusOnes().size(); i++) {
+            ValidPlusOne p = input.plusOnes().get(i);
+            String pointer = "/plusOnes/" + i + "/broughtByGuestId";
+            if (p.existingId().isPresent()) {
+                Optional<UUID> current = members.plusOnes().get(p.existingId().get()).broughtBy().map(GuestId::value);
+                if (p.broughtBy().isPresent() && !p.broughtBy().equals(current)) {
+                    errors.add(pointer, FieldErrorCode.UNKNOWN_VALUE);          // a bringer can't change
+                }
+                current.ifPresent(b -> out.put(p.existingId().get(), b));
+            } else if (self.isPresent()) {
+                UUID person = self.get().id().value();
+                if (p.broughtBy().isPresent() && !p.broughtBy().get().equals(person)) {
+                    errors.add(pointer, FieldErrorCode.UNKNOWN_VALUE);
+                }
+                out.put(newKey(i), person);
+            } else if (p.broughtBy().isPresent()) {
+                if (!members.regular().containsKey(p.broughtBy().get())) {
+                    throw stale(input.rsvpVersion());
+                }
+                out.put(newKey(i), p.broughtBy().get());
+            }
+        }
+        return out;
+    }
+
+    /** RSVP-4, D-106: every bringer within its own allowance, the rest within the household's pool. */
+    private static void checkAllowances(Validated input, Members members, Map<UUID, UUID> bringerOf,
+                                        FieldErrors errors) {
+        Map<UUID, Integer> perBringer = new HashMap<>();
+        int pool = 0;
+        for (int i = 0; i < input.plusOnes().size(); i++) {
+            ValidPlusOne p = input.plusOnes().get(i);
+            UUID bringer = bringerOf.get(p.existingId().orElse(newKey(i)));
+            if (bringer == null) {
+                pool++;
+            } else {
+                perBringer.merge(bringer, 1, Integer::sum);
+            }
+        }
+        boolean over = pool > members.pool()
+                || perBringer.entrySet().stream().anyMatch(e -> e.getValue() > members.allowanceOf(e.getKey()));
+        if (over) {
+            errors.add("/plusOnes", FieldErrorCode.TOO_MANY_PLUS_ONES);
+        }
+    }
+
+    /** A placeholder key for the i-th plus-one of the request when it is new (it has no id yet). */
+    private static UUID newKey(int index) {
+        return new UUID(0L, index);
+    }
+
+    /**
+     * CONCURRENCY §5a: after a household-link save, the personal links whose scope changed (a
+     * member's own answer, or a plus-one they brought) get {@code rsvp_version + 1}.
+     */
+    private static Set<UUID> scopesChanged(List<Map<String, String>> changes, Members members,
+                                           Map<UUID, UUID> bringerOf) {
+        Set<UUID> owners = new HashSet<>();
+        for (Map<String, String> change : changes) {
+            UUID guest = UUID.fromString(change.get("guestId"));
+            if (members.regular().containsKey(guest)) {
+                owners.add(guest);
+            } else if (members.plusOnes().containsKey(guest)) {
+                members.plusOnes().get(guest).broughtBy().map(GuestId::value).ifPresent(owners::add);
+            } else if ("broughtByGuestId".equals(change.get("field")) && change.get("to") != null) {
+                owners.add(UUID.fromString(change.get("to")));                    // a new plus-one's bringer
+            }
+        }
+        return owners;
     }
 
     // ---- validation (no DB) ---------------------------------------------------------------------
@@ -283,7 +431,8 @@ public class RsvpService {
                                String pointer) {
     }
 
-    private record ValidPlusOne(Optional<UUID> existingId, PlusOneDetails details, ValidAnswer answer) {
+    private record ValidPlusOne(Optional<UUID> existingId, PlusOneDetails details, ValidAnswer answer,
+                                Optional<UUID> broughtBy) {
     }
 
     private record Validated(long rsvpVersion, Map<UUID, ValidAnswer> answers, List<ValidPlusOne> plusOnes) {
@@ -341,7 +490,8 @@ public class RsvpService {
                     errors);
             ValidAnswer answer = answer(p.attending(), p.mealOptionId(), p.dietaryNotes(), pointer, errors);
             if (details.isPresent() && answer != null) {
-                plusOnes.add(new ValidPlusOne(Optional.ofNullable(p.existingId()), details.get(), answer));
+                plusOnes.add(new ValidPlusOne(Optional.ofNullable(p.existingId()), details.get(), answer,
+                        Optional.ofNullable(p.broughtByGuestId())));
             }
         }
         errors.throwIfAny();
@@ -396,11 +546,15 @@ public class RsvpService {
                 to.flatMap(ValidAnswer::dietaryNotes));
     }
 
+    /** {@code bringer}: D-106, the plus-one's bringer after the change (it never changes for an existing one). */
     private static void diffPerson(List<Map<String, String>> changes, UUID guest, Optional<RsvpMember> from,
-                                   Optional<PlusOneDetails> to) {
+                                   Optional<PlusOneDetails> to, Optional<UUID> bringer) {
         change(changes, guest, "firstName", from.map(RsvpMember::firstName), to.map(PlusOneDetails::firstName));
         change(changes, guest, "lastName", from.flatMap(RsvpMember::lastName), to.flatMap(PlusOneDetails::lastName));
         change(changes, guest, "ageGroup", from.map(m -> m.ageGroup().name()), to.map(d -> d.ageGroup().name()));
+        change(changes, guest, "broughtByGuestId",
+                from.flatMap(RsvpMember::broughtBy).map(b -> b.value().toString()),
+                to.isPresent() ? bringer.map(UUID::toString) : Optional.empty());
     }
 
     private static void change(List<Map<String, String>> changes, UUID guest, String field, Optional<String> from,
@@ -423,10 +577,51 @@ public class RsvpService {
         return wedding;
     }
 
-    /** CONCURRENCY §5 step 2, §16: not revoked or anonymized, and still the generation the token resolved to. */
+    /**
+     * CONCURRENCY §5 step 2, §16: not revoked or anonymized, and still the generation the token
+     * resolved to. For a personal link (D-106) the household's invitation must only still be this
+     * household's: its own link's state doesn't matter, the personal link's does ({@link #personalLink}).
+     */
     private static boolean usable(InvitationRow row, InvitationPrincipal principal) {
-        return !row.linkDead() && row.tokenGeneration() == principal.tokenGeneration()
-                && row.householdId().equals(principal.householdId());
+        if (!row.householdId().equals(principal.householdId())) {
+            return false;
+        }
+        return principal.personal() || (!row.linkDead() && row.tokenGeneration() == principal.tokenGeneration());
+    }
+
+    /**
+     * D-106: a personal principal's link, read under the caller's view of the household invitation
+     * (L2 on submit): the switch on, the link alive, the same generation, household and person.
+     * Empty for a household principal; an unusable personal link → the generic 404.
+     */
+    private Optional<PersonalRow> personalLink(WeddingId wedding, InvitationPrincipal principal, InvitationRow row) {
+        if (!principal.personal()) {
+            return Optional.empty();
+        }
+        PersonalRow link = personal.find(wedding.value(), principal.personalInvitationId().orElseThrow())
+                .filter(p -> row.personalLinks() && !p.linkDead()
+                        && p.tokenGeneration() == principal.tokenGeneration()
+                        && p.householdId().equals(principal.householdId())
+                        && Optional.of(p.guestId()).equals(principal.guestId()))
+                .orElseThrow(RsvpService::invalid);
+        return Optional.of(link);
+    }
+
+    /**
+     * D-106: a personal principal's person among the household's members, still allowed a personal
+     * link (an un-erased adult who isn't a plus-one), else the generic 404. Empty for a household
+     * principal.
+     */
+    private static Optional<RsvpMember> self(InvitationPrincipal principal, RsvpHousehold household) {
+        if (principal.guestId().isEmpty()) {
+            return Optional.empty();
+        }
+        UUID guest = principal.guestId().get();
+        return Optional.of(household.members().stream()
+                .filter(m -> m.id().value().equals(guest) && !m.erased() && m.ageGroup() == AgeGroup.ADULT
+                        && m.origin() != GuestOrigin.PLUS_ONE)
+                .findFirst()
+                .orElseThrow(RsvpService::invalid));
     }
 
     /** INV-7: links work only while the wedding is {@code PLANNING}. */
@@ -443,6 +638,11 @@ public class RsvpService {
 
     private static InvitationPrincipal principal(ResolvedToken t) {
         return new InvitationPrincipal(t.weddingId(), t.invitationId(), t.householdId(), t.tokenGeneration());
+    }
+
+    private static InvitationPrincipal principal(ResolvedPersonalToken t) {
+        return new InvitationPrincipal(t.weddingId(), t.invitationId(), t.householdId(), t.tokenGeneration(),
+                Optional.of(t.personalInvitationId()), Optional.of(t.guestId()));
     }
 
     static DomainProblem invalid() {

@@ -233,9 +233,9 @@ export function UnseatedPanel() {
                     />
                   )}
                   {solo ? (
-                    <div className="min-w-0 flex-1">{members.length > 0 ? <GuestChip guest={only} /> : <WaitingGuest guest={only} />}</div>
+                    <div className="min-w-0 grow basis-label-min">{members.length > 0 ? <GuestChip guest={only} /> : <WaitingGuest guest={only} />}</div>
                   ) : (
-                    <h3 className="min-w-0 flex-1 text-sm font-semibold">
+                    <h3 className="min-w-0 grow basis-label-min text-sm font-semibold break-words">
                       <bdi>{name}</bdi>
                     </h3>
                   )}

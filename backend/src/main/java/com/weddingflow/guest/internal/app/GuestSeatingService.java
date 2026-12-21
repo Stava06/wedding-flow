@@ -43,7 +43,8 @@ class GuestSeatingService implements GuestSeating {
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<SeatRequirement> lockSeatRequirement(WeddingId wedding, GuestId guest) {
         return sql.lockSeatRequirement(wedding.value(), guest.value())                          // L4 FOR SHARE
-                .map(r -> new SeatRequirement(guest, HouseholdId.of(r.household()), r.needsSeat()));
+                .map(r -> new SeatRequirement(guest, HouseholdId.of(r.household()), r.needsSeat(),
+                        r.infant()));
     }
 
     @Override
@@ -58,7 +59,8 @@ class GuestSeatingService implements GuestSeating {
             out.put(GuestId.of(r.id()), new SeatingGuest(GuestId.of(r.id()), r.firstName(),
                     Optional.ofNullable(r.lastName()), HouseholdId.of(r.householdId()), r.householdName(),
                     r.ageGroup(), r.needsSeat(), tags.getOrDefault(r.id(), List.of()).stream()
-                    .map(t -> new TagRef(t.id(), t.name())).toList()));
+                    .map(t -> new TagRef(t.id(), t.name())).toList(),
+                    Optional.ofNullable(r.broughtByGuestId()).map(GuestId::of), Optional.ofNullable(r.broughtByName())));
         }
         return out;
     }
@@ -72,6 +74,21 @@ class GuestSeatingService implements GuestSeating {
                     List<GuestId> members = out.computeIfAbsent(HouseholdId.of(r.household()), h -> new ArrayList<>());
                     if (r.guest() != null) {
                         members.add(GuestId.of(r.guest()));
+                    }
+                });
+        return out;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<HouseholdId, List<FamilyMember>> families(WeddingId wedding, Collection<HouseholdId> households) {
+        Map<HouseholdId, List<FamilyMember>> out = new LinkedHashMap<>();
+        sql.families(wedding.value(), households.stream().map(HouseholdId::value).distinct().toList())
+                .forEach(r -> {
+                    List<FamilyMember> members = out.computeIfAbsent(HouseholdId.of(r.household()),
+                            h -> new ArrayList<>());
+                    if (r.guest() != null) {
+                        members.add(new FamilyMember(GuestId.of(r.guest()), r.infant()));
                     }
                 });
         return out;
@@ -94,7 +111,8 @@ class GuestSeatingService implements GuestSeating {
         Map<GuestId, SeatRequirement> out = new LinkedHashMap<>();
         sql.lockSeatRequirements(wedding.value(), ids.stream().map(GuestId::value).distinct().toList())   // L4 asc
                 .forEach(r -> out.put(GuestId.of(r.guest()),
-                        new SeatRequirement(GuestId.of(r.guest()), HouseholdId.of(r.household()), r.needsSeat())));
+                        new SeatRequirement(GuestId.of(r.guest()), HouseholdId.of(r.household()), r.needsSeat(),
+                                r.infant())));
         return out;
     }
 
@@ -102,6 +120,15 @@ class GuestSeatingService implements GuestSeating {
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Map<UUID, String> tagNames(WeddingId wedding, Collection<UUID> tags) {
         return sql.tagNames(wedding.value(), tags.stream().distinct().toList());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<HouseholdId, String> householdNames(WeddingId wedding, Collection<HouseholdId> households) {
+        Map<HouseholdId, String> out = new LinkedHashMap<>();
+        sql.householdNames(wedding.value(), households.stream().map(HouseholdId::value).distinct().toList())
+                .forEach((id, name) -> out.put(HouseholdId.of(id), name));
+        return out;
     }
 
     @Override
