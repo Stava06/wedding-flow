@@ -91,13 +91,14 @@ function setUp(invitation: Invitation = INVITATION) {
           id: 's2',
           submittedAt: '2027-06-05T13:02:00Z',
           tokenGeneration: 2,
+          personalGuestId: null,
           changes: [
             { guestId: RUTH, field: 'attending', from: 'true', to: 'false' },
             { guestId: DAN, field: 'mealOptionId', from: FISH, to: VEG },
             { guestId: GONE, field: 'attending', from: null, to: 'true' },
           ],
         },
-        { id: 's1', submittedAt: '2027-06-04T10:00:00Z', tokenGeneration: 1, changes: null },
+        { id: 's1', submittedAt: '2027-06-04T10:00:00Z', tokenGeneration: 1, personalGuestId: null, changes: null },
       ],
       page: 0,
       size: 20,
@@ -107,6 +108,55 @@ function setUp(invitation: Invitation = INVITATION) {
 }
 
 describe('invitation detail and RSVP history (UX.md §6.9)', () => {
+  it('D-106: says which personal link an answer came through, and whose guest a plus-one is', async () => {
+    setUp();
+    const GIL = '0190a1b2-0000-7000-8000-0000000000g3';
+    api.routes.set(`GET ${BASE}/households/${H1}`, () =>
+      json({
+        id: H1,
+        displayName: 'The Levi family',
+        contactEmail: null,
+        contactPhone: null,
+        plusOneAllowance: 0,
+        notes: null,
+        memberCount: 3,
+        anonymized: false,
+        version: 1,
+        createdAt: '2026-12-01T10:00:00Z',
+        updatedAt: '2026-12-01T10:00:00Z',
+        members: [
+          member(RUTH, 'Ruth'),
+          member(DAN, 'Dan'),
+          { ...member(GIL, 'Gil'), origin: 'PLUS_ONE', broughtByGuestId: RUTH, broughtByName: 'Ruth Levi' },
+        ],
+      }),
+    );
+    api.routes.set(`GET ${BASE}/invitations/${I1}/submissions`, () =>
+      json({
+        items: [
+          {
+            id: 's3',
+            submittedAt: '2027-06-06T10:00:00Z',
+            tokenGeneration: 1,
+            personalGuestId: RUTH,
+            changes: [
+              { guestId: GIL, field: 'attending', from: null, to: 'true' },
+              { guestId: GIL, field: 'broughtByGuestId', from: null, to: RUTH },
+            ],
+          },
+        ],
+        page: 0,
+        size: 20,
+        totalItems: 1,
+      }),
+    );
+    renderApp(`/weddings/${WEDDING_ID}/invitations/${I1}`);
+    const history = await screen.findByRole('region', { name: 'RSVP history' });
+    expect(await within(history).findByText(isolated("via Ruth Levi's link"))).toBeInTheDocument();
+    expect(within(history).getByText(isolated("Gil Levi (Ruth Levi's guest): — → attending"))).toBeInTheDocument();
+    expect(within(history).getByText(isolated("Gil Levi (Ruth Levi's guest): brought by — → Ruth Levi"))).toBeInTheDocument();
+  });
+
   it('lists the submissions newest first, in words, in the wedding zone', async () => {
     setUp();
     renderApp(`/weddings/${WEDDING_ID}/invitations/${I1}`);
