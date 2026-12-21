@@ -65,6 +65,20 @@ public class RsvpSql {
                 .list();
     }
 
+    /**
+     * GST-7: every stored answer of the wedding in one statement, notes included. Only the export
+     * reads it, and the export is {@code EDITOR}+ (D-42), who may see notes (D-57).
+     */
+    public List<ResponseRow> allResponses(UUID wedding) {
+        return jdbc.sql("""
+                SELECT guest_id, household_id, attending, meal_option_id, dietary_notes, answered_at
+                  FROM invitation.rsvp_response WHERE wedding_id = :wedding
+                """)
+                .param("wedding", wedding)
+                .query((rs, n) -> response(rs, true))
+                .list();
+    }
+
     /** CONCURRENCY §5 step 7: insert or replace one guest's answer (L5). */
     public void upsert(UUID wedding, UUID household, UUID guest, boolean attending, UUID mealOptionId,
                        String dietaryNotes, UUID submission, Instant now) {

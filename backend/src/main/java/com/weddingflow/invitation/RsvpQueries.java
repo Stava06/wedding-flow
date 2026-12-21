@@ -2,6 +2,7 @@ package com.weddingflow.invitation;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -11,10 +12,9 @@ import com.weddingflow.shared.WeddingId;
 
 /**
  * Read API of the stored RSVP answers for other modules (LLD §3.4): seating's attendance checks
- * (SEAT-7, D-15, CONCURRENCY §2 step 2, §6) and the dashboard's totals (DSH-1/2, slice 7.7). The
- * export's answers ({@code answersForExport}) and {@code attendingCounts} follow with their
- * consumers. Every method joins the caller's transaction ({@code MANDATORY}) and reads only the
- * given wedding.
+ * (SEAT-7, D-15, CONCURRENCY §2 step 2, §6), the dashboard's totals (DSH-1/2, slice 7.7) and the
+ * guest-list export's answers (GST-7). Every method joins the caller's transaction
+ * ({@code MANDATORY}) and reads only the given wedding.
  */
 public interface RsvpQueries {
 
@@ -35,6 +35,25 @@ public interface RsvpQueries {
 
     /** Every guest of the wedding whose current answer is attending, unlocked. */
     Set<GuestId> attendingGuestIds(WeddingId wedding);
+
+    /**
+     * GST-7: every stored answer of the wedding, in one statement. Guests without an answer are
+     * absent ({@code NO_ANSWER}). Dietary notes are included, so only an {@code EDITOR}+ caller may
+     * use it (D-42, D-57); an erased guest's notes are already gone (PRV-3).
+     */
+    Map<GuestId, RsvpExportAnswer> answersForExport(WeddingId wedding);
+
+    /**
+     * One guest's stored answer for the export. Meal and notes are only ever present when
+     * attending (DB CHECK); {@code mealOptionId} may point at a retired option.
+     */
+    record RsvpExportAnswer(Attendance attendance, Optional<UUID> mealOptionId, Optional<String> dietaryNotes) {
+
+        @Override
+        public String toString() {   // never the notes (PII, PRV-1)
+            return "RsvpExportAnswer[attendance=" + attendance + ", mealOptionId=" + mealOptionId + "]";
+        }
+    }
 
     /** DSH-1/DSH-2: the guests' answers, aggregated in SQL. */
     RsvpTotals totals(WeddingId wedding);
