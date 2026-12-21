@@ -8,8 +8,24 @@ import { useIsInitialLocation } from './navigation';
 /**
  * A page: sets `document.title` (2.4.2) and, after a client-side navigation, moves focus to the
  * `<h1>` and announces the title politely (ACCESSIBILITY_AND_I18N §1 "Route changes").
+ *
+ * The page header pattern (D-117): the title in the display face, an optional one-line description
+ * and the page's main actions at the end of the header row. The title and the content rise in once
+ * when the page mounts (`wf-enter`, styles/motion.css).
  */
-export function Page({ titleKey, title: titleText, children }: { titleKey: MessageKey; title?: string | undefined; children?: ReactNode }) {
+export function Page({
+  titleKey,
+  title: titleText,
+  description,
+  actions,
+  children,
+}: {
+  titleKey: MessageKey;
+  title?: string | undefined;
+  description?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
   const { t } = useI18n();
   // `title` overrides the catalog text with a record's name (a household); `titleKey` is the fallback.
   const title = titleText ?? t(titleKey);
@@ -31,10 +47,16 @@ export function Page({ titleKey, title: titleText, children }: { titleKey: Messa
   }, [pathname]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold">
-        {title}
-      </h1>
+    <div className="wf-enter flex flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 ref={heading} tabIndex={-1} className="font-display text-2xl font-medium tracking-tight text-balance">
+            {title}
+          </h1>
+          {description !== undefined && <p className="max-w-measure text-fg-muted text-pretty">{description}</p>}
+        </div>
+        {actions !== undefined && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
       {children}
     </div>
   );

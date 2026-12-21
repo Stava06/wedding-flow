@@ -1,4 +1,5 @@
 import { LOGIN_PATH } from '../api/session';
+import { primaryLink } from '../components/buttons';
 import { useI18n } from '../i18n/I18nProvider';
 import { Page } from '../shell/Page';
 
@@ -16,7 +17,7 @@ export function SignedOutPage() {
       <p>
         <a
           href={LOGIN_PATH}
-          className="inline-flex min-h-target items-center rounded-md bg-accent px-4 font-medium text-on-accent hover:bg-accent-hover"
+          className={`${primaryLink} min-h-target`}
         >
           {t('signedOut.signIn')}
         </a>

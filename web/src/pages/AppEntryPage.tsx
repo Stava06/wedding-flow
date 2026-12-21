@@ -6,6 +6,7 @@ import { APP_ENTRY_PATH, signIn, signInStartedRecently, signInSucceeded, takeRet
 import { useI18n } from '../i18n/I18nProvider';
 import { ErrorPanel } from '../shell/ErrorPanel';
 import { Page } from '../shell/Page';
+import { Skeleton } from '../components/Skeleton';
 
 const STILL_LOADING_AFTER_MS = 10_000;
 
@@ -65,10 +66,9 @@ export function AppEntryPage() {
               })}
         />
       ) : (
-        <div aria-busy="true" className="flex flex-col gap-3">
+        <div aria-busy="true" className="flex max-w-narrow flex-col gap-4">
           <p className="text-fg-muted">{t(stillLoading ? 'app.stillLoading' : 'app.loading')}</p>
-          <div aria-hidden="true" className="h-8 w-full max-w-narrow rounded-md bg-sunken" />
-          <div aria-hidden="true" className="h-8 w-full max-w-narrow rounded-md bg-sunken" />
+          <Skeleton lines={2} />
         </div>
       )}
     </Page>
