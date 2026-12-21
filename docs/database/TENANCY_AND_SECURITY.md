@@ -53,6 +53,8 @@ The public RSVP body contains guest ids, which are client-supplied. Composite FK
 
 A database backstop is possible: `FOREIGN KEY (wedding_id, household_id, guest_id) REFERENCES guest.guest (wedding_id, household_id, id)` with a matching `UNIQUE` on `guest.guest`. But it targets neither a primary key nor a `(wedding_id, id)` key, so it falls outside **D-20** as worded. **Decided (D-32): adopted** as the single exception to D-20; see DATABASE_DESIGN `guest.guest` for the DDL. The application check stays, so the API returns a clean error before the FK would fire at commit. Because of this FK, moving a guest between households (GST-8) must change the guest's answer in the same transaction, which is what the `GuestHouseholdChanged` in-transaction event does: D-27 deleted it; since D-100 (2026-12-21) it re-attaches the answer to the target household, so the answer moves with the guest.
 
+**D-106, personal links.** A personal link narrows this further: under the household lock, the save re-reads the household and accepts answers only for the link's own person and the plus-ones that person brought; any other member's id → 409 `stale-rsvp`. `invitation.personal_invitation` carries the same D-32-style deferrable FK `(wedding_id, household_id, guest_id) → guest.guest`, so a personal link can't point at a guest outside its household, and a plus-one's `brought_by_guest_id` has a same-household FK `(wedding_id, household_id, brought_by_guest_id) → guest.guest (wedding_id, household_id, id)` (V15).
+
 ### 2.3 Constraint checks bypass RLS: the covert-channel review
 "Referential integrity checks, such as unique or primary key constraints and foreign key references, always bypass row security" [PG: ddl-rowsecurity]; the FK check runs as the referenced table's owner (`ri_triggers.c`, REL_18_STABLE: "we'll do the check as that table's owner"). This is what makes cross-module FKs work under RLS. It also opens existence oracles, reviewed here:
 
@@ -201,6 +203,8 @@ GRANT EXECUTE ON FUNCTION invitation.resolve_invitation_token(bytea) TO wf_app;
 ```
 Flow: hash the presented token in Java → call the function → if there's no row, return the generic `invalid-invitation` 404 → otherwise bind `WeddingContext(wedding_id)` and run the rest of the request under normal RLS. INV-7 (wedding not `PLANNING`) is checked by the app through `WeddingQueries` **after** the context is set, and gets the same generic 404. Keeping the status check out of the function keeps the `invitation` function from reading the `wedding` schema.
 
+**D-106 (V16):** `invitation.resolve_personal_invitation_token(bytea)` is the same shape for personal links: it returns `(wedding_id, personal_invitation_id, invitation_id, household_id, guest_id, token_generation)` for a 32-byte hash of a live (not revoked, not anonymized) personal link, with the same owner, `search_path`, and `EXECUTE` for `wf_app` only. The filter calls it only after the household lookup found nothing, so an invalid link costs two index lookups and still answers the same generic 404.
+
 ### 4.2 Co-owner invite lookup (IAM-6, HLD §8.5)
 ```sql
 CREATE FUNCTION wedding.resolve_member_invite_token(p_token_hash bytea)
@@ -336,6 +340,7 @@ No `CREATE` on any schema for `wf_app` or `wf_readonly`. No `ALTER DEFAULT PRIVI
 | `invitation.invitation` | S I U D | S | |
 | `invitation.rsvp_response` | S I U D | S | |
 | `invitation.rsvp_submission` | S I U D | S | U: scrub (PRV-3); D: retention |
+| `invitation.personal_invitation` (V16, D-106) | S I U D | S | D: switch off, guest deleted or moved to a household without personal links; cascades with the household's invitation |
 | `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13) | S I U D | S | |
 | `notification.email_message` | S I U D | S | D: `cancelAll` on wedding deletion |
 | `notification.email_attempt` | S I | S | append-only; D by cascade from `email_message` (runs as the owner) |

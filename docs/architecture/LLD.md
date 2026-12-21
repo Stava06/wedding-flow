@@ -243,6 +243,7 @@ public record MembershipChanged(WeddingId weddingId, UserId userId, Optional<Wed
 |---|---|---|
 | `Household` | Aggregate root | `plus_one_allowance ∈ [0,10]`, E.164 phone (DB CHECK) |
 | `Guest` | Aggregate root (own lifecycle: GST-2, GST-8, GST-9) | `needs_seat` true unless `INFANT` (DB CHECK, D-19); belongs to one household of the same wedding (composite FK); `origin` ∈ `MANUAL/IMPORT/PLUS_ONE` |
+| `Guest` (D-106, V15) | — | own `plus_one_allowance ∈ [0,10]`, above 0 only for an `ADULT` who isn't a `PLUS_ONE` (DB CHECK + `ADULTS_ONLY`); a `PLUS_ONE` may name its bringer `broughtByGuestId`, a member of the same household (DB FK), fixed once set (`updatable = false`) |
 | `Tag`, `GuestTag` | Aggregate + link | Names unique per wedding (DB) |
 | `ImportBatch` | Aggregate root | States §5.5; ≤ 2,000 rows (DB CHECK); preview life ≤ 24 h (DB CHECK) |
 | `NormalizedKeys` | VO | `nameKey`, `emailKey`, `phoneKey` (NFKD, diacritics stripped, whitespace collapsed, lower-case; phone digits) |
@@ -392,6 +393,8 @@ record PlusOneInput(Optional<GuestId> existingId, String firstName, Optional<Str
                     Optional<String> dietaryNotes) { }
 ```
 `plusOnes` is declarative: existing `PLUS_ONE` members absent from the list are removed (CONC §7), new entries are created, entries with `existingId` are updated. That makes the request idempotent at the HTTP level together with `rsvpVersion` (CONC §5 "Retry").
+
+**D-106, personal links (V16):** a `PersonalInvitation` (table `personal_invitation`, `JdbcClient`) is a second, narrower way into a household: one per eligible adult, same token rules as `Invitation`, its own `rsvp_version`. `PersonalInvitationService` (reveal, regenerate, revoke; issues lazily under the household's L2), `PersonalLinkReads` (the list's `personalInvitations`), and `InvitationService.setPersonalLinks`/`send(…, guestIds)` are the couple's side; `RsvpService` resolves either token kind into `InvitationPrincipal` (with `personalInvitationId` and `guestId` for a personal link) and narrows page and save to the person (§6.10). Both `EmailContentProvider`s look the `contentRef` up in both tables. The guest-module ports grew: `GuestQueries.members/member` (eligibility and email, `Member.toString` redacts the email), `GuestRsvp.contactOf`, `addPlusOne(…, broughtBy)`, and `RsvpMember.plusOneAllowance/broughtBy`.
 
 **Delivery commands** (couple side, internal app service, listed because they fix the state machine):
 - `send(ctx, key, Set<InvitationId>)` (§6.3).
@@ -583,6 +586,8 @@ A plain `@EventListener` is invoked synchronously by `ApplicationEventPublisher.
 | `HouseholdAnonymized` (D-77, D-78, D-80, D-83) | under L3, when `HouseholdAnonymization` anonymizes a household with no un-erased member left: after an erasure (before `GuestErased`), after a deletion's `DELETE` or after a move out | `invitation` | revoke the link for good, token columns nulled and `anonymized_at` set as retention does (L2 row already held, through `GuestErasureStarting`, `GuestDeletionStarting` or `GuestHouseholdChanged`) | `OutboundEmails.cancel(INVITATION)` (L8, order 1, as for `HouseholdDeleted`) | L2 → L3 → L4 → L8 |
 | `GuestHouseholdChanged` (D-27, D-83) | **first**, before guest locks anything | `invitation` | `SELECT … FOR UPDATE` on the invitations of every source household and the target, ascending id (L2); `rsvp_version = rsvp_version + 1` on each. These are also the pre-locks for D-83: a source household the move leaves with erased members only is anonymized (`HouseholdAnonymized`) | D-100: `UPDATE rsvp_response SET household_id = :target WHERE guest_id IN (:moved)` (L5) | L2 asc → [guest: L3 asc on the target and every source, L4 asc `FOR UPDATE`, update `household_id`, D-83 re-check under L3] → L5 |
 | `WeddingDeleted` (D-28) | after `wedding` locks the wedding row (L1 `FOR UPDATE`) | `invitation` (1), `guest` (2), `seating` (3) | `invitation`: `SELECT id FROM invitation … ORDER BY id FOR UPDATE` (L2). `guest`: lock households, then guests, by id (L3, L4), and delete all its rows | `invitation` (order 1): delete answers, history, invitations (L5, L2 rows). `seating` (order 2): delete the plan, cascading tables and assignments (L6, L7) | L1 → L2 → L3 → L4 → L5 → L6 → L7 → L8; `wedding`'s own end-phase action (order 3) calls `OutboundEmails.cancelAll` (L8) and deletes its own rows |
+
+**D-106:** the `invitation` listeners above also keep the personal links in step (§6.10): `GuestDeleted` deletes the person's link, `GuestErased` and `HouseholdAnonymized` anonymize, `GuestHouseholdChanged` bumps the personal versions and moves or deletes the moved people's links in the immediate phase (rows under the L2 it already holds; the guest FK is deferred), `HouseholdDeleted` deletes them in its end phase, and every cancelled link's emails are cancelled in the end phase (L8). The lock traces don't change: `personal_invitation` rows are written only under their household's L2.
 
 Notes:
 - **`notification` never listens** to `WeddingDeleted`: it sits below `wedding` (HLD §5.1), so `wedding` calls `OutboundEmails.cancelAll(weddingId)` itself, in its own end-phase action after the listeners'.
@@ -1104,6 +1109,31 @@ sequenceDiagram
 **After a restore (D-31):** the lifecycle and retention jobs also run once at application start (`ApplicationReadyEvent`), so starting the app in the restore runbook re-runs retention without a manual step. Replaying `GUEST_ERASED` entries from a readable old database stays a runbook step (OPERATIONS §2.3).
 
 ---
+
+### 6.10 Personal RSVP links and per-person plus-ones (D-106, INV-10…13, RSVP-11…13)
+
+**Switch.** `setPersonalLinks(w, invitationId, enabled)`: EDITOR+, planning (when turning on), L2 on the household's invitation; on → `personal_links = true`, nothing else (links are issued lazily); off → `DELETE … RETURNING id` of the household's personal links and `OutboundEmails.cancel(INVITATION, id)` for each (L8). Audited.
+
+**Issue.** On the first reveal, send or regenerate of an eligible member, under the household's L2: a new 32-byte token, hashed and sealed with AAD = `wedding_id‖personal_id`, inserted with generation 1. Eligibility (switch on; the member is an un-erased `ADULT`, not a `PLUS_ONE`, of that household) comes from `GuestQueries.member` and is re-checked at every use.
+
+**Send.** `send(w, key, invitationIds, guestIds)`: one idempotent execution (W2, L0). It resolves each person's household, locks the union of household invitations in ascending id (L2), then handles households as before and people as: move detected since the read → `ConcurrentMoveDetected` (retried); not eligible → skip `NOT_ELIGIBLE`; issue if needed; `lockForSend`; skip `REVOKED`/`LINK_UNREADABLE`/`NO_CONTACT_EMAIL` (the person's email)/`ALREADY_SENDING`; else `SENDING` and enqueue `inv:{personalId}:{requestId}` to the person's email (L8).
+
+**Public page and save.** `resolve` tries the household hash, then the personal hash. A personal principal reads the household's invitation (L2 on save), then its personal row (live, same generation, switch on), then the person (eligible, still in the household; re-checked under L3 on save). The page and the save are scoped to `Members.of(household, self)`: the person plus the plus-ones whose `broughtBy` is the person. New plus-ones are attributed to the person; on the household link, a new plus-one may name a bringer (`broughtByGuestId`). Allowance: each bringer within their own allowance, the rest within the household pool. After the writes: personal save → `personal.rsvp_version + 1` and `invitation.recordMemberResponse` (`rsvp_version + 1`, `last_responded_at`); household save → as before plus `personal.bumpVersions(scopesChanged)` (CONCURRENCY §5a). `rsvp_submission.personal_guest_id` records the personal link. The confirmation goes to the person's own email, coalesced per personal link.
+
+**Delivery outcome.** `EmailDispatched`/`EmailFailed`/`EmailCancelled` run their conditional update on both tables (at most one matches); `WeddingStatusChanged` away from `PLANNING` stops personal sends too (INV-7).
+
+**Life with the guest** (`InvitationGuestListeners`, all under the producer's L2):
+
+| Event | Personal link |
+|---|---|
+| `GuestDeleted` | deleted; its emails cancelled in the end phase |
+| `GuestErased` | anonymized (token nulled, `anonymized_at`); emails cancelled |
+| `GuestHouseholdChanged` | every personal version of the households involved + 1; the moved people's links move to the target if its switch is on, else are deleted (emails cancelled). Done in the immediate phase, so a source household anonymized by the move doesn't take the moved person's link with it |
+| `HouseholdAnonymized` | all of the household's links anonymized; emails cancelled |
+| `HouseholdDeleted` | deleted in the end phase before the invitation (cascade anyway); emails cancelled |
+| `WeddingRetentionDue` | all anonymized (PRV-2) |
+
+**Plus-ones and their bringer** (`guest`): deleting a bringer first runs `detachPlusOnes` (origin `MANUAL`, bringer cleared; as D-38); moving a bringer adds their plus-ones to the move as followers (locked and re-checked under L3, version-checked only when listed, `ConcurrentMoveDetected` on a mismatch) and they keep the attribution; a plus-one moved without its bringer becomes `MANUAL` (D-38); erasing a bringer keeps the attribution. `updateGuest` with a new `plusOneAllowance` takes L3 first and refuses to go below the plus-ones the guest brought (`ALLOWANCE_BELOW_PLUS_ONES`).
 
 ## 7. Transactions and retries
 
