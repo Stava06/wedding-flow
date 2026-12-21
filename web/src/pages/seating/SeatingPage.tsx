@@ -697,7 +697,7 @@ export function SeatingPage() {
     <Page titleKey="seating.title">
       <SeatingContext value={value}>
         <div className="flex flex-wrap items-center gap-3">
-          <p className="min-w-0 flex-1" aria-live="polite">
+          <p className="min-w-64 flex-1" aria-live="polite">
             {t('seating.summary', { seated: seatedAttending, attending: attending.length, taken: seatsTaken, capacity })}
           </p>
           {canEdit && tables.length > 0 && (
@@ -721,17 +721,6 @@ export function SeatingPage() {
             </Button>
           )}
           {canEdit && (
-            <HistoryToolbar
-              history={history}
-              describe={describe}
-              onUndo={() => void runStep('undo')}
-              onRedo={() => void runStep('redo')}
-              onReset={(reset) => {
-                setDialog({ kind: 'reset', reset });
-              }}
-            />
-          )}
-          {canEdit && (
             <Link to={`${base}/setup`} className={secondaryLink}>
               {t('seating.setup.link')}
             </Link>
@@ -743,36 +732,50 @@ export function SeatingPage() {
           )}
           <AiAssistantButton />
         </div>
-        {canvasFits && (
-          <ToggleButtonGroup
-            aria-label={t('seating.view.label')}
-            selectionMode="single"
-            disallowEmptySelection
-            selectedKeys={[view]}
-            onSelectionChange={(keys) => {
-              const next = [...keys][0];
-              setSearch(
-                (current) => {
-                  const params = new URLSearchParams(current);
-                  params.set('view', next === 'list' ? 'list' : next === 'map' ? 'map' : 'canvas');
-                  return params;
-                },
-                { replace: true },
-              );
-            }}
-            className="flex gap-1"
-          >
-            <ToggleButton id="canvas" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
-              {t('seating.view.canvas')}
-            </ToggleButton>
-            <ToggleButton id="list" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
-              {t('seating.view.list')}
-            </ToggleButton>
-            <ToggleButton id="map" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
-              {t('seating.view.map')}
-            </ToggleButton>
-          </ToggleButtonGroup>
-        )}
+        {/* The views and, for editors, undo/redo and resets (D-110), which act on every view. */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {canvasFits && (
+            <ToggleButtonGroup
+              aria-label={t('seating.view.label')}
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={[view]}
+              onSelectionChange={(keys) => {
+                const next = [...keys][0];
+                setSearch(
+                  (current) => {
+                    const params = new URLSearchParams(current);
+                    params.set('view', next === 'list' ? 'list' : next === 'map' ? 'map' : 'canvas');
+                    return params;
+                  },
+                  { replace: true },
+                );
+              }}
+              className="flex gap-1"
+            >
+              <ToggleButton id="canvas" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+                {t('seating.view.canvas')}
+              </ToggleButton>
+              <ToggleButton id="list" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+                {t('seating.view.list')}
+              </ToggleButton>
+              <ToggleButton id="map" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+                {t('seating.view.map')}
+              </ToggleButton>
+            </ToggleButtonGroup>
+          )}
+          {canEdit && (
+            <HistoryToolbar
+              history={history}
+              describe={describe}
+              onUndo={() => void runStep('undo')}
+              onRedo={() => void runStep('redo')}
+              onReset={(reset) => {
+                setDialog({ kind: 'reset', reset });
+              }}
+            />
+          )}
+        </div>
         {permissions.canEdit && !wide && <p className="rounded-md bg-info-subtle p-3 text-info-fg">{t('seating.viewOnlySmall')}</p>}
 
         {rejection !== undefined && (
