@@ -352,7 +352,7 @@ describe('solo guests (D-112)', () => {
     await user.type(screen.getByRole('textbox', { name: /^First name/ }), 'Dana');
     await user.type(screen.getByRole('textbox', { name: /^Last name/ }), 'Levi');
     await user.type(screen.getByRole('textbox', { name: /^Email/ }), 'dana@example.test');
-    const allowance = screen.getByRole('spinbutton', { name: /^Extra guests allowed/ });
+    const allowance = screen.getByRole('spinbutton', { name: /^Guests they may bring/ });
     await user.clear(allowance);
     await user.type(allowance, '1');
     await user.click(screen.getByRole('button', { name: 'Add guest' }));
@@ -443,11 +443,11 @@ describe('household editor /households/:hid (UX.md §6.6)', () => {
     api.routes.set(`GET ${BASE}/households/${H1}`, () => json(household()));
     api.routes.set(`PATCH ${BASE}/households/${H1}`, () => problem(409, 'CONFLICT', { code: 'ALLOWANCE_BELOW_PLUS_ONES' }));
     renderApp(`/weddings/${WEDDING_ID}/households/${H1}`);
-    const allowance = await screen.findByRole('spinbutton', { name: /^Extra guests allowed/ });
+    const allowance = await screen.findByRole('spinbutton', { name: /^Guests they may bring/ });
     await user.clear(allowance);
     await user.type(allowance, '0');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByRole('link', { name: /Extra guests allowed: More plus-ones are already named/ })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Guests they may bring: More plus-ones are already named/ })).toBeInTheDocument();
   });
 
   it('edits a member in the side panel and deletes the household', async () => {

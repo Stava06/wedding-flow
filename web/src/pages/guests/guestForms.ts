@@ -228,6 +228,60 @@ function guestApiValue(field: GuestField, values: GuestValues): unknown {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Household members (D-106): a guest plus the guests this person may bring
+
+/** The household editor's member panel: the guest's fields and their own plus-one allowance. */
+export const MEMBER_FIELDS = [...GUEST_FIELDS, 'plusOneAllowance'] as const;
+export type MemberField = (typeof MEMBER_FIELDS)[number];
+export type MemberValues = Record<MemberField, string>;
+
+export const MEMBER_LIMITS: Partial<Record<MemberField, FieldLimits>> = { ...GUEST_LIMITS, plusOneAllowance: { min: PLUS_ONES_MIN, max: PLUS_ONES_MAX } };
+
+/** Only an adult who isn't a plus-one may bring guests of their own (the V15 CHECK, `ADULTS_ONLY`). */
+export function mayBringGuests(ageGroup: string, origin: string | undefined): boolean {
+  return ageGroup === 'ADULT' && origin !== 'PLUS_ONE';
+}
+
+export function emptyMember(lastName = ''): MemberValues {
+  return { ...emptyGuest(lastName), plusOneAllowance: '0' };
+}
+
+export function memberValues(guest: Parameters<typeof guestValues>[0] & Pick<Guest, 'plusOneAllowance'>): MemberValues {
+  return { ...guestValues(guest), plusOneAllowance: String(guest.plusOneAllowance) };
+}
+
+/** A change of age group away from adult also drops the person's own allowance to 0. */
+export function withMemberAgeGroup(values: MemberValues): MemberValues {
+  return values.ageGroup === 'ADULT' ? values : { ...values, plusOneAllowance: '0' };
+}
+
+export function validateMember(values: MemberValues, origin: string | undefined): Errors<MemberField> {
+  const errors: Errors<MemberField> = { ...validateGuest(values) };
+  if (mayBringGuests(values.ageGroup, origin)) {
+    const code = allowanceCode(values.plusOneAllowance);
+    if (code !== undefined) errors.plusOneAllowance = code;
+  } else if (values.plusOneAllowance.trim() !== '0') {
+    errors.plusOneAllowance = 'ADULTS_ONLY';
+  }
+  return errors;
+}
+
+/** `createGuest`'s body without `householdId`; a 0 allowance is the default and isn't sent. */
+export function toNewMember(values: MemberValues): NewGuest {
+  const guest = toNewGuest(values);
+  const allowance = Number(values.plusOneAllowance.trim());
+  if (values.ageGroup === 'ADULT' && allowance > 0) guest.plusOneAllowance = allowance;
+  return guest;
+}
+
+/** As guestPatch, with the allowance when it changed. */
+export function memberPatch(base: MemberValues, mine: MemberValues, version: number): UpdateGuestRequest {
+  const body = guestPatch(base, mine, version);
+  if (normalized(base.plusOneAllowance) !== normalized(mine.plusOneAllowance)) body.plusOneAllowance = Number(mine.plusOneAllowance.trim());
+  return body;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Solo guests (D-112)
 
 /** "Add guest" fields: the person, plus the extra guests they may bring. */

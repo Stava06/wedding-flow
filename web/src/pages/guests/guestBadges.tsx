@@ -35,3 +35,13 @@ export function SeatingBadge({ seating, tableName, tableNumber }: { seating: str
     </span>
   );
 }
+
+/**
+ * D-106: "Dana Levi +1", a small caption under a plus-one someone brought (`broughtByName`);
+ * nothing for an unattributed plus-one or a regular guest.
+ */
+export function BroughtBy({ name }: { name: string | null | undefined }) {
+  const { t } = useI18n();
+  if (name === null || name === undefined) return null;
+  return <span className="block text-sm font-normal text-fg-muted">{t('guests.broughtBy', { name })}</span>;
+}

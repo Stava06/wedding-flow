@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyChoice, draftFromPage, mergeStale, newPlusOne, toSubmission, validate } from './draft';
+import { applyChoice, draftFromPage, mergeStale, newPlusOne, plusOneLimits, roomLeft, toSubmission, validate } from './draft';
 import { DAN, FISH, PLUS, RUTH, rsvpPage } from './fixtures';
 
 describe('the RSVP draft', () => {
@@ -13,7 +13,7 @@ describe('the RSVP draft', () => {
     const draft = draftFromPage(page);
     expect(draft.members).toEqual([{ guestId: RUTH, attending: true, mealOptionId: FISH, dietaryNotes: 'No nuts' }]);
     expect(draft.plusOnes).toEqual([
-      { key: PLUS, existingId: PLUS, firstName: 'Sam', lastName: '', ageGroup: 'CHILD', attending: false, mealOptionId: '', dietaryNotes: '' },
+      { key: PLUS, existingId: PLUS, firstName: 'Sam', lastName: '', ageGroup: 'CHILD', broughtByGuestId: null, attending: false, mealOptionId: '', dietaryNotes: '' },
     ]);
   });
 
@@ -114,6 +114,45 @@ describe('the RSVP draft', () => {
         members: before.members.map((member) => ({ ...member, answer: { attending: false, mealOptionId: null, dietaryNotes: null } })),
       });
       expect(mergeStale(before, mine, latest).identical).toBe(true);
+    });
+  });
+
+  describe('D-106: plus-ones per person', () => {
+    const page = () =>
+      rsvpPage({
+        plusOneAllowance: 1,
+        members: [
+          { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 2, broughtByGuestId: null, answer: null },
+          { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
+        ],
+      });
+
+    it('on the household link: the pool plus each member’s own allowance, members first', () => {
+      const limits = plusOneLimits(page());
+      expect(limits.total).toBe(3);
+      expect(roomLeft(limits, [newPlusOne(RUTH)])).toEqual([
+        { bringer: RUTH, room: 1 },
+        { bringer: null, room: 1 },
+      ]);
+    });
+
+    it('on a personal link: only the person’s own allowance, with no bringers to choose', () => {
+      const limits = plusOneLimits(rsvpPage({ scope: 'PERSONAL', plusOneAllowance: 2 }));
+      expect(limits).toEqual({ total: 2, pool: 2, own: new Map() });
+      expect(roomLeft(limits, [newPlusOne()])).toEqual([{ bringer: null, room: 1 }]);
+    });
+
+    it('refuses more guests for one bringer than they may bring, even under the total', () => {
+      const draft = draftFromPage(page());
+      const answered = { ...draft, members: draft.members.map((member) => ({ ...member, attending: false })) };
+      const named = (bringer: string | null) => ({ ...newPlusOne(bringer), firstName: 'Gil' });
+      expect(validate({ ...answered, plusOnes: [named(RUTH), named(RUTH)] }, plusOneLimits(page()))).toEqual({});
+      expect(validate({ ...answered, plusOnes: [named(null), named(null)] }, plusOneLimits(page()))).toEqual({ '/plusOnes': 'TOO_MANY_PLUS_ONES' });
+    });
+
+    it('sends the bringer of a new guest only', () => {
+      const draft = { ...draftFromPage(page()), plusOnes: [{ ...newPlusOne(RUTH), firstName: 'Gil' }] };
+      expect(toSubmission(draft, 3).plusOnes).toEqual([{ firstName: 'Gil', ageGroup: 'ADULT', attending: true, broughtByGuestId: RUTH }]);
     });
   });
 });

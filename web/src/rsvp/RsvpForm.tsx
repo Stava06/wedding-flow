@@ -15,6 +15,8 @@ import {
   NAME_MAX,
   newPlusOne,
   NOTES_MAX,
+  plusOneLimits,
+  roomLeft,
   serverFieldErrors,
   toSubmission,
   validate,
@@ -119,12 +121,18 @@ export function RsvpForm({
   }
 
   const memberByGuestId = new Map(page.members.map((member) => [member.guestId, member]));
+  // D-106: one allowance on a personal link; on the household link the pool plus each member's own.
+  const limits = plusOneLimits(page);
+  const room = roomLeft(limits, draft.plusOnes);
+  /** The members a new guest can be "brought by", and whether the pool still has room. */
+  const bringerChoices = limits.own.size === 0 ? [] : room.map(({ bringer }) => bringer);
+  const firstNameOf = (guestId: string | null) => (guestId === null ? undefined : memberByGuestId.get(guestId)?.firstName);
   const update = (next: RsvpDraft) => {
     setDraft(next);
   };
 
   const submit = async () => {
-    const found = validate(draft, page.plusOneAllowance);
+    const found = validate(draft, limits);
     setFormError(undefined);
     if (Object.keys(found).length > 0) {
       setErrors(found);
@@ -193,7 +201,7 @@ export function RsvpForm({
     setFormError({ key: error.status >= 500 ? 'rsvp.error.server' : 'rsvp.error.saveFailed' });
   };
 
-  const atLimit = draft.plusOnes.length >= page.plusOneAllowance;
+  const atLimit = room.every(({ room: left }) => left === 0);
   // D-112: an invitation for one person (their plus-ones aside) speaks to them: "Will you attend?".
   const solo = draft.members.length === 1;
   const errorEntries = Object.entries(errors);
@@ -244,7 +252,7 @@ export function RsvpForm({
           <ul className="ms-5 list-disc">
             {errorEntries.map(([pointer, code]) => {
               const name = nameAt(pointer);
-              const message = t(errorKey(pointer, code), { max: pointer.endsWith('/dietaryNotes') ? NOTES_MAX : NAME_MAX, count: page.plusOneAllowance });
+              const message = t(errorKey(pointer, code), { max: pointer.endsWith('/dietaryNotes') ? NOTES_MAX : NAME_MAX, count: limits.total });
               return (
                 <li key={pointer}>
                   <a href={`#${fieldId(pointer.endsWith('/attending') ? `${pointer}-yes` : pointer)}`} className="text-fg-accent underline">
@@ -285,15 +293,23 @@ export function RsvpForm({
         );
       })}
 
-      {(page.plusOneAllowance > 0 || draft.plusOnes.length > 0) && (
+      {(limits.total > 0 || draft.plusOnes.length > 0) && (
         <section aria-labelledby="rsvp-guests" className="flex flex-col gap-4">
           <h3 id="rsvp-guests" className="text-xl font-semibold">
             {t('rsvp.plusOne.title')}
           </h3>
-          <p>{t('rsvp.plusOne.allowance', { count: page.plusOneAllowance })}</p>
+          <p>{t('rsvp.plusOne.allowance', { count: limits.total })}</p>
+          {limits.own.size > 0 && (
+            <ul className="ms-5 list-disc text-base text-fg-muted">
+              {[...limits.own].map(([guestId, allowance]) => (
+                <li key={guestId}>{t('rsvp.plusOne.ownAllowance', { name: firstNameOf(guestId) ?? '', count: allowance })}</li>
+              ))}
+              {limits.pool > 0 && <li>{t('rsvp.plusOne.poolAllowance', { count: limits.pool })}</li>}
+            </ul>
+          )}
           {errors['/plusOnes'] !== undefined && (
             <p id={fieldId('/plusOnes')} className="text-danger-fg">
-              {t('rsvp.error.TOO_MANY_PLUS_ONES', { count: page.plusOneAllowance })}
+              {t('rsvp.error.TOO_MANY_PLUS_ONES', { count: limits.total })}
             </p>
           )}
           {draft.plusOnes.map((plusOne, index) => (
@@ -304,6 +320,12 @@ export function RsvpForm({
               meals={page.mealOptions}
               errors={errors}
               autoFocus={focusKey === plusOne.key}
+              bringerName={page.scope === 'PERSONAL' ? undefined : firstNameOf(plusOne.broughtByGuestId)}
+              bringerChoices={plusOne.existingId === undefined ? bringerChoices : []}
+              bringerLabel={(guestId) => firstNameOf(guestId) ?? t('rsvp.plusOne.bringerPool')}
+              bringerAvailable={(guestId) =>
+                guestId === plusOne.broughtByGuestId || (room.find(({ bringer }) => bringer === guestId)?.room ?? 0) > 0
+              }
               unsaved={plusOne.existingId === undefined ? undefined : stale?.unsaved[plusOne.existingId]}
               onChange={(next) => {
                 update({ ...draft, plusOnes: draft.plusOnes.map((other, i) => (i === index ? next : other)) });
@@ -329,16 +351,16 @@ export function RsvpForm({
               aria-describedby={atLimit ? 'rsvp-plus-one-limit' : undefined}
               onClick={() => {
                 if (atLimit) return;
-                const added = newPlusOne();
+                const added = newPlusOne(limits.own.size === 0 ? null : (room.find(({ room: left }) => left > 0)?.bringer ?? null));
                 setFocusKey(added.key);
                 update({ ...draft, plusOnes: [...draft.plusOnes, added] });
               }}
             >
               {t('rsvp.plusOne.add')}
             </button>
-            {atLimit && page.plusOneAllowance > 0 && (
+            {atLimit && limits.total > 0 && (
               <p id="rsvp-plus-one-limit" className="text-base text-fg-muted">
-                {t('rsvp.plusOne.limit', { count: page.plusOneAllowance })}
+                {t('rsvp.plusOne.limit', { count: limits.total })}
               </p>
             )}
           </div>
@@ -592,6 +614,10 @@ function PlusOneCard({
   meals,
   errors,
   autoFocus,
+  bringerName,
+  bringerChoices,
+  bringerLabel,
+  bringerAvailable,
   unsaved,
   onChange,
   onUseChoice,
@@ -602,6 +628,12 @@ function PlusOneCard({
   meals: RsvpMealOption[];
   errors: FieldErrors;
   autoFocus: boolean;
+  /** D-106: the first name of the member who brings this guest ("Dana's guest"), if any. */
+  bringerName: string | undefined;
+  /** A new guest on the household link: who may bring them (`null` = the household's pool). */
+  bringerChoices: (string | null)[];
+  bringerLabel: (guestId: string | null) => string;
+  bringerAvailable: (guestId: string | null) => boolean;
   unsaved: AnswerDraft | undefined;
   onChange: (next: PlusOneDraft) => void;
   onUseChoice: (choice: AnswerDraft) => void;
@@ -618,6 +650,29 @@ function PlusOneCard({
       <legend className="px-1 text-xl font-semibold">
         <bdi>{name}</bdi>
       </legend>
+      {bringerChoices.length > 1 ? (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${base}-broughtByGuestId`} className="font-medium">
+            {t('rsvp.plusOne.bringer')}
+          </label>
+          <select
+            id={`${base}-broughtByGuestId`}
+            className={textInput}
+            value={plusOne.broughtByGuestId ?? ''}
+            onChange={(event) => {
+              onChange({ ...plusOne, broughtByGuestId: event.target.value === '' ? null : event.target.value });
+            }}
+          >
+            {bringerChoices.filter(bringerAvailable).map((guestId) => (
+              <option key={guestId ?? ''} value={guestId ?? ''}>
+                {bringerLabel(guestId)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : (
+        bringerName !== undefined && <p className="text-base text-fg-muted">{t('rsvp.plusOne.broughtBy', { name: bringerName })}</p>
+      )}
       <div className="flex flex-col gap-1">
         <label htmlFor={`${base}-firstName`} className="font-medium">
           {t('rsvp.plusOne.firstName')}
@@ -704,7 +759,9 @@ function PlusOneCard({
 
 /** Every member's answer in words (the confirmation and the closed page). */
 function AnswerSummary({ page }: { page: RsvpPage }) {
+  const { t } = useRsvpI18n();
   const answerText = useAnswerText(page.mealOptions);
+  const firstNames = new Map(page.members.map((member) => [member.guestId, member.firstName]));
   return (
     <ul className="flex flex-col gap-2">
       {page.members.map((member) => (
@@ -712,6 +769,9 @@ function AnswerSummary({ page }: { page: RsvpPage }) {
           <span className="font-medium">
             <bdi>{fullName(member)}</bdi>
           </span>
+          {member.broughtByGuestId !== null && firstNames.has(member.broughtByGuestId) && (
+            <span className="text-fg-muted"> ({t('rsvp.plusOne.broughtBy', { name: firstNames.get(member.broughtByGuestId) ?? '' })})</span>
+          )}
           {': '}
           {answerText({ attending: member.answer?.attending ?? null, mealOptionId: member.answer?.mealOptionId ?? null })}
         </li>

@@ -215,6 +215,24 @@ class PersonalLinkIT extends AbstractPostgresIT {
         assertThat(auditActions(wedding)).contains("PERSONAL_LINKS_DISABLED");
     }
 
+    /** #87 review: switching off also cancels a personal link's pending confirmation email. */
+    @Test
+    void switchingOffCancelsAPendingPersonalConfirmation() throws Exception {
+        Family f = family();
+        String invitation = invitationOf(f.household).get("id").asString();
+        switchLinks(editor, invitation, true);
+        String token = personalToken(invitation, f.dana);
+        assertThat(put(token, Map.of("rsvpVersion", 0, "answers", List.of(answer(f.dana, true)))).status())
+                .isEqualTo(200);
+        String pending = "SELECT status FROM notification.email_message WHERE kind = 'RSVP_CONFIRMATION' "
+                + "AND wedding_id = ?";
+        assertThat(rows(pending, wedding)).singleElement()
+                .satisfies(m -> assertThat(m.get("status")).isEqualTo("PENDING"));
+        switchLinks(editor, invitation, false);
+        assertThat(rows(pending, wedding)).singleElement()
+                .satisfies(m -> assertThat(m.get("status")).isEqualTo("CANCELLED"));
+    }
+
     /** INV-12: a send to people queues one email to each adult's own address, and skips the rest. */
     @Test
     void sendingPersonalLinksQueuesAnEmailToEachPerson() throws Exception {

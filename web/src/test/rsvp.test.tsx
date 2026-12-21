@@ -145,6 +145,59 @@ describe('the public RSVP page', () => {
     expect(screen.getByRole('button', { name: 'Add a guest' })).toHaveFocus();
   });
 
+  it('D-106: on the household link a new guest says whose guest they are, within that person’s own allowance', async () => {
+    const user = userEvent.setup();
+    saved = rsvpPage({
+      plusOneAllowance: 0,
+      members: [
+        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 1, broughtByGuestId: null, answer: null },
+        { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 1, broughtByGuestId: null, answer: null },
+      ],
+    });
+    openRsvp();
+    await screen.findByText('You can bring up to 2 guests.');
+    expect(screen.getByText(plain('Ruth: 1 guest'))).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add a guest' }));
+    const whose = screen.getByRole('combobox', { name: 'Whose guest is this?' });
+    expect(whose).toHaveDisplayValue('Ruth');
+    await user.selectOptions(whose, 'Dan');
+    await user.type(screen.getByRole('textbox', { name: 'First name' }), 'Gil');
+    await user.click(screen.getAllByRole('radio', { name: 'Yes' })[0] as HTMLElement);
+    await user.click(screen.getAllByRole('radio', { name: 'Yes' })[1] as HTMLElement);
+    await user.click(screen.getAllByRole('radio', { name: 'Yes' })[2] as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Send answers' }));
+    await screen.findByRole('heading', { name: 'Thank you, your answers are saved.' });
+    expect(submissions[0]?.plusOnes).toEqual([{ firstName: 'Gil', ageGroup: 'ADULT', attending: true, broughtByGuestId: DAN }]);
+  });
+
+  it('D-106: a personal link shows only the person and their own guests, up to their own allowance', async () => {
+    const user = userEvent.setup();
+    saved = rsvpPage({
+      scope: 'PERSONAL',
+      householdName: 'Ruth Levi',
+      plusOneAllowance: 1,
+      members: [{ guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 1, broughtByGuestId: null, answer: null }],
+    });
+    openRsvp();
+    await screen.findByRole('heading', { level: 2, name: plain('For Ruth Levi') });
+    expect(screen.getByRole('group', { name: 'Will you attend?' })).toBeInTheDocument();
+    expect(screen.getByText('You can bring up to 1 guest.')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/Dan Levi/);
+    await user.click(screen.getByRole('button', { name: 'Add a guest' }));
+    // The server attributes the guest to the link's person: no "whose guest" question.
+    expect(screen.queryByRole('combobox', { name: 'Whose guest is this?' })).toBeNull();
+    await user.type(screen.getByRole('textbox', { name: 'First name' }), 'Gil');
+    for (const yes of screen.getAllByRole('radio', { name: 'Yes' })) await user.click(yes);
+    await user.click(screen.getByRole('button', { name: 'Send answers' }));
+    await screen.findByRole('heading', { name: 'Thank you, your answers are saved.' });
+    expect(submissions[0]).toEqual({
+      rsvpVersion: 3,
+      answers: [{ guestId: RUTH, attending: true }],
+      plusOnes: [{ firstName: 'Gil', ageGroup: 'ADULT', attending: true }],
+    });
+    expect(document.body).not.toHaveTextContent(/household/i);
+  });
+
   it('stale-rsvp: reloads the saved answers and keeps the unsaved choice beside them (currentRsvpVersion optional)', async () => {
     const user = userEvent.setup();
     openRsvp();
