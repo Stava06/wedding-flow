@@ -53,6 +53,19 @@ class FamilySeatingTest {
                 .as("an infant leaving takes nobody").isEmpty();
     }
 
+    @Test
+    void aBulkUnseatTakesTheInfantsItLeavesAlone() {
+        Map<GuestId, UUID> seats = Map.of(DANA, T1, AVI, T2, BABY, T1, TINY, T2);
+        assertThat(FamilySeating.leftAlone(cohens, seats, Set.of(DANA))).containsExactly(BABY);
+        assertThat(FamilySeating.leftAlone(cohens, seats, Set.of(DANA, AVI))).containsExactly(BABY, TINY);
+        assertThat(FamilySeating.leftAlone(cohens, Map.of(DANA, T1, AVI, T1, BABY, T1), Set.of(DANA)))
+                .as("Avi stays with the baby").isEmpty();
+        assertThat(FamilySeating.leftAlone(cohens, seats, Set.of(DANA, BABY)))
+                .as("a leaving infant isn't listed twice").isEmpty();
+        assertThat(FamilySeating.leftAlone(cohens, Map.of(DANA, T1, TINY, T2), Set.of(DANA)))
+                .as("an infant already alone elsewhere isn't touched").isEmpty();
+    }
+
     // ---- the D-111 attention flag (amendment, 2026-12-21) ----------------------------------------
 
     static final HouseholdId COHENS = HouseholdId.of(UUID.fromString("00000000-0000-0000-0000-0000000000c0"));

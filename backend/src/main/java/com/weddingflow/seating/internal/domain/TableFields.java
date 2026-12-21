@@ -31,25 +31,38 @@ public record TableFields(String name, int capacity, TableShape shape, int posX,
     public static TableFields of(String rawName, Integer capacity, TableShape shape, Integer posX, Integer posY,
                                  boolean coupleTable, Integer rotation) {
         FieldErrors errors = new FieldErrors();
+        TableFields fields = of(rawName, capacity, shape, posX, posY, coupleTable, rotation, "", errors);
+        errors.throwIfAny();
+        return fields;
+    }
+
+    /**
+     * As {@link #of(String, Integer, TableShape, Integer, Integer, boolean, Integer)}, collecting the problems
+     * under {@code prefix} (for example {@code /tables/3}) instead of throwing; {@code null} when
+     * the input is invalid. For requests that carry several tables (the restore, D-110).
+     */
+    public static TableFields of(String rawName, Integer capacity, TableShape shape, Integer posX, Integer posY,
+                                 boolean coupleTable, Integer rotation, String prefix, FieldErrors errors) {
+        int before = errors.items().size();
         String name = rawName == null ? null : TextInput.normalize(rawName);
         if (rawName != null) {
             if (name == null || name.isEmpty()) {
-                errors.add("/name", FieldErrorCode.REQUIRED);
+                errors.add(prefix + "/name", FieldErrorCode.REQUIRED);
             } else if (name.codePointCount(0, name.length()) > SeatingTable.NAME_MAX) {
-                errors.add("/name", FieldErrorCode.TOO_LONG);
+                errors.add(prefix + "/name", FieldErrorCode.TOO_LONG);
             } else if (TextInput.hasForbiddenControlCharacters(name, false)) {
-                errors.add("/name", FieldErrorCode.INVALID_CHARACTERS);
+                errors.add(prefix + "/name", FieldErrorCode.INVALID_CHARACTERS);
             }
         }
-        checkCapacity(capacity, "/capacity", errors);
+        checkCapacity(capacity, prefix + "/capacity", errors);
         if (shape == null) {
-            errors.add("/shape", FieldErrorCode.REQUIRED);
+            errors.add(prefix + "/shape", FieldErrorCode.REQUIRED);
         }
-        checkPosition(posX, "/posX", errors);
-        checkPosition(posY, "/posY", errors);
-        checkRotation(rotation, "/rotation", errors);
-        errors.throwIfAny();
-        return new TableFields(name, capacity, shape, posX, posY, coupleTable, rotation);
+        checkPosition(posX, prefix + "/posX", errors);
+        checkPosition(posY, prefix + "/posY", errors);
+        checkRotation(rotation, prefix + "/rotation", errors);
+        return errors.items().size() > before ? null
+                : new TableFields(name, capacity, shape, posX, posY, coupleTable, rotation);
     }
 
     /** {@code number} 1–9999 (D-98). */

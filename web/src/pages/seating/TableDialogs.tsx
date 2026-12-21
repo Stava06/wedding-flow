@@ -53,6 +53,9 @@ const customName = (table: SeatingTable | undefined) => (table?.nameSource === '
  * `capacity-below-assigned` (SEAT-8); a partner's edit meanwhile (`stale-version`) reloads the
  * table's current values.
  */
+/** What the table dialog saved. */
+export type TableChange = { kind: 'created'; table: SeatingTable } | { kind: 'edited'; before: SeatingTable; after: SeatingTable };
+
 export function TableFormDialog({
   dialog,
   tables,
@@ -65,7 +68,8 @@ export function TableFormDialog({
   tables: SeatingTable[];
   defaultCapacity: number;
   onClose: () => void;
-  onSaved: () => void;
+  /** The saved table: a new one, or the table before and after the edit (the page's undo history, D-110). */
+  onSaved: (change: TableChange) => void;
   refetch: () => Promise<SeatingTable[]>;
 }) {
   const { t } = useI18n();
@@ -130,6 +134,7 @@ export function TableFormDialog({
           ...nextGridSpot(tables),
         });
         toast('success', t('seating.table.added', { table: labels.label(created) }));
+        onSaved({ kind: 'created', table: created });
       } else {
         const updated = await updateTable(wedding.id, table.id, {
           version: table.version,
@@ -140,8 +145,8 @@ export function TableFormDialog({
           ...(couple === table.coupleTable ? {} : { coupleTable: couple }),
         });
         toast('success', t('seating.table.saved', { table: labels.label(updated) }));
+        onSaved({ kind: 'edited', before: table, after: updated });
       }
-      onSaved();
       onClose();
     } catch (error) {
       if (!(error instanceof ApiProblemError)) {
@@ -273,7 +278,7 @@ export function TableFormDialog({
 }
 
 /** Delete a table (SEAT-2): its guests become unseated (DBD §4.5). */
-export function DeleteTableDialog({ table, onClose, onDeleted }: { table: SeatingTable; onClose: () => void; onDeleted: () => void }) {
+export function DeleteTableDialog({ table, onClose, onDeleted }: { table: SeatingTable; onClose: () => void; onDeleted: (deleted: boolean) => void }) {
   const { t } = useI18n();
   const labels = useTableLabels();
   const { wedding } = useCurrentWedding();
@@ -293,8 +298,10 @@ export function DeleteTableDialog({ table, onClose, onDeleted }: { table: Seatin
       pending={pending}
       onConfirm={() => {
         setPending(true);
+        let deleted = false;
         deleteTable(wedding.id, table.id)
           .then(() => {
+            deleted = true;
             toast('success', t('seating.table.deleted', { table: label }));
           })
           .catch((error: unknown) => {
@@ -303,7 +310,7 @@ export function DeleteTableDialog({ table, onClose, onDeleted }: { table: Seatin
           })
           .finally(() => {
             setPending(false);
-            onDeleted();
+            onDeleted(deleted);
             onClose();
           });
       }}
