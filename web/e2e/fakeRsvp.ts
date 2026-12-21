@@ -49,6 +49,8 @@ export class FakeRsvp {
   /** Every Authorization header the public endpoints saw (the token must be sent only there). */
   readonly authorizations: (string | undefined)[] = [];
   readonly submissions: RsvpSubmission[] = [];
+  /** Token → what a save also changes elsewhere (D-106: a personal link's plus-ones join the guest list). */
+  readonly onSave = new Map<string, (submission: RsvpSubmission) => void>();
 
   handle(method: string, body: unknown, request: Request): Reply | undefined {
     const authorization = request.headers().authorization;
@@ -64,6 +66,7 @@ export class FakeRsvp {
     if (page.closed) return problem(409, 'RSVP_CLOSED', { deadline: page.deadline });
     if (submission.rsvpVersion !== page.rsvpVersion) return problem(409, 'STALE_RSVP');
     this.submissions.push(submission);
+    this.onSave.get(token)?.(submission);
     const plusOnes = (submission.plusOnes ?? []).map((input: RsvpPlusOneInput) => ({
       guestId: input.existingId ?? newId(),
       firstName: input.firstName,

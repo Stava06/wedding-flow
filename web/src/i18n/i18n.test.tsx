@@ -151,6 +151,7 @@ const SAMPLE_VALUES = {
   item: 'Dance floor',
   kind: 'Stage',
   shape: 'Round',
+  bringer: 'Dana Levi',
   type: 'household',
   rule: 'Keep Ruth Levi and School friends together',
   subject: 'Ruth Levi (guest)',

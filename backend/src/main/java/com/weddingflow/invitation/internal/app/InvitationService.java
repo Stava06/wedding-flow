@@ -404,7 +404,7 @@ public class InvitationService {
      * under L2 ({@code FOR UPDATE}, CONCURRENCY §5a). On: the household's adults can be given
      * personal links (issued lazily by reveal, send or regenerate); the wedding must be in planning.
      * Off: every personal link of the household is deleted, so it stops working at once, and its
-     * queued emails are cancelled (L8); answers already given stay. The household link is untouched
+     * queued invitation emails and pending confirmations are cancelled (L8); answers already given stay. The household link is untouched
      * either way. Audited ({@code PERSONAL_LINKS_ENABLED}/{@code DISABLED}); no change → as it is.
      * An anonymized household → 409 {@code conflict} ({@code ANONYMIZED}).
      */
@@ -425,8 +425,13 @@ public class InvitationService {
         }
         sql.setPersonalLinks(wedding.value(), id, enabled, clock.instant());
         if (!enabled) {
-            personal.deleteOfHousehold(wedding.value(), row.householdId())
-                    .forEach(p -> emails.cancel(wedding, EmailKind.INVITATION, p));                    // L8
+            // L8: the links' queued invitation emails and their pending coalesced confirmations, as
+            // the move and household-deletion paths do (InvitationGuestListeners): a confirmation
+            // rendered after this would find its personal link gone and cancel itself anyway.
+            for (UUID p : personal.deleteOfHousehold(wedding.value(), row.householdId())) {
+                emails.cancel(wedding, EmailKind.INVITATION, p);
+                emails.cancel(wedding, EmailKind.RSVP_CONFIRMATION, p);
+            }
         }
         record(ctx, enabled ? AuditAction.PERSONAL_LINKS_ENABLED : AuditAction.PERSONAL_LINKS_DISABLED, row);
         return view(wedding, sql.find(wedding.value(), id).orElseThrow());

@@ -196,7 +196,7 @@ export class FakeBff {
     this.meals.set(wedding.id, []);
     const guests = new FakeGuests();
     this.guests.set(wedding.id, guests);
-    this.invitations.set(wedding.id, new FakeInvitations(guests));
+    this.invitations.set(wedding.id, new FakeInvitations(guests, this.rsvp));
     this.seating.set(wedding.id, new FakeSeating());
     return wedding;
   }
@@ -409,7 +409,7 @@ export class FakeBff {
     if (/^invitations(\/|$)/.test(rest)) {
       const store = this.guests.get(weddingId) ?? new FakeGuests();
       this.guests.set(weddingId, store);
-      const invitations = this.invitations.get(weddingId) ?? new FakeInvitations(store);
+      const invitations = this.invitations.get(weddingId) ?? new FakeInvitations(store, this.rsvp);
       this.invitations.set(weddingId, invitations);
       const reply = invitations.handle({ method, rest, url, body, request, wedding, requireRole, requireWritable });
       return reply ?? this.unknown(method, path);

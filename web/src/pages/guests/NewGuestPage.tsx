@@ -56,7 +56,7 @@ export function NewGuestPage() {
   const [pending, setPending] = useState(false);
   const summaryRef = useRef<HTMLHeadingElement>(null);
 
-  const label = (field: SoloField) => (field === 'plusOneAllowance' ? t('household.plusOneAllowance') : t(`guest.${field}`));
+  const label = (field: SoloField) => (field === 'plusOneAllowance' ? t('household.soloPlusOneAllowance') : t(`guest.${field}`));
   const dirty = GUEST_FIELDS.some((field) => values[field].trim() !== emptyGuest()[field]) || plusOnes.trim() !== '0';
   useUnsavedChanges(() => (dirty ? describeValues(SOLO_FIELDS, { ...values, plusOneAllowance: plusOnes }, label) : undefined));
 
@@ -132,7 +132,7 @@ export function NewGuestPage() {
         />
         <TextInput
           id={fieldDomId(FORM, 'plusOneAllowance')}
-          label={t('household.plusOneAllowance')}
+          label={t('household.soloPlusOneAllowance')}
           type="number"
           inputMode="numeric"
           value={plusOnes}

@@ -230,6 +230,16 @@ export class FakeGuests {
 
   // -------------------------------------------------------------------------------------------
 
+  /** D-106: a plus-one someone named on their own link ("Dana Levi +1"). */
+  addPlusOne(bringerId: string, input: { firstName: string; lastName?: string | null; ageGroup?: Guest['ageGroup'] }): string {
+    const bringer = this.guests.get(bringerId);
+    if (bringer === undefined) throw new Error(`no guest ${bringerId}`);
+    const guest = this.storeGuest(bringer.householdId, { firstName: input.firstName, lastName: input.lastName ?? null, ageGroup: input.ageGroup ?? 'ADULT' }, 'PLUS_ONE');
+    guest.broughtByGuestId = bringerId;
+    guest.broughtByName = soloName(bringer.firstName, bringer.lastName);
+    return guest.id;
+  }
+
   private membersOf(householdId: string): StoredGuest[] {
     return [...this.guests.values()].filter((guest) => guest.householdId === householdId);
   }
