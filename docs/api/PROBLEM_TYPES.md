@@ -173,7 +173,7 @@ A re-send moves the invitation to `SENDING` and clears `lastFailureCode` in the 
 | Code | Meaning | Suggested remedy in the UI (UX.md §6.10a) |
 |---|---|---|
 | `NOTHING_TO_SEAT` | No guest is placeable: nobody attending is unseated (`FILL_EMPTY`) or attending at all (`START_OVER`) | Explain; nothing to do until more guests answer |
-| `NO_TABLES` | The plan has no tables | "Add your tables first" with a link to the venue setup |
+| `NO_TABLES` | The plan has no tables and no room to add one (D-115: otherwise the suggestion adds tables; with the 150-table cap this can't happen today) | "Add your tables first" with a link to the venue setup |
 | `AI_REFUSED` | The model declined (`stop_reason: refusal`), after the server-side fallback | "Try again, or rephrase your instructions" |
 | `AI_INCOMPLETE` | The reply was cut off (`max_tokens` or the context window) | "Try again"; a very large plan may need fewer instructions |
 | `AI_INVALID_OUTPUT` | The reply wasn't the schema's JSON | "Try again" |
