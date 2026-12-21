@@ -104,6 +104,8 @@ export function GroupTablesDialog({
       return;
     }
     setPending(true);
+    // Whether the plan was refetched since the last request, so a failed retry doesn't fetch it twice.
+    const plan = { fresh: false };
     try {
       let result: GroupTablesResult;
       try {
@@ -113,13 +115,15 @@ export function GroupTablesDialog({
         // server seats only unseated guests, so the retry leaves that guest out.
         if (!(error instanceof ApiProblemError && error.code === 'GUEST_ALREADY_SEATED')) throw error;
         await refetch();
+        plan.fresh = true;
         result = await call();
       }
       await refetch();
       onDone(result);
       onClose();
     } catch (error) {
-      await refetch();
+      // A retry rejected again as GUEST_ALREADY_SEATED changes nothing since the refetch before it.
+      if (!(plan.fresh && error instanceof ApiProblemError && error.code === 'GUEST_ALREADY_SEATED')) await refetch();
       const message = error instanceof ApiProblemError ? explain(error) : undefined;
       if (message !== undefined) setFormError(message);
       else onActionError(error);

@@ -220,8 +220,11 @@ describe('a table from a group (D-96)', () => {
     renderApp(PAGE);
     await user.click(await screen.findByRole('button', { name: isolated('New table for The Levi family') }));
     const dialog = await screen.findByRole('dialog');
+    const reads = callsTo(`GET ${BASE}/seating`);
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
     expect(await within(dialog).findByText(isolated('Someone just seated a guest of The Levi family. Try again.'))).toBeInTheDocument();
+    // One refetch before the retry; a retry rejected the same way doesn't fetch the plan again.
+    expect(callsTo(`GET ${BASE}/seating`)).toBe(reads + 1);
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
     expect(await within(dialog).findByText(isolated('Nobody in The Levi family is attending and unseated.'))).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
