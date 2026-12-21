@@ -4,7 +4,8 @@
 // couple's table (D-99), capacity (SEAT-2, SEAT-8), assignments with the capacity and one-seat rules
 // (SEAT-4, SEAT-5, D-19), moves with the `fromTableId` precondition, unassign, the D-15 attention
 // flags, the plan's default table size and the suggestion (D-95), the inventory wizard and batch
-// delete of empty tables, group tables (D-96), renumbering by position, and venue items (D-99).
+// delete of empty tables, group tables (D-96), renumbering by position, venue items (D-99), and the
+// resets and the restore that undoes them (D-110), with unassign's `fromTableId`.
 // Its guests are seeded by the test (`addGuest`), with their RSVP status. Synthetic data only.
 import type {
   AssignSeatRequest,
@@ -17,9 +18,15 @@ import type {
   DeleteEmptyTablesRequest,
   MoveSeatRequest,
   RenumberTablesRequest,
+  ResetSeatingByTagRequest,
+  ResetSeatingRequest,
+  RestoreSeatingRequest,
+  RestoreSeatingResult,
+  SeatRef,
   SeatingGuest,
   SeatingPlan,
   SeatingTable,
+  TableDefinition,
   TableSuggestion,
   UpdateSeatingPlanRequest,
   UpdateTableRequest,
@@ -40,6 +47,9 @@ const FROM_TAG: Shape<CreateTablesFromTagRequest> = { tagId: 'required', capacit
 const RENUMBER: Shape<RenumberTablesRequest> = { readingDirection: 'optional', rowTolerance: 'optional' };
 const CREATE_ITEM: Shape<CreateVenueItemRequest> = { kind: 'required', label: 'optional', posX: 'optional', posY: 'optional', width: 'optional', height: 'optional' };
 const UPDATE_ITEM: Shape<UpdateVenueItemRequest> = { kind: 'optional', label: 'optional', posX: 'optional', posY: 'optional', width: 'optional', height: 'optional', version: 'required' };
+const RESET: Shape<ResetSeatingRequest> = { deleteTables: 'optional' };
+const RESET_BY_TAG: Shape<ResetSeatingByTagRequest> = { tagId: 'required' };
+const RESTORE: Shape<RestoreSeatingRequest> = { tables: 'optional', assignments: 'optional' };
 const ITEM_SIZE = { DANCE_FLOOR: [400, 400], STAGE: [400, 150], BAR: [300, 100], ENTRANCE: [200, 50] } as const;
 const TABLES_MAX = 150;
 const ITEMS_MAX = 30;
@@ -62,6 +72,7 @@ export interface SeatingRequestContext {
   method: string;
   rest: string;
   body: unknown;
+  query: URLSearchParams;
   requireRole: (role: 'EDITOR' | 'OWNER') => Reply | undefined;
   requireWritable: () => Reply | undefined;
 }
@@ -267,6 +278,64 @@ export class FakeSeating {
     };
   }
 
+  /** D-110: what a reset removed, as the server returns it. */
+  private resetResult(unseated: SeatRef[], deleted: StoredTable[]): Reply {
+    const deletedTables: TableDefinition[] = deleted
+      .sort((a, b) => a.number - b.number)
+      .map((table) => ({
+        id: table.id, number: table.number, name: table.customName, capacity: table.capacity, shape: table.shape, posX: table.posX, posY: table.posY,
+        coupleTable: table.coupleTable, groupTagId: table.seed?.tagId ?? null, groupIndex: table.seed?.index ?? null,
+      }));
+    return { status: 200, body: { guestsUnseated: unseated.length, tablesDeleted: deleted.length, unseated, deletedTables } };
+  }
+
+  /** D-110: re-creates tables (new ids, a taken number → the smallest free) and seats, skipping what changed. */
+  private restore(request: RestoreSeatingRequest): Reply {
+    const definitions = request.tables ?? [];
+    if (this.tables.size + definitions.length > TABLES_MAX) return this.limit();
+    const ids = new Map<string, string>();
+    const renumbered: RestoreSeatingResult['renumbered'] = [];
+    let coupleTableDropped = false;
+    const taken = new Set([...this.tables.values()].map((table) => table.number));
+    for (const definition of definitions) {
+      let number = definition.number;
+      if (taken.has(number)) {
+        number = this.freeNumber();
+        renumbered.push({ ref: definition.id, requested: definition.number, number });
+      }
+      taken.add(number);
+      const couple = definition.coupleTable && ![...this.tables.values()].some((table) => table.coupleTable);
+      if (definition.coupleTable && !couple) coupleTableDropped = true;
+      const tagName = [...this.guests.values()].flatMap((guest) => guest.tags).find((tag) => tag.id === definition.groupTagId)?.name;
+      const id = this.addTable(definition.name, definition.capacity, definition.shape, {
+        number, posX: definition.posX, posY: definition.posY, coupleTable: couple,
+        seed: definition.groupTagId === null || tagName === undefined ? null : { tagId: definition.groupTagId, tagName, index: definition.groupIndex },
+      });
+      ids.set(definition.id, id);
+    }
+    const seatedGuestIds: string[] = [];
+    const skipped: RestoreSeatingResult['skipped'] = [];
+    for (const seat of request.assignments ?? []) {
+      const guest = this.guests.get(seat.guestId);
+      const tableId = ids.get(seat.tableId) ?? (this.tables.has(seat.tableId) ? seat.tableId : undefined);
+      const table = tableId === undefined ? undefined : this.tables.get(tableId);
+      let reason: RestoreSeatingResult['skipped'][number]['reason'] | undefined;
+      if (guest === undefined) reason = 'GUEST_GONE';
+      else if (guest.rsvpStatus !== 'ATTENDING') reason = 'NOT_ATTENDING';
+      else if (guest.tableId !== null && guest.tableId !== tableId) reason = 'SEATED_ELSEWHERE';
+      else if (table === undefined) reason = 'TABLE_GONE';
+      else if (guest.tableId === null && this.takes(guest) && this.seatsTaken(table.id) + 1 > table.capacity) reason = 'TABLE_FULL';
+      if (reason !== undefined) {
+        skipped.push({ guestId: seat.guestId, reason });
+        continue;
+      }
+      this.seat(seat.guestId, tableId ?? null);
+      seatedGuestIds.push(seat.guestId);
+    }
+    const created = [...ids.values()].map((id) => this.view(this.tables.get(id) as StoredTable)).sort((a, b) => a.number - b.number);
+    return { status: 200, body: { tables: created, tableIds: [...ids].map(([ref, id]) => ({ ref, id })), seatedGuestIds, skipped, renumbered, coupleTableDropped } };
+  }
+
   handle(context: SeatingRequestContext): Reply | undefined {
     const { method, rest, body } = context;
     if (rest === 'seating' && method === 'GET') return { status: 200, body: this.plan() };
@@ -282,6 +351,37 @@ export class FakeSeating {
       this.defaultTableCapacity = request.defaultTableCapacity ?? this.defaultTableCapacity;
       this.planVersion += 1;
       return { status: 200, body: { planId: this.planId, defaultTableCapacity: this.defaultTableCapacity, version: this.planVersion } };
+    }
+    if (rest === 'seating/reset' && method === 'POST') {
+      const refused = invalidBody(body, RESET) ?? write();
+      if (refused !== undefined) return refused;
+      const deleteTables = (body as ResetSeatingRequest).deleteTables === true;
+      const unseated = [...this.guests.values()].filter((guest) => guest.tableId !== null).map((guest) => ({ guestId: guest.guestId, tableId: guest.tableId ?? '' }));
+      for (const seat of unseated) {
+        this.seat(seat.guestId, null);
+        this.flagged.delete(seat.guestId);
+      }
+      const deleted = deleteTables ? [...this.tables.values()] : [];
+      if (deleteTables) this.tables.clear();
+      return this.resetResult(unseated, deleted);
+    }
+    if (rest === 'seating/reset-by-tag' && method === 'POST') {
+      const refused = invalidBody(body, RESET_BY_TAG) ?? write();
+      if (refused !== undefined) return refused;
+      const tagId = (body as ResetSeatingByTagRequest).tagId;
+      const tagged = [...this.guests.values()].filter((guest) => guest.tags.some((tag) => tag.id === tagId));
+      if (tagged.length === 0) return problem(404, 'NOT_FOUND');
+      const unseated = tagged.filter((guest) => guest.tableId !== null).map((guest) => ({ guestId: guest.guestId, tableId: guest.tableId ?? '' }));
+      for (const seat of unseated) {
+        this.seat(seat.guestId, null);
+        this.flagged.delete(seat.guestId);
+      }
+      return this.resetResult(unseated, []);
+    }
+    if (rest === 'seating/restore' && method === 'POST') {
+      const refused = invalidBody(body, RESTORE) ?? write();
+      if (refused !== undefined) return refused;
+      return this.restore(body as RestoreSeatingRequest);
     }
     if (rest === 'seating/tables' && method === 'POST') {
       const refused = invalidBody(body, CREATE) ?? write();
@@ -442,6 +542,9 @@ export class FakeSeating {
       if (method === 'DELETE') {
         const refused = write();
         if (refused !== undefined) return refused;
+        const from = context.query.get('fromTableId');
+        const at = this.guests.get(guestId)?.tableId ?? null;
+        if (from !== null && at !== null && at !== from) return problem(409, 'SEAT_CHANGED', { guestId });
         this.seat(guestId, null);
         this.flagged.delete(guestId);
         return { status: 204 };

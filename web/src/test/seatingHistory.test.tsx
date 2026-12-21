@@ -77,7 +77,7 @@ async function seatRuthAtTable2(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: isolated('Ruth Levi') }));
   const menu = await screen.findByRole('menu', { name: isolated('Seat Ruth Levi at…') });
   await user.click(within(menu).getByRole('menuitem', { name: /Table 2/ }));
-  await screen.findByRole('button', { name: isolated('Undo: seat Ruth Levi at Table 2') });
+  await screen.findByRole('button', { name: isolated('Back (undo: seat Ruth Levi at Table 2)') });
 }
 
 describe('Back and Forward (D-110)', () => {
@@ -85,15 +85,15 @@ describe('Back and Forward (D-110)', () => {
     const user = userEvent.setup();
     renderApp(PAGE);
     const toolbar = await screen.findByRole('toolbar', { name: 'Undo, redo and resets' });
-    expect(within(toolbar).getByRole('button', { name: 'Undo: nothing to undo' })).toBeDisabled();
-    expect(within(toolbar).getByRole('button', { name: 'Redo: nothing to redo' })).toBeDisabled();
+    expect(within(toolbar).getByRole('button', { name: 'Back (nothing to undo)' })).toBeDisabled();
+    expect(within(toolbar).getByRole('button', { name: 'Forward (nothing to redo)' })).toBeDisabled();
 
     await seatRuthAtTable2(user);
     api.routes.set(`DELETE ${BASE}/seating/assignments/${RUTH}`, () => {
       current = plan({ ruth: null, dan: T1 });
       return new Response(null, { status: 204 });
     });
-    await user.click(screen.getByRole('button', { name: isolated('Undo: seat Ruth Levi at Table 2') }));
+    await user.click(screen.getByRole('button', { name: isolated('Back (undo: seat Ruth Levi at Table 2)') }));
     await waitFor(() => {
       expect(urls('DELETE')).toContain(`${BASE}/seating/assignments/${RUTH}?fromTableId=${T2}`);
     });
@@ -101,11 +101,11 @@ describe('Back and Forward (D-110)', () => {
       expect(screen.getByText(isolated('Undone: seat Ruth Levi at Table 2.'))).toBeInTheDocument();
     });
 
-    await user.click(await screen.findByRole('button', { name: isolated('Redo: seat Ruth Levi at Table 2') }));
+    await user.click(await screen.findByRole('button', { name: isolated('Forward (redo: seat Ruth Levi at Table 2)') }));
     await waitFor(() => {
       expect(callsTo(`POST ${BASE}/seating/assignments`)).toBe(2);
     });
-    expect(await screen.findByRole('button', { name: isolated('Undo: seat Ruth Levi at Table 2') })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: isolated('Back (undo: seat Ruth Levi at Table 2)') })).toBeEnabled();
   });
 
   it('undoes with Ctrl+Z and redoes with Ctrl+Shift+Z and Ctrl+Y, but not inside a text field', async () => {
@@ -128,13 +128,13 @@ describe('Back and Forward (D-110)', () => {
     await waitFor(() => {
       expect(callsTo(`DELETE ${BASE}/seating/assignments/${RUTH}`)).toBe(1);
     });
-    await screen.findByRole('button', { name: isolated('Redo: seat Ruth Levi at Table 2') });
+    await screen.findByRole('button', { name: isolated('Forward (redo: seat Ruth Levi at Table 2)') });
     await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
     await waitFor(() => {
       expect(callsTo(`POST ${BASE}/seating/assignments`)).toBe(2);
     });
     await user.keyboard('{Control>}z{/Control}');
-    await screen.findByRole('button', { name: isolated('Redo: seat Ruth Levi at Table 2') });
+    await screen.findByRole('button', { name: isolated('Forward (redo: seat Ruth Levi at Table 2)') });
     await user.keyboard('{Control>}y{/Control}');
     await waitFor(() => {
       expect(callsTo(`POST ${BASE}/seating/assignments`)).toBe(3);
@@ -151,11 +151,11 @@ describe('Back and Forward (D-110)', () => {
       return problem(409, 'SEAT_CHANGED', { guestId: RUTH });
     });
     const polls = callsTo(`GET ${BASE}/seating`);
-    await user.click(screen.getByRole('button', { name: isolated('Undo: seat Ruth Levi at Table 2') }));
+    await user.click(screen.getByRole('button', { name: isolated('Back (undo: seat Ruth Levi at Table 2)') }));
     const message = await screen.findByText(isolated('Couldn\'t undo “seat Ruth Levi at Table 2”: someone else changed the same table or guest meanwhile. That step was removed from the history and the plan was reloaded.'));
     expect(message.closest('[role="alert"]')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Undo: nothing to undo' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Redo: nothing to redo' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Back (nothing to undo)' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Forward (nothing to redo)' })).toBeDisabled();
     await waitFor(() => {
       expect(callsTo(`GET ${BASE}/seating`)).toBeGreaterThan(polls);
     });
@@ -200,7 +200,7 @@ describe('the Reset menu (D-110)', () => {
       current = plan({ ruth: T2, dan: T1 });
       return json({ tables: current.tables, tableIds: [{ ref: T1, id: T1 }, { ref: T2, id: T2 }], seatedGuestIds: [DAN, RUTH], skipped: [], renumbered: [], coupleTableDropped: false });
     });
-    await user.click(await screen.findByRole('button', { name: 'Undo: unseat everyone and delete all tables' }));
+    await user.click(await screen.findByRole('button', { name: 'Back (undo: unseat everyone and delete all tables)' }));
     await waitFor(() => {
       expect(restoreBody).toEqual({ tables: result.deletedTables, assignments: result.unseated });
     });
@@ -232,7 +232,7 @@ describe('the Reset menu (D-110)', () => {
     await waitFor(() => {
       expect(screen.getAllByText(isolated('1 guest tagged Work unseated.')).length).toBeGreaterThan(0);
     });
-    expect(await screen.findByRole('button', { name: isolated('Undo: unseat the guests tagged Work') })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: isolated('Back (undo: unseat the guests tagged Work)') })).toBeEnabled();
   });
 
   it('"Undo this session\'s changes…" is disabled with no history, then undoes every step newest first', async () => {
@@ -250,7 +250,7 @@ describe('the Reset menu (D-110)', () => {
     await user.click(screen.getByRole('button', { name: isolated('Dan Levi') }));
     const menu = await screen.findByRole('menu');
     await user.click(within(menu).getByRole('menuitem', { name: /Table 2/ }));
-    await screen.findByRole('button', { name: isolated('Undo: move Dan Levi to Table 2') });
+    await screen.findByRole('button', { name: isolated('Back (undo: move Dan Levi to Table 2)') });
 
     const order: string[] = [];
     api.routes.set(`PUT ${BASE}/seating/assignments/${DAN}`, ({ init }) => {

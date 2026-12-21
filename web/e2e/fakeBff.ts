@@ -417,7 +417,7 @@ export class FakeBff {
     if (/^seating(\/|$)/.test(rest)) {
       const seating = this.seating.get(weddingId) ?? new FakeSeating();
       this.seating.set(weddingId, seating);
-      const reply = seating.handle({ method, rest, body, requireRole, requireWritable });
+      const reply = seating.handle({ method, rest, body, query: url.searchParams, requireRole, requireWritable });
       return reply ?? this.unknown(method, path);
     }
     return this.unknown(method, path);
