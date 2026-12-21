@@ -200,7 +200,8 @@ export function UnseatedPanel() {
       )}
       {filtered && (
         <p className="text-sm text-fg-muted" aria-live="polite">
-          {t('seating.unseated.shown', { count: shown.length })}
+          {/* Counts the guests to seat, like the heading; greyed members waiting for an RSVP aren't counted (PR #79 review). */}
+          {t('seating.unseated.shown', { count: shown.filter((guest) => guest.rsvpStatus === 'ATTENDING').length })}
         </p>
       )}
       {unseated.length === 0 && !filtered && <p className="text-fg-muted">{t('seating.unseated.none')}</p>}

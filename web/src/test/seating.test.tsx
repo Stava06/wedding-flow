@@ -297,6 +297,12 @@ describe('seating follow-ups', () => {
     expect(within(panel).queryByRole('button', { name: isolated('Seat together… The Levi family') })).toBeNull();
     expect(within(panel).queryByRole('checkbox', { name: isolated('Select The Levi family') })).toBeNull();
 
+    // A search counts the guests to seat, like the heading: the waiting Noa is listed, not counted.
+    const search = within(panel).getByRole('textbox', { name: 'Search guests' });
+    await user.type(search, 'Cohen');
+    expect(await within(panel).findByText('2 guests match')).toBeInTheDocument();
+    await user.clear(search);
+
     await user.click(within(panel).getByRole('button', { name: isolated('Seat together… The Cohen family') }));
     expect(await screen.findByText(isolated('Seat The Cohen family (2 guests; 1 waiting for RSVP) at…'))).toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
