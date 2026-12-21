@@ -1,6 +1,7 @@
 import { useI18n } from '../i18n/I18nProvider';
 import { isMessageKey } from '../i18n/locale';
 import { LockIcon } from '../shell/icons';
+import { badgeClass } from './surfaces';
 
 /** Enum labels from the catalog; a value from a newer API renders as "Other" (API.md §A2). */
 export function useEnumLabel() {
@@ -18,9 +19,9 @@ export function useEnumLabel() {
 export function WeddingStatusBadge({ status }: { status: string }) {
   const label = useEnumLabel();
   const readOnly = status === 'ARCHIVED' || status === 'CANCELLED';
-  const tone = readOnly ? 'bg-readonly-bg text-readonly-fg' : status === 'COMPLETED' ? 'bg-info-subtle text-info-fg' : 'bg-surface text-fg-muted';
+  const tone = readOnly ? badgeClass.readonly : status === 'COMPLETED' ? badgeClass.info : badgeClass.neutral;
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 text-sm font-medium ${tone}`}>
+    <span className={tone}>
       {readOnly && <LockIcon />}
       {label('weddingStatus', status)}
     </span>
