@@ -15,6 +15,27 @@ export const TABLE_SHAPES = ['ROUND', 'RECT'] as const;
 /** New tables go to the next free spot of this grid (UX.md §6.10). */
 export const GRID_COLUMNS = 5;
 export const GRID_STEP = 200;
+/** Table numbers (D-98) and the plan's caps (API.md §B9). */
+export const NUMBER_MIN = 1;
+export const NUMBER_MAX = 9999;
+export const TABLES_MAX = 150;
+export const VENUE_ITEMS_MAX = 30;
+/** The inventory wizard (D-95): 1–10 rows of 1–150 tables. */
+export const INVENTORY_ROWS_MAX = 10;
+export const INVENTORY_COUNT_MAX = 150;
+/** Venue items (D-99): label ≤ 50, width and height 10–5,000 units. */
+export const VENUE_LABEL_MAX = 50;
+export const VENUE_SIZE_MIN = 10;
+export const VENUE_SIZE_MAX = 5000;
+export const VENUE_ITEM_KINDS = ['DANCE_FLOOR', 'STAGE', 'BAR', 'ENTRANCE'] as const;
+/** The floor map's snap grid (UX.md §6.10, D-99), in plan units; Shift + arrow moves 10 steps. */
+export const LAYOUT_SNAP = 20;
+export const LAYOUT_BIG_STEP = 10;
+export const POSITION_LIMIT = 100_000;
+/** A table's footprint on the floor map, in plan units (tables are 200 apart on the default grid). */
+export function tableFootprint(shape: SeatingTable['shape']): { width: number; height: number } {
+  return shape === 'RECT' ? { width: 180, height: 120 } : { width: 150, height: 150 };
+}
 
 /** Adults and children always take a seat; infants only with `needsSeat` (D-19). */
 export function takesSeat(guest: Pick<SeatingGuest, 'ageGroup' | 'needsSeat'>): boolean {
@@ -30,10 +51,13 @@ export function fits(table: Pick<SeatingTable, 'capacity' | 'seatsTaken'>, guest
   return guests.filter(takesSeat).length <= freeSeats(table);
 }
 
-/** Tables sorted by name as people read them: "Table 10" after "Table 9" (ACCESSIBILITY_AND_I18N §4.4). */
-export function sortTables<T extends Pick<SeatingTable, 'name'>>(tables: readonly T[], locale: string): T[] {
+/**
+ * Tables sorted by number (D-98: the number is the table's identity), then by name as people read
+ * them ("Table 10" after "Table 9", ACCESSIBILITY_AND_I18N §4.4) for ties in test data.
+ */
+export function sortTables<T extends Pick<SeatingTable, 'name' | 'number'>>(tables: readonly T[], locale: string): T[] {
   const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
-  return [...tables].sort((a, b) => collator.compare(a.name, b.name));
+  return [...tables].sort((a, b) => a.number - b.number || collator.compare(a.name, b.name));
 }
 
 /** Case- and accent-insensitive form of a search text (the same idea as the server's, §4.4). */
@@ -132,4 +156,70 @@ export function placementRejection(
     default:
       return undefined;
   }
+}
+
+/** Snaps a position to the layout grid and keeps it inside the API's range (API.md §B9). */
+export function snap(value: number): number {
+  const snapped = Math.round(value / LAYOUT_SNAP) * LAYOUT_SNAP;
+  return Math.max(-POSITION_LIMIT, Math.min(POSITION_LIMIT, snapped));
+}
+
+export type ArrowKey = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
+
+export function isArrowKey(key: string): key is ArrowKey {
+  return key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown';
+}
+
+/**
+ * A keyboard move on the floor map (UX.md §6.10): one grid step, ten with Shift. The map is a
+ * picture of the hall and never mirrored, so ArrowLeft always moves left, in RTL too (D-99).
+ */
+export function nudge(position: { posX: number; posY: number }, key: ArrowKey, big: boolean): { posX: number; posY: number } {
+  const step = LAYOUT_SNAP * (big ? LAYOUT_BIG_STEP : 1);
+  const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
+  const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+  return { posX: snap(position.posX + dx), posY: snap(position.posY + dy) };
+}
+
+/** The grid cell of a position as announced ("row 3, column 5"), counted from 1 at the origin. */
+export function gridCell(position: { posX: number; posY: number }): { row: number; column: number } {
+  return { row: Math.round(position.posY / LAYOUT_SNAP) + 1, column: Math.round(position.posX / LAYOUT_SNAP) + 1 };
+}
+
+/** One kind of table in the hall's inventory (D-95): its capacity and shape, and its tables. */
+export interface InventoryGroup {
+  capacity: number;
+  shape: SeatingTable['shape'];
+  tables: SeatingTable[];
+  /** The empty tables of this kind, highest numbers first: the ones "Remove empty tables" picks. */
+  empty: SeatingTable[];
+}
+
+/** The current inventory grouped by capacity and shape, largest tables first (UX.md §6.10). */
+export function inventoryGroups(tables: readonly SeatingTable[]): InventoryGroup[] {
+  const groups = new Map<string, InventoryGroup>();
+  for (const table of tables) {
+    const key = `${String(table.capacity)}|${table.shape}`;
+    const group = groups.get(key) ?? { capacity: table.capacity, shape: table.shape, tables: [], empty: [] };
+    group.tables.push(table);
+    if (table.assignments.length === 0) group.empty.push(table);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) group.empty.sort((a, b) => b.number - a.number);
+  return [...groups.values()].sort((a, b) => b.capacity - a.capacity || a.shape.localeCompare(b.shape));
+}
+
+/**
+ * How many tables a group needs (D-96, the server's packing): first-fit decreasing by seats per
+ * household, never splitting one; a household larger than the table size gets a table of its own.
+ * Only a preview for the confirm dialog: the server decides.
+ */
+export function packedTableCount(householdSeats: readonly number[], capacity: number): number {
+  const free: number[] = [];
+  for (const seats of [...householdSeats].filter((value) => value > 0).sort((a, b) => b - a)) {
+    const index = free.findIndex((room) => room >= seats);
+    if (index >= 0) free[index] = (free[index] ?? 0) - seats;
+    else free.push(Math.max(capacity, seats) - seats);
+  }
+  return free.length;
 }

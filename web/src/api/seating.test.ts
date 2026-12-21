@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SeatingGuest, SeatingPlan, SeatingTable } from './generated/model';
 import { ApiProblemError } from './http/problem';
-import { applyPlacement, fits, nextGridSpot, normalizeSearch, placementRejection, sortTables, takesSeat } from './seating';
+import { applyPlacement, fits, gridCell, inventoryGroups, nextGridSpot, normalizeSearch, nudge, packedTableCount, placementRejection, snap, sortTables, takesSeat } from './seating';
 
 const guest = (guestId: string, overrides: Partial<SeatingGuest> = {}): SeatingGuest => ({
   guestId,
@@ -48,6 +48,8 @@ describe('seating helpers', () => {
 
   it('sorts tables numerically and searches without case or accents', () => {
     expect(sortTables([table('Table 10'), table('Table 9'), table('table 1')], 'en').map((t) => t.name)).toEqual(['table 1', 'Table 9', 'Table 10']);
+    // By number first (D-98): the number is the table's identity.
+    expect(sortTables([table('A', { number: 10 }), table('B', { number: 9 }), table('C', { number: 1 })], 'en').map((t) => t.name)).toEqual(['C', 'B', 'A']);
     expect(normalizeSearch('  Zoë ', 'en')).toBe('zoe');
   });
 
@@ -78,5 +80,39 @@ describe('seating helpers', () => {
     const gone = new ApiProblemError({ type: 'x', status: 404, code: 'NOT_FOUND', extensions: {} });
     expect(placementRejection(gone, 'Ruth', names, true)?.key).toBe('seating.error.seatChanged');
     expect(placementRejection(gone, 'Ruth', names, false)).toBeUndefined();
+  });
+
+  it('moves on the floor map by grid steps, ten with Shift, snapped and clamped (D-99)', () => {
+    expect(nudge({ posX: 0, posY: 0 }, 'ArrowRight', false)).toEqual({ posX: 20, posY: 0 });
+    expect(nudge({ posX: 0, posY: 0 }, 'ArrowLeft', false)).toEqual({ posX: -20, posY: 0 });
+    expect(nudge({ posX: 7, posY: 0 }, 'ArrowDown', true)).toEqual({ posX: 0, posY: 200 });
+    expect(nudge({ posX: 0, posY: 99_990 }, 'ArrowDown', true)).toEqual({ posX: 0, posY: 100_000 });
+    expect(snap(29)).toBe(20);
+    expect(snap(31)).toBe(40);
+    expect(gridCell({ posX: 80, posY: 40 })).toEqual({ row: 3, column: 5 });
+  });
+
+  it('groups the inventory by capacity and shape, empty tables highest number first (D-95)', () => {
+    const seated = { guestId: 'g', tableId: 't', tableNumber: 1, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null };
+    const groups = inventoryGroups([
+      table('t1', { number: 1, capacity: 12, assignments: [seated] }),
+      table('t2', { number: 2, capacity: 12 }),
+      table('t3', { number: 3, capacity: 12 }),
+      table('t4', { number: 4, capacity: 24, shape: 'RECT' }),
+    ]);
+    expect(groups.map((group) => [group.capacity, group.shape, group.tables.length, group.empty.map((t) => t.number)])).toEqual([
+      [24, 'RECT', 1, [4]],
+      [12, 'ROUND', 3, [3, 2]],
+    ]);
+  });
+
+  it('previews how many tables a group needs, never splitting a household (D-96)', () => {
+    expect(packedTableCount([], 10)).toBe(0);
+    expect(packedTableCount([4, 3, 3], 10)).toBe(1);
+    expect(packedTableCount([6, 6, 6], 10)).toBe(3);
+    expect(packedTableCount([5, 5, 4, 4, 2], 10)).toBe(2);
+    // A household larger than the table size gets a table of its own.
+    expect(packedTableCount([14, 2], 10)).toBe(2);
+    expect(packedTableCount([0, 3], 10)).toBe(1);
   });
 });

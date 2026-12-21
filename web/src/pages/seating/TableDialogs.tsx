@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { Button } from 'react-aria-components';
 import { createTable, deleteTable, updateTable } from '../../api/generated/endpoints/seating/seating';
 import type { SeatingTable } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { fieldErrorMessage, mapFieldErrors } from '../../api/problemMessages';
-import { CAPACITY_MAX, CAPACITY_MIN, nextGridSpot, TABLE_NAME_MAX, TABLE_SHAPES } from '../../api/seating';
+import { CAPACITY_MAX, CAPACITY_MIN, nextGridSpot, NUMBER_MAX, NUMBER_MIN, TABLE_NAME_MAX, TABLE_SHAPES, TABLES_MAX } from '../../api/seating';
+import { rowButton } from '../../components/buttons';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FormDialog } from '../../components/FormDialog';
 import { RadioChoice, TextInput } from '../../components/fields';
@@ -11,87 +13,133 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { useToast } from '../../shell/Toasts';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
+import { useTableLabels } from './tableLabels';
 
 export type TableDialog = { kind: 'create' } | { kind: 'edit'; table: SeatingTable } | { kind: 'delete'; table: SeatingTable };
 
-type Field = 'name' | 'capacity' | 'shape';
+type Field = 'name' | 'number' | 'capacity' | 'shape';
 type Shape = (typeof TABLE_SHAPES)[number];
 
 function without(errors: Partial<Record<Field, string>>, field: Field): Partial<Record<Field, string>> {
   return Object.fromEntries(Object.entries(errors).filter(([key]) => key !== field));
 }
 
-/** The client-side checks of API.md §B9 (name 1–50, capacity 1–30); the server's are the same. */
-function validate(name: string, capacity: string): Partial<Record<Field, string>> {
+/**
+ * The client-side checks of API.md §B9: name optional, at most 50 (D-97); number 1–9,999, optional
+ * for a new table (D-98); capacity 1–30. The server's are the same.
+ */
+function validate(name: string, number: string, numberRequired: boolean, capacity: string): Partial<Record<Field, string>> {
   const errors: Partial<Record<Field, string>> = {};
-  if (name.trim() === '') errors.name = 'REQUIRED';
-  else if (name.trim().length > TABLE_NAME_MAX) errors.name = 'TOO_LONG';
-  const number = Number(capacity);
+  if (name.trim().length > TABLE_NAME_MAX) errors.name = 'TOO_LONG';
+  const parsedNumber = Number(number);
+  if (number.trim() === '') {
+    if (numberRequired) errors.number = 'REQUIRED';
+  } else if (!Number.isInteger(parsedNumber) || parsedNumber < NUMBER_MIN || parsedNumber > NUMBER_MAX) errors.number = 'OUT_OF_RANGE';
+  const parsedCapacity = Number(capacity);
   if (capacity.trim() === '') errors.capacity = 'REQUIRED';
-  else if (!Number.isInteger(number) || number < CAPACITY_MIN || number > CAPACITY_MAX) errors.capacity = 'OUT_OF_RANGE';
+  else if (!Number.isInteger(parsedCapacity) || parsedCapacity < CAPACITY_MIN || parsedCapacity > CAPACITY_MAX) errors.capacity = 'OUT_OF_RANGE';
   return errors;
 }
 
+/** The name field's start value: only a custom name is editable text; an automatic one is empty (D-97). */
+const customName = (table: SeatingTable | undefined) => (table?.nameSource === 'CUSTOM' ? table.name : '');
+
 /**
- * Add or edit a table (UX.md §6.10, SEAT-2): name (unique per plan ignoring case, D-46), capacity
- * and shape. A new table goes to the next free grid spot. Lowering the capacity below the seated
- * guests is the server's 409 `capacity-below-assigned` (SEAT-8), shown on the field; a partner's
- * edit meanwhile (409 `stale-version`) reloads the table's current values.
+ * Add or edit a table (UX.md §6.10, SEAT-2, SEAT-13, SEAT-14, SEAT-16): an optional name (empty =
+ * named automatically after who sits there, D-97; "Use automatic name" resets a typed one), the
+ * number (the next free one when empty, D-98), capacity (the plan's default table size for a new
+ * table, D-95), shape and "This is the couple's table" (D-99). A new table goes to the next free
+ * grid spot. The server's 409s land on their fields: `table-number-taken`, `couple-table-exists`,
+ * `capacity-below-assigned` (SEAT-8); a partner's edit meanwhile (`stale-version`) reloads the
+ * table's current values.
  */
 export function TableFormDialog({
   dialog,
   tables,
+  defaultCapacity,
   onClose,
   onSaved,
   refetch,
 }: {
   dialog: { kind: 'create' } | { kind: 'edit'; table: SeatingTable };
   tables: SeatingTable[];
+  defaultCapacity: number;
   onClose: () => void;
   onSaved: () => void;
   refetch: () => Promise<SeatingTable[]>;
 }) {
   const { t } = useI18n();
+  const labels = useTableLabels();
   const { wedding } = useCurrentWedding();
   const toast = useToast();
   const onActionError = useActionError(wedding.id);
   const initial = dialog.kind === 'edit' ? dialog.table : undefined;
   const [table, setTable] = useState(initial);
-  const [name, setName] = useState(initial?.name ?? '');
-  const [capacity, setCapacity] = useState(initial === undefined ? '10' : String(initial.capacity));
+  const [name, setName] = useState(customName(initial));
+  const [number, setNumber] = useState(initial === undefined ? '' : String(initial.number));
+  const [capacity, setCapacity] = useState(String(initial?.capacity ?? defaultCapacity));
   const [shape, setShape] = useState<Shape>(initial?.shape ?? 'ROUND');
+  const [couple, setCouple] = useState(initial?.coupleTable ?? false);
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [seated, setSeated] = useState<number>();
   const [formError, setFormError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const coupleId = useId();
 
   const fieldError = (field: Field): string | undefined => {
     const code = errors[field];
     if (code === undefined) return undefined;
-    if (code === 'NAME_TAKEN') return t('seating.table.nameTaken', { name: name.trim() });
+    if (code === 'TABLE_NUMBER_TAKEN') return t('seating.table.numberTaken', { number: number.trim() });
     if (code === 'CAPACITY_BELOW_ASSIGNED') return t('seating.table.capacityBelow', { count: seated ?? 0 });
-    const message = fieldErrorMessage(code, field === 'name' ? { maxLength: TABLE_NAME_MAX } : { min: CAPACITY_MIN, max: CAPACITY_MAX });
+    const limits = field === 'name' ? { maxLength: TABLE_NAME_MAX } : field === 'number' ? { min: NUMBER_MIN, max: NUMBER_MAX } : { min: CAPACITY_MIN, max: CAPACITY_MAX };
+    const message = fieldErrorMessage(code, limits);
     return t(message.key, message.values);
   };
 
+  /** The name to send: absent when unchanged, `null` to reset a custom name to automatic (D-97). */
+  const namePatch = (): { name?: string | null } => {
+    const typed = name.trim();
+    if (table === undefined) return typed === '' ? {} : { name: typed };
+    if (typed === '') return table.nameSource === 'CUSTOM' ? { name: null } : {};
+    return table.nameSource === 'CUSTOM' && typed === table.name ? {} : { name: typed };
+  };
+
+  const resetFrom = (fresh: SeatingTable) => {
+    setTable(fresh);
+    setName(customName(fresh));
+    setNumber(String(fresh.number));
+    setCapacity(String(fresh.capacity));
+    setShape(fresh.shape);
+    setCouple(fresh.coupleTable);
+  };
+
   const submit = async () => {
-    const found = validate(name, capacity);
+    const found = validate(name, number, table !== undefined, capacity);
     setErrors(found);
     setFormError(undefined);
     if (Object.keys(found).length > 0) return;
     setPending(true);
     try {
       if (table === undefined) {
-        const created = await createTable(wedding.id, { name: name.trim(), capacity: Number(capacity), shape, ...nextGridSpot(tables) });
-        toast('success', t('seating.table.added', { table: created.name }));
+        const created = await createTable(wedding.id, {
+          ...namePatch(),
+          ...(number.trim() === '' ? {} : { number: Number(number) }),
+          capacity: Number(capacity),
+          shape,
+          ...(couple ? { coupleTable: true } : {}),
+          ...nextGridSpot(tables),
+        });
+        toast('success', t('seating.table.added', { table: labels.label(created) }));
       } else {
         const updated = await updateTable(wedding.id, table.id, {
           version: table.version,
-          ...(name.trim() === table.name ? {} : { name: name.trim() }),
+          ...namePatch(),
+          ...(Number(number) === table.number ? {} : { number: Number(number) }),
           ...(Number(capacity) === table.capacity ? {} : { capacity: Number(capacity) }),
           ...(shape === table.shape ? {} : { shape }),
+          ...(couple === table.coupleTable ? {} : { coupleTable: couple }),
         });
-        toast('success', t('seating.table.saved', { table: updated.name }));
+        toast('success', t('seating.table.saved', { table: labels.label(updated) }));
       }
       onSaved();
       onClose();
@@ -100,8 +148,11 @@ export function TableFormDialog({
         onActionError(error);
         return;
       }
-      if (error.code === 'NAME_TAKEN') {
-        setErrors({ name: 'NAME_TAKEN' });
+      if (error.code === 'TABLE_NUMBER_TAKEN') {
+        setErrors({ number: 'TABLE_NUMBER_TAKEN' });
+      } else if (error.code === 'COUPLE_TABLE_EXISTS') {
+        const holder = (await refetch()).find((candidate) => candidate.coupleTable && candidate.id !== table?.id);
+        setFormError(holder === undefined ? t('seating.table.coupleExistsUnknown') : t('seating.table.coupleExists', { table: labels.label(holder) }));
       } else if (error.code === 'CAPACITY_BELOW_ASSIGNED') {
         const taken = error.problem.extensions.seatsTaken;
         setSeated(typeof taken === 'number' ? taken : undefined);
@@ -110,18 +161,16 @@ export function TableFormDialog({
         // A partner changed the table meanwhile: show its current values, the user saves again.
         const fresh = (await refetch()).find((candidate) => candidate.id === table.id);
         if (fresh === undefined) {
-          toast('error', t('seating.table.gone', { table: table.name }));
+          toast('error', t('seating.table.gone', { table: labels.label(table) }));
           onClose();
           return;
         }
-        setTable(fresh);
-        setName(fresh.name);
-        setCapacity(String(fresh.capacity));
-        setShape(fresh.shape);
-        setFormError(t('seating.table.stale', { table: fresh.name }));
+        resetFrom(fresh);
+        setFormError(t('seating.table.stale', { table: labels.label(fresh) }));
       } else if (error.status === 400) {
-        const mapped = mapFieldErrors(error, ['name', 'capacity', 'shape'] as const);
-        if (mapped.bug || mapped.other.length > 0) onActionError(error);
+        const mapped = mapFieldErrors(error, ['name', 'number', 'capacity', 'shape'] as const);
+        if (mapped.other.some((item) => item.code === 'LIMIT_REACHED')) setFormError(t('seating.table.limit', { max: TABLES_MAX }));
+        else if (mapped.bug || mapped.other.length > 0) onActionError(error);
         setErrors(mapped.fields);
       } else {
         onActionError(error);
@@ -132,13 +181,14 @@ export function TableFormDialog({
     }
   };
 
+  const automatic = table !== undefined && table.nameSource !== 'CUSTOM' ? labels.name(table) : undefined;
   return (
     <FormDialog
       isOpen
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={table === undefined ? t('seating.table.addTitle') : t('seating.table.editTitle', { table: table.name })}
+      title={table === undefined ? t('seating.table.addTitle') : t('seating.table.editTitle', { table: labels.label(table) })}
       submitLabel={table === undefined ? t('seating.table.add') : t('seating.table.save')}
       onSubmit={() => void submit()}
       pending={pending}
@@ -149,12 +199,37 @@ export function TableFormDialog({
         label={t('seating.table.name')}
         value={name}
         maxLength={TABLE_NAME_MAX}
-        required
         onChange={(value) => {
           setName(value);
           setErrors((current) => without(current, 'name'));
         }}
         error={fieldError('name')}
+        help={automatic !== undefined && name.trim() === '' ? t('seating.table.nameAutomaticNow', { name: automatic }) : t('seating.table.nameHelp')}
+      />
+      {table?.nameSource === 'CUSTOM' && name.trim() !== '' && (
+        <Button
+          onPress={() => {
+            setName('');
+          }}
+          className={`${rowButton} self-start`}
+        >
+          {t('seating.table.useAutomatic')}
+        </Button>
+      )}
+      <TextInput
+        id="table-number"
+        label={t('seating.table.number')}
+        type="number"
+        inputMode="numeric"
+        dir="ltr"
+        value={number}
+        required={table !== undefined}
+        onChange={(value) => {
+          setNumber(value);
+          setErrors((current) => without(current, 'number'));
+        }}
+        error={fieldError('number')}
+        help={table === undefined ? t('seating.table.numberHelpNew') : t('seating.table.numberHelp', { min: NUMBER_MIN, max: NUMBER_MAX })}
       />
       <TextInput
         id="table-capacity"
@@ -181,6 +256,18 @@ export function TableFormDialog({
         choices={TABLE_SHAPES.map((value) => ({ id: value, label: t(`seating.shape.${value}`) }))}
         error={fieldError('shape')}
       />
+      <div className="flex items-center gap-2">
+        <input
+          id={coupleId}
+          type="checkbox"
+          className="size-4 accent-accent"
+          checked={couple}
+          onChange={(event) => {
+            setCouple(event.target.checked);
+          }}
+        />
+        <label htmlFor={coupleId}>{t('seating.table.coupleCheckbox')}</label>
+      </div>
     </FormDialog>
   );
 }
@@ -188,25 +275,27 @@ export function TableFormDialog({
 /** Delete a table (SEAT-2): its guests become unseated (DBD §4.5). */
 export function DeleteTableDialog({ table, onClose, onDeleted }: { table: SeatingTable; onClose: () => void; onDeleted: () => void }) {
   const { t } = useI18n();
+  const labels = useTableLabels();
   const { wedding } = useCurrentWedding();
   const toast = useToast();
   const onActionError = useActionError(wedding.id);
   const [pending, setPending] = useState(false);
   const guests = table.assignments.length;
+  const label = labels.label(table);
   return (
     <ConfirmDialog
       isOpen
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={t('seating.table.deleteTitle', { table: table.name })}
+      title={t('seating.table.deleteTitle', { table: label })}
       confirmLabel={t('seating.table.delete')}
       pending={pending}
       onConfirm={() => {
         setPending(true);
         deleteTable(wedding.id, table.id)
           .then(() => {
-            toast('success', t('seating.table.deleted', { table: table.name }));
+            toast('success', t('seating.table.deleted', { table: label }));
           })
           .catch((error: unknown) => {
             // Deleted meanwhile (404): the plan refetch shows it gone.

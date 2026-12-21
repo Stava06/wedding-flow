@@ -408,7 +408,7 @@ export function GuestListPage() {
                         <RsvpBadge status={guest.rsvpStatus} />
                       </td>
                       <td className="p-2">
-                        <SeatingBadge seating={guest.seating} tableName={guest.tableName} />
+                        <SeatingBadge seating={guest.seating} tableName={guest.tableName} tableNumber={guest.tableNumber} />
                       </td>
                       <td className="p-2">{enumLabel('ageGroup', guest.ageGroup)}</td>
                       <td className="p-2">

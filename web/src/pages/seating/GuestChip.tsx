@@ -4,6 +4,7 @@ import type { SeatingGuest, SeatingTable } from '../../api/generated/model';
 import { fits, freeSeats } from '../../api/seating';
 import { useI18n } from '../../i18n/I18nProvider';
 import { GUEST_DRAG_TYPE, usePollingPause, useSeating } from './seatingContext';
+import { useTableLabels } from './tableLabels';
 
 export const menuItem =
   'flex min-h-target-min cursor-default items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none data-disabled:text-fg-muted data-focused:bg-selected';
@@ -12,16 +13,21 @@ export const popover = 'z-(--wf-z-popover) max-h-[60vh] min-w-sidebar overflow-a
 const chipClass =
   'inline-flex min-h-target-min max-w-full items-center gap-1 rounded-full border border-line-strong bg-canvas px-3 text-sm text-fg data-hovered:bg-surface data-pressed:bg-sunken';
 
-/** A table as a menu choice: "Table 4 · 3 of 10 free", or "full (unavailable)" (wireframe, §2.7). */
+/**
+ * A table as a menu choice: "Table 4 · Cohen · 3 of 10 free", or "full (unavailable)" (wireframe,
+ * §2.7; D-98). The menus list the tables by number.
+ */
 export function useTableChoice() {
   const { t } = useI18n();
+  const labels = useTableLabels();
   return (table: SeatingTable, guests: readonly SeatingGuest[]) => {
     const available = fits(table, guests);
+    const label = labels.label(table);
     return {
       available,
       label: available
-        ? t('seating.menu.tableFree', { table: table.name, free: freeSeats(table), capacity: table.capacity })
-        : t('seating.menu.tableFull', { table: table.name }),
+        ? t('seating.menu.tableFree', { table: label, free: freeSeats(table), capacity: table.capacity })
+        : t('seating.menu.tableFull', { table: label }),
     };
   };
 }

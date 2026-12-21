@@ -1,20 +1,24 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Button, ToggleButton, ToggleButtonGroup } from 'react-aria-components';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import {
   assignSeat,
+  createVenueItem,
   getGetSeatingPlanQueryKey,
   getListSeatingAttentionQueryKey,
   getSeatingPlan,
   listSeatingAttention,
   moveSeat,
   unassignSeat,
+  updateTable,
+  updateVenueItem,
 } from '../../api/generated/endpoints/seating/seating';
-import type { AttentionItem, SeatingPlan, SeatingTable } from '../../api/generated/model';
+import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingTable, VenueItem } from '../../api/generated/model';
+import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
-import { applyPlacement, GRID_STEP, placementRejection, SEATING_POLL_MS, sortTables, takesSeat } from '../../api/seating';
-import { primaryButton, rowButton, secondaryButton } from '../../components/buttons';
+import { applyPlacement, GRID_STEP, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
+import { primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
@@ -22,9 +26,13 @@ import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
+import { FloorMap, type FloorMapEditing } from './FloorMap';
+import { GroupTablesDialog, type GroupRequest } from './GroupTablesDialog';
+import { DeleteVenueItemDialog, RenumberDialog, VenueItemDialog } from './LayoutDialogs';
 import { SeatingContext, usePauseTokens, useSeating, type SeatingContextValue } from './seatingContext';
 import { TableCard } from './TableCard';
 import { DeleteTableDialog, TableFormDialog, type TableDialog } from './TableDialogs';
+import { useTableLabels, type TableLabels } from './tableLabels';
 import { UnseatedPanel } from './UnseatedPanel';
 
 /** Editing needs 768 px or more; below, seating is view-only (PRD §6, UX.md §6.10). */
@@ -32,12 +40,20 @@ const EDIT_MIN_WIDTH = '(min-width: 48rem)';
 /** The canvas view needs 1024 px or more; below, the list view is the only one (UX.md §6.10). */
 const CANVAS_MIN_WIDTH = '(min-width: 64rem)';
 
-type SeatingView = 'canvas' | 'list';
+type SeatingView = 'canvas' | 'list' | 'map';
+
+/** The page's dialogs: a table's, a group's (D-96), renumbering (D-98), a venue item's (D-99). */
+type PageDialog =
+  | TableDialog
+  | { kind: 'group'; request: GroupRequest }
+  | { kind: 'renumber' }
+  | { kind: 'venueEdit'; item: VenueItem }
+  | { kind: 'venueDelete'; item: VenueItem };
 
 /** What another user's change to a table looks like to this page (name, size, shape, guests, version). */
 function tableSignature(table: SeatingTable): string {
   const guests = table.assignments.map((assignment) => `${assignment.guestId}:${String(assignment.needsAttention)}`).sort();
-  return JSON.stringify([table.version, table.name, table.capacity, table.shape, table.seatsTaken, guests]);
+  return JSON.stringify([table.version, table.number, table.name, table.capacity, table.shape, table.seatsTaken, guests]);
 }
 
 /**
@@ -124,6 +140,7 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
   const { t, locale } = useI18n();
   const { wedding } = useCurrentWedding();
   const personName = usePersonName();
+  const labels = useTableLabels();
   const headingId = useId();
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const context = useSeating();
@@ -141,13 +158,14 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
       <ul className="flex flex-col gap-2">
         {shown.map((item) => {
           const name = personName(item.guestName);
+          const seatedAt = context.plan.tables.find((table) => table.id === item.tableId);
           return (
             <li key={item.guestId} className="flex flex-col gap-1">
               <p>
                 {t('seating.attention.line', {
                   guest: name,
                   date: formatInstantDate(locale, item.since, wedding.timeZone),
-                  table: item.tableName,
+                  table: seatedAt === undefined ? labels.reference(item.tableNumber, item.tableName) : labels.label(seatedAt),
                 })}
               </p>
               {context.canEdit && (
@@ -181,21 +199,33 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
   );
 }
 
+/** "2 tables created (Table 5, Table 6), 12 guests seated. 3 not attending were skipped." (D-96) */
+function groupResultText(t: ReturnType<typeof useI18n>['t'], labels: TableLabels, locale: string, result: GroupTablesResult): string {
+  const tables = new Intl.ListFormat(locale, { type: 'conjunction' }).format(result.tables.map((table) => labels.label(table)));
+  const parts = [t('seating.group.result', { count: result.tables.length, tableList: tables, seated: result.seatedGuestIds.length })];
+  if (result.skippedNotAttending > 0) parts.push(t('seating.group.skippedNotAttending', { count: result.skippedNotAttending }));
+  if (result.skippedAlreadySeated > 0) parts.push(t('seating.group.skippedSeated', { count: result.skippedAlreadySeated }));
+  return parts.join(' ');
+}
+
 /**
- * The seating screen (`/weddings/:wid/seating`, UX.md §6.10 and §10.5, SEAT-1…SEAT-9): the
- * unseated panel, needs attention, and the tables with their guests. Guests are seated, moved and
+ * The seating screen (`/weddings/:wid/seating`, UX.md §6.10 and §10.5, SEAT-1…SEAT-9, SEAT-11…17):
+ * the unseated panel, needs attention, and the tables with their guests. Guests are seated, moved and
  * unseated by drag and drop, or by the chip's menu (keyboard and single pointer, 2.5.7). Placements
  * are optimistic; every rejection is explained inline, announced and the plan refetched. Polls every
- * 10 s, paused while a drag, a menu or a dialog is open; a poll that changed the focused table is
- * announced. Two views (`?view=canvas|list`): the canvas places the tables by position (1024 px and
- * wider, the default there); the list stacks them by name (the only view below 1024 px). VIEWERs (and read-only weddings, and
- * screens under 768 px) see the plan without edit controls.
+ * 10 s, paused while a drag, a menu or a dialog is open, or a map move is unsaved; a poll that changed
+ * the focused table is announced. Three views (`?view=canvas|list|map`): the canvas places the table
+ * cards roughly by position (1024 px and wider, the default there); the list stacks them by number
+ * (the only view below 1024 px); the floor map (D-99) draws the hall with the venue items, and
+ * editors move tables and items there. Tables are labelled by number everywhere (D-98). VIEWERs (and
+ * read-only weddings, and screens under 768 px) see the plan without edit controls.
  */
 export function SeatingPage() {
   const { t, locale, direction } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
   const queryClient = useQueryClient();
   const announce = useAnnounce();
+  const labels = useTableLabels();
   const personName = usePersonName();
   const onActionError = useActionError(wedding.id);
   const wide = useMediaQuery(EDIT_MIN_WIDTH);
@@ -203,11 +233,13 @@ export function SeatingPage() {
   const canvasFits = useMediaQuery(CANVAS_MIN_WIDTH);
   const [search, setSearch] = useSearchParams();
   // Canvas by default at 1024 px and wider; the list view at any width with `?view=list`.
-  const view: SeatingView = canvasFits && search.get('view') !== 'list' ? 'canvas' : 'list';
+  const requested = search.get('view');
+  const view: SeatingView = !canvasFits || requested === 'list' ? 'list' : requested === 'map' ? 'map' : 'canvas';
   const { paused: menuOrDragOpen, pause } = usePauseTokens();
   const [inFlight, setInFlight] = useState(0);
-  const [dialog, setDialog] = useState<TableDialog>();
+  const [dialog, setDialog] = useState<PageDialog>();
   const [rejection, setRejection] = useState<string>();
+  const [groupResult, setGroupResult] = useState<string>();
   const instructionsId = useId();
 
   const paused = menuOrDragOpen || inFlight > 0 || dialog !== undefined;
@@ -224,8 +256,8 @@ export function SeatingPage() {
       if (change !== undefined) {
         announce(
           change.after === undefined
-            ? t('seating.table.gone', { table: change.before.name })
-            : t('seating.table.updatedElsewhere', { table: change.after.name }),
+            ? t('seating.table.gone', { table: labels.label(change.before) })
+            : t('seating.table.updatedElsewhere', { table: labels.label(change.after) }),
         );
       }
       return next;
@@ -267,7 +299,10 @@ export function SeatingPage() {
       if (current === undefined || guest === undefined || guest.tableId === tableId) return true;
       const from = guest.tableId;
       const name = personName(guest);
-      const tableName = (id: string) => current.tables.find((table) => table.id === id)?.name;
+      const tableName = (id: string) => {
+        const found = current.tables.find((table) => table.id === id);
+        return found === undefined ? undefined : labels.label(found);
+      };
       await queryClient.cancelQueries({ queryKey: planKey });
       const optimistic = applyPlacement(current, guestId, tableId);
       queryClient.setQueryData(planKey, optimistic);
@@ -280,11 +315,8 @@ export function SeatingPage() {
         if (!quiet) {
           const table = optimistic.tables.find((candidate) => candidate.id === (tableId ?? from));
           if (table !== undefined) {
-            announce(
-              tableId === null
-                ? t('seating.unseatedResult', { guest: name, table: table.name, taken: table.seatsTaken, capacity: table.capacity })
-                : t('seating.assigned', { guest: name, table: table.name, taken: table.seatsTaken, capacity: table.capacity }),
-            );
+            const values = { guest: name, table: labels.label(table), taken: table.seatsTaken, capacity: table.capacity };
+            announce(tableId === null ? t('seating.unseatedResult', values) : t('seating.assigned', values));
           }
         }
         return true;
@@ -301,7 +333,7 @@ export function SeatingPage() {
         void refetchSeating();
       }
     },
-    [queryClient, planKey, personName, wedding.id, announce, t, onActionError, refetchSeating],
+    [queryClient, planKey, personName, labels, wedding.id, announce, t, onActionError, refetchSeating],
   );
 
   const place = useCallback(
@@ -321,20 +353,147 @@ export function SeatingPage() {
         }
         const table = queryClient.getQueryData<SeatingPlan>(planKey)?.tables.find((candidate) => candidate.id === tableId);
         if (seated > 0 && table !== undefined) {
-          announce(t('seating.household.seated', { count: seated, table: table.name, taken: table.seatsTaken, capacity: table.capacity }));
+          announce(t('seating.household.seated', { count: seated, table: labels.label(table), taken: table.seatsTaken, capacity: table.capacity }));
         }
       })();
     },
-    [placeOne, queryClient, planKey, announce, t],
+    [placeOne, queryClient, planKey, announce, t, labels],
   );
+
+  const openGroup = useCallback((request: GroupRequest) => {
+    setDialog({ kind: 'group', request });
+  }, []);
+
+  /**
+   * Saves a moved table or venue item on the floor map (D-99): optimistic, then the versioned
+   * PATCH; `stale-version` (someone changed it meanwhile) snaps it back with an explanation. Saves
+   * of one node run one after another, and each reads the node's version from the cache when it
+   * starts, where the previous save's response has put it, so quick moves never collide with
+   * themselves.
+   */
+  const [positionSaves] = useState(() => new Map<string, Promise<void>>());
+  const savePosition = useCallback(
+    (
+      key: string,
+      patch: (plan: SeatingPlan) => SeatingPlan,
+      save: (plan: SeatingPlan) => Promise<(plan: SeatingPlan) => SeatingPlan>,
+      name: string,
+    ): Promise<void> => {
+      // Optimistic at once (a queued move must already count for the next one), saved in turn.
+      const before = queryClient.getQueryData<SeatingPlan>(planKey);
+      if (before === undefined) return Promise.resolve();
+      void queryClient.cancelQueries({ queryKey: planKey });
+      queryClient.setQueryData(planKey, patch(before));
+      setRejection(undefined);
+      setInFlight((count) => count + 1);
+      const run = async () => {
+        try {
+          const current = queryClient.getQueryData<SeatingPlan>(planKey) ?? before;
+          const saved = await save(current);
+          const latest = queryClient.getQueryData<SeatingPlan>(planKey);
+          if (latest !== undefined) queryClient.setQueryData(planKey, saved(latest));
+        } catch (error) {
+          // Snap back: the refetch below brings the server's position.
+          if (error instanceof ApiProblemError && (error.code === 'STALE_VERSION' || error.code === 'NOT_FOUND')) {
+            setRejection(t('seating.map.moveRejected', { item: name }));
+          } else {
+            onActionError(error);
+          }
+        } finally {
+          setInFlight((count) => count - 1);
+          void refetchSeating();
+        }
+      };
+      const next = (positionSaves.get(key) ?? Promise.resolve()).then(run);
+      positionSaves.set(key, next);
+      void next.finally(() => {
+        if (positionSaves.get(key) === next) positionSaves.delete(key);
+      });
+      return next;
+    },
+    [positionSaves, queryClient, planKey, t, onActionError, refetchSeating],
+  );
+
+  /** One "Add venue item" at a time: a double activation must not create two items. */
+  const [addingItem, setAddingItem] = useState(false);
 
   const tables = useMemo(() => sortTables(plan.data?.tables ?? [], locale), [plan.data?.tables, locale]);
   const value = useMemo<SeatingContextValue | undefined>(
     () =>
       plan.data === undefined
         ? undefined
-        : { plan: plan.data, tables, canEdit, guestName: personName, place, placeAll, pause, trackFocus },
-    [plan.data, tables, canEdit, personName, place, placeAll, pause, trackFocus],
+        : { plan: plan.data, tables, canEdit, guestName: personName, place, placeAll, pause, trackFocus, openGroup },
+    [plan.data, tables, canEdit, personName, place, placeAll, pause, trackFocus, openGroup],
+  );
+
+  const venueItems = plan.data?.venueItems;
+  const editing = useMemo<FloorMapEditing | undefined>(
+    () =>
+      !canEdit
+        ? undefined
+        : {
+            moveTable: (table, position) =>
+              savePosition(
+                `table:${table.id}`,
+                (current) => ({ ...current, tables: current.tables.map((candidate) => (candidate.id === table.id ? { ...candidate, ...position } : candidate)) }),
+                async (current) => {
+                  const version = current.tables.find((candidate) => candidate.id === table.id)?.version ?? table.version;
+                  const saved = await updateTable(wedding.id, table.id, { version, ...position });
+                  return (latest) => ({
+                    ...latest,
+                    tables: latest.tables.map((candidate) =>
+                      candidate.id === saved.id ? { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY } : candidate,
+                    ),
+                  });
+                },
+                labels.label(table),
+              ),
+            moveItem: (item, position) =>
+              savePosition(
+                `item:${item.id}`,
+                (current) => ({ ...current, venueItems: current.venueItems.map((candidate) => (candidate.id === item.id ? { ...candidate, ...position } : candidate)) }),
+                async (current) => {
+                  const version = current.venueItems.find((candidate) => candidate.id === item.id)?.version ?? item.version;
+                  const saved = await updateVenueItem(wedding.id, item.id, { version, ...position });
+                  return (latest) => ({
+                    ...latest,
+                    venueItems: latest.venueItems.map((candidate) => (candidate.id === saved.id ? saved : candidate)),
+                  });
+                },
+                item.label ?? t(`seating.venue.kind.${item.kind}`),
+              ),
+            addItem: (kind, position) => {
+              if (addingItem) return;
+              setAddingItem(true);
+              createVenueItem(wedding.id, { kind, ...position })
+                .then((created) => {
+                  announce(t('seating.venue.added', { item: t(`seating.venue.kind.${created.kind}`) }));
+                })
+                .catch((error: unknown) => {
+                  if (error instanceof ApiProblemError && error.problem.errors?.some((item) => item.code === 'LIMIT_REACHED') === true) {
+                    setRejection(t('seating.venue.limit', { max: VENUE_ITEMS_MAX }));
+                  } else {
+                    onActionError(error);
+                  }
+                })
+                .finally(() => {
+                  setAddingItem(false);
+                  void refetchSeating();
+                });
+            },
+            editItem: (item) => {
+              setDialog({ kind: 'venueEdit', item });
+            },
+            deleteItem: (item) => {
+              setDialog({ kind: 'venueDelete', item });
+            },
+            editTable: (table) => {
+              setDialog({ kind: 'edit', table });
+            },
+            pause,
+            canAddItem: (venueItems?.length ?? 0) < VENUE_ITEMS_MAX,
+          },
+    [canEdit, savePosition, wedding.id, labels, t, announce, onActionError, refetchSeating, pause, venueItems, addingItem],
   );
 
   if (plan.isError && plan.data === undefined) {
@@ -361,6 +520,11 @@ export function SeatingPage() {
   const seatTakers = value.plan.guests.filter(takesSeat).length;
   const cells = canvasCells(tables);
   const canvasColumns = Math.max(1, ...[...cells.values()].map((cell) => cell?.gridColumnStart ?? 1));
+  const base = `/weddings/${wedding.id}/seating`;
+  const refetchTables = async () => {
+    await refetchSeating();
+    return queryClient.getQueryData<SeatingPlan>(planKey)?.tables ?? [];
+  };
 
   return (
     <Page titleKey="seating.title">
@@ -379,6 +543,26 @@ export function SeatingPage() {
               {t('seating.table.addButton')}
             </Button>
           )}
+          {canEdit && tables.length > 1 && (
+            <Button
+              onPress={() => {
+                setDialog({ kind: 'renumber' });
+              }}
+              className={secondaryButton}
+            >
+              {t('seating.renumber.button')}
+            </Button>
+          )}
+          {canEdit && (
+            <Link to={`${base}/setup`} className={secondaryLink}>
+              {t('seating.setup.link')}
+            </Link>
+          )}
+          {tables.length > 0 && (
+            <Link to={`${base}/print`} className={secondaryLink}>
+              {t('seating.print.link')}
+            </Link>
+          )}
         </div>
         {canvasFits && (
           <ToggleButtonGroup
@@ -391,7 +575,7 @@ export function SeatingPage() {
               setSearch(
                 (current) => {
                   const params = new URLSearchParams(current);
-                  params.set('view', next === 'list' ? 'list' : 'canvas');
+                  params.set('view', next === 'list' ? 'list' : next === 'map' ? 'map' : 'canvas');
                   return params;
                 },
                 { replace: true },
@@ -404,6 +588,9 @@ export function SeatingPage() {
             </ToggleButton>
             <ToggleButton id="list" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
               {t('seating.view.list')}
+            </ToggleButton>
+            <ToggleButton id="map" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+              {t('seating.view.map')}
             </ToggleButton>
           </ToggleButtonGroup>
         )}
@@ -422,79 +609,150 @@ export function SeatingPage() {
             </Button>
           </div>
         )}
+        {groupResult !== undefined && (
+          <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-success-fg bg-success-subtle p-3 text-success-fg">
+            <p className="min-w-0 flex-1">{groupResult}</p>
+            <Button
+              onPress={() => {
+                setGroupResult(undefined);
+              }}
+              className={rowButton}
+            >
+              {t('dialog.close')}
+            </Button>
+          </div>
+        )}
 
         <AttentionSection items={attention.data ?? []} />
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(16rem,20rem)_1fr]">
-          <UnseatedPanel />
-          <div role="group" aria-labelledby={`${instructionsId}-heading`} aria-describedby={instructionsId} className="flex min-w-0 flex-col gap-3">
-            <h2 id={`${instructionsId}-heading`} className="text-lg font-semibold">
-              {t('seating.tables.heading', { count: tables.length })}
+        {view === 'map' ? (
+          <div className="flex flex-col gap-3">
+            <h2 className="text-lg font-semibold">
+              {t('seating.map.heading', { count: tables.length })}
             </h2>
-            <p id={instructionsId} className="text-sm text-fg-muted">
-              {canEdit ? t('seating.tables.instructions') : t('seating.tables.instructionsReadOnly')}
-            </p>
-            {tables.length === 0 ? (
-              <div className="flex flex-col items-start gap-2 rounded-md border border-dashed border-line-strong p-6">
-                <p>{canEdit ? t('seating.empty', { count: seatTakers }) : t('seating.emptyReadOnly')}</p>
-                {canEdit && (
-                  <Button
-                    onPress={() => {
-                      setDialog({ kind: 'create' });
-                    }}
-                    className={primaryButton}
-                  >
-                    {t('seating.table.addFirst')}
-                  </Button>
-                )}
-              </div>
-            ) : view === 'canvas' ? (
-              // The canvas keeps the tables' physical positions, not mirrored in RTL (ACCESSIBILITY_AND_I18N
-              // §3.3); each card's content still follows the locale. DOM (focus) order stays by name.
-              // Focusable, because it scrolls sideways when the room is wider than the screen.
-              <div
-                role="region"
-                aria-label={t('seating.view.canvasLabel')}
-                tabIndex={0}
-                dir="ltr"
-                data-view="canvas"
-                className="grid gap-3 overflow-x-auto pb-1"
-                style={{ gridTemplateColumns: `repeat(${String(canvasColumns)}, minmax(14rem, 1fr))` }}
-              >
-                {tables.map((table) => (
-                  <div key={table.id} dir={direction} style={cells.get(table.id)} className="min-w-0">
-                    <TableCard table={table} openDialog={setDialog} />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div data-view="list" className="flex flex-col gap-3">
-                {tables.map((table) => (
-                  <TableCard key={table.id} table={table} openDialog={setDialog} list />
-                ))}
-              </div>
-            )}
+            <FloorMap tables={tables} venueItems={value.plan.venueItems} editing={editing} label={t('seating.map.label')} />
           </div>
-        </div>
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-[minmax(16rem,20rem)_1fr]">
+            <UnseatedPanel />
+            <div role="group" aria-labelledby={`${instructionsId}-heading`} aria-describedby={instructionsId} className="flex min-w-0 flex-col gap-3">
+              <h2 id={`${instructionsId}-heading`} className="text-lg font-semibold">
+                {t('seating.tables.heading', { count: tables.length })}
+              </h2>
+              <p id={instructionsId} className="text-sm text-fg-muted">
+                {canEdit ? t('seating.tables.instructions') : t('seating.tables.instructionsReadOnly')}
+              </p>
+              {tables.length === 0 ? (
+                <div className="flex flex-col items-start gap-2 rounded-md border border-dashed border-line-strong p-6">
+                  <p>{canEdit ? t('seating.empty', { count: seatTakers }) : t('seating.emptyReadOnly')}</p>
+                  {canEdit && (
+                    <div className="flex flex-wrap gap-2">
+                      <Link to={`${base}/setup`} className={primaryLink}>
+                        {t('seating.setup.emptyAction')}
+                      </Link>
+                      <Button
+                        onPress={() => {
+                          setDialog({ kind: 'create' });
+                        }}
+                        className={secondaryButton}
+                      >
+                        {t('seating.table.addFirst')}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : view === 'canvas' ? (
+                // The canvas keeps the tables' physical positions, not mirrored in RTL (ACCESSIBILITY_AND_I18N
+                // §3.3); each card's content still follows the locale. DOM (focus) order stays by number.
+                // Focusable, because it scrolls sideways when the room is wider than the screen.
+                <div
+                  role="region"
+                  aria-label={t('seating.view.canvasLabel')}
+                  tabIndex={0}
+                  dir="ltr"
+                  data-view="canvas"
+                  className="grid gap-3 overflow-x-auto pb-1"
+                  style={{ gridTemplateColumns: `repeat(${String(canvasColumns)}, minmax(14rem, 1fr))` }}
+                >
+                  {tables.map((table) => (
+                    <div key={table.id} dir={direction} style={cells.get(table.id)} className="min-w-0">
+                      <TableCard table={table} openDialog={setDialog} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div data-view="list" className="flex flex-col gap-3">
+                  {tables.map((table) => (
+                    <TableCard key={table.id} table={table} openDialog={setDialog} list />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {(dialog?.kind === 'create' || dialog?.kind === 'edit') && (
           <TableFormDialog
             key={dialog.kind === 'edit' ? dialog.table.id : 'new'}
             dialog={dialog}
             tables={tables}
+            defaultCapacity={value.plan.defaultTableCapacity}
+            onClose={() => {
+              setDialog(undefined);
+            }}
+            onSaved={() => void refetchSeating()}
+            refetch={refetchTables}
+          />
+        )}
+        {dialog?.kind === 'delete' && (
+          <DeleteTableDialog
+            table={dialog.table}
+            onClose={() => {
+              setDialog(undefined);
+            }}
+            onDeleted={() => void refetchSeating()}
+          />
+        )}
+        {dialog?.kind === 'group' && (
+          <GroupTablesDialog
+            request={dialog.request}
+            plan={value.plan}
+            onClose={() => {
+              setDialog(undefined);
+            }}
+            onDone={(result) => {
+              setGroupResult(groupResultText(t, labels, locale, result));
+            }}
+            refetch={async () => {
+              await refetchSeating();
+            }}
+          />
+        )}
+        {dialog?.kind === 'renumber' && (
+          <RenumberDialog
+            count={tables.length}
+            onClose={() => {
+              setDialog(undefined);
+            }}
+            onDone={() => void refetchSeating()}
+          />
+        )}
+        {dialog?.kind === 'venueEdit' && (
+          <VenueItemDialog
+            item={dialog.item}
             onClose={() => {
               setDialog(undefined);
             }}
             onSaved={() => void refetchSeating()}
             refetch={async () => {
               await refetchSeating();
-              return queryClient.getQueryData<SeatingPlan>(planKey)?.tables ?? [];
+              return queryClient.getQueryData<SeatingPlan>(planKey)?.venueItems ?? [];
             }}
           />
         )}
-        {dialog?.kind === 'delete' && (
-          <DeleteTableDialog
-            table={dialog.table}
+        {dialog?.kind === 'venueDelete' && (
+          <DeleteVenueItemDialog
+            item={dialog.item}
             onClose={() => {
               setDialog(undefined);
             }}

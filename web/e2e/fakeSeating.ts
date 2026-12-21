@@ -1,16 +1,62 @@
-// The seating module of the in-memory BFF (slice 7.8; API.md §B9, contracts/openapi.yaml): tables
-// with numbers and capacity (SEAT-2, SEAT-8, D-98; names may repeat since D-97), assignments with the capacity and one-seat rules (SEAT-4,
-// SEAT-5, D-19), moves with the `fromTableId` precondition, unassign, and the D-15 attention flags.
+// The seating module of the in-memory BFF (slices 7.8 and seating v2; API.md §B9,
+// contracts/openapi.yaml): tables with numbers (smallest free, unique; D-98), custom or automatic
+// names (D-97: after the households seated there, or the tag a group table was made from), the
+// couple's table (D-99), capacity (SEAT-2, SEAT-8), assignments with the capacity and one-seat rules
+// (SEAT-4, SEAT-5, D-19), moves with the `fromTableId` precondition, unassign, the D-15 attention
+// flags, the plan's default table size and the suggestion (D-95), the inventory wizard and batch
+// delete of empty tables, group tables (D-96), renumbering by position, and venue items (D-99).
 // Its guests are seeded by the test (`addGuest`), with their RSVP status. Synthetic data only.
-import type { AssignSeatRequest, AttentionItem, CreateTableRequest, MoveSeatRequest, SeatingGuest, SeatingPlan, SeatingTable, UpdateTableRequest } from '../src/api/generated/model';
+import type {
+  AssignSeatRequest,
+  AttentionItem,
+  CreateTableRequest,
+  CreateTablesFromHouseholdsRequest,
+  CreateTablesFromTagRequest,
+  CreateTablesRequest,
+  CreateVenueItemRequest,
+  DeleteEmptyTablesRequest,
+  MoveSeatRequest,
+  RenumberTablesRequest,
+  SeatingGuest,
+  SeatingPlan,
+  SeatingTable,
+  TableSuggestion,
+  UpdateSeatingPlanRequest,
+  UpdateTableRequest,
+  UpdateVenueItemRequest,
+  VenueItem,
+} from '../src/api/generated/model';
 import { invalidBody, newId, problem, type Reply, type Shape } from './fakeBff';
 
 const CREATE: Shape<CreateTableRequest> = { name: 'optional', capacity: 'required', shape: 'optional', posX: 'optional', posY: 'optional', number: 'optional', coupleTable: 'optional' };
 const UPDATE: Shape<UpdateTableRequest> = { name: 'optional', number: 'optional', capacity: 'optional', shape: 'optional', posX: 'optional', posY: 'optional', coupleTable: 'optional', version: 'required' };
 const ASSIGN: Shape<AssignSeatRequest> = { guestId: 'required', tableId: 'required' };
 const MOVE: Shape<MoveSeatRequest> = { tableId: 'required', fromTableId: 'required' };
+const PLAN: Shape<UpdateSeatingPlanRequest> = { defaultTableCapacity: 'optional', version: 'required' };
+const BULK_CREATE: Shape<CreateTablesRequest> = { rows: 'required' };
+const BULK_DELETE: Shape<DeleteEmptyTablesRequest> = { tableIds: 'required' };
+const FROM_HOUSEHOLDS: Shape<CreateTablesFromHouseholdsRequest> = { householdIds: 'required', capacity: 'optional', shape: 'optional' };
+const FROM_TAG: Shape<CreateTablesFromTagRequest> = { tagId: 'required', capacity: 'optional', shape: 'optional' };
+const RENUMBER: Shape<RenumberTablesRequest> = { readingDirection: 'optional', rowTolerance: 'optional' };
+const CREATE_ITEM: Shape<CreateVenueItemRequest> = { kind: 'required', label: 'optional', posX: 'optional', posY: 'optional', width: 'optional', height: 'optional' };
+const UPDATE_ITEM: Shape<UpdateVenueItemRequest> = { kind: 'optional', label: 'optional', posX: 'optional', posY: 'optional', width: 'optional', height: 'optional', version: 'required' };
+const ITEM_SIZE = { DANCE_FLOOR: [400, 400], STAGE: [400, 150], BAR: [300, 100], ENTRANCE: [200, 50] } as const;
+const TABLES_MAX = 150;
+const ITEMS_MAX = 30;
 
-type StoredTable = Omit<SeatingTable, 'assignments' | 'seatsTaken'>;
+/** A table as stored: `customName` null = automatic (D-97); `seed` = the tag a group table was made from. */
+export interface StoredTable {
+  id: string;
+  number: number;
+  customName: string | null;
+  seed: { tagId: string; tagName: string; index: number | null } | null;
+  coupleTable: boolean;
+  capacity: number;
+  shape: 'ROUND' | 'RECT';
+  posX: number;
+  posY: number;
+  version: number;
+}
 
 export interface SeatingRequestContext {
   method: string;
@@ -23,9 +69,14 @@ export interface SeatingRequestContext {
 export class FakeSeating {
   readonly guests = new Map<string, SeatingGuest>();
   readonly tables = new Map<string, StoredTable>();
+  readonly venueItems = new Map<string, VenueItem>();
   /** Guest id → the D-15 flag's start, for seated guests who then declined. */
   readonly flagged = new Map<string, string>();
   planId: string | null = null;
+  defaultTableCapacity = 10;
+  planVersion = 0;
+  /** Guests with the tag who haven't answered (not in the plan's guests): counted in the suggestion. */
+  awaiting = 0;
 
   addGuest(firstName: string, lastName: string | null, householdName: string, overrides: Partial<SeatingGuest> = {}): string {
     const guestId = newId();
@@ -46,14 +97,26 @@ export class FakeSeating {
     return guestId;
   }
 
-  addTable(name: string | null, capacity: number, shape: 'ROUND' | 'RECT' = 'ROUND'): string {
+  private freeNumber(): number {
+    const taken = new Set([...this.tables.values()].map((table) => table.number));
+    let number = 1;
+    while (taken.has(number)) number += 1;
+    return number;
+  }
+
+  /** A table with the next free number; `name` null = automatic. */
+  addTable(name: string | null, capacity: number, shape: 'ROUND' | 'RECT' = 'ROUND', extra: Partial<StoredTable> = {}): string {
     const id = newId();
     this.planId ??= newId();
-    const number = Math.max(0, ...[...this.tables.values()].map((table) => table.number)) + 1;
-    this.tables.set(id, {
-      id, number, name: name ?? `Table ${number}`, nameSource: name === null ? 'NUMBER' : 'CUSTOM', nameGroups: [],
-      coupleTable: false, capacity, shape, posX: 0, posY: 0, version: 0,
-    });
+    this.tables.set(id, { id, number: this.freeNumber(), customName: name, seed: null, coupleTable: false, capacity, shape, posX: 0, posY: 0, version: 0, ...extra });
+    return id;
+  }
+
+  addVenueItem(kind: VenueItem['kind'], posX: number, posY: number, label: string | null = null): string {
+    const id = newId();
+    this.planId ??= newId();
+    const [width, height] = ITEM_SIZE[kind];
+    this.venueItems.set(id, { id, kind, label, posX, posY, width, height, version: 0 });
     return id;
   }
 
@@ -73,23 +136,46 @@ export class FakeSeating {
     return [...this.guests.values()].filter((guest) => guest.tableId === tableId && this.takes(guest)).length;
   }
 
+  /** The automatic name (D-97), as the server's `TableNames`: the tag group first, then households by size. */
+  private naming(table: StoredTable): Pick<SeatingTable, 'name' | 'nameSource' | 'nameGroups'> {
+    if (table.customName !== null) return { name: table.customName, nameSource: 'CUSTOM', nameGroups: [] };
+    const seated = [...this.guests.values()].filter((guest) => guest.tableId === table.id);
+    const groups: string[] = [];
+    const rest = seated.filter((guest) => table.seed === null || !guest.tags.some((tag) => tag.id === table.seed?.tagId));
+    if (table.seed !== null && (rest.length < seated.length || seated.length === 0)) {
+      groups.push(table.seed.index === null ? table.seed.tagName : `${table.seed.tagName} ${String(table.seed.index)}`);
+    }
+    const counts = new Map<string, number>();
+    for (const guest of rest) counts.set(guest.householdName, (counts.get(guest.householdName) ?? 0) + 1);
+    groups.push(...[...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name));
+    if (groups.length === 0) return { name: `Table ${String(table.number)}`, nameSource: 'NUMBER', nameGroups: [] };
+    const [first = '', second = ''] = groups;
+    const name = groups.length === 1 ? first : groups.length === 2 ? `${first} & ${second}` : `${first}, ${second} +${String(groups.length - 2)}`;
+    return { name, nameSource: 'GROUPS', nameGroups: groups };
+  }
+
   private view(table: StoredTable): SeatingTable {
     const assignments = [...this.guests.values()]
       .filter((guest) => guest.tableId === table.id)
       .map((guest) => {
         const since = this.flagged.get(guest.guestId) ?? null;
-        return { guestId: guest.guestId, tableId: table.id, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: since !== null, attentionReason: since === null ? null : 'DECLINED', attentionSince: since };
+        return { guestId: guest.guestId, tableId: table.id, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: since !== null, attentionReason: since === null ? null : ('DECLINED' as const), attentionSince: since };
       });
-    return { ...table, seatsTaken: this.seatsTaken(table.id), assignments };
+    const { id, number, coupleTable, capacity, shape, posX, posY, version } = table;
+    return { id, number, coupleTable, capacity, shape, posX, posY, version, ...this.naming(table), seatsTaken: this.seatsTaken(table.id), assignments };
+  }
+
+  private sortedTables(): StoredTable[] {
+    return [...this.tables.values()].sort((a, b) => a.number - b.number);
   }
 
   plan(): SeatingPlan {
     return {
       planId: this.planId,
-      defaultTableCapacity: 10,
-      planVersion: 0,
-      venueItems: [],
-      tables: [...this.tables.values()].map((table) => this.view(table)),
+      defaultTableCapacity: this.defaultTableCapacity,
+      planVersion: this.planVersion,
+      venueItems: [...this.venueItems.values()],
+      tables: this.sortedTables().map((table) => this.view(table)),
       guests: [...this.guests.values()].filter((guest) => guest.rsvpStatus === 'ATTENDING' || guest.tableId !== null),
     };
   }
@@ -99,24 +185,163 @@ export class FakeSeating {
       const guest = this.guests.get(guestId);
       const table = guest?.tableId == null ? undefined : this.tables.get(guest.tableId);
       if (guest === undefined || table === undefined) return [];
-      return [{ guestId, tableId: table.id, reason: 'DECLINED' as const, since, guestName: { firstName: guest.firstName, lastName: guest.lastName }, tableName: table.name, tableNumber: table.number }];
+      return [{ guestId, tableId: table.id, reason: 'DECLINED' as const, since, guestName: { firstName: guest.firstName, lastName: guest.lastName }, tableName: this.naming(table).name, tableNumber: table.number }];
     });
+  }
+
+  private suggestion(): TableSuggestion {
+    const capacity = this.defaultTableCapacity;
+    const attending = [...this.guests.values()].filter((guest) => guest.rsvpStatus === 'ATTENDING' && this.takes(guest)).length;
+    const expected = attending + this.awaiting;
+    const seats = [...this.tables.values()].reduce((sum, table) => sum + table.capacity, 0);
+    return {
+      tableCapacity: capacity,
+      attendingGuests: attending,
+      awaitingGuests: this.awaiting,
+      expectedGuests: expected,
+      suggestedTables: Math.ceil(expected / capacity),
+      suggestedTablesForAttending: Math.ceil(attending / capacity),
+      existingTables: this.tables.size,
+      existingSeats: seats,
+      seatsTaken: [...this.tables.keys()].reduce((sum, id) => sum + this.seatsTaken(id), 0),
+      additionalTablesNeeded: Math.ceil(Math.max(0, expected - seats) / capacity),
+    };
+  }
+
+  private limit(): Reply {
+    return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '', code: 'LIMIT_REACHED', detail: 'x' }] });
+  }
+
+  /** New tables on the 8-column, 200-unit grid below the existing ones (the server's layout). */
+  private gridBelow(index: number): { posX: number; posY: number } {
+    const base = this.tables.size === 0 ? 0 : Math.max(...[...this.tables.values()].map((table) => table.posY)) + 200;
+    return { posX: (index % 8) * 200, posY: base + Math.floor(index / 8) * 200 };
+  }
+
+  /** D-96: the group's attending, unseated guests at new tables, first-fit decreasing by household. */
+  private groupTables(members: SeatingGuest[], capacity: number, shape: 'ROUND' | 'RECT', seed: StoredTable['seed']): Reply {
+    const attending = members.filter((guest) => guest.rsvpStatus === 'ATTENDING' && guest.tableId === null);
+    const skippedNotAttending = members.filter((guest) => guest.rsvpStatus !== 'ATTENDING').length;
+    const skippedAlreadySeated = members.filter((guest) => guest.rsvpStatus === 'ATTENDING' && guest.tableId !== null).length;
+    if (attending.length === 0) return problem(409, 'NO_GUESTS_TO_SEAT', { notAttending: skippedNotAttending, alreadySeated: skippedAlreadySeated });
+    const households = new Map<string, SeatingGuest[]>();
+    for (const guest of attending) households.set(guest.householdId, [...(households.get(guest.householdId) ?? []), guest]);
+    for (const [householdId, guests] of households) {
+      const seats = guests.filter((guest) => this.takes(guest)).length;
+      if (seats > 30) return problem(409, 'HOUSEHOLD_TOO_LARGE', { householdId, seatsNeeded: seats, maxCapacity: 30 });
+    }
+    const bins: { capacity: number; free: number; guests: SeatingGuest[] }[] = [];
+    for (const guests of [...households.values()].sort((a, b) => b.length - a.length)) {
+      const seats = guests.filter((guest) => this.takes(guest)).length;
+      const bin = bins.find((candidate) => candidate.free >= seats);
+      if (bin === undefined) bins.push({ capacity: Math.max(capacity, seats), free: Math.max(capacity, seats) - seats, guests: [...guests] });
+      else {
+        bin.free -= seats;
+        bin.guests.push(...guests);
+      }
+    }
+    if (this.tables.size + bins.length > TABLES_MAX) return this.limit();
+    const created = bins.map((bin, index) => {
+      const id = this.addTable(null, bin.capacity, shape, { ...this.gridBelow(index), seed: seed === null ? null : { ...seed, index: bins.length > 1 ? index + 1 : null } });
+      for (const guest of bin.guests) this.seat(guest.guestId, id);
+      return id;
+    });
+    return {
+      status: 200,
+      body: {
+        tables: created.map((id) => this.view(this.tables.get(id) as StoredTable)),
+        seatedGuestIds: attending.map((guest) => guest.guestId),
+        skippedNotAttending,
+        skippedAlreadySeated,
+      },
+    };
   }
 
   handle(context: SeatingRequestContext): Reply | undefined {
     const { method, rest, body } = context;
     if (rest === 'seating' && method === 'GET') return { status: 200, body: this.plan() };
     if (rest === 'seating/attention' && method === 'GET') return { status: 200, body: this.attention() };
+    if (rest === 'seating/suggestion' && method === 'GET') return { status: 200, body: this.suggestion() };
     const write = () => context.requireRole('EDITOR') ?? context.requireWritable();
+    if (rest === 'seating' && method === 'PATCH') {
+      const refused = invalidBody(body, PLAN) ?? write();
+      if (refused !== undefined) return refused;
+      const request = body as UpdateSeatingPlanRequest;
+      if (request.version !== this.planVersion) return problem(409, 'STALE_VERSION', { currentVersion: this.planVersion });
+      this.planId ??= newId();
+      this.defaultTableCapacity = request.defaultTableCapacity ?? this.defaultTableCapacity;
+      this.planVersion += 1;
+      return { status: 200, body: { planId: this.planId, defaultTableCapacity: this.defaultTableCapacity, version: this.planVersion } };
+    }
     if (rest === 'seating/tables' && method === 'POST') {
       const refused = invalidBody(body, CREATE) ?? write();
       if (refused !== undefined) return refused;
       const request = body as CreateTableRequest;
-      const id = this.addTable(request.name?.trim() ?? null, request.capacity, request.shape ?? 'ROUND');
-      const stored = this.tables.get(id);
-      if (stored === undefined) return problem(500, 'INTERNAL');
-      this.tables.set(id, { ...stored, posX: request.posX ?? 0, posY: request.posY ?? 0 });
-      return { status: 201, body: this.view(this.tables.get(id) ?? stored) };
+      if (request.number !== undefined && [...this.tables.values()].some((table) => table.number === request.number)) {
+        return problem(409, 'TABLE_NUMBER_TAKEN', { number: request.number });
+      }
+      if (request.coupleTable === true && [...this.tables.values()].some((table) => table.coupleTable)) return problem(409, 'COUPLE_TABLE_EXISTS');
+      if (this.tables.size >= TABLES_MAX) return this.limit();
+      const id = this.addTable(request.name?.trim() ?? null, request.capacity, request.shape ?? 'ROUND', {
+        posX: request.posX ?? 0,
+        posY: request.posY ?? 0,
+        coupleTable: request.coupleTable ?? false,
+        ...(request.number === undefined ? {} : { number: request.number }),
+      });
+      return { status: 201, body: this.view(this.tables.get(id) as StoredTable) };
+    }
+    if (rest === 'seating/tables/bulk-create' && method === 'POST') {
+      const refused = invalidBody(body, BULK_CREATE) ?? write();
+      if (refused !== undefined) return refused;
+      const rows = (body as CreateTablesRequest).rows;
+      const total = rows.reduce((sum, row) => sum + row.count, 0);
+      if (this.tables.size + total > TABLES_MAX) return this.limit();
+      const created: string[] = [];
+      let index = 0;
+      const below = (i: number) => this.gridBelow(i);
+      const positions = Array.from({ length: total }, (_, i) => below(i));
+      for (const row of rows) {
+        for (let n = 0; n < row.count; n++) {
+          created.push(this.addTable(null, row.capacity, row.shape ?? 'ROUND', positions[index]));
+          index += 1;
+        }
+      }
+      return { status: 200, body: { tables: created.map((id) => this.view(this.tables.get(id) as StoredTable)) } };
+    }
+    if (rest === 'seating/tables/bulk-delete' && method === 'POST') {
+      const refused = invalidBody(body, BULK_DELETE) ?? write();
+      if (refused !== undefined) return refused;
+      const ids = (body as DeleteEmptyTablesRequest).tableIds;
+      const filled = ids.filter((id) => this.seatsTaken(id) > 0 || [...this.guests.values()].some((guest) => guest.tableId === id));
+      if (filled.length > 0) return problem(409, 'TABLE_NOT_EMPTY', { tableIds: filled });
+      for (const id of ids) this.tables.delete(id);
+      return { status: 204 };
+    }
+    if (rest === 'seating/tables/from-households' && method === 'POST') {
+      const refused = invalidBody(body, FROM_HOUSEHOLDS) ?? write();
+      if (refused !== undefined) return refused;
+      const request = body as CreateTablesFromHouseholdsRequest;
+      const members = [...this.guests.values()].filter((guest) => request.householdIds.includes(guest.householdId));
+      return this.groupTables(members, request.capacity ?? this.defaultTableCapacity, request.shape ?? 'ROUND', null);
+    }
+    if (rest === 'seating/tables/from-tag' && method === 'POST') {
+      const refused = invalidBody(body, FROM_TAG) ?? write();
+      if (refused !== undefined) return refused;
+      const request = body as CreateTablesFromTagRequest;
+      const members = [...this.guests.values()].filter((guest) => guest.tags.some((tag) => tag.id === request.tagId));
+      const tagName = members.flatMap((guest) => guest.tags).find((tag) => tag.id === request.tagId)?.name ?? 'Tag';
+      return this.groupTables(members, request.capacity ?? this.defaultTableCapacity, request.shape ?? 'ROUND', { tagId: request.tagId, tagName, index: null });
+    }
+    if (rest === 'seating/tables/renumber' && method === 'POST') {
+      const refused = invalidBody(body, RENUMBER) ?? write();
+      if (refused !== undefined) return refused;
+      const rtl = (body as RenumberTablesRequest).readingDirection === 'RTL';
+      const ordered = [...this.tables.values()].sort((a, b) => a.posY - b.posY || (rtl ? b.posX - a.posX : a.posX - b.posX));
+      ordered.forEach((table, index) => {
+        this.tables.set(table.id, { ...table, number: index + 1, version: table.version + 1 });
+      });
+      for (const guest of this.guests.values()) if (guest.tableId !== null) this.seat(guest.guestId, guest.tableId);
+      return { status: 200, body: { tables: this.sortedTables().map(({ id, number, version }) => ({ id, number, version })) } };
     }
     const tableMatch = /^seating\/tables\/([^/]+)$/.exec(rest);
     if (tableMatch !== null) {
@@ -132,22 +357,67 @@ export class FakeSeating {
       if (method === 'PATCH') {
         const request = body as UpdateTableRequest;
         if (request.version !== table.version) return problem(409, 'STALE_VERSION', { currentVersion: table.version });
+        if (request.number !== undefined && [...this.tables.values()].some((other) => other.id !== table.id && other.number === request.number)) {
+          return problem(409, 'TABLE_NUMBER_TAKEN', { number: request.number });
+        }
+        if (request.coupleTable === true && [...this.tables.values()].some((other) => other.id !== table.id && other.coupleTable)) {
+          return problem(409, 'COUPLE_TABLE_EXISTS');
+        }
         const taken = this.seatsTaken(table.id);
         if (request.capacity !== undefined && request.capacity < taken) {
           return problem(409, 'CAPACITY_BELOW_ASSIGNED', { tableId: table.id, seatsTaken: taken });
         }
-        const updated = {
+        const updated: StoredTable = {
           ...table,
-          name: request.name?.trim() ?? (request.name === null ? `Table ${table.number}` : table.name),
-          nameSource: request.name === null ? ('NUMBER' as const) : request.name === undefined ? table.nameSource : ('CUSTOM' as const),
+          customName: request.name === undefined ? table.customName : request.name === null ? null : request.name.trim(),
+          number: request.number ?? table.number,
           capacity: request.capacity ?? table.capacity,
           shape: request.shape ?? table.shape,
           posX: request.posX ?? table.posX,
           posY: request.posY ?? table.posY,
+          coupleTable: request.coupleTable ?? table.coupleTable,
           version: table.version + 1,
         };
         this.tables.set(table.id, updated);
+        for (const guest of this.guests.values()) if (guest.tableId === table.id) this.seat(guest.guestId, table.id);
         return { status: 200, body: this.view(updated) };
+      }
+    }
+    if (rest === 'seating/venue-items' && method === 'POST') {
+      const refused = invalidBody(body, CREATE_ITEM) ?? write();
+      if (refused !== undefined) return refused;
+      const request = body as CreateVenueItemRequest;
+      if (this.venueItems.size >= ITEMS_MAX) return this.limit();
+      const id = this.addVenueItem(request.kind, request.posX ?? 0, request.posY ?? 0, request.label?.trim() || null);
+      const item = this.venueItems.get(id) as VenueItem;
+      const stored = { ...item, width: request.width ?? item.width, height: request.height ?? item.height };
+      this.venueItems.set(id, stored);
+      return { status: 201, body: stored, headers: { location: `/api/v1/weddings/x/seating/venue-items/${id}` } };
+    }
+    const itemMatch = /^seating\/venue-items\/([^/]+)$/.exec(rest);
+    if (itemMatch !== null) {
+      const refused = (method === 'PATCH' ? invalidBody(body, UPDATE_ITEM) : undefined) ?? write();
+      if (refused !== undefined) return refused;
+      const item = this.venueItems.get(itemMatch[1] ?? '');
+      if (item === undefined) return problem(404, 'NOT_FOUND');
+      if (method === 'DELETE') {
+        this.venueItems.delete(item.id);
+        return { status: 204 };
+      }
+      if (method === 'PATCH') {
+        const request = body as UpdateVenueItemRequest;
+        if (request.version !== item.version) return problem(409, 'STALE_VERSION', { currentVersion: item.version });
+        const updated: VenueItem = {
+          ...item,
+          label: request.label === undefined ? item.label : request.label,
+          posX: request.posX ?? item.posX,
+          posY: request.posY ?? item.posY,
+          width: request.width ?? item.width,
+          height: request.height ?? item.height,
+          version: item.version + 1,
+        };
+        this.venueItems.set(item.id, updated);
+        return { status: 200, body: updated };
       }
     }
     if (rest === 'seating/assignments' && method === 'POST') {
