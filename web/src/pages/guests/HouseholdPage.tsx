@@ -41,6 +41,7 @@ import {
   type HouseholdField,
   householdPatch,
   householdValues,
+  isSolo,
   validateHousehold,
 } from './guestForms';
 import { ConflictBanner, useVersionedForm } from './versionedForm';
@@ -72,7 +73,7 @@ export function Breadcrumbs({ items }: { items: { label: string; to?: string }[]
 }
 
 /** Household details (`updateHousehold` with `version`; 409 merge, §8.1; allowance error, §6.6). */
-function DetailsForm({ household }: { household: HouseholdDetail }) {
+function DetailsForm({ household, solo }: { household: HouseholdDetail; solo: boolean }) {
   const { t } = useI18n();
   const { wedding } = useCurrentWedding();
   const queryClient = useQueryClient();
@@ -86,7 +87,8 @@ function DetailsForm({ household }: { household: HouseholdDetail }) {
   const [pending, setPending] = useState(false);
   const summaryRef = useRef<HTMLHeadingElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
-  const label = (field: HouseholdField) => t(`household.${field}`);
+  const label = (field: HouseholdField) =>
+    solo && field === 'displayName' ? t('household.soloDisplayName') : solo && field === 'contactEmail' ? t('household.soloContactEmail') : solo && field === 'contactPhone' ? t('household.soloContactPhone') : t(`household.${field}`);
 
   // A partner's save while this form is clean: take it silently (a dirty form merges on 409).
   if (!form.dirty && Object.keys(form.conflicts).length === 0 && form.banner === undefined && household.version !== form.version) {
@@ -126,7 +128,7 @@ function DetailsForm({ household }: { household: HouseholdDetail }) {
     try {
       const updated = await updateHousehold(wedding.id, household.id, householdPatch(form.base, form.values, form.version));
       form.reset(householdValues(updated), updated.version);
-      toast('success', t('household.saved'));
+      toast('success', solo ? t('household.soloSaved') : t('household.saved'));
       void refresh.wedding(wedding.id);
     } catch (error) {
       if (error instanceof ApiProblemError && error.code === 'STALE_VERSION') {
@@ -168,7 +170,11 @@ function DetailsForm({ household }: { household: HouseholdDetail }) {
       <div ref={bannerRef} tabIndex={-1}>
         <ConflictBanner
           banner={form.banner}
-          texts={{ conflicts: t('household.conflict.both'), merged: t('details.conflict.merged'), deleted: t('household.conflict.deleted') }}
+          texts={{
+            conflicts: solo ? t('household.conflict.bothSolo') : t('household.conflict.both'),
+            merged: t('details.conflict.merged'),
+            deleted: solo ? t('household.conflict.deletedSolo') : t('household.conflict.deleted'),
+          }}
         />
       </div>
       <ErrorSummary ref={summaryRef} items={summary} />
@@ -182,6 +188,7 @@ function DetailsForm({ household }: { household: HouseholdDetail }) {
         }}
         conflicts={form.conflicts}
         onResolve={form.resolve}
+        solo={solo}
       />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" isPending={pending} isDisabled={form.banner === 'deleted'} className={primaryButton}>
@@ -207,6 +214,8 @@ function DetailsForm({ household }: { household: HouseholdDetail }) {
  * The household editor (`/weddings/:wid/households/:hid`, UX.md §6.6): details, the members with
  * their RSVP and seat (from `listGuests?householdId=`, joined by id), the guest side panel, and
  * "Delete household…", and the invitation section (slice 7.4). VIEWERs see everything as text.
+ * D-112: a household of one shows just the person (a solo guest): "Invitation details", "Guest",
+ * "Add a family member" (which turns it into a family) and "Delete guest…", never "household".
  */
 export function HouseholdPage() {
   const { t } = useI18n();
@@ -250,6 +259,7 @@ export function HouseholdPage() {
   const stateOf = new Map((states.data?.items ?? []).map((item) => [item.id, item]));
   const editable = permissions.canEdit && !data.anonymized;
   const displayName = data.anonymized ? t('household.erased') : data.displayName;
+  const solo = !data.anonymized && isSolo(data.members.length);
 
   const confirmDelete = async () => {
     setDeletePending(true);
@@ -272,16 +282,16 @@ export function HouseholdPage() {
 
       <section aria-labelledby="household-details" className="flex flex-col gap-3">
         <h2 id="household-details" className="text-xl font-semibold">
-          {t('household.details')}
+          {solo ? t('household.soloDetails') : t('household.details')}
         </h2>
         {data.anonymized && <p className="rounded-md bg-surface p-3">{t('household.anonymizedNote')}</p>}
-        {editable ? <DetailsForm key={data.id} household={data} /> : <HouseholdReadOnly values={householdValues(data)} />}
+        {editable ? <DetailsForm key={data.id} household={data} solo={solo} /> : <HouseholdReadOnly values={householdValues(data)} solo={solo} />}
       </section>
 
       <section aria-labelledby="household-members" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="household-members" className="text-xl font-semibold">
-            {t('household.members', { count: data.members.length })}
+            {solo ? t('household.soloMember') : t('household.members', { count: data.members.length })}
           </h2>
           {editable && (
             <Button
@@ -290,16 +300,17 @@ export function HouseholdPage() {
               }}
               className={secondaryButton}
             >
-              {t('household.addMember')}
+              {solo ? t('household.addFamilyMember') : t('household.addMember')}
             </Button>
           )}
         </div>
+        {solo && editable && <p className="text-sm text-fg-muted">{t('household.soloHelp')}</p>}
         {data.members.length === 0 ? (
           <p>{t('household.noMembers')}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse">
-              <caption className="sr-only">{t('household.membersCaption', { name: displayName })}</caption>
+              <caption className="sr-only">{solo ? t('household.soloCaption', { name: displayName }) : t('household.membersCaption', { name: displayName })}</caption>
               <thead>
                 <tr className="border-b border-line-strong text-sm text-fg-muted">
                   <th scope="col" className="p-2 text-start">{t('guests.col.name')}</th>
@@ -350,7 +361,7 @@ export function HouseholdPage() {
         )}
       </section>
 
-      <HouseholdInvitation householdId={data.id} anonymized={data.anonymized} paused={paused} open={invitationActions.open} />
+      <HouseholdInvitation householdId={data.id} anonymized={data.anonymized} paused={paused} open={invitationActions.open} solo={solo} />
 
       {permissions.canEdit && (
         <section aria-labelledby="household-more" className="flex flex-col items-start gap-2 border-t border-line-subtle pt-4">
@@ -363,7 +374,7 @@ export function HouseholdPage() {
             }}
             className={dangerButton}
           >
-            {t('household.delete')}
+            {solo ? t('household.soloDelete') : t('household.delete')}
           </Button>
         </section>
       )}
@@ -373,6 +384,7 @@ export function HouseholdPage() {
           householdId={data.id}
           defaultLastName={data.members.find((member) => !member.anonymized && member.lastName !== null)?.lastName ?? ''}
           guest={panel.guest}
+          solo={solo}
           tags={tags.data ?? []}
           onClose={() => {
             setPanel(undefined);
@@ -385,12 +397,12 @@ export function HouseholdPage() {
       <ConfirmDialog
         isOpen={deleting}
         onOpenChange={setDeleting}
-        title={t('household.deleteTitle', { name: displayName, count: data.members.length })}
-        confirmLabel={t('household.deleteConfirm')}
+        title={solo ? t('household.soloDeleteTitle', { name: displayName }) : t('household.deleteTitle', { name: displayName, count: data.members.length })}
+        confirmLabel={solo ? t('household.soloDeleteConfirm') : t('household.deleteConfirm')}
         onConfirm={() => void confirmDelete()}
         pending={deletePending}
       >
-        <p>{t('household.deleteBody')}</p>
+        <p>{solo ? t('household.soloDeleteBody') : t('household.deleteBody')}</p>
       </ConfirmDialog>
     </Page>
   );

@@ -245,7 +245,7 @@ describe('a table from a group (D-96)', () => {
     renderApp(PAGE);
     await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Levi family') }));
     await user.click(screen.getByRole('checkbox', { name: isolated('Select The Cohens') }));
-    await user.click(screen.getByRole('button', { name: 'New table for the selected households (2)' }));
+    await user.click(screen.getByRole('button', { name: 'New table for the selected invitations (2)' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent(isolated('Seats 3 attending guests of The Levi family and The Cohens'));
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));

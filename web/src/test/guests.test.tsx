@@ -32,6 +32,7 @@ function guest(id: string, firstName: string, overrides: Partial<GuestListItem> 
     id,
     householdId: H1,
     householdName: 'The Levi family',
+    householdMemberCount: 2,
     firstName,
     lastName: 'Levi',
     ageGroup: 'ADULT',
@@ -93,6 +94,14 @@ function household(overrides: Partial<HouseholdDetail> = {}): HouseholdDetail {
   };
 }
 
+/** A household of two: an ordinary family (D-112 applies to one person only). */
+function family(): HouseholdDetail {
+  const base = household();
+  const [ruth] = base.members;
+  if (ruth === undefined) throw new Error('fixture');
+  return { ...base, memberCount: 2, members: [ruth, { ...ruth, id: G2, firstName: 'Dan', rsvp: null }] };
+}
+
 function withGuests(items: GuestListItem[], tags: Tag[] = [tag()]) {
   const page = { items, page: 0, size: 50, totalItems: items.length };
   api.routes.set(`GET ${BASE}/guests`, () => json(page));
@@ -144,7 +153,7 @@ describe('guest list /guests (UX.md §6.5)', () => {
     withGuests([guest(G1, 'Ruth')]);
     renderApp(`/weddings/${WEDDING_ID}/guests`);
     await screen.findByRole('row', { name: isolated('Levi, Ruth') });
-    expect(screen.queryByRole('link', { name: 'Add household' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Add family / group' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Import CSV' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Export CSV' })).toBeNull();
     expect(screen.queryByRole('checkbox', { name: /Select/ })).toBeNull();
@@ -160,7 +169,7 @@ describe('guest list /guests (UX.md §6.5)', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     renderApp(`/weddings/${WEDDING_ID}/guests`);
     await screen.findByRole('row', { name: isolated('Levi, Ruth') });
-    expect(screen.queryByRole('link', { name: 'Add household' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Add family / group' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Export CSV' }));
     await waitFor(() => {
@@ -286,7 +295,7 @@ describe('new household /households/new (UX.md §6.6)', () => {
     api.routes.set(`GET ${BASE}/households/${H2}`, () => json(household({ id: H2, displayName: 'The Cohens', members: [] })));
     api.routes.set(`GET ${BASE}/tags`, () => json([]));
     const { router } = renderApp(`/weddings/${WEDDING_ID}/households/new`);
-    await screen.findByRole('heading', { level: 1, name: 'New household' });
+    await screen.findByRole('heading', { level: 1, name: 'Add family / group' });
 
     await user.type(screen.getByRole('textbox', { name: /^Display name/ }), 'The Cohens');
     const member = screen.getByRole('group', { name: 'Member 1' });
@@ -311,6 +320,80 @@ describe('new household /households/new (UX.md §6.6)', () => {
   });
 });
 
+describe('solo guests (D-112)', () => {
+  const dana = (): HouseholdDetail => {
+    const base = household();
+    const [ruth] = base.members;
+    if (ruth === undefined) throw new Error('fixture');
+    return { ...base, id: H2, displayName: 'Dana Levi', contactEmail: 'dana@example.test', plusOneAllowance: 1, members: [{ ...ruth, id: G2, householdId: H2, firstName: 'Dana', email: 'dana@example.test', rsvp: null }] };
+  };
+
+  it('"Add guest" adds one person in one createHousehold call, without a household name', async () => {
+    const user = userEvent.setup();
+    api.routes.set(`POST ${BASE}/households`, () => json(dana(), 201));
+    api.routes.set(`GET ${BASE}/households/${H2}`, () => json(dana()));
+    api.routes.set(`GET ${BASE}/tags`, () => json([]));
+    withGuests([]);
+    const { router } = renderApp(`/weddings/${WEDDING_ID}/guests/new`);
+    await screen.findByRole('heading', { level: 1, name: 'Add guest' });
+    expect(screen.queryByRole('textbox', { name: /Display name/ })).toBeNull();
+    expect(screen.getByRole('main')).not.toHaveTextContent(/household/i);
+
+    await user.click(screen.getByRole('button', { name: 'Add guest' }));
+    expect(await screen.findByRole('link', { name: 'First name: Enter a value.' })).toBeInTheDocument();
+    expect(callsTo(`POST ${BASE}/households`)).toBe(0);
+
+    await user.type(screen.getByRole('textbox', { name: /^First name/ }), 'Dana');
+    await user.type(screen.getByRole('textbox', { name: /^Last name/ }), 'Levi');
+    await user.type(screen.getByRole('textbox', { name: /^Email/ }), 'dana@example.test');
+    const allowance = screen.getByRole('spinbutton', { name: /^Extra guests allowed/ });
+    await user.clear(allowance);
+    await user.type(allowance, '1');
+    await user.click(screen.getByRole('button', { name: 'Add guest' }));
+    await waitFor(
+      () => {
+        expect(router.state.location.pathname).toBe(`/weddings/${WEDDING_ID}/households/${H2}`);
+      },
+      { timeout: 3000 },
+    );
+    expect(bodyOf(`POST ${BASE}/households`)).toEqual({
+      plusOneAllowance: 1,
+      contactEmail: 'dana@example.test',
+      guests: [{ firstName: 'Dana', lastName: 'Levi', ageGroup: 'ADULT', needsSeat: true, email: 'dana@example.test' }],
+    });
+  });
+
+  it('shows one person as the person, with "Add a family member" and no household wording', async () => {
+    const user = userEvent.setup();
+    api.routes.set(`GET ${BASE}/households/${H2}`, () => json(dana()));
+    api.routes.set(`GET ${BASE}/tags`, () => json([]));
+    api.routes.set(`GET ${BASE}/invitations`, () => json({ items: [], page: 0, size: 1, totalItems: 0 }));
+    withGuests([guest(G2, 'Dana', { householdId: H2, householdName: 'Dana Levi', householdMemberCount: 1 })]);
+    renderApp(`/weddings/${WEDDING_ID}/households/${H2}`);
+
+    await screen.findByRole('heading', { level: 2, name: 'Invitation details' });
+    expect(screen.getByRole('textbox', { name: /^Name on the invitation/ })).toHaveValue('Dana Levi');
+    expect(screen.getByRole('heading', { level: 2, name: 'Guest' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete guest…' })).toBeInTheDocument();
+    await screen.findByText("There's no invitation for this guest.");
+    expect(screen.getByRole('main')).not.toHaveTextContent(/household/i);
+
+    await user.click(screen.getByRole('button', { name: 'Add a family member' }));
+    expect(await screen.findByRole('dialog', { name: 'Add a family member' })).toBeInTheDocument();
+  });
+
+  it('says "On their own" in the guest list instead of a solo guest\'s household name', async () => {
+    withGuests([guest(G1, 'Ruth'), guest(G2, 'Dana', { householdId: H2, householdName: 'Dana Levi', householdMemberCount: 1 })]);
+    renderApp(`/weddings/${WEDDING_ID}/guests`);
+    const row = await screen.findByRole('row', { name: isolated('Levi, Dana') });
+    expect(within(row).getByRole('link', { name: plain('On their own: open Levi, Dana') })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/households/${H2}`);
+    expect(within(row).queryByText('Dana Levi')).toBeNull();
+    const family = screen.getByRole('row', { name: isolated('Levi, Ruth') });
+    expect(within(family).getByRole('link', { name: 'The Levi family' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add guest' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/guests/new`);
+  });
+});
+
 describe('household editor /households/:hid (UX.md §6.6)', () => {
   beforeEach(() => {
     api.routes.set(`GET ${BASE}/tags`, () => json([]));
@@ -321,7 +404,7 @@ describe('household editor /households/:hid (UX.md §6.6)', () => {
 
   it('merges a 409 with a co-owner’s change and keeps mine on a conflict', async () => {
     const user = userEvent.setup();
-    let current = household();
+    let current = family();
     api.routes.set(`GET ${BASE}/households/${H1}`, () => json(current));
     api.routes.set(`PATCH ${BASE}/households/${H1}`, ({ init }) => {
       const body = JSON.parse(init.body as string) as { version: number; displayName?: string };
@@ -376,9 +459,10 @@ describe('household editor /households/:hid (UX.md §6.6)', () => {
       expect(bodyOf(`PATCH ${BASE}/guests/${G1}`)).toEqual({ version: 1, email: 'ruth@example.test' });
     });
 
-    await user.click(screen.getByRole('button', { name: 'Delete household…' }));
-    const confirm = await screen.findByRole('alertdialog');
-    await user.click(within(confirm).getByRole('button', { name: 'Delete household' }));
+    // One member: a solo guest (D-112), so "Delete guest…", not "Delete household…".
+    await user.click(screen.getByRole('button', { name: 'Delete guest…' }));
+    const confirm = await screen.findByRole('alertdialog', { name: plain('Delete The Levi family?') });
+    await user.click(within(confirm).getByRole('button', { name: 'Delete guest' }));
     await waitFor(() => {
       expect(router.state.location.pathname).toBe(`/weddings/${WEDDING_ID}/guests`);
     });
@@ -474,7 +558,7 @@ describe('CSV import (UX.md §6.7, §10.2)', () => {
     expect(screen.getByText('2 rows will be skipped')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Import 1 row' }));
 
-    expect(await screen.findByText(/Imported 1 guest in 1 household\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Imported 1 guest in 1 invitation\./)).toBeInTheDocument();
     const [commit] = requestsTo(`POST ${BASE}/imports/${IMPORT_ID}/commit`);
     expect(new Headers(commit?.init.headers).get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
     expect(bodyOf(`POST ${BASE}/imports/${IMPORT_ID}/commit`)).toEqual({ version: 1, excludedRows: [2] });
@@ -492,7 +576,7 @@ describe('CSV import (UX.md §6.7, §10.2)', () => {
     await user.click(await screen.findByRole('button', { name: 'Import 2 rows' }));
     expect(await screen.findByText(/We couldn't confirm the import finished/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText(/Imported 2 guests in 1 household\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Imported 2 guests in 1 invitation\./)).toBeInTheDocument();
     const keys = requestsTo(`POST ${BASE}/imports/${IMPORT_ID}/commit`).map(({ init }) => new Headers(init.headers).get('Idempotency-Key'));
     expect(keys).toHaveLength(4);
     expect(new Set(keys).size).toBe(1);
@@ -517,7 +601,7 @@ describe('CSV import (UX.md §6.7, §10.2)', () => {
     expect(sessionStorage.getItem(`wf.import.${IMPORT_ID}.excluded`)).toBe('[2]');
 
     await user.click(screen.getByRole('button', { name: 'Import 1 row' }));
-    expect(await screen.findByText(/Imported 1 guest in 1 household\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Imported 1 guest in 1 invitation\./)).toBeInTheDocument();
     const keys = requestsTo(`POST ${BASE}/imports/${IMPORT_ID}/commit`).map(({ init }) => new Headers(init.headers).get('Idempotency-Key'));
     expect(keys).toHaveLength(2);
     expect(keys[0]).not.toBe(keys[1]);
@@ -529,7 +613,7 @@ describe('CSV import (UX.md §6.7, §10.2)', () => {
       json(batch({ status: 'COMMITTED', result: { householdsCreated: 4, guestsCreated: 9, tagsCreated: 3, rowsImported: 9, rowsExcluded: 0 } })),
     );
     const first = renderApp(`/weddings/${WEDDING_ID}/import/${IMPORT_ID}`);
-    expect(await screen.findByText(/Imported 9 guests in 4 households\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Imported 9 guests in 4 invitations\./)).toBeInTheDocument();
     first.unmount();
 
     api.routes.set(`GET ${BASE}/imports/${IMPORT_ID}`, () => json(batch({ status: 'EXPIRED' })));

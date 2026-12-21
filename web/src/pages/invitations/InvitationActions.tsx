@@ -39,6 +39,7 @@ import { useAnnounce } from '../../shell/LiveRegions';
 import { useToast } from '../../shell/Toasts';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
+import { isSolo } from '../guests/guestForms';
 
 const BADGE = 'inline-flex items-center gap-1 rounded-full px-2 text-sm font-medium';
 
@@ -599,7 +600,7 @@ function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: Invitat
               className="min-h-control rounded-md border border-line-strong bg-surface px-3 font-mono text-sm text-fg"
             />
           </label>
-          <p className="text-sm">{t('invitations.copy.warning')}</p>
+          <p className="text-sm">{isSolo(invitation.memberCount) ? t('invitations.copy.warningSolo') : t('invitations.copy.warning')}</p>
         </>
       )}
       {reveal.status === 'revoked' && (

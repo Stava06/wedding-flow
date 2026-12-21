@@ -23,6 +23,7 @@ const CreateWeddingPage = lazy(() => import('../pages/CreateWeddingPage').then((
 const SettingsPage = lazy(() => import('../pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const MembersPage = lazy(() => import('../pages/settings/MembersPage').then((m) => ({ default: m.MembersPage })));
 const GuestListPage = lazy(() => import('../pages/guests/GuestListPage').then((m) => ({ default: m.GuestListPage })));
+const NewGuestPage = lazy(() => import('../pages/guests/NewGuestPage').then((m) => ({ default: m.NewGuestPage })));
 const NewHouseholdPage = lazy(() => import('../pages/guests/NewHouseholdPage').then((m) => ({ default: m.NewHouseholdPage })));
 const HouseholdPage = lazy(() => import('../pages/guests/HouseholdPage').then((m) => ({ default: m.HouseholdPage })));
 const ImportUploadPage = lazy(() => import('../pages/import/ImportUploadPage').then((m) => ({ default: m.ImportUploadPage })));
@@ -86,6 +87,7 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, element: <DashboardPage /> },
               lazyRoute('guests', GuestListPage),
+              lazyRoute('guests/new', NewGuestPage),
               lazyRoute('households/new', NewHouseholdPage),
               lazyRoute('households/:householdId', HouseholdPage),
               lazyRoute('import', ImportUploadPage),
