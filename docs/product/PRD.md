@@ -230,6 +230,9 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | SEAT-15 | **Floor map editing (D-99).** Tables and venue items are dragged freely on the map with grid snap; a keyboard user selects one and moves it with the arrow keys. Positions are saved per wedding. The map is never mirrored in right-to-left languages | M |
 | SEAT-16 | **Venue items and the couple's table (D-99).** Fixed items of the hall (dance floor, stage, bar, entrance) are placed, moved, resized and labeled on the map (at most 30 per plan). The couple's table is a real table with a flag, because guests can sit at it; a plan has at most one | M |
 | SEAT-17 | **Printable floor map (D-99, the printable half of SEAT-10).** A print view of the map with every table's number and name and the venue items | M |
+| SEAT-18 | **Reset all (D-110).** "Reset all…" unseats every guest, and on request also deletes every table; tables keep their names, numbers and positions when they stay, and venue items always stay. The dialog states the counts, and the reset can be undone (SEAT-20) | M |
+| SEAT-19 | **Reset by tag (D-110).** "Reset by tag…" unseats only the guests with the chosen tag; tables stay, even when they end up empty. The dialog lists only tags held by seated guests, with the count; undoable (SEAT-20) | M |
+| SEAT-20 | **Undo and redo this session (D-110).** Back and Forward buttons and Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z and Ctrl+Y undo and redo every seating step since the page was opened: seat, unseat or move a guest, move a table or venue item, add, edit or delete a table, tables from a group, and both resets. "Undo this session's changes…" undoes them all after a confirmation with the count. The history is lost on reload and isn't shared between devices. A step whose table or guest someone else changed meanwhile stops with a message instead of overwriting their change | M |
 
 ### 5.8 Notifications (NTF)
 | ID | Requirement | P |
@@ -275,7 +278,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 ## 7. MVP scope
 
 ### In scope
-IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
+IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…20 (seating v2 and resets with undo, added by the owner on 2026-12-21, D-95…D-99 and D-110), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
 
 ### "Should" items, in the MVP if time allows
 WED-6, GST-8, INV-9, DSH-5, SEAT-10, NTF-3, PRV-4.
