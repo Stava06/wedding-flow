@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 4, with [API.md](API.md); combined Phase 3+4 gate approved 2026-12-16) |
-| Last updated | 2026-12-17 (UX gaps G-2: §5, §6) |
+| Last updated | 2026-12-22 (`TIMED_OUT` before the AI call; `temporarily-unavailable` for an AI apply's backstops) |
 | Inputs | [ADR-005 §3](../adr/ADR-005-api-design.md) (amended by [API.md §A16](API.md#a16-adr-005-amendments-phase-4)); [LLD §10](../architecture/LLD.md#10-error-handling-exception--problem-type) (exception mapping); [CONCURRENCY §0.3](../database/CONCURRENCY.md#03-error-mapping-and-retry); D-22, D-26, D-33, D-36, D-37, D-46, D-47 |
 
 Every error response of `/api/**` is `application/problem+json` (RFC 9457). This catalog is closed: a response with a `type` not listed here is a bug, and a test checks that every `x-problem-types` slug in the OpenAPI spec is in this table ([API.md §C1](API.md#c1-from-this-document-to-the-code-first-contract-d-12)). The field-level codes (§5) and the invitation delivery failure codes (§6) are closed lists too.
@@ -82,7 +82,7 @@ Headers on every Problem: `Content-Type: application/problem+json`, `Cache-Contr
 | `idempotency-key-reused` | 422 | Idempotency key already used | Same `Idempotency-Key` within 24 h with a different body fingerprint, by another user, or on another endpoint (CONC §8, draft-ietf-httpapi-idempotency-key-header-09 §2.7) | — | Bug in the client: a new user action must use a new key | INV-4, D-33 |
 | `rate-limited` | 429 | Too many requests | Any bucket of [API.md §A8](API.md#a8-rate-limits) | `Retry-After: <seconds>` | Wait, then retry once; the public page shows "try again in a minute" | RSVP-7, US-04 |
 | `internal-error` | 500 | Something went wrong | Unhandled exception; an idempotency row read with status 0 (DBD §4.6) | `traceId` only | Generic error with the trace id |
-| `temporarily-unavailable` | 503 | Temporarily unavailable, try again | **SQLSTATE `55P03` lock_not_available (5 s `lock_timeout`) and `57014` statement timeout — not retried on the server (D-36)**; `40P01`/`40001` after the server's 3 attempts (LLD §7.2) | `Retry-After: 1` | SPA retries **once** after 1 s (D-36), then shows the error | D-36, CONC §0.3 |
+| `temporarily-unavailable` | 503 | Temporarily unavailable, try again | **SQLSTATE `55P03` lock_not_available (5 s `lock_timeout`) and `57014` statement timeout — not retried on the server (D-36)**; `40P01`/`40001` after the server's 3 attempts (LLD §7.2); a seat or table changed under a move or an AI apply despite the locks (`ConcurrentMoveDetected`), also after the server's attempts (no new type: retrying was chosen over a 409, D-115 follow-up) | `Retry-After: 1` | SPA retries **once** after 1 s (D-36), then shows the error | D-36, CONC §0.3 |
 
 ## 3. The generic invalid-link response (RSVP-7, US-04)
 
@@ -178,5 +178,5 @@ A re-send moves the invitation to `SENDING` and clears `lastFailureCode` in the 
 | `AI_INCOMPLETE` | The reply was cut off (`max_tokens` or the context window) | "Try again"; a very large plan may need fewer instructions |
 | `AI_INVALID_OUTPUT` | The reply wasn't the schema's JSON | "Try again" |
 | `AI_UNAVAILABLE` | The Claude API failed after the SDK's retries (network, 429, 5xx, a rejected key) | "Try again later" |
-| `TIMED_OUT` | The run didn't finish within `stale-after` (10 min; for example the server restarted mid-run) | "Try again" |
+| `TIMED_OUT` | The run didn't finish within `stale-after` (10 min; for example the server restarted mid-run), or it waited so long for a global permit that the AI call could no longer finish in time, so it ended without calling the AI (API.md §B9a) | "Try again" |
 | `INTERNAL_ERROR` | Any other failure on our side (logged with the suggestion id) | "Try again later" |
