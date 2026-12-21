@@ -43,7 +43,7 @@ import com.weddingflow.shared.ProblemType;
  *       no longer {@code PLANNING}) charges P2 too, so the bucket doesn't tell causes apart.</li>
  * </ol>
  * The token never reaches a log, an exception or the security context; the client key is
- * {@link ClientAddress#key} (IPv6 aggregated to its /64), the link key is the invitation id and
+ * {@link ClientAddress#key} (IPv6 aggregated to its /64), the link key is the (personal, D-106) invitation id and
  * generation (one per live token).
  */
 final class InvitationTokenFilter extends OncePerRequestFilter {
@@ -87,7 +87,7 @@ final class InvitationTokenFilter extends OncePerRequestFilter {
             }
             return;
         }
-        String link = principal.get().invitationId() + ":" + principal.get().tokenGeneration();
+        String link = principal.get().linkKey();
         if (refused(limits.tryConsume(RateLimit.P3, link), request, response)
                 || ("PUT".equals(request.getMethod())
                     && refused(limits.tryConsume(RateLimit.P4, link), request, response))) {

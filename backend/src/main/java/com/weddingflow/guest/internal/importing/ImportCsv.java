@@ -44,8 +44,10 @@ public final class ImportCsv {
             "needs_seat", "email", "phone", "tags", "household_email", "household_phone", "plus_one_allowance",
             "notes");
     /** The export's read-only columns: accepted in a header so an export can be re-imported, and ignored. */
-    public static final Set<String> EXPORT_ONLY = Set.of("rsvp_status", "meal", "dietary_notes", "table", "origin");
-    public static final Set<String> REQUIRED = Set.of("household", "first_name");
+    public static final Set<String> EXPORT_ONLY = Set.of("rsvp_status", "meal", "dietary_notes", "table", "origin",
+            "guest_plus_one_allowance", "brought_by");
+    /** D-112: {@code household} is optional; a row without one becomes a solo guest. */
+    public static final Set<String> REQUIRED = Set.of("first_name");
 
     private static final String POINTER = "/file";
     private static final char BOM = '\uFEFF';

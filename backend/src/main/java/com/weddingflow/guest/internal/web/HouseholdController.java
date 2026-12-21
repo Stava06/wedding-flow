@@ -84,7 +84,9 @@ class HouseholdController {
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)   // documents 201; the ResponseEntity adds Location
     @Operation(operationId = "createHousehold", summary = "Add a household with 0–20 members",
-            description = "Creates the household's invitation in the same transaction (INV-1).")
+            description = "Creates the household's invitation in the same transaction (INV-1). \"Add guest\" "
+                    + "(D-112) is this call with one guest and no displayName: the household is named after the "
+                    + "guest, and household, guest and invitation are created atomically.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
             ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})

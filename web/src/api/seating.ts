@@ -32,21 +32,22 @@ export const VENUE_ITEM_KINDS = ['DANCE_FLOOR', 'STAGE', 'BAR', 'ENTRANCE'] as c
 export const LAYOUT_SNAP = 20;
 export const LAYOUT_BIG_STEP = 10;
 export const POSITION_LIMIT = 100_000;
-/** A table's footprint on the floor map, in plan units (tables are 200 apart on the default grid). */
 /**
  * A table's size on the floor map grows with its capacity in steps of 5 seats (owner, 2026-12-21:
- * "we can do it in jumps of 5"): 1–5 seats is size 1, 6–10 size 2, … 26–30 size 6. A round table's
- * diameter and a long table's length grow 30 px a step; a 10-seat table keeps its earlier size.
+ * "we can do it in jumps of 5"): 1–5 seats is step 1, 6–10 step 2, … 26–30 step 6.
  */
 export function tableSizeStep(capacity: number): number {
   return Math.min(6, Math.max(1, Math.ceil(capacity / 5)));
 }
 
+/**
+ * A table's footprint in plan units. Tables sit 200 apart on the default grid (`GRID_STEP`), so the
+ * largest footprint is 200: a round table's diameter and a long table's length grow 15 a step
+ * (125 at 1–5 seats, 140 at 6–10, 155 at 11–15 … 200 at 26–30), and no auto-placed tables overlap.
+ */
 export function tableFootprint(shape: SeatingTable['shape'], capacity: number): { width: number; height: number } {
-  const step = tableSizeStep(capacity);
-  if (shape === 'RECT') return { width: 120 + 30 * step, height: 120 };
-  const diameter = 90 + 30 * step;
-  return { width: diameter, height: diameter };
+  const size = 110 + 15 * tableSizeStep(capacity);
+  return shape === 'RECT' ? { width: size, height: 110 } : { width: size, height: size };
 }
 
 /** Adults and children always take a seat; infants only with `needsSeat` (D-19). */
@@ -90,11 +91,31 @@ export function nextGridSpot(tables: readonly Pick<SeatingTable, 'posX' | 'posY'
 }
 
 /**
- * The plan after a placement, applied before the server answers (UX.md §10.5): the guest moves to
- * `tableId` (or out, `null`), assignments and `seatsTaken` follow. Every rejection refetches the
- * plan, so a wrong guess lasts at most one round trip.
+ * D-111: whether an infant may sit at `tableId`. A non-infant may sit anywhere. An infant needs a
+ * non-infant member of its household at the table, unless the plan shows no non-infant member of
+ * the household at all (an infants-only household is exempt; the server, which also knows the
+ * members who declined, has the last word).
  */
-export function applyPlacement(plan: SeatingPlan, guestId: string, tableId: string | null): SeatingPlan {
+export function familyAt(plan: Pick<SeatingPlan, 'guests'>, guest: Pick<SeatingGuest, 'guestId' | 'householdId' | 'ageGroup'>, tableId: string): boolean {
+  if (guest.ageGroup !== 'INFANT') return true;
+  const family = plan.guests.filter((candidate) => candidate.householdId === guest.householdId && candidate.ageGroup !== 'INFANT');
+  return family.length === 0 || family.some((member) => member.tableId === tableId);
+}
+
+/**
+ * D-111: the household's infants who leave `fromTableId` with `guestId`, because no other
+ * non-infant member of the household stays there. They move along (or are unseated) with them.
+ */
+export function infantsFollowing(plan: Pick<SeatingPlan, 'guests'>, guestId: string, fromTableId: string | null): SeatingGuest[] {
+  const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
+  if (guest === undefined || fromTableId === null || guest.ageGroup === 'INFANT') return [];
+  const household = plan.guests.filter((candidate) => candidate.householdId === guest.householdId);
+  if (household.some((member) => member.guestId !== guestId && member.ageGroup !== 'INFANT' && member.tableId === fromTableId)) return [];
+  return household.filter((member) => member.ageGroup === 'INFANT' && member.tableId === fromTableId);
+}
+
+/** One guest to `tableId` (or out, `null`): assignments and `seatsTaken` follow. */
+function moveOne(plan: SeatingPlan, guestId: string, tableId: string | null): SeatingPlan {
   const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
   if (guest === undefined) return plan;
   const seat = takesSeat(guest) ? 1 : 0;
@@ -126,6 +147,19 @@ export function applyPlacement(plan: SeatingPlan, guestId: string, tableId: stri
   ) };
 }
 
+/**
+ * The plan after a placement, applied before the server answers (UX.md §10.5): the guest moves to
+ * `tableId` (or out, `null`), assignments and `seatsTaken` follow, and so do the household's
+ * infants who leave with them (D-111). Every rejection refetches the plan, so a wrong guess lasts
+ * at most one round trip.
+ */
+export function applyPlacement(plan: SeatingPlan, guestId: string, tableId: string | null): SeatingPlan {
+  const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
+  if (guest === undefined) return plan;
+  const followers = infantsFollowing(plan, guestId, guest.tableId);
+  return [guestId, ...followers.map((follower) => follower.guestId)].reduce((next, id) => moveOne(next, id, tableId), plan);
+}
+
 export interface Rejection {
   key: MessageKey;
   values?: MessageValues;
@@ -133,7 +167,7 @@ export interface Rejection {
 
 /**
  * The text of a rejected placement (UX.md §7: `capacity-exceeded`, `guest-already-seated`,
- * `guest-not-attending`, `seat-changed`, `stale-version`). `undefined`: not a seating rejection,
+ * `guest-not-attending`, `seat-changed`, `stale-version`, `infant-without-family`). `undefined`: not a seating rejection,
  * the generic action error applies.
  */
 export function placementRejection(
@@ -141,6 +175,7 @@ export function placementRejection(
   guestName: string,
   tableName: (id: string) => string | undefined,
   isMove = false,
+  householdName: (id: string) => string | undefined = () => undefined,
 ): Rejection | undefined {
   if (!(error instanceof ApiProblemError)) return undefined;
   // A move of a guest who isn't seated any more (PR #62: 409 `seat-changed`; a 404 means the same).
@@ -165,6 +200,17 @@ export function placementRejection(
       return { key: 'seating.error.seatChanged', values: { guest: guestName } };
     case 'STALE_VERSION':
       return { key: 'seating.error.householdChanged', values: { guest: guestName } };
+    case 'INFANT_WITHOUT_FAMILY': {
+      // D-111: "Seat Dana with their family: no one from The Cohens is at Table 4."
+      const tableId = extension('tableId');
+      const householdId = extension('householdId');
+      const table = typeof tableId === 'string' ? tableName(tableId) : undefined;
+      const household = typeof householdId === 'string' ? householdName(householdId) : undefined;
+      if (table !== undefined && household !== undefined) {
+        return { key: 'seating.error.infantWithoutFamily', values: { guest: guestName, household, table } };
+      }
+      return { key: 'seating.error.infantWithoutFamilyUnknown', values: { guest: guestName } };
+    }
     default:
       return undefined;
   }

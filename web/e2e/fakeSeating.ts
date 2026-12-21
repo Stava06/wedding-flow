@@ -93,6 +93,8 @@ export class FakeSeating {
       tableId: null,
       tableNumber: null,
       tags: [],
+      broughtByGuestId: null,
+      broughtByName: null,
       ...overrides,
     });
     return guestId;
@@ -127,6 +129,20 @@ export class FakeSeating {
     if (guest !== undefined) {
       this.guests.set(guestId, { ...guest, tableId, tableNumber: tableId === null ? null : (this.tables.get(tableId)?.number ?? null) });
     }
+  }
+
+  /** D-111: the household has someone an infant can sit with. */
+  private hasFamily(householdId: string): boolean {
+    return [...this.guests.values()].some((guest) => guest.householdId === householdId && guest.ageGroup !== 'INFANT');
+  }
+
+  /** D-111: the household's infants who leave the guest's table with them (the last non-infant there). */
+  private followers(guestId: string): SeatingGuest[] {
+    const guest = this.guests.get(guestId);
+    if (guest === undefined || guest.tableId === null || guest.ageGroup === 'INFANT') return [];
+    const household = [...this.guests.values()].filter((other) => other.householdId === guest.householdId && other.tableId === guest.tableId);
+    if (household.some((other) => other.guestId !== guestId && other.ageGroup !== 'INFANT')) return [];
+    return household.filter((other) => other.ageGroup === 'INFANT');
   }
 
   private takes(guest: SeatingGuest): boolean {
@@ -231,7 +247,14 @@ export class FakeSeating {
 
   /** D-96: the group's attending, unseated guests at new tables, first-fit decreasing by household. */
   private groupTables(members: SeatingGuest[], capacity: number, shape: 'ROUND' | 'RECT', seed: StoredTable['seed']): Reply {
-    const attending = members.filter((guest) => guest.rsvpStatus === 'ATTENDING' && guest.tableId === null);
+    const eligible = members.filter((guest) => guest.rsvpStatus === 'ATTENDING' && guest.tableId === null);
+    // D-111: an infant only goes with a non-infant member of its household who is seated with it.
+    const lonely = (guest: SeatingGuest) =>
+      guest.ageGroup === 'INFANT' &&
+      this.hasFamily(guest.householdId) &&
+      !eligible.some((other) => other.householdId === guest.householdId && other.ageGroup !== 'INFANT');
+    const attending = eligible.filter((guest) => !lonely(guest));
+    const skippedInfantsWithoutFamily = eligible.length - attending.length;
     const skippedNotAttending = members.filter((guest) => guest.rsvpStatus !== 'ATTENDING').length;
     const skippedAlreadySeated = members.filter((guest) => guest.rsvpStatus === 'ATTENDING' && guest.tableId !== null).length;
     if (attending.length === 0) return problem(409, 'NO_GUESTS_TO_SEAT', { notAttending: skippedNotAttending, alreadySeated: skippedAlreadySeated });
@@ -264,6 +287,7 @@ export class FakeSeating {
         seatedGuestIds: attending.map((guest) => guest.guestId),
         skippedNotAttending,
         skippedAlreadySeated,
+        skippedInfantsWithoutFamily,
       },
     };
   }
@@ -446,8 +470,10 @@ export class FakeSeating {
       if (method === 'DELETE') {
         const refused = write();
         if (refused !== undefined) return refused;
+        const followers = this.followers(guestId);
         this.seat(guestId, null);
         this.flagged.delete(guestId);
+        for (const follower of followers) this.seat(follower.guestId, null);
         return { status: 204 };
       }
       if (method === 'PUT') {
@@ -467,11 +493,17 @@ export class FakeSeating {
     if (from === null && guest.tableId !== null) return problem(409, 'GUEST_ALREADY_SEATED', { guestId });
     if (from !== null && guest.tableId !== from) return problem(409, 'SEAT_CHANGED', { guestId });
     if (guest.rsvpStatus !== 'ATTENDING') return problem(409, 'GUEST_NOT_ATTENDING', { guestId });
+    if (guest.ageGroup === 'INFANT' && this.hasFamily(guest.householdId) && ![...this.guests.values()].some((other) => other.householdId === guest.householdId && other.ageGroup !== 'INFANT' && other.tableId === tableId)) {
+      return problem(409, 'INFANT_WITHOUT_FAMILY', { guestId, householdId: guest.householdId, tableId });
+    }
+    const followers = this.followers(guestId);
     const taken = this.seatsTaken(table.id);
-    if (this.takes(guest) && taken + 1 > table.capacity) {
+    const seats = [guest, ...followers].filter((candidate) => this.takes(candidate)).length;
+    if (seats > 0 && taken + seats > table.capacity) {
       return problem(409, 'CAPACITY_EXCEEDED', { tableId: table.id, capacity: table.capacity, seatsTaken: taken });
     }
     this.seat(guestId, tableId);
+    for (const follower of followers) this.seat(follower.guestId, tableId);
     return { status, body: { guestId, tableId, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: false, attentionReason: null, attentionSince: null } };
   }
 }

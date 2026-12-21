@@ -1,0 +1,376 @@
+package com.weddingflow.seating.internal.app;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import tools.jackson.databind.json.JsonMapper;
+
+import com.weddingflow.audit.Actor;
+import com.weddingflow.audit.AuditAction;
+import com.weddingflow.audit.AuditDetails;
+import com.weddingflow.audit.AuditEntry;
+import com.weddingflow.audit.AuditLog;
+import com.weddingflow.audit.TargetRef;
+import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.GuestSeating.FamilyMember;
+import com.weddingflow.guest.GuestSeating.SeatRequirement;
+import com.weddingflow.guest.GuestSeating.SeatingGuest;
+import com.weddingflow.platform.ratelimit.RateLimit;
+import com.weddingflow.platform.ratelimit.RateLimiter;
+import com.weddingflow.platform.tx.ConcurrentMoveDetected;
+import com.weddingflow.platform.tx.RetryOnTransientDbError;
+import com.weddingflow.seating.internal.ai.SeatingAdvisor;
+import com.weddingflow.seating.internal.ai.SeatingAiProperties;
+import com.weddingflow.seating.internal.domain.FamilySeating;
+import com.weddingflow.seating.internal.domain.suggest.SeatingChecker;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
+import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
+import com.weddingflow.seating.internal.domain.suggest.UnplacedReason;
+import com.weddingflow.seating.internal.persistence.SeatingSql;
+import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
+import com.weddingflow.seating.internal.persistence.SeatingSql.PlanRow;
+import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
+import com.weddingflow.seating.internal.persistence.SuggestionSql;
+import com.weddingflow.seating.internal.persistence.SuggestionSql.Status;
+import com.weddingflow.seating.internal.persistence.SuggestionSql.SuggestionRow;
+import com.weddingflow.shared.AccessIntent;
+import com.weddingflow.shared.DomainProblem;
+import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
+import com.weddingflow.shared.Ids;
+import com.weddingflow.shared.ProblemType;
+import com.weddingflow.shared.WeddingContext;
+import com.weddingflow.shared.WeddingId;
+import com.weddingflow.shared.WeddingRole;
+import com.weddingflow.wedding.WeddingAccess;
+
+/**
+ * The AI seating suggestion's lifecycle (API.md §B9a; SEAT-18…23, D-101…D-104): create (one at a
+ * time per wedding, at most 10 a day, W6), read, list, discard, and apply in one transaction under
+ * the seating invariants (CONCURRENCY §4d). Generation itself is {@link SuggestionRunner}'s.
+ *
+ * <p><b>Apply, when the plan changed since the draft</b> (D-103; the design choice): a
+ * {@code FILL_EMPTY} draft applies every seat that still holds under the current plan and the
+ * hard rules, and reports the rest ({@code skipped}, with reasons; {@code planChanged: true}),
+ * because it only adds seats and the couple saw exactly those. A {@code START_OVER} draft would
+ * also remove seats, possibly ones made after the preview, so it is refused with 409
+ * {@code suggestion-outdated} and nothing changes; the SPA offers to suggest again.
+ */
+@Service
+public class SeatingSuggestionService {
+
+    /** The list shows this many, newest first. */
+    static final int LIST_LIMIT = 10;
+    /** Finished suggestions older than this are deleted when the wedding creates a new one. */
+    static final Duration RETENTION = Duration.ofDays(30);
+
+    private final WeddingAccess access;
+    private final SuggestionSql suggestions;
+    private final SeatingSql sql;
+    private final GuestSeating guests;
+    private final SeatingAttendance attendance;
+    private final SeatingAdvisor advisor;
+    private final SuggestionRunner runner;
+    private final RateLimiter limits;
+    private final AuditLog audit;
+    private final JsonMapper json;
+    private final Clock clock;
+    private final Duration staleAfter;
+    private final FamilyRule family;
+
+    SeatingSuggestionService(WeddingAccess access, SuggestionSql suggestions, SeatingSql sql, GuestSeating guests,
+                             SeatingAttendance attendance, SeatingAdvisor advisor, SuggestionRunner runner,
+                             RateLimiter limits, AuditLog audit, JsonMapper json, Clock clock,
+                             SeatingAiProperties properties, FamilyRule family) {
+        this.access = access;
+        this.suggestions = suggestions;
+        this.sql = sql;
+        this.guests = guests;
+        this.attendance = attendance;
+        this.advisor = advisor;
+        this.runner = runner;
+        this.limits = limits;
+        this.audit = audit;
+        this.json = json;
+        this.clock = clock;
+        this.staleAfter = properties.staleAfter();
+        this.family = family;
+    }
+
+    /** A suggestion as the API shows it; {@code draft} is set for READY and APPLIED. */
+    public record SuggestionView(SuggestionRow row, Status status, String errorCode, Optional<SuggestionDraft> draft,
+                                 Map<UUID, Integer> tableNumbers, Map<UUID, UUID> currentTables,
+                                 boolean planChanged) {
+    }
+
+    public record SuggestionList(boolean available, List<SuggestionView> items) {
+    }
+
+    /** @param skipped draft guests not seated, and why; @param unseated START_OVER: seats removed and not given back */
+    public record ApplyResult(UUID suggestionId, int seated, int unseated, List<SeatingChecker.Unplaced> skipped,
+                              boolean planChanged) {
+    }
+
+    public boolean available() {
+        return advisor.available();
+    }
+
+    // ---- create, read, discard --------------------------------------------------------------------
+
+    @RetryOnTransientDbError
+    @Transactional
+    public SuggestionView create(WeddingId wedding, SuggestionMode mode) {
+        WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        if (!advisor.available()) {
+            throw new DomainProblem(ProblemType.AI_SUGGESTIONS_UNAVAILABLE,
+                    "AI seating suggestions aren't available on this server.");
+        }
+        Instant now = clock.instant();
+        UUID plan = sql.ensurePlan(wedding.value(), Ids.newId(), now);
+        suggestions.failStale(wedding.value(), now.minus(staleAfter), now);
+        suggestions.purgeFinished(wedding.value(), now.minus(RETENTION));
+        active(wedding).ifPresent(running -> {
+            throw inProgress(running);
+        });
+        String key = wedding.value().toString();
+        limits.consume(RateLimit.W6, key);                       // after access and the cheap checks (API.md §A8)
+        UUID id = Ids.newId();
+        try {
+            suggestions.insertSuggestion(id, wedding.value(), plan, mode, ctx.userId().value(), now);
+        } catch (DuplicateKeyException e) {                      // a concurrent create won the one-active index
+            limits.refund(RateLimit.W6, key);
+            throw active(wedding).map(SeatingSuggestionService::inProgress)
+                    .orElseGet(() -> new DomainProblem(ProblemType.SUGGESTION_IN_PROGRESS,
+                            "A seating suggestion is already running."));
+        }
+        audit.record(new AuditEntry(Optional.of(wedding), new Actor.User(ctx.userId()),
+                AuditAction.SEATING_SUGGESTION_REQUESTED, Optional.of(new TargetRef("SEATING_SUGGESTION", id)),
+                new AuditDetails(Map.of("planId", plan), Map.of())));
+        runner.startAfterCommit(wedding, id);
+        return view(wedding, suggestions.suggestion(wedding.value(), id).orElseThrow(), now);
+    }
+
+    @Transactional(readOnly = true)
+    public SuggestionView get(WeddingId wedding, UUID id) {
+        access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
+        return view(wedding, suggestions.suggestion(wedding.value(), id).orElseThrow(SeatingProblems::notFound),
+                clock.instant());
+    }
+
+    @Transactional(readOnly = true)
+    public SuggestionList list(WeddingId wedding) {
+        access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
+        Instant now = clock.instant();
+        return new SuggestionList(advisor.available(), suggestions.suggestions(wedding.value(), LIST_LIMIT).stream()
+                .map(r -> summaryView(r, now)).toList());
+    }
+
+    /** Deletes the suggestion; a running one's result is then dropped by the runner. */
+    @RetryOnTransientDbError
+    @Transactional
+    public void discard(WeddingId wedding, UUID id) {
+        access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        if (suggestions.deleteSuggestion(wedding.value(), id) == 0) {
+            throw SeatingProblems.notFound();
+        }
+    }
+
+    private Optional<SuggestionRow> active(WeddingId wedding) {
+        return suggestions.suggestions(wedding.value(), LIST_LIMIT).stream()
+                .filter(r -> r.status() == Status.PENDING || r.status() == Status.RUNNING).findFirst();
+    }
+
+    private static DomainProblem inProgress(SuggestionRow running) {
+        return new DomainProblem(ProblemType.SUGGESTION_IN_PROGRESS, "A seating suggestion is already running.",
+                Map.of("suggestionId", running.id()));
+    }
+
+    private SuggestionView summaryView(SuggestionRow row, Instant now) {
+        boolean stale = stale(row, now);
+        return new SuggestionView(row, stale ? Status.FAILED : row.status(), stale ? "TIMED_OUT" : row.errorCode(),
+                Optional.empty(), Map.of(), Map.of(), false);
+    }
+
+    private SuggestionView view(WeddingId wedding, SuggestionRow row, Instant now) {
+        if (stale(row, now)) {
+            return new SuggestionView(row, Status.FAILED, "TIMED_OUT", Optional.empty(), Map.of(), Map.of(), false);
+        }
+        if (row.result() == null) {
+            return new SuggestionView(row, row.status(), row.errorCode(), Optional.empty(), Map.of(), Map.of(), false);
+        }
+        SuggestionDraft draft = json.readValue(row.result(), SuggestionDraft.class);
+        List<TableRow> tables = sql.tables(wedding.value());
+        List<AssignmentRow> seats = sql.assignments(wedding.value());
+        Map<UUID, Integer> numbers = tables.stream().collect(Collectors.toMap(TableRow::id, TableRow::number));
+        Map<UUID, UUID> current = new LinkedHashMap<>();
+        seats.forEach(s -> current.put(s.guestId(), s.tableId()));
+        boolean changed = row.status() == Status.READY
+                && !SuggestionModels.revision(tables, seats).equals(row.baseRevision());
+        return new SuggestionView(row, row.status(), row.errorCode(), Optional.of(draft), numbers, current, changed);
+    }
+
+    /** A crashed run never finishes: past {@code stale-after} it reads as FAILED / TIMED_OUT (and the next create marks it). */
+    private boolean stale(SuggestionRow row, Instant now) {
+        return (row.status() == Status.PENDING || row.status() == Status.RUNNING)
+                && row.createdAt().isBefore(now.minus(staleAfter));
+    }
+
+    // ---- apply ------------------------------------------------------------------------------------
+
+    /**
+     * {@code applySeatingSuggestion} (CONCURRENCY §4d), one transaction in the D-29 order: L2
+     * {@code FOR SHARE} on the involved households' invitations (ascending) and the answers; L4
+     * {@code FOR SHARE} on the involved guests (ascending), whose households must still be the ones
+     * read; L5a on the plan; L5b {@code FOR UPDATE} on the suggestion (two applies serialize, the
+     * second sees APPLIED); L6 on every table (ascending id); then the seating state is read, its
+     * revision compared, the draft re-validated by the checker against the current plan and rules,
+     * and the seats written (L7). SEAT-4…7 hold as for single assignments: every capacity-raising
+     * writer holds the table's L6, and the one-seat unique index backstops SEAT-4.
+     */
+    @RetryOnTransientDbError
+    @Transactional
+    public ApplyResult apply(WeddingId wedding, UUID id) {
+        WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        SuggestionRow unlocked = suggestions.suggestion(wedding.value(), id).orElseThrow(SeatingProblems::notFound);
+        requireReady(unlocked);
+        SuggestionDraft draft = json.readValue(unlocked.result(), SuggestionDraft.class);
+        boolean startOver = unlocked.mode() == SuggestionMode.START_OVER;
+        Map<UUID, UUID> proposed = new LinkedHashMap<>();
+        draft.assignments().forEach(s -> proposed.put(s.guestId(), s.tableId()));
+
+        Set<GuestId> candidates = new LinkedHashSet<>();
+        proposed.keySet().forEach(g -> candidates.add(GuestId.of(g)));
+        if (startOver) {
+            sql.assignments(wedding.value()).forEach(a -> candidates.add(GuestId.of(a.guestId())));
+        }
+        Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding, candidates);           // unlocked
+        Map<GuestId, HouseholdId> householdOf = new LinkedHashMap<>();
+        details.forEach((g, d) -> householdOf.put(g, d.householdId()));
+        Map<GuestId, RsvpStatus> answers = householdOf.isEmpty() ? Map.of()
+                : attendance.lockForSeating(wedding, new HashSet<>(householdOf.values()), householdOf.keySet()); // L2
+        Map<GuestId, SeatRequirement> locked = guests.lockSeatRequirements(wedding, householdOf.keySet());    // L4
+        for (SeatRequirement r : locked.values()) {
+            if (!r.household().equals(householdOf.get(r.guest()))) {
+                throw new ConcurrentMoveDetected();
+            }
+        }
+        Instant now = clock.instant();
+        PlanRow plan = sql.lockPlan(wedding.value(), Ids.newId(), now);                           // L5a
+        SuggestionRow row = suggestions.lockSuggestion(wedding.value(), id)                        // L5b
+                .orElseThrow(SeatingProblems::notFound);
+        requireReady(row);
+        sql.lockAllTables(wedding.value());                                                        // L6
+        List<TableRow> tables = sql.tables(wedding.value());
+        List<AssignmentRow> seats = sql.assignments(wedding.value());
+        boolean changed = !SuggestionModels.revision(tables, seats).equals(row.baseRevision());
+        if (startOver && changed) {
+            throw new DomainProblem(ProblemType.SUGGESTION_OUTDATED,
+                    "The seating changed since this suggestion was made. Suggest again.");
+        }
+
+        Map<UUID, AssignmentRow> seatOf = new LinkedHashMap<>();
+        seats.forEach(s -> seatOf.put(s.guestId(), s));
+        Map<UUID, Boolean> movable = new LinkedHashMap<>();
+        for (SeatRequirement r : locked.values()) {
+            if (answers.getOrDefault(r.guest(), RsvpStatus.NO_ANSWER) != RsvpStatus.ATTENDING) {
+                continue;
+            }
+            AssignmentRow seat = seatOf.get(r.guest().value());
+            if (seat == null || (startOver && !seat.needsAttention())) {
+                movable.put(r.guest().value(), r.needsSeat());
+            }
+        }
+        List<AssignmentRow> fixed = seats.stream().filter(s -> !movable.containsKey(s.guestId())).toList();
+        List<UUID> unseat = seats.stream().map(AssignmentRow::guestId).filter(movable::containsKey).toList();
+        Set<GuestId> fixedGuests = fixed.stream().map(a -> GuestId.of(a.guestId())).collect(Collectors.toSet());
+        fixedGuests.removeAll(details.keySet());
+        Map<GuestId, SeatingGuest> all = new LinkedHashMap<>(details);
+        all.putAll(guests.seatingGuests(wedding, fixedGuests));
+        SeatingModel model = SuggestionModels.build(tables, sql.venueItems(wedding.value()), all, movable, fixed,
+                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()));
+        SeatingChecker.Outcome outcome = withFamilies(wedding, SeatingChecker.validate(model, proposed), fixed, all);
+
+        suggestions.deleteAssignments(wedding.value(), unseat);                                    // L7
+        for (Map.Entry<UUID, UUID> seat : outcome.placed().entrySet()) {
+            try {
+                sql.insertAssignment(Ids.newId(), wedding.value(), plan.id(), seat.getValue(), seat.getKey(),   // L7
+                        movable.get(seat.getKey()), ctx.userId().value(), now);
+            } catch (DuplicateKeyException e) {
+                throw SeatingProblems.alreadySeated(seat.getKey());   // SEAT-4 backstop; can't happen under L6
+            }
+        }
+        if (suggestions.markApplied(wedding.value(), id, ctx.userId().value(), now) == 0) {
+            throw notReady(row.status());
+        }
+        int unseated = (int) unseat.stream().filter(g -> !outcome.placed().containsKey(g)).count();
+        audit.record(new AuditEntry(Optional.of(wedding), new Actor.User(ctx.userId()),
+                AuditAction.SEATING_SUGGESTION_APPLIED, Optional.of(new TargetRef("SEATING_SUGGESTION", id)),
+                new AuditDetails(Map.of("planId", plan.id()), Map.of("seated", outcome.placed().size(),
+                        "skipped", outcome.unplaced().size(), "unseated", unseated))));
+        return new ApplyResult(id, outcome.placed().size(), unseated, outcome.unplaced(), changed);
+    }
+
+    /**
+     * D-111 (PRD SEAT-24, CONCURRENCY §2a): the checker keeps a household at one table, but an infant
+     * may still be placed where no non-infant member of its household sits (its family not
+     * attending, or a household too big for one table). Such infants are left out with
+     * {@code RULE_CONFLICT}, judged against the seats after the apply (the fixed ones plus the
+     * placed ones). Runs under L6 on every table.
+     */
+    private SeatingChecker.Outcome withFamilies(WeddingId wedding, SeatingChecker.Outcome outcome,
+                                                List<AssignmentRow> fixed, Map<GuestId, SeatingGuest> details) {
+        Map<GuestId, UUID> after = new LinkedHashMap<>();
+        fixed.forEach(a -> after.put(GuestId.of(a.guestId()), a.tableId()));
+        outcome.placed().forEach((g, t) -> after.put(GuestId.of(g), t));
+        Set<HouseholdId> households = outcome.placed().keySet().stream()
+                .map(g -> details.get(GuestId.of(g)))
+                .filter(d -> d != null && d.ageGroup() == AgeGroup.INFANT)
+                .map(SeatingGuest::householdId)
+                .collect(Collectors.toSet());
+        if (households.isEmpty()) {
+            return outcome;
+        }
+        Map<HouseholdId, List<FamilyMember>> families = family.families(wedding, households);
+        Map<UUID, UUID> placed = new LinkedHashMap<>(outcome.placed());
+        List<SeatingChecker.Unplaced> unplaced = new ArrayList<>(outcome.unplaced());
+        for (Map.Entry<UUID, UUID> seat : outcome.placed().entrySet()) {
+            SeatingGuest d = details.get(GuestId.of(seat.getKey()));
+            if (d == null || d.ageGroup() != AgeGroup.INFANT) {
+                continue;
+            }
+            List<FamilyMember> members = families.getOrDefault(d.householdId(), List.of());
+            if (!FamilySeating.infantMaySitAt(members, after, seat.getValue())) {
+                placed.remove(seat.getKey());
+                unplaced.add(new SeatingChecker.Unplaced(seat.getKey(), UnplacedReason.RULE_CONFLICT));
+            }
+        }
+        return new SeatingChecker.Outcome(placed, unplaced);
+    }
+
+    private static void requireReady(SuggestionRow row) {
+        if (row.status() != Status.READY) {
+            throw notReady(row.status());
+        }
+    }
+
+    private static DomainProblem notReady(Status status) {
+        return new DomainProblem(ProblemType.SUGGESTION_NOT_READY, "This suggestion can't be applied.",
+                Map.of("suggestionStatus", status.name()));
+    }
+}

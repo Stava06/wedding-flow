@@ -24,11 +24,12 @@ export function rsvpPage(overrides: Partial<RsvpPage> = {}): RsvpPage {
     closed: false,
     deadline: '2027-04-30',
     householdName: 'The Levi family',
+    scope: 'HOUSEHOLD',
     plusOneAllowance: 1,
     rsvpVersion: 3,
     members: [
-      { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null },
-      { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null },
+      { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
+      { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
     ],
     mealOptions: [
       { id: FISH, name: 'Fish' },

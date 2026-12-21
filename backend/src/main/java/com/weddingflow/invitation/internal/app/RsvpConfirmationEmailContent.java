@@ -17,6 +17,8 @@ import org.springframework.web.util.HtmlUtils;
 import com.weddingflow.guest.GuestRsvp;
 import com.weddingflow.guest.GuestRsvp.RsvpHousehold;
 import com.weddingflow.guest.GuestRsvp.RsvpMember;
+import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql;
+import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql.PersonalRow;
 import com.weddingflow.invitation.internal.persistence.RsvpSql;
 import com.weddingflow.invitation.internal.persistence.RsvpSql.ResponseRow;
 import com.weddingflow.notification.EmailContentProvider;
@@ -37,24 +39,33 @@ import com.weddingflow.wedding.WeddingQueries.MealOptionRef;
  * HTML-escaped and wrapped in {@code <bdi>}.
  * {@code contentRef} is the household id. Cancels with {@code HOUSEHOLD_GONE} when the household
  * was deleted or anonymized, and {@code WEDDING_GONE} when the wedding no longer exists.
+ *
+ * <p>D-106: after an answer through a personal link, {@code contentRef} is the personal invitation
+ * id. The email then goes to that person, greets them by first name and lists only them and the
+ * plus-ones they bring ("Dana +1"); it cancels with {@code GUEST_GONE} when the personal link or
+ * the person is gone, erased or anonymized.
  */
 @Component
 class RsvpConfirmationEmailContent implements EmailContentProvider {
 
     static final String HOUSEHOLD_GONE = "HOUSEHOLD_GONE";
     static final String WEDDING_GONE = "WEDDING_GONE";
+    static final String GUEST_GONE = "GUEST_GONE";
 
     private final GuestRsvp guests;
+    private final PersonalInvitationSql personal;
     private final RsvpSql rsvp;
     private final WeddingQueries weddings;
 
-    RsvpConfirmationEmailContent(GuestRsvp guests, RsvpSql rsvp, WeddingQueries weddings) {
+    RsvpConfirmationEmailContent(GuestRsvp guests, PersonalInvitationSql personal, RsvpSql rsvp,
+                                 WeddingQueries weddings) {
         this.guests = guests;
+        this.personal = personal;
         this.rsvp = rsvp;
         this.weddings = weddings;
     }
 
-    /** CONCURRENCY §14: one pending confirmation per household. */
+    /** CONCURRENCY §14: one pending confirmation per household (or per personal link, D-106). */
     static String coalesceKey(UUID household) {
         return "rsvp-confirm:" + household;
     }
@@ -71,12 +82,22 @@ class RsvpConfirmationEmailContent implements EmailContentProvider {
         if (wedding.isEmpty()) {
             return new RenderOutcome.Cancel(WEDDING_GONE);
         }
-        Optional<RsvpHousehold> household = guests.household(request.weddingId(), HouseholdId.of(request.contentRef()))
+        Optional<PersonalRow> link = personal.find(request.weddingId().value(), request.contentRef());
+        UUID householdId = link.map(PersonalRow::householdId).orElse(request.contentRef());
+        Optional<RsvpHousehold> household = guests.household(request.weddingId(), HouseholdId.of(householdId))
                 .filter(h -> !h.anonymized());
         if (household.isEmpty()) {
-            return new RenderOutcome.Cancel(HOUSEHOLD_GONE);
+            return new RenderOutcome.Cancel(link.isPresent() ? GUEST_GONE : HOUSEHOLD_GONE);
         }
-        Map<UUID, ResponseRow> answers = rsvp.householdResponses(request.weddingId().value(), request.contentRef())
+        Optional<RsvpMember> self = link.filter(l -> l.anonymizedAt() == null)
+                .flatMap(l -> household.get().members().stream()
+                        .filter(m -> m.id().value().equals(l.guestId()) && !m.erased()).findFirst());
+        if (link.isPresent() && self.isEmpty()) {
+            return new RenderOutcome.Cancel(GUEST_GONE);
+        }
+        Map<UUID, String> names = household.get().members().stream()
+                .collect(Collectors.toMap(m -> m.id().value(), RsvpMember::firstName));
+        Map<UUID, ResponseRow> answers = rsvp.householdResponses(request.weddingId().value(), householdId)
                 .stream().collect(Collectors.toMap(ResponseRow::guestId, r -> r));
         Map<UUID, String> meals = weddings.mealOptions(request.weddingId()).stream()
                 .collect(Collectors.toMap(MealOptionRef::id, MealOptionRef::name));
@@ -85,10 +106,18 @@ class RsvpConfirmationEmailContent implements EmailContentProvider {
         String couple = w.partner1() + w.partner2().map(p -> (hebrew ? " ו" : " & ") + p).orElse("");
         String date = w.eventDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
                 .withLocale(hebrew ? Locale.forLanguageTag("he") : Locale.ENGLISH));
-        String name = household.get().displayName();
+        String name = self.map(RsvpMember::firstName).orElse(household.get().displayName());
+        // D-106: one adult's own link; D-112: a solo guest. Both speak to the one person.
+        boolean onePerson = self.isPresent() || household.get().solo();
         StringBuilder text = new StringBuilder();
         StringBuilder html = new StringBuilder(hebrew ? "<div dir=\"rtl\" lang=\"he\">\n" : "");
-        if (hebrew) {
+        if (hebrew && onePerson) {
+            // Draft Hebrew, gender-neutral greeting (D-106, D-112).
+            text.append("שלום ").append(name).append(",\n\nתודה! אלה התשובות שלך לחתונה של ").append(couple)
+                    .append(" (").append(date).append("):\n\n");
+            html.append("<p>שלום ").append(bdi(name)).append(",</p>\n<p>תודה! אלה התשובות שלך לחתונה של ")
+                    .append(bdi(couple)).append(" (").append(escape(date)).append("):</p>\n<ul>\n");
+        } else if (hebrew) {
             text.append(name).append(" היקרים,\n\nתודה! אלה התשובות שלכם לחתונה של ").append(couple).append(" (")
                     .append(date).append("):\n\n");
             html.append("<p>").append(bdi(name)).append(" היקרים,</p>\n<p>תודה! אלה התשובות שלכם לחתונה של ")
@@ -100,10 +129,10 @@ class RsvpConfirmationEmailContent implements EmailContentProvider {
                     + "wedding of ").append(bdi(couple)).append(" (").append(escape(date)).append("):</p>\n<ul>\n");
         }
         for (RsvpMember m : household.get().members()) {
-            if (m.erased()) {
+            if (m.erased() || self.isPresent() && !inScope(m, self.get())) {
                 continue;
             }
-            String member = m.firstName() + m.lastName().map(l -> " " + l).orElse("");
+            String member = label(m, names);
             Optional<ResponseRow> answer = Optional.ofNullable(answers.get(m.id().value()));
             String status = status(answer, hebrew);
             Optional<String> meal = meal(answer, meals);
@@ -118,10 +147,23 @@ class RsvpConfirmationEmailContent implements EmailContentProvider {
                 : "You can change your answers until the RSVP deadline through the link in your invitation.";
         text.append('\n').append(outro).append('\n');
         html.append("</ul>\n<p>").append(escape(outro)).append("</p>\n").append(hebrew ? "</div>\n" : "");
-        String subject = (hebrew ? "התשובות שלכם לחתונה של " : "Your RSVP for the wedding of ")
+        String subject = (hebrew ? (onePerson ? "התשובות שלך לחתונה של " : "התשובות שלכם לחתונה של ")
+                : "Your RSVP for the wedding of ")
                 + couple.replaceAll("[\\r\\n]+", " ");
         return new RenderOutcome.Render(subject, text.toString(), html.toString(),
                 weddings.guestReplyTo(request.weddingId()));   // A-09, D-85
+    }
+
+    /** D-106: a personal link's summary covers the person and the plus-ones they bring. */
+    private static boolean inScope(RsvpMember m, RsvpMember self) {
+        return m.id().equals(self.id()) || m.broughtBy().filter(self.id()::equals).isPresent();
+    }
+
+    /** A plus-one brought by a member reads "Dana +1" (D-106); everyone else by full name. */
+    private static String label(RsvpMember m, Map<UUID, String> firstNames) {
+        String full = m.firstName() + m.lastName().map(l -> " " + l).orElse("");
+        return m.broughtBy().map(b -> firstNames.get(b.value()))
+                .map(bringer -> full + " (" + bringer + " +1)").orElse(full);
     }
 
     private static String status(Optional<ResponseRow> answer, boolean hebrew) {

@@ -46,6 +46,15 @@ export async function downloadGuestExport(weddingId: string, timeZone: string): 
   saveTextFile(csv, `guests-${todayIn(timeZone)}.csv`);
 }
 
+/**
+ * D-112: the automatic name the server gives a solo guest's household, "First Last" (or the first
+ * name alone), so a group named after its only person can be shown as just that person.
+ */
+export function soloName(person: { firstName: string; lastName: string | null }): string {
+  const last = person.lastName?.trim() ?? '';
+  return last === '' ? person.firstName.trim() : `${person.firstName.trim()} ${last}`;
+}
+
 /** A person's name for display; "Erased guest" for anonymized records (UX.md §6.6). */
 export function usePersonName() {
   const { t } = useI18n();

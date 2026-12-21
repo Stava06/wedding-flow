@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { Button, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover } from 'react-aria-components';
 import type { SeatingGuest } from '../../api/generated/model';
+import { soloName } from '../../api/guests';
 import { normalizeSearch } from '../../api/seating';
 import { rowButton, secondaryButton } from '../../components/buttons';
 import { TextInput } from '../../components/fields';
@@ -90,8 +91,8 @@ function WaitingGuest({ guest }: { guest: SeatingGuest }) {
 /**
  * The unseated attending guests (UX.md §6.10): search (case- and accent-insensitive, in memory),
  * a tag filter, grouped by household with "Seat household together…". A household's members who
- * haven't answered yet are listed greyed with it (D-100). Dropping a seated guest's chip here
- * unseats them.
+ * haven't answered yet are listed greyed with it (D-100). A solo guest is listed as just the person
+ * (D-112). Dropping a seated guest's chip here unseats them.
  */
 export function UnseatedPanel() {
   const { t, locale } = useI18n();
@@ -206,58 +207,70 @@ export function UnseatedPanel() {
         filtered && <p className="text-fg-muted">{t('seating.unseated.noMatch')}</p>
       ) : (
         <ul className="flex flex-col gap-3" aria-label={t('seating.unseated.listLabel')}>
-          {groups.map(([householdId, { name, members, waiting }]) => (
-            <li key={householdId} className="flex flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                {canEdit && members.length > 0 && (
-                  <input
-                    type="checkbox"
-                    className="size-4 accent-accent"
-                    aria-label={t('seating.group.select', { household: name })}
-                    checked={picked.has(householdId)}
-                    onChange={(event) => {
-                      const checked = event.target.checked;
-                      setPicked((current) => {
-                        const next = new Set(current);
-                        if (checked) next.add(householdId);
-                        else next.delete(householdId);
-                        return next;
-                      });
-                    }}
-                  />
+          {groups.map(([householdId, { name, members, waiting }]) => {
+            // D-112: a solo guest (their group is named after them) shows as just the person: no
+            // group heading repeating the name, and no "Seat together".
+            const only = members.length + waiting.length === 1 ? (members[0] ?? waiting[0]) : undefined;
+            const solo = only !== undefined && soloName(only) === name;
+            return (
+              <li key={householdId} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {canEdit && members.length > 0 && (
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-accent"
+                      aria-label={t('seating.group.select', { household: name })}
+                      checked={picked.has(householdId)}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setPicked((current) => {
+                          const next = new Set(current);
+                          if (checked) next.add(householdId);
+                          else next.delete(householdId);
+                          return next;
+                        });
+                      }}
+                    />
+                  )}
+                  {solo ? (
+                    <div className="min-w-0 grow basis-label-min">{members.length > 0 ? <GuestChip guest={only} /> : <WaitingGuest guest={only} />}</div>
+                  ) : (
+                    <h3 className="min-w-0 grow basis-label-min text-sm font-semibold break-words">
+                      <bdi>{name}</bdi>
+                    </h3>
+                  )}
+                  {canEdit && members.length > 0 && members.length + waiting.length > 1 && (
+                    <SeatTogether householdName={name} members={members} waiting={waiting.length} />
+                  )}
+                  {canEdit && members.length > 0 && (
+                    <Button
+                      aria-label={t('seating.group.forHouseholdLabel', { household: name })}
+                      onPress={() => {
+                        openGroup({ kind: 'households', households: [{ id: householdId, name }] });
+                      }}
+                      className={rowButton}
+                    >
+                      {t('seating.group.forHousehold')}
+                    </Button>
+                  )}
+                </div>
+                {!solo && (
+                  <ul className="flex flex-wrap gap-1" aria-label={t('seating.unseated.householdLabel', { household: name })}>
+                    {members.map((guest) => (
+                      <li key={guest.guestId} className="max-w-full">
+                        <GuestChip guest={guest} />
+                      </li>
+                    ))}
+                    {waiting.map((guest) => (
+                      <li key={guest.guestId} className="max-w-full">
+                        <WaitingGuest guest={guest} />
+                      </li>
+                    ))}
+                  </ul>
                 )}
-                <h3 className="min-w-0 flex-1 text-sm font-semibold">
-                  <bdi>{name}</bdi>
-                </h3>
-                {canEdit && members.length > 0 && members.length + waiting.length > 1 && (
-                  <SeatTogether householdName={name} members={members} waiting={waiting.length} />
-                )}
-                {canEdit && members.length > 0 && (
-                  <Button
-                    aria-label={t('seating.group.forHouseholdLabel', { household: name })}
-                    onPress={() => {
-                      openGroup({ kind: 'households', households: [{ id: householdId, name }] });
-                    }}
-                    className={rowButton}
-                  >
-                    {t('seating.group.forHousehold')}
-                  </Button>
-                )}
-              </div>
-              <ul className="flex flex-wrap gap-1" aria-label={t('seating.unseated.householdLabel', { household: name })}>
-                {members.map((guest) => (
-                  <li key={guest.guestId} className="max-w-full">
-                    <GuestChip guest={guest} />
-                  </li>
-                ))}
-                {waiting.map((guest) => (
-                  <li key={guest.guestId} className="max-w-full">
-                    <WaitingGuest guest={guest} />
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
       <p className="text-sm text-fg-muted">{t('seating.unseated.footer')}</p>

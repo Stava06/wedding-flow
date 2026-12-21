@@ -1,0 +1,256 @@
+package com.weddingflow.seating.internal.web;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
+
+import com.weddingflow.seating.internal.app.SeatingPreferencesService.PinView;
+import com.weddingflow.seating.internal.app.SeatingPreferencesService.PreferencesView;
+import com.weddingflow.seating.internal.app.SeatingPreferencesService.RuleView;
+import com.weddingflow.seating.internal.app.SeatingPreferencesService.SubjectRef;
+import com.weddingflow.seating.internal.app.SeatingPreferencesService.SubjectView;
+import com.weddingflow.seating.internal.app.SeatingSuggestionService.ApplyResult;
+import com.weddingflow.seating.internal.app.SeatingSuggestionService.SuggestionList;
+import com.weddingflow.seating.internal.app.SeatingSuggestionService.SuggestionView;
+import com.weddingflow.seating.internal.app.SuggestionDraft;
+import com.weddingflow.seating.internal.domain.VenueItemKind;
+import com.weddingflow.seating.internal.domain.suggest.RuleKind;
+import com.weddingflow.seating.internal.domain.suggest.SubjectType;
+import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
+import com.weddingflow.seating.internal.domain.suggest.UnplacedReason;
+
+/** Request and response bodies of the AI seating suggestion endpoints (API.md §B9a; SEAT-18…23). */
+final class SuggestionDtos {
+
+    private SuggestionDtos() {
+    }
+
+    // ---- preferences: instructions, rules, pins -----------------------------------------------------
+
+    @Schema(name = "SeatingSubject", description = "A guest, a household or a tag (D-104)")
+    record SubjectResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) SubjectType type,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "The display name; null when the subject was deleted (the rule then does nothing)")
+            String label) {
+
+        static SubjectResponse of(SubjectView s) {
+            return new SubjectResponse(s.type(), s.id(), s.label());
+        }
+    }
+
+    @Schema(name = "SeatingRule")
+    record SeatingRuleResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) RuleKind kind,
+            @Schema(requiredMode = RequiredMode.REQUIRED) SubjectResponse a,
+            @Schema(requiredMode = RequiredMode.REQUIRED) SubjectResponse b,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt) {
+
+        static SeatingRuleResponse of(RuleView r) {
+            return new SeatingRuleResponse(r.id(), r.kind(), SubjectResponse.of(r.a()), SubjectResponse.of(r.b()),
+                    r.createdAt());
+        }
+    }
+
+    @Schema(name = "SeatingPin", description = "Exactly one of tableId and venueItemId is set")
+    record SeatingPinResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) SubjectResponse subject,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}) Integer tableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) UUID venueItemId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) VenueItemKind venueItemKind,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String venueItemLabel,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt) {
+
+        static SeatingPinResponse of(PinView p) {
+            return new SeatingPinResponse(p.id(), SubjectResponse.of(p.subject()), p.tableId(), p.tableNumber(),
+                    p.venueItemId(), p.venueItem() == null ? null : p.venueItem().kind(),
+                    p.venueItem() == null ? null : p.venueItem().label(), p.createdAt());
+        }
+    }
+
+    @Schema(name = "SeatingPreferences")
+    record SeatingPreferencesResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, maxLength = 2000,
+                    description = "Free-text instructions for the AI only (D-104); never enforced as a rule")
+            String instructions,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The plan's version; send it back with updateSeatingPreferences") long version,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<SeatingRuleResponse> rules,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<SeatingPinResponse> pins,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "False when the server has no Claude API key: hide the Suggest button")
+            boolean aiSuggestionsAvailable) {
+
+        static SeatingPreferencesResponse of(PreferencesView v) {
+            return new SeatingPreferencesResponse(v.instructions(), v.planVersion(),
+                    v.rules().stream().map(SeatingRuleResponse::of).toList(),
+                    v.pins().stream().map(SeatingPinResponse::of).toList(), v.aiSuggestionsAvailable());
+        }
+    }
+
+    @Schema(name = "UpdateSeatingPreferencesRequest")
+    record UpdateSeatingPreferencesRequest(
+            @Schema(types = {"string", "null"}, maxLength = 2000,
+                    description = "Line feeds allowed; blank or null clears it. Don't put personal details here: "
+                            + "it is sent to the AI provider (D-102).") String instructions,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The plan's version; 0 before the plan exists") long version) {
+    }
+
+    @Schema(name = "SeatingSubjectRef")
+    record SubjectRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED) SubjectType type,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id) {
+
+        SubjectRef ref() {
+            return new SubjectRef(type, id);
+        }
+    }
+
+    @Schema(name = "CreateSeatingRuleRequest")
+    record CreateSeatingRuleRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED) RuleKind kind,
+            @Schema(requiredMode = RequiredMode.REQUIRED) SubjectRequest a,
+            @Schema(requiredMode = RequiredMode.REQUIRED) SubjectRequest b) {
+    }
+
+    @Schema(name = "CreateSeatingPinRequest", description = "Give exactly one of tableId and venueItemId")
+    record CreateSeatingPinRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED) SubjectRequest subject,
+            UUID tableId,
+            UUID venueItemId) {
+    }
+
+    // ---- suggestions --------------------------------------------------------------------------------
+
+    @Schema(name = "CreateSeatingSuggestionRequest")
+    record CreateSeatingSuggestionRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "FILL_EMPTY seats only unseated attending guests around the current seats; "
+                            + "START_OVER proposes a new plan, keeping needs-attention seats (D-103)")
+            SuggestionMode mode) {
+    }
+
+    @Schema(name = "SeatingSuggestionSeat")
+    record SuggestedSeatResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"},
+                    description = "Null when the table was deleted since") Integer tableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "Where the guest sits now; null when unseated") UUID currentTableId) {
+    }
+
+    @Schema(name = "SeatingSuggestionUnplaced")
+    record UnplacedResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UnplacedReason reason,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, maxLength = 300,
+                    description = "The AI's reason, when it left the guest out itself") String note) {
+    }
+
+    @Schema(name = "SeatingSuggestionTableNote")
+    record TableNoteResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}) Integer tableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED, maxLength = 300) String note) {
+    }
+
+    @Schema(name = "SeatingSuggestion",
+            description = "PENDING → RUNNING → READY | FAILED; READY → APPLIED. The draft fields are set for READY "
+                    + "and APPLIED only; poll getSeatingSuggestion every 2–3 s while PENDING or RUNNING.")
+    record SeatingSuggestionResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    allowableValues = {"PENDING", "RUNNING", "READY", "FAILED", "APPLIED"}) String status,
+            @Schema(requiredMode = RequiredMode.REQUIRED) SuggestionMode mode,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "Set when FAILED; PROBLEM_TYPES.md §6a lists the codes") String errorCode,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, maxLength = 1000)
+            String summary,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "READY only: tables or seats changed since the draft was made") boolean planChanged,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<SuggestedSeatResponse> assignments,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<UnplacedResponse> unplaced,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<TableNoteResponse> tableNotes,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Guests the rule checker removed from the AI's proposal or seated itself")
+            int repaired,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant finishedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant appliedAt) {
+
+        static SeatingSuggestionResponse of(SuggestionView v) {
+            SuggestionDraft draft = v.draft().orElse(null);
+            List<SuggestedSeatResponse> seats = draft == null ? List.of() : draft.assignments().stream()
+                    .map(s -> new SuggestedSeatResponse(s.guestId(), s.tableId(), v.tableNumbers().get(s.tableId()),
+                            v.currentTables().get(s.guestId())))
+                    .toList();
+            List<UnplacedResponse> unplaced = draft == null ? List.of() : draft.unplaced().stream()
+                    .map(u -> new UnplacedResponse(u.guestId(), u.reason(), u.note())).toList();
+            List<TableNoteResponse> notes = draft == null ? List.of() : draft.tableNotes().stream()
+                    .map(n -> new TableNoteResponse(n.tableId(), v.tableNumbers().get(n.tableId()), n.note()))
+                    .toList();
+            return new SeatingSuggestionResponse(v.row().id(), v.status().name(), v.row().mode(), v.errorCode(),
+                    v.row().summary(), v.planChanged(), seats, unplaced, notes, draft == null ? 0 : draft.repaired(),
+                    v.row().createdAt(), v.row().finishedAt(), v.row().appliedAt());
+        }
+    }
+
+    @Schema(name = "SeatingSuggestionSummary")
+    record SuggestionSummaryResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    allowableValues = {"PENDING", "RUNNING", "READY", "FAILED", "APPLIED"}) String status,
+            @Schema(requiredMode = RequiredMode.REQUIRED) SuggestionMode mode,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String errorCode,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant finishedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant appliedAt) {
+    }
+
+    @Schema(name = "SeatingSuggestionList")
+    record SeatingSuggestionListResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean aiSuggestionsAvailable,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Newest first, at most 10")
+            List<SuggestionSummaryResponse> items) {
+
+        static SeatingSuggestionListResponse of(SuggestionList list) {
+            return new SeatingSuggestionListResponse(list.available(), list.items().stream()
+                    .map(v -> new SuggestionSummaryResponse(v.row().id(), v.status().name(), v.row().mode(),
+                            v.errorCode(), v.row().createdAt(), v.row().finishedAt(), v.row().appliedAt()))
+                    .toList());
+        }
+    }
+
+    @Schema(name = "SeatingSuggestionSkipped")
+    record SkippedResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UnplacedReason reason) {
+    }
+
+    @Schema(name = "AppliedSeatingSuggestion")
+    record AppliedSuggestionResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID suggestionId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Seats written") int seated,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "START_OVER: seats removed and not given back") int unseated,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Draft seats that no longer hold under the current plan, and why")
+            List<SkippedResponse> skipped,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean planChanged) {
+
+        static AppliedSuggestionResponse of(ApplyResult r) {
+            return new AppliedSuggestionResponse(r.suggestionId(), r.seated(), r.unseated(),
+                    r.skipped().stream().map(s -> new SkippedResponse(s.guest(), s.reason())).toList(),
+                    r.planChanged());
+        }
+    }
+}

@@ -37,6 +37,13 @@ public interface GuestRsvp {
     GuestId addPlusOne(WeddingId wedding, HouseholdId household, PlusOneDetails details);
 
     /**
+     * D-106: as {@link #addPlusOne(WeddingId, HouseholdId, PlusOneDetails)}, brought by
+     * {@code broughtBy} (a member of the same household; empty = the household's pool). The caller
+     * has checked the bringer's own allowance under the same L3.
+     */
+    GuestId addPlusOne(WeddingId wedding, HouseholdId household, PlusOneDetails details, Optional<GuestId> broughtBy);
+
+    /**
      * Updates a {@code PLUS_ONE} member's name and age group (L4 {@code FOR NO KEY UPDATE}, the
      * household re-checked). {@code false} when it is no longer a plus-one of this household. An
      * infant keeps its seat requirement; anyone else needs a seat (D-19).
@@ -50,6 +57,12 @@ public interface GuestRsvp {
      */
     boolean removePlusOne(WeddingId wedding, HouseholdId household, GuestId guest);
 
+    /**
+     * D-106: a member's own email address (the RSVP confirmation of a personal link goes to the
+     * person). Empty without one, or when the guest isn't a member of the wedding.
+     */
+    Optional<String> contactOf(WeddingId wedding, GuestId guest);
+
     /** The contact address is PII: {@code toString} never prints it. */
     record RsvpHousehold(HouseholdId id, String displayName, int plusOneAllowance, Optional<String> contactEmail,
                          boolean anonymized, List<RsvpMember> members) {
@@ -58,15 +71,33 @@ public interface GuestRsvp {
             members = List.copyOf(members);
         }
 
+        /**
+         * D-112: the invitation is for one person: exactly one member who is neither a plus-one nor
+         * erased. Guest-facing text (the RSVP page, the emails) then speaks to that person ("you")
+         * and never says "household"; the plus-ones they name are their guests.
+         */
+        public boolean solo() {
+            return members.stream().filter(m -> !m.erased() && m.origin() != GuestOrigin.PLUS_ONE).count() == 1;
+        }
+
         @Override
         public String toString() {
             return "RsvpHousehold[id=" + id + ", members=" + members.size() + "]";
         }
     }
 
-    /** {@code erased}: anonymized by an erasure (PRV-3); the RSVP form leaves such members alone. */
+    /**
+     * {@code erased}: anonymized by an erasure (PRV-3); the RSVP form leaves such members alone.
+     * {@code plusOneAllowance} and {@code broughtBy} are D-106's (the member's own allowance; the
+     * bringer of a plus-one, empty for the household pool's plus-ones and for everyone else).
+     */
     record RsvpMember(GuestId id, String firstName, Optional<String> lastName, AgeGroup ageGroup, GuestOrigin origin,
-                      boolean erased) {
+                      boolean erased, int plusOneAllowance, Optional<GuestId> broughtBy) {
+
+        public RsvpMember(GuestId id, String firstName, Optional<String> lastName, AgeGroup ageGroup,
+                          GuestOrigin origin, boolean erased) {
+            this(id, firstName, lastName, ageGroup, origin, erased, 0, Optional.empty());
+        }
 
         @Override
         public String toString() {

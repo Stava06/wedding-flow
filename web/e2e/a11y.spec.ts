@@ -102,6 +102,15 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: 'new solo guest (D-112)',
+    path: `/weddings/${WEDDING_ID}/guests/new`,
+    setup: (bff) => bff.addWedding(),
+    ready: async (page) => {
+      await page.getByRole('button', { name: 'Add guest' }).click();
+      await expect(page.getByRole('heading', { name: /problems? to fix/ })).toBeVisible();
+    },
+  },
+  {
     name: 'household editor with the guest panel',
     path: `/weddings/${WEDDING_ID}/guests`,
     setup: (bff) => {

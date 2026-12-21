@@ -77,7 +77,29 @@ class GuestQueriesService implements GuestQueries {
                         r.firstName(), Optional.ofNullable(r.lastName()), r.ageGroup(), r.needsSeat(),
                         Optional.ofNullable(r.email()), Optional.ofNullable(r.phone()), r.tags(),
                         Optional.ofNullable(r.householdEmail()), Optional.ofNullable(r.householdPhone()),
-                        r.plusOneAllowance(), Optional.ofNullable(r.notes()), r.origin()))
+                        r.plusOneAllowance(), Optional.ofNullable(r.notes()), r.origin(), r.guestPlusOneAllowance(),
+                        Optional.ofNullable(r.broughtByName())))
                 .toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public List<Member> members(WeddingId wedding, Collection<HouseholdId> households) {
+        return sql.membersOf(wedding.value(), households.stream().map(HouseholdId::value).toList()).stream()
+                .map(GuestQueriesService::member)
+                .toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Optional<Member> member(WeddingId wedding, GuestId guest) {
+        return sql.guestsById(wedding.value(), List.of(guest.value())).stream().findFirst()
+                .map(GuestQueriesService::member);
+    }
+
+    private static Member member(GuestSql.GuestRow g) {
+        return new Member(GuestId.of(g.id()), HouseholdId.of(g.householdId()), g.firstName(),
+                Optional.ofNullable(g.lastName()), g.ageGroup(), g.origin(), g.anonymized(),
+                Optional.ofNullable(g.email()), g.plusOneAllowance());
     }
 }

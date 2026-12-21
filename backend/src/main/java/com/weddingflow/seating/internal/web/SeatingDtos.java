@@ -172,11 +172,15 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Group members without an attending answer")
             int skippedNotAttending,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Group members who already had a seat")
-            int skippedAlreadySeated) {
+            int skippedAlreadySeated,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Infants left out because no one from their household is seated with them (D-111)")
+            int skippedInfantsWithoutFamily) {
 
         static GroupTablesResponse of(GroupResult result) {
             return new GroupTablesResponse(result.tables().stream().map(SeatingTableResponse::of).toList(),
-                    result.seatedGuestIds(), result.skippedNotAttending(), result.skippedAlreadySeated());
+                    result.seatedGuestIds(), result.skippedNotAttending(), result.skippedAlreadySeated(),
+                    result.skippedInfantsWithoutFamily());
         }
     }
 
@@ -309,14 +313,19 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID tableId,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, format = "int32",
                     description = "The seat's table number (D-98)") Integer tableNumber,
-            @Schema(requiredMode = RequiredMode.REQUIRED) List<TagRefResponse> tags) {
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<TagRefResponse> tags,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-106: the member who brought this plus-one, else null") UUID broughtByGuestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName) {
 
         static SeatingGuestResponse of(GuestView view) {
             SeatingGuest g = view.guest();
             return new SeatingGuestResponse(g.id().value(), g.firstName(), g.lastName().orElse(null),
                     g.householdId().value(), g.householdName(), g.ageGroup(), g.needsSeat(), view.rsvpStatus(),
                     view.tableId().orElse(null), view.tableNumber().orElse(null),
-                    g.tags().stream().map(t -> new TagRefResponse(t.id(), t.name())).toList());
+                    g.tags().stream().map(t -> new TagRefResponse(t.id(), t.name())).toList(),
+                    g.broughtBy().map(b -> b.value()).orElse(null), g.broughtByName().orElse(null));
         }
     }
 

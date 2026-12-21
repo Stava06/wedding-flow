@@ -17,6 +17,7 @@ import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { AddEmailLink, FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, useInvitationActions, type InvitationAction } from './InvitationActions';
+import { isSolo } from '../guests/guestForms';
 
 const SORTS = ['householdName', 'lastSentAt,desc', 'lastRespondedAt,desc'] as const;
 const SEARCH_MIN = 2;
@@ -95,7 +96,7 @@ export function InvitationMenu({ invitation, open }: { invitation: Invitation; o
             {t('invitations.action.history')}
           </MenuItem>
           <MenuItem id="household" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItem}>
-            {t('invitations.action.household')}
+            {isSolo(invitation.memberCount) ? t('invitations.action.guest') : t('invitations.action.household')}
           </MenuItem>
         </Menu>
       </Popover>
@@ -257,7 +258,7 @@ export function InvitationsPage() {
       )}
 
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-field-min">
           <TextInput
             id="invitation-search"
             label={t('invitations.search')}
@@ -365,8 +366,8 @@ export function InvitationsPage() {
           <p className="text-fg-muted" aria-live="polite">
             {t('invitations.count', { count: total })}
           </p>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-start">
+          <div className="relative overflow-x-auto">
+            <table className="w-full border-collapse text-start [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
               <caption className="sr-only">{t('invitations.tableCaption')}</caption>
               <thead>
                 <tr className="border-b border-line-strong text-start text-sm text-fg-muted">

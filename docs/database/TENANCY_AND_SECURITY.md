@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-21 (V14 tables in §3.2 and §5.3) |
 | Decisions applied | D-04, D-10, D-14, D-20, **D-21**, D-22; [ADR-003](../adr/ADR-003-multi-tenancy.md); accepted [ADR-008](../adr/ADR-008-migrations-and-db-roles.md), [ADR-009](../adr/ADR-009-database-tenant-isolation.md) |
 | Tables referenced | [DATABASE_DESIGN](DATABASE_DESIGN.md) |
 
@@ -53,6 +53,8 @@ The public RSVP body contains guest ids, which are client-supplied. Composite FK
 
 A database backstop is possible: `FOREIGN KEY (wedding_id, household_id, guest_id) REFERENCES guest.guest (wedding_id, household_id, id)` with a matching `UNIQUE` on `guest.guest`. But it targets neither a primary key nor a `(wedding_id, id)` key, so it falls outside **D-20** as worded. **Decided (D-32): adopted** as the single exception to D-20; see DATABASE_DESIGN `guest.guest` for the DDL. The application check stays, so the API returns a clean error before the FK would fire at commit. Because of this FK, moving a guest between households (GST-8) must change the guest's answer in the same transaction, which is what the `GuestHouseholdChanged` in-transaction event does: D-27 deleted it; since D-100 (2026-12-21) it re-attaches the answer to the target household, so the answer moves with the guest.
 
+**D-106, personal links.** A personal link narrows this further: under the household lock, the save re-reads the household and accepts answers only for the link's own person and the plus-ones that person brought; any other member's id → 409 `stale-rsvp`. `invitation.personal_invitation` carries the same D-32-style deferrable FK `(wedding_id, household_id, guest_id) → guest.guest`, so a personal link can't point at a guest outside its household, and a plus-one's `brought_by_guest_id` has a same-household FK `(wedding_id, household_id, brought_by_guest_id) → guest.guest (wedding_id, household_id, id)` (V15).
+
 ### 2.3 Constraint checks bypass RLS: the covert-channel review
 "Referential integrity checks, such as unique or primary key constraints and foreign key references, always bypass row security" [PG: ddl-rowsecurity]; the FK check runs as the referenced table's owner (`ri_triggers.c`, REL_18_STABLE: "we'll do the check as that table's owner"). This is what makes cross-module FKs work under RLS. It also opens existence oracles, reviewed here:
 
@@ -95,7 +97,7 @@ GRANT EXECUTE ON FUNCTION platform.ctx_wedding_id(), platform.ctx_user_id() TO w
 - `wedding_id = NULL` is never true, so a missing context matches nothing in `USING` and fails every `WITH CHECK`.
 
 ### 3.2 Policy template for wedding-owned tables
-Applied to: `wedding.meal_option`, `wedding.member_invite`, `guest.household`, `guest.guest`, `guest.tag`, `guest.guest_tag`, `guest.import_batch`, `invitation.invitation`, `invitation.rsvp_response`, `invitation.rsvp_submission`, `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13 ships its own policy, as every table after V11 must), `notification.email_message`, `notification.email_attempt`, `platform.idempotency_key`.
+Applied to: `wedding.meal_option`, `wedding.member_invite`, `guest.household`, `guest.guest`, `guest.tag`, `guest.guest_tag`, `guest.import_batch`, `invitation.invitation`, `invitation.rsvp_response`, `invitation.rsvp_submission`, `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13 ships its own policy, as every table after V11 must), `seating.seating_rule`, `seating.seating_pin`, `seating.seating_suggestion` (V14, the AI seating suggestion, D-101…D-104), `notification.email_message`, `notification.email_attempt`, `platform.idempotency_key`.
 
 ```sql
 ALTER TABLE guest.guest ENABLE ROW LEVEL SECURITY;
@@ -201,6 +203,8 @@ GRANT EXECUTE ON FUNCTION invitation.resolve_invitation_token(bytea) TO wf_app;
 ```
 Flow: hash the presented token in Java → call the function → if there's no row, return the generic `invalid-invitation` 404 → otherwise bind `WeddingContext(wedding_id)` and run the rest of the request under normal RLS. INV-7 (wedding not `PLANNING`) is checked by the app through `WeddingQueries` **after** the context is set, and gets the same generic 404. Keeping the status check out of the function keeps the `invitation` function from reading the `wedding` schema.
 
+**D-106 (V16):** `invitation.resolve_personal_invitation_token(bytea)` is the same shape for personal links: it returns `(wedding_id, personal_invitation_id, invitation_id, household_id, guest_id, token_generation)` for a 32-byte hash of a live (not revoked, not anonymized) personal link, with the same owner, `search_path`, and `EXECUTE` for `wf_app` only. The filter calls it only after the household lookup found nothing, so an invalid link costs two index lookups and still answers the same generic 404.
+
 ### 4.2 Co-owner invite lookup (IAM-6, HLD §8.5)
 ```sql
 CREATE FUNCTION wedding.resolve_member_invite_token(p_token_hash bytea)
@@ -276,6 +280,8 @@ After claiming, the worker handles each message in its own transaction with `app
 
 **Event-driven work** (`RsvpSubmitted`, `WeddingRetentionDue`, `EmailDispatched`, …) needs no function: every durable event carries `weddingId` (HLD §6), and the listener binds it before touching data.
 
+**The AI seating suggestion run** (V14, D-101) is the same: it starts after the creating transaction commits, on a virtual thread, with the wedding id it was given, and binds it with `TenantContext.callAs` around each of its two short transactions (read the plan, store the draft); the AI call in between holds no connection and no context. Stale runs are failed lazily, by the wedding's own next request, so no cross-tenant sweep or definer function is needed.
+
 ---
 
 ## 5. Database roles and GRANTs
@@ -336,7 +342,8 @@ No `CREATE` on any schema for `wf_app` or `wf_readonly`. No `ALTER DEFAULT PRIVI
 | `invitation.invitation` | S I U D | S | |
 | `invitation.rsvp_response` | S I U D | S | |
 | `invitation.rsvp_submission` | S I U D | S | U: scrub (PRV-3); D: retention |
-| `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13) | S I U D | S | |
+| `invitation.personal_invitation` (V16, D-106) | S I U D | S | D: switch off, guest deleted or moved to a household without personal links; cascades with the household's invitation |
+| `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13), `seating.seating_rule`, `seating.seating_pin`, `seating.seating_suggestion` (V14) | S I U D | S | |
 | `notification.email_message` | S I U D | S | D: `cancelAll` on wedding deletion |
 | `notification.email_attempt` | S I | S | append-only; D by cascade from `email_message` (runs as the owner) |
 | `audit.audit_entry` | **I** | S | append-only by privilege (PRV-5) |

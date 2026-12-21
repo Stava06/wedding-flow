@@ -1,7 +1,6 @@
 # WeddingFlow
 
 [![CI](https://github.com/Stava06/wedding-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/Stava06/wedding-flow/actions/workflows/ci.yml)
-[![Web](https://github.com/Stava06/wedding-flow/actions/workflows/web.yml/badge.svg)](https://github.com/Stava06/wedding-flow/actions/workflows/web.yml)
 [![Claude PR review](https://github.com/Stava06/wedding-flow/actions/workflows/claude-review.yml/badge.svg)](https://github.com/Stava06/wedding-flow/actions/workflows/claude-review.yml)
 
 > **Status:** planning is complete and Phase 6 (Foundation) is in progress; see [Project status](docs/PROJECT_STATUS.md). The whole product runs locally with one command ([Run the full stack](#run-the-full-stack)).
@@ -163,11 +162,12 @@ Nothing else needs to be enabled. Until the secret exists, the workflow skips wi
 
 ## Quality bar
 
-Every pull request runs:
-- **Backend** ([`ci.yml`](.github/workflows/ci.yml)): `./mvnw verify` with unit tests and integration tests against real PostgreSQL through Testcontainers, including the Spring Modulith and ArchUnit boundary tests, tenant-isolation and concurrency races; then the OpenAPI drift check against `contracts/openapi.yaml`.
+Every pull request runs one pipeline, [`ci.yml`](.github/workflows/ci.yml), whose single gate job, **CI passed**, is the required status check. It runs only the job groups a change needs (a docs-only PR builds nothing; anything it can't classify runs everything), and every push to `main` runs all of them:
+- **Workflows:** actionlint (with shellcheck on every `run:` script) and shellcheck on `.github/scripts/`.
+- **Backend:** `./mvnw verify` with unit tests and integration tests against real PostgreSQL through Testcontainers, including the Spring Modulith and ArchUnit boundary tests, tenant-isolation and concurrency races; then the OpenAPI drift check against `contracts/openapi.yaml`.
 - **Migrations:** naming conventions, and no change to a migration that is already on `main`.
 - **Stack:** the Compose file validates, both images build, and Caddy's config validates.
-- **Web** ([`web.yml`](.github/workflows/web.yml)): ESLint (including the i18n catalog completeness check and a ban on physical left/right CSS classes), type checking, Vitest unit, component and axe tests, the production build, static and in-browser CSP checks, and Playwright end-to-end and axe tests (light and dark themes, and right-to-left).
+- **Web** (four parallel jobs, the Playwright suite in two shards): ESLint (including the i18n catalog completeness check and a ban on physical left/right CSS classes), type checking, Vitest unit, component and axe tests, the production build, static and in-browser CSP checks, and Playwright end-to-end and axe tests (light and dark themes, and right-to-left).
 
 Test counts as of 2026-12-21, from the test runs reported in the latest pull requests that changed each side: backend **242 unit tests and 320 integration tests** (PR #54); web **1,640 Vitest tests** in 29 files and **85 Playwright tests** (PR #58).
 

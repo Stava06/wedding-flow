@@ -221,8 +221,8 @@ function Preview({ batch }: { batch: ImportBatch }) {
       ) : rows.data.items.length === 0 ? (
         <p>{t('import.noRows')}</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse">
+        <div className="relative overflow-x-auto">
+          <table className="w-full border-collapse [&_th]:whitespace-nowrap">
             <caption className="sr-only">{t('import.tableCaption')}</caption>
             <thead>
               <tr className="border-b border-line-strong text-sm text-fg-muted">
@@ -244,7 +244,12 @@ function Preview({ batch }: { batch: ImportBatch }) {
                   </th>
                   {SHOWN_COLUMNS.map((column) => (
                     <td key={column} className="p-2" dir={column === 'email' || column === 'phone' ? 'ltr' : 'auto'}>
-                      {row.values[column] ?? ''}
+                      {column === 'household' && (row.values.household ?? '') === '' ? (
+                        // D-112: no household value = a solo guest, named after them.
+                        <span className="text-fg-muted">{t('guests.solo')}</span>
+                      ) : (
+                        (row.values[column] ?? '')
+                      )}
                     </td>
                   ))}
                   <td className="p-2">

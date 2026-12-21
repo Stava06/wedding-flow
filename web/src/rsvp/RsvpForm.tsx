@@ -165,7 +165,7 @@ export function RsvpForm({
       } catch (reload) {
         if (reload instanceof ApiProblemError && reload.status === 404) onInvalid();
         else if (error.code === 'RSVP_CLOSED') onPage({ ...page, closed: true });
-        else setFormError({ key: 'rsvp.error.reloadFailed' });
+        else setFormError({ key: draft.members.length === 1 ? 'rsvp.error.reloadFailedSolo' : 'rsvp.error.reloadFailed' });
         return;
       }
       if (error.code === 'RSVP_CLOSED' || latest.closed) {
@@ -194,6 +194,8 @@ export function RsvpForm({
   };
 
   const atLimit = draft.plusOnes.length >= page.plusOneAllowance;
+  // D-112: an invitation for one person (their plus-ones aside) speaks to them: "Will you attend?".
+  const solo = draft.members.length === 1;
   const errorEntries = Object.entries(errors);
   const nameAt = (pointer: string): string | undefined => {
     const match = /^\/(answers|plusOnes)\/(\d+)/.exec(pointer);
@@ -223,7 +225,7 @@ export function RsvpForm({
 
       {stale !== undefined && (
         <div ref={banner} tabIndex={-1} role="alert" className="flex flex-col gap-2 rounded-lg border border-warning-fg bg-warning-subtle p-4 text-warning-fg">
-          <p>{t('rsvp.stale.banner')}</p>
+          <p>{solo ? t('rsvp.stale.bannerSolo') : t('rsvp.stale.banner')}</p>
           {stale.gone.length > 0 && (
             <ul className="ms-5 list-disc">
               {stale.gone.map((name, index) => (
@@ -266,6 +268,7 @@ export function RsvpForm({
             <AnswerFields
               pointer={`/answers/${String(index)}`}
               name={name}
+              solo={solo}
               answer={member}
               meals={page.mealOptions}
               errors={errors}
@@ -401,6 +404,7 @@ function FieldError({ id, pointer, code }: { id: string; pointer: string; code: 
 function AnswerFields({
   pointer,
   name,
+  solo = false,
   answer,
   meals,
   errors,
@@ -410,6 +414,8 @@ function AnswerFields({
 }: {
   pointer: string;
   name: string;
+  /** The invitation's one person (D-112): asked as "you". Plus-ones are always asked by name. */
+  solo?: boolean;
   answer: AnswerDraft;
   meals: RsvpMealOption[];
   errors: FieldErrors;
@@ -443,7 +449,7 @@ function AnswerFields({
   return (
     <>
       <fieldset className="flex flex-col gap-2">
-        <legend className="mb-2 font-medium">{t('rsvp.attending.question', { name })}</legend>
+        <legend className="mb-2 font-medium">{solo ? t('rsvp.attending.questionSolo') : t('rsvp.attending.question', { name })}</legend>
         <div className="flex gap-3">
           {radio(true, t('rsvp.attending.yes'))}
           {radio(false, t('rsvp.attending.no'))}
@@ -469,7 +475,7 @@ function AnswerFields({
       {answer.attending === true && meals.length > 0 && (
         <MealField
           base={base}
-          name={name}
+          label={solo ? t('rsvp.meal.labelSolo') : t('rsvp.meal.label', { name })}
           meals={meals}
           value={answer.mealOptionId}
           error={mealError === undefined ? undefined : <FieldError id={`${base}-mealOptionId-error`} pointer={`${pointer}/mealOptionId`} code={mealError} />}
@@ -510,14 +516,14 @@ function AnswerFields({
 /** Radios for up to five options, else a native select (ACCESSIBILITY_AND_I18N §2.8). Optional. */
 function MealField({
   base,
-  name,
+  label,
   meals,
   value,
   error,
   onChange,
 }: {
   base: string;
-  name: string;
+  label: string;
   meals: RsvpMealOption[];
   value: string;
   error: ReactNode;
@@ -529,7 +535,7 @@ function MealField({
     return (
       <div className="flex flex-col gap-1">
         <label htmlFor={`${base}-mealOptionId`} className="font-medium">
-          {t('rsvp.meal.label', { name })}
+          {label}
         </label>
         <select
           id={`${base}-mealOptionId`}
@@ -554,7 +560,7 @@ function MealField({
   }
   return (
     <fieldset className="flex flex-col gap-2">
-      <legend className="mb-2 font-medium">{t('rsvp.meal.label', { name })}</legend>
+      <legend className="mb-2 font-medium">{label}</legend>
       {meals.map((meal, index) => (
         <label
           key={meal.id}

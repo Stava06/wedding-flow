@@ -63,6 +63,7 @@ export interface FloorMapEditing {
   editItem: (item: VenueItem) => void;
   deleteItem: (item: VenueItem) => void;
   editTable: (table: SeatingTable) => void;
+  deleteTable: (table: SeatingTable) => void;
   /** Pauses the plan's polling while a node is dragged or has an unsaved keyboard move (UX.md §4). */
   pause: () => ReleasePause;
   canAddItem: boolean;
@@ -413,13 +414,10 @@ export function FloorMap({
             if (selectedNode.kind === 'table') editing.editTable(selectedNode.table);
             else editing.editItem(selectedNode.item);
           }}
-          onDelete={
-            selectedNode.kind === 'item'
-              ? () => {
-                  editing.deleteItem(selectedNode.item);
-                }
-              : undefined
-          }
+          onDelete={() => {
+            if (selectedNode.kind === 'table') editing.deleteTable(selectedNode.table);
+            else editing.deleteItem(selectedNode.item);
+          }}
           isTable={selectedNode.kind === 'table'}
           rotation={canRotate(nodeShape(selectedNode)) ? normalizeAngle(rotationOf(selectedNode)) : undefined}
           onRotate={(angle) => {
@@ -468,7 +466,7 @@ function SelectedPanel({
   name: string;
   onMove: (key: ArrowKey) => void;
   onEdit: () => void;
-  onDelete: (() => void) | undefined;
+  onDelete: () => void;
   isTable: boolean;
   /** The node's angle, or `undefined` for a round table, which doesn't turn (D-108). */
   rotation: number | undefined;
@@ -532,11 +530,9 @@ function SelectedPanel({
       <Button onPress={onEdit} className={rowButton}>
         {isTable ? t('seating.table.editEllipsis') : t('seating.venue.editEllipsis')}
       </Button>
-      {onDelete !== undefined && (
-        <Button onPress={onDelete} className={rowButton}>
-          {t('seating.venue.deleteEllipsis')}
-        </Button>
-      )}
+      <Button onPress={onDelete} className={rowButton}>
+        {isTable ? t('seating.table.deleteEllipsis') : t('seating.venue.deleteEllipsis')}
+      </Button>
       <Button onPress={onClose} className={rowButton}>
         {t('seating.map.deselect')}
       </Button>

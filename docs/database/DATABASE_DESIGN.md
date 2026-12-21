@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
-| Last updated | 2026-12-17 (UX gaps G-1, G-2: `last_failure_code` values, `changes` field name; no schema change) |
+| Last updated | 2026-12-21 (V14: `seating_rule`, `seating_pin`, `seating_suggestion`, `seating_plan.suggestion_instructions`, D-101…D-104; earlier: UX gaps G-1, G-2) |
 | Scope | MVP tables only ([PRD §7](../product/PRD.md#7-mvp-scope)). Nothing for deferred features (vendors, budget, tasks, seating optimizer, planner workspaces) |
 | Inputs | [HLD §13](../architecture/HLD.md#13-inputs-for-phase-2-and-later); decisions D-01…D-25 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); [ADR-003](../adr/ADR-003-multi-tenancy.md), [ADR-005](../adr/ADR-005-api-design.md) |
 | Companion docs | [TENANCY_AND_SECURITY](TENANCY_AND_SECURITY.md) · [CONCURRENCY](CONCURRENCY.md) · [MIGRATIONS_AND_ENVIRONMENTS](MIGRATIONS_AND_ENVIRONMENTS.md) · [OPERATIONS](OPERATIONS.md) |
@@ -273,6 +273,7 @@ Indexes: `UNIQUE (wedding_id, id)` (FK target and every scoped lookup); `(weddin
 | `version` | bigint | no | `0` | |
 | `created_at`, `updated_at` | timestamptz | no | `now()` | |
 
+- **D-106 (V15):** `plus_one_allowance smallint NOT NULL DEFAULT 0` (`0..10`; above 0 only when `age_group = 'ADULT' AND origin <> 'PLUS_ONE'`, `ck_guest_plus_one_allowance_adult`) is the member's own allowance; `brought_by_guest_id uuid` (only on `origin = 'PLUS_ONE'`, never the row itself) names the member who brought the plus-one, with the same-household FK `fk_guest_brought_by (wedding_id, household_id, brought_by_guest_id) → guest (wedding_id, household_id, id)` (`NO ACTION`; a deletion clears it first) and the partial index `ix_guest_wedding_brought_by (wedding_id, brought_by_guest_id) WHERE brought_by_guest_id IS NOT NULL`. **Why additive:** every existing plus-one keeps `brought_by_guest_id = NULL` and keeps counting against `household.plus_one_allowance`, which becomes the pool for plus-ones nobody brought; every existing guest gets an own allowance of 0. So no existing household's limits change and no backfill guesses who brought whom. A data move ("split the household allowance among its adults") was rejected: it would invent attributions the guests never made.
 - The default of `needs_seat` for an infant is `false` (GST-2). The app sets it explicitly on insert; the DB default `true` is the safe value for adults and children, and the CHECK rejects `false` for them.
 - Index `(wedding_id, household_id)` serves household member lists. Proving at the DB level that an RSVP answer belongs to a member of **its** household would need `U(wedding_id, household_id, id)` as an FK target, which D-20 doesn't allow across modules (only a PK or `(wedding_id, id)`). **Decided (D-32):** this is allowed as the one D-20 exception. `guest.guest` gets `UNIQUE (wedding_id, household_id, id)` (`uq_guest_wedding_household_id`), and `invitation.rsvp_response` gets `FOREIGN KEY (wedding_id, household_id, guest_id) REFERENCES guest.guest (wedding_id, household_id, id) DEFERRABLE INITIALLY DEFERRED` (`fk_rsvp_response_guest_household`), so `rsvp_response` carries `household_id NOT NULL`. The application check in [TENANCY §2.2](TENANCY_AND_SECURITY.md#22-cross-household-integrity-rsvp-2) stays as the first line (clean 4xx errors).
 - The normalized keys are computed in Java (Unicode NFKD, strip diacritics, collapse whitespace, lower-case) rather than as generated columns, because `unaccent` isn't `IMMUTABLE`. They are PII and are cleared on anonymization.
@@ -364,6 +365,27 @@ CHECK (delivery_status <> 'SENDING' OR send_request_id IS NOT NULL)
 | Public token lookup by hash (RSVP-1, every public request) | `UNIQUE (token_hash)` (through the definer function) |
 | Invitation of a household (RSVP, `HouseholdDeleted`, D-15 `FOR SHARE`) | `UNIQUE (wedding_id, household_id)` |
 | Invitation list and state counts (J3, DSH-1/3) | `(wedding_id, …)` via `UNIQUE (wedding_id, id)`; ≤ ~500 rows per wedding |
+
+#### `invitation.personal_invitation` (INV-10…13, D-106) *(V16)*
+One row per adult who has a personal link, created lazily (first copy, send or regenerate) while the household's switch `invitation.personal_links` (`boolean NOT NULL DEFAULT false`, added to `invitation.invitation` by V16) is on.
+
+| Column | Type | Null | Default | Key / check |
+|---|---|---|---|---|
+| `id` | uuid | no | | PK; U(`wedding_id`,`id`) |
+| `wedding_id` | uuid | no | | |
+| `household_id` | uuid | no | | FK `(wedding_id, household_id)` → `invitation.invitation (wedding_id, household_id)` `ON DELETE CASCADE` |
+| `guest_id` | uuid | no | | **U(`wedding_id`,`guest_id`)**; XFK `(wedding_id, household_id, guest_id)` → `guest.guest (wedding_id, household_id, id)` `DEFERRABLE INITIALLY DEFERRED` (the D-32 pattern) |
+| `token_hash`, `token_ciphertext`, `token_kid`, `token_generation`, `token_issued_at`, `revoked_at` | as `invitation.invitation` | | | same CHECKs; `UNIQUE (token_hash)`; AAD = `wedding_id‖id` of this row |
+| `delivery_status`, `send_request_id`, `last_sent_at`, `last_failure_code`, `first_opened_at`, `last_responded_at` | as `invitation.invitation` | | | same CHECKs |
+| `rsvp_version` | bigint | no | `0` | the personal form's version (CONCURRENCY §5a) |
+| `anonymized_at` | timestamptz | yes | | PRV-2/3 |
+| `created_at`, `updated_at` | timestamptz | no | `now()` | |
+
+- **Why a separate table** rather than more rows in `invitation.invitation`: that table's `U(wedding_id, household_id)` (INV-1) is the FK target of `rsvp_response` and `rsvp_submission`, and every household query assumes one row per household. A personal link is a second way into the same household, not a second invitation.
+- **Eligibility** (an un-erased `ADULT` who isn't a `PLUS_ONE`, switch on) is checked at use (reveal, send, render, resolve), not enforced by constraints, because it depends on `guest` columns another module owns.
+- **Life cycle:** deleted with the switch off, with the guest (GST-9), or when the guest moves to a household without the switch; moved with the guest to a household with the switch on; anonymized with the guest's erasure, the household's anonymization and retention (PRV-2/3); cascaded with the household's invitation.
+- RLS ENABLE + FORCE with the `wedding_isolation` policy; `wf_app` S I U D, `wf_readonly` S (TENANCY §5.3). Index `(wedding_id, household_id)`.
+- `invitation.rsvp_submission` gains `personal_guest_id uuid` (whose personal link saved the submission; `NULL` for the household link). No FK: history outlives the guest, like `changes`.
 
 #### `invitation.rsvp_response` (RSVP-3, RSVP-4, D-15)
 One row per guest who has answered. "No answer" = no row.
@@ -496,6 +518,14 @@ FOREIGN KEY (wedding_id, guest_id)
 | Capacity count: `count(*) FILTER (WHERE takes_seat) WHERE table_id = ?` | `(table_id) INCLUDE (takes_seat)` |
 | Is this guest seated / where (`SeatingQueries`, GST-3 facet) | `UNIQUE (plan_id, guest_id)`; plus `(wedding_id, guest_id)` for the FK and `GuestDeleted` |
 | Seating progress, attention count (DSH-4) | `(wedding_id) WHERE needs_attention` partial index + `(wedding_id, guest_id)` |
+
+#### AI seating suggestion (V14, D-101…D-104)
+- **`seating_plan.suggestion_instructions`** text NULL, `CHECK (char_length BETWEEN 1 AND 2000)`: the couple's free text for the AI (D-104); edited with the plan's `version` (CONC §10). Couple-authored and sent to the AI provider as written (D-102, §6).
+- **`seating.seating_rule`**: `id`, `wedding_id`, `plan_id`, `kind` (`TOGETHER`/`APART`), `subject_a_type`/`subject_a_id`, `subject_b_type`/`subject_b_id` (`GUEST`/`HOUSEHOLD`/`TAG` + id), `created_by_user_id`, `created_at`. `uq_seating_rule_pair` on the plan and both subjects, with `ck_seating_rule_pair_order` `(a_type, a_id) < (b_type, b_id)`: one rule per unordered pair (the service stores the canonical order, comparing ids as PostgreSQL does, byte-wise). FK `(wedding_id, plan_id)` → plan, cascade.
+- **`seating.seating_pin`**: `subject_type`/`subject_id`, exactly one of `table_id` and `venue_item_id` (`num_nonnulls = 1`). `uq_seating_pin_subject`: one pin per subject. FKs `(wedding_id, plan_id, table_id)` → `seating_table` and `(wedding_id, venue_item_id)` → `venue_item`, both `ON DELETE CASCADE` (a pin to a deleted table is meaningless); partial indexes on both targets for those cascades.
+- Subjects are **soft references** across `guest` (guests, households, tags): no cross-module FK, because a rule outliving a deleted household or tag is harmless (it matches nobody and shows "deleted") and a FK would make `guest` deletes depend on `seating`. `GuestDeleted` deletes the guest's rules and pins (the guest id is the only subject a guest delete can strand on its own).
+- **`seating.seating_suggestion`**: `status` (`PENDING`/`RUNNING`/`READY`/`FAILED`/`APPLIED`), `mode` (`FILL_EMPTY`/`START_OVER`), `base_revision` (64 hex: the plan fingerprint the draft was made on), `result` jsonb (the checked draft: real ids, reasons and the AI's notes; set exactly for `READY`/`APPLIED`), `summary` (≤ 2,000), `error_code` (a closed list, set exactly for `FAILED`; PROBLEM_TYPES §6a), `input_tokens`/`output_tokens`, `created_by_user_id`, `applied_by_user_id`, `created_at`, `started_at`, `finished_at`, `applied_at`, `updated_at`. `uq_seating_suggestion_active` (partial unique on `wedding_id` WHERE `status IN ('PENDING','RUNNING')`): one running suggestion per wedding, the backstop of the service check (a lost race → 409 `suggestion-in-progress`). `(wedding_id, created_at)` for the list and the purge.
+- All three: composite key `(wedding_id, id)`, RLS `ENABLE` + `FORCE` with `wedding_isolation`, `wf_app` S/I/U/D and `wf_readonly` SELECT (TEN §3.2). Deleted with the plan (cascade), hence with the wedding.
 
 ### 4.6 `platform`
 
@@ -767,6 +797,7 @@ erDiagram
 | `wedding.member_invite.email` | yes | — | — | rows of accepted/revoked/expired invites deleted 30 days after closing (proposal, same daily job) |
 | `identity.app_user.email, display_name` | yes (account holder) | — | — | deleted with the account (PRV-4) |
 | `audit.audit_entry` | **no PII by design** (ids only) | — | — | 24 months, then deleted by `audit.purge_expired_audit_entries()` (D-30) |
+| `seating.seating_plan.suggestion_instructions`, `seating.seating_suggestion.result`, `.summary` | couple-authored text and the AI's notes; no guest names by design (D-102), but couples could type some | — | deleted with the wedding | instructions are sent to the AI provider (THREAT_MODEL §8); finished suggestions deleted 30 days after creation, at the wedding's next create |
 | `platform.idempotency_key.response_body` | no (ids, counts) | — | — | 24 h |
 | `platform.spring_session_attributes` | security context (principal = `iss`/`sub`, email claims) | — | — | expires with the session (24 h idle / 7 d, D-24) |
 
@@ -776,7 +807,7 @@ Backups keep PII for up to their own retention (8 weeks, [OPERATIONS §2](OPERAT
 
 ## 7. What is deliberately not here
 
-- **Money, budget, vendors, tasks, documents, planner workspaces, plan versions, seating constraints, in-app notifications**: deferred (PRD §7). The only forward-looking columns are `seating_plan_id` on assignments (A-07) and `workspace.kind`.
+- **Money, budget, vendors, tasks, documents, planner workspaces, plan versions, soft seating constraints and scoring, in-app notifications**: deferred (PRD §7). The hard rules and pins of the AI seating suggestion are in V14 (§4.5). The only forward-looking columns are `seating_plan_id` on assignments (A-07) and `workspace.kind`.
 - **Soft delete (`deleted_at`) on business tables**: not used. Deletes are real (GST-9, PRV-3); history lives in `rsvp_submission` and `audit_entry`.
 - **Triggers**: none in the MVP. All invariants are constraints, or lock-protected application logic with tests ([CONCURRENCY](CONCURRENCY.md)).
 - **PostgreSQL extensions**: none needed (`uuidv7()` is core in 18; no `citext`, `pg_trgm`, `unaccent`, `pgcrypto`).

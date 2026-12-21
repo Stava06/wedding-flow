@@ -73,6 +73,38 @@ test('seats by drag and drop and by the keyboard menu, moves and unseats', async
   await expect(page.getByText('Everyone who said yes has a seat.')).toBeVisible();
 });
 
+test('keeps an infant with their family: the split is refused, and the infant moves along (D-111)', async ({ page, bff }) => {
+  const { seating, avi, table2, table4 } = seed(bff);
+  const baby = seating.addGuest('Baby', 'Cohen', 'The Cohens', { ageGroup: 'INFANT', needsSeat: false });
+  seating.seat(baby, table2);
+  await page.goto(SEATING);
+  await expect(table(page, 'Garden')).toContainText('1 / 10');
+
+  // Dragging the infant away from the family: the server's reason, in words.
+  await table(page, 'Garden').getByRole('button', { name: isolated('Baby Cohen') }).dragTo(table(page, 'Terrace'));
+  await expect(page.getByRole('alert').filter({ hasText: 'family' })).toContainText(
+    isolated('Seat Baby Cohen with their family: no one from The Cohens is at Table 4 · Terrace.'),
+  );
+  await expect(table(page, 'Garden').getByRole('button', { name: isolated('Baby Cohen') })).toBeVisible();
+  expect(seating.guests.get(baby)?.tableId).toBe(table2);
+
+  // The menu doesn't offer it.
+  await table(page, 'Garden').getByRole('button', { name: isolated('Baby Cohen') }).click();
+  await expect(page.getByRole('menuitem', { name: isolated('Table 4 · Terrace · no one from The Cohens here (unavailable)') })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // The last parent moves: the infant goes along, announced, and takes no seat.
+  await table(page, 'Garden').getByRole('button', { name: isolated('Avi Cohen') }).click();
+  await page.getByRole('menuitem', { name: isolated('Table 4 · Terrace · 2 of 2 free') }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'moved along' })).toHaveText(
+    isolated('Avi Cohen seated at Table 4 · Terrace. 1 of 2 seats taken. Baby Cohen moved along with them.'),
+  );
+  await expect(table(page, 'Terrace').getByRole('button', { name: isolated('Baby Cohen') })).toBeVisible();
+  await expect(table(page, 'Terrace')).toContainText('1 / 2');
+  expect(seating.guests.get(avi)?.tableId).toBe(table4);
+  expect(seating.guests.get(baby)?.tableId).toBe(table4);
+});
+
 test('shows a rejected placement inline, snaps back and refetches the plan', async ({ page, bff }) => {
   const { seating, ruth, dan, table4 } = seed(bff);
   await page.goto(SEATING);
@@ -220,7 +252,7 @@ test('household members waiting for an RSVP are listed greyed and not seated wit
   await expect(panel.getByRole('button', { name: isolated('Seat The Levi family together…') })).toHaveCount(0);
 });
 
-test('the canvas is not mirrored in Hebrew', async ({ page, bff }) => {
+test('the canvas lists tables by number in the reading direction, in Hebrew too (D-109)', async ({ page, bff }) => {
   const { seating, table4 } = seed(bff);
   placeSecond(seating, table4);
   await page.addInitScript(() => {
@@ -229,9 +261,11 @@ test('the canvas is not mirrored in Hebrew', async ({ page, bff }) => {
   await page.goto(SEATING);
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.getByRole('radio', { name: 'מפה' })).toBeChecked();
-  const [left, right] = [await table(page, 'Garden').boundingBox(), await table(page, 'Terrace').boundingBox()];
-  expect(left !== null && right !== null && left.x < right.x).toBe(true);
-  await expect(page.getByRole('region', { name: 'מפת הושבה' }).locator('[dir="rtl"]').first()).toBeVisible();
+  // Table 2 comes first, so in Hebrew it is on the right of table 4; nothing scrolls sideways.
+  const [first, second] = [await table(page, 'Garden').boundingBox(), await table(page, 'Terrace').boundingBox()];
+  expect(first !== null && second !== null && first.x > second.x).toBe(true);
+  const canvas = page.locator('[data-view="canvas"]');
+  expect(await canvas.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
 for (const locale of ['en', 'he'] as const) {

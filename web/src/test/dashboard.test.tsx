@@ -74,7 +74,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
       const term = within(headline).getByText(label, { selector: 'dt' });
       expect(term.nextElementSibling).toHaveTextContent(value);
     }
-    expect(screen.getByText(/31 of 50 households answered/)).toBeInTheDocument();
+    expect(screen.getByText(/31 of 50 invitations answered/)).toBeInTheDocument();
     expect(screen.getByText(/RSVP deadline in 12 days/)).toBeInTheDocument();
     expect(screen.getByText(/May 30, 2027/)).toBeInTheDocument();
 
@@ -122,7 +122,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
   it('hides the deadline when the wedding has none', async () => {
     withDashboard(busy({ rsvpDeadline: null, daysUntilDeadline: null }));
     renderApp(PAGE_PATH);
-    await screen.findByText(/31 of 50 households answered/);
+    await screen.findByText(/31 of 50 invitations answered/);
     expect(screen.queryByText(/RSVP deadline/)).not.toBeInTheDocument();
   });
 
@@ -134,8 +134,9 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     expect(within(checklist).getByRole('link', { name: 'Add meal options' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/settings`);
     expect(within(checklist).getByRole('link', { name: 'Send invitations' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/invitations?state=NOT_SENT`);
     expect(within(checklist).getByRole('link', { name: 'Invite your partner' })).toBeInTheDocument();
-    expect(screen.getByText('No guests yet. Add a household or import a CSV.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Add household' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/households/new`);
+    expect(screen.getByText('No guests yet. Add a guest or a family, or import a CSV.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add guest' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/guests/new`);
+    expect(screen.getByRole('link', { name: 'Add family / group' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/households/new`);
     const rate = screen.getByText('Response rate', { selector: 'dt' });
     expect(rate.nextElementSibling).toHaveTextContent('—');
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
@@ -167,7 +168,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     );
     withDashboard(busy());
     renderApp(PAGE_PATH);
-    await screen.findByText(/31 of 50 households answered/);
+    await screen.findByText(/31 of 50 invitations answered/);
     expect(screen.queryByRole('region', { name: /Getting started/ })).not.toBeInTheDocument();
   });
 
@@ -176,7 +177,8 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     renderApp(PAGE_PATH);
     expect(await screen.findByText('No guests yet.')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /Getting started/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Add household' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add family / group' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add guest' })).not.toBeInTheDocument();
     expect(callsTo(`GET ${BASE}/members`)).toBe(0);
   });
 
@@ -195,7 +197,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     expect(await screen.findByText('Something went wrong.')).toHaveAttribute('role', 'alert');
     fail = false;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText(/31 of 50 households answered/)).toBeInTheDocument();
+    expect(await screen.findByText(/31 of 50 invitations answered/)).toBeInTheDocument();
   });
 
   it('polls every 15 s; a failed poll keeps the figures and says they may be out of date', async () => {
@@ -203,7 +205,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     let fail = false;
     api.routes.set(DASHBOARD, () => (fail ? problem(400, 'BAD_REQUEST') : json(busy())));
     renderApp(PAGE_PATH);
-    await screen.findByText(/31 of 50 households answered/);
+    await screen.findByText(/31 of 50 invitations answered/);
     const before = callsTo(DASHBOARD);
 
     await act(async () => {
@@ -218,7 +220,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
       await vi.advanceTimersByTimeAsync(DASHBOARD_POLL_MS);
     });
     expect(await screen.findByText("We couldn't refresh the figures. They may be out of date.")).toBeInTheDocument();
-    expect(screen.getByText(/31 of 50 households answered/)).toBeInTheDocument();
+    expect(screen.getByText(/31 of 50 invitations answered/)).toBeInTheDocument();
 
     fail = false;
     await act(async () => {
@@ -250,7 +252,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     const user = userEvent.setup();
     withDashboard(busy());
     renderApp(PAGE_PATH);
-    await screen.findByText(/31 of 50 households answered/);
+    await screen.findByText(/31 of 50 invitations answered/);
     const before = callsTo(DASHBOARD);
     api.routes.set(DASHBOARD, () => problem(400, 'BAD_REQUEST'));
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -262,7 +264,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
       expect(status).toHaveTextContent("We couldn't refresh the figures. They may be out of date.");
     });
     expect(status).not.toHaveTextContent(/^Updated$/);
-    expect(screen.getByText(/31 of 50 households answered/)).toBeInTheDocument();
+    expect(screen.getByText(/31 of 50 invitations answered/)).toBeInTheDocument();
   });
 
   it('renders in Hebrew, right to left, with no axe violations', async () => {
@@ -270,7 +272,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     withDashboard(busy());
     renderApp(PAGE_PATH);
     await screen.findByRole('heading', { level: 1, name: 'לוח בקרה' });
-    expect(await screen.findByText(/31 מתוך 50 משקי בית ענו/)).toBeInTheDocument();
+    expect(await screen.findByText(/31 מתוך 50 הזמנות נענו/)).toBeInTheDocument();
     expect(screen.getByText(/המועד האחרון לאישור הגעה בעוד 12 ימים/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: isolated('נכשלה 2') })).toBeInTheDocument();
     expect(document.documentElement).toHaveAttribute('dir', 'rtl');

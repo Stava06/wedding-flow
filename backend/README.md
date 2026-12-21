@@ -57,10 +57,14 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
   not the checkout is under a directory Colima shares.
 
 ## Continuous integration
-`.github/workflows/ci.yml` runs on every pull request to `main` and every push to `main`:
+`.github/workflows/ci.yml` runs on every pull request to `main` and every push to `main`. The
+`Detect changes` job (`.github/scripts/ci-changes.sh`) skips job groups a pull request doesn't need;
+any path it can't classify runs everything, and pushes to `main` always run everything. The gate job
+**CI passed** fails if any job failed or was cancelled, and is the one required status check.
 
 | Job | What it checks |
 |---|---|
+| Workflow and script lint | actionlint (checksum-verified release binary) on every workflow, with shellcheck on each `run:` script; shellcheck on `.github/scripts/*.sh` |
 | Backend build and tests | Temurin 25, `./mvnw -B verify` on `ubuntu-latest` with the runner's Docker for Testcontainers. `TESTCONTAINERS_REUSE_ENABLE=false` (no reuse in CI, MIGRATIONS §5.2). Then the OpenAPI drift check: `contracts/openapi.yaml` must equal the springdoc output that `OpenApiContractIT` wrote to `target/openapi/openapi.yaml` (D-12; the IT fails on drift, the step prints the diff). Surefire, Failsafe and OpenAPI outputs are uploaded as the `backend-test-reports` artifact when the job fails |
 | Migration conventions and immutability | `.github/scripts/check-migrations.sh`. Always: every file is `db/migration/<module>/V<n>__<module>_<what>.sql`, `<module>` is one of `spring.flyway.schemas`, versions are unique, no `R__`/`U__` scripts. On PRs also: a migration that exists at the merge base with `main` may not be modified, renamed or deleted; only added files pass (MIGRATIONS §1 rule 2) |
 | Compose file is valid | `docker compose config -q` with `.env.example` copied to `.env` |
@@ -72,7 +76,7 @@ git fetch origin
 .github/scripts/check-migrations.sh origin/main
 ```
 
-The frontend job is added with the code it checks.
+The web jobs are described in [web/README.md](../web/README.md).
 
 ## Run locally
 To run everything in containers instead (the app image, a separate Flyway `migrate` step, Caddy and
@@ -176,6 +180,7 @@ Re-importing the whole file means dropping the realm in the admin console and re
 | `WF_MANAGEMENT_PORT` | Port of the Actuator management server (health only, D-65). Bound to `127.0.0.1` in the `local` profile; all interfaces otherwise, for container health checks | no (`8081`) |
 | `WF_APP_BASE_URL` | Public origin of the SPA, for emailed links such as `<base>/invite#<token>` (API.md §B2; the token stays in the fragment) | no (`http://localhost:5173`) |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | SMTP server of the email worker (Boot's `spring.mail.*`); set by the `local` profile to Mailpit, by the environment for the demo's provider (Q-08) | for sending (no host = no transport) |
+| `ANTHROPIC_API_KEY` | Claude API key for the AI seating suggestion (D-101; `weddingflow.seating.ai.api-key`). Paid; environment only, never committed or logged. Unset = the feature is off (`aiSuggestionsAvailable: false`). Tests never call the API (a fake advisor). The model, effort, max tokens, timeout, concurrency and stale-after are `weddingflow.seating.ai.*` in `application.yml` | no (empty: off) |
 
 Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns off
 every `@Scheduled`/`SchedulingConfigurer` task (all of the jobs below). It does not cover Spring

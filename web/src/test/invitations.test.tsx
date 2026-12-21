@@ -35,6 +35,8 @@ function invitation(id: string, householdName: string, overrides: Partial<Invita
     memberCount: 2,
     attendingCount: 0,
     anonymized: false,
+    personalLinks: false,
+    personalInvitations: [],
     ...overrides,
   };
 }
@@ -80,7 +82,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     expect(within(noEmail).getByText('No email')).toBeInTheDocument();
     expect(within(noEmail).getByRole('link', { name: 'Add email' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/households/${smiths().householdId}`);
     expect(within(screen.getByRole('row', { name: isolated('Grandma Esther') })).getByText('Revoked')).toBeInTheDocument();
-    expect(screen.getByText('4 households')).toBeInTheDocument();
+    expect(screen.getByText('4 invitations')).toBeInTheDocument();
 
     // The chip counts come from the dashboard's `invitations` (UX.md §6.9, API.md §B8).
     expect(await screen.findByRole('checkbox', { name: isolated('Not sent 2') })).toBeInTheDocument();
@@ -97,7 +99,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
       expect(requestsTo(`GET ${BASE}/invitations`).some(({ url }) => url.searchParams.get('sort') === 'lastSentAt,desc')).toBe(true);
     });
 
-    await user.type(screen.getByRole('textbox', { name: 'Search households' }), 'Le');
+    await user.type(screen.getByRole('textbox', { name: 'Search by name' }), 'Le');
     await waitFor(() => {
       expect(callsTo(`POST ${BASE}/invitations/search`)).toBe(1);
     });
@@ -124,11 +126,11 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     await user.click(screen.getByRole('button', { name: 'Send email…' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
-    expect(within(dialog).getByText('2 households will get the invitation email.')).toBeInTheDocument();
+    expect(within(dialog).getByText('2 invitations will be emailed.')).toBeInTheDocument();
     expect(within(dialog).getByText('1 has no email. Add an email or copy their link.')).toBeInTheDocument();
     expect(within(dialog).getByText('1 has a revoked link. Regenerate their link first.')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: isolated('Copy link for The Smiths') })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('checkbox', { name: 'Also send again to 1 household already sent' }));
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Also send again 1 invitation already sent' }));
     await user.click(within(dialog).getByRole('button', { name: 'Send 3 emails' }));
 
     const result = await screen.findByRole('dialog', { name: 'Invitations queued' });
@@ -196,7 +198,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     await user.click(screen.getByRole('button', { name: 'Send email…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
     await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
-    expect(await within(dialog).findByText(/Your last send to 1 household isn't confirmed yet/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/Your last send of 1 invitation isn't confirmed yet/)).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Send 1 email' })).toBeDisabled();
     expect(callsTo(`POST ${BASE}/invitations/send`)).toBe(0);
     expect(JSON.parse(sessionStorage.getItem(`wf.send.${WEDDING_ID}`) ?? '{}')).toMatchObject({ key: 'stored-key', ids: [I1] });
@@ -372,7 +374,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     await user.click(await screen.findByRole('checkbox', { name: 'Select all 2 on this page' }));
     await user.click(screen.getByRole('button', { name: 'Send email…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Send invitation emails' });
-    expect(within(dialog).getByText('1 household will get the invitation email.')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 invitation will be emailed.')).toBeInTheDocument();
     expect(within(dialog).getByText(/^1 skipped: its link must be regenerated\./)).toBeInTheDocument();
     expect(within(dialog).getByText(plain('The Cohens'))).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Send 1 email' }));
@@ -463,7 +465,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Regenerate link…' }));
     const confirm = await screen.findByRole('alertdialog', { name: isolated('Regenerate the link for Grandma Esther?') });
     await user.click(within(confirm).getByRole('button', { name: 'Regenerate link' }));
-    expect(await within(confirm).findByRole('alert')).toHaveTextContent("This household's data was erased, so its link can't be replaced.");
+    expect(await within(confirm).findByRole('alert')).toHaveTextContent("This invitation's data was erased, so its link can't be replaced.");
     expect(within(confirm).queryByRole('button', { name: 'Regenerate link' })).not.toBeInTheDocument();
     expect(within(confirm).getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
@@ -476,7 +478,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     await user.click(await screen.findByRole('button', { name: isolated('Actions for The Levi family') }));
     await user.click(screen.getByRole('menuitem', { name: 'Revoke link…' }));
     const confirm = await screen.findByRole('alertdialog', { name: isolated('Revoke the link for The Levi family?') });
-    expect(within(confirm).getByText(/The household can't answer until you regenerate a link/)).toBeInTheDocument();
+    expect(within(confirm).getByText(/Nobody can answer this invitation until you regenerate a link/)).toBeInTheDocument();
     await user.click(within(confirm).getByRole('button', { name: 'Revoke link' }));
     // The toast, and its announcement in the polite live region.
     expect((await screen.findAllByText(plain('The link for The Levi family was revoked.'))).length).toBeGreaterThan(0);

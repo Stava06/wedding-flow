@@ -34,7 +34,7 @@ test('sends to a selection once, shows the delivery states, copies, revokes and 
   await page.getByRole('checkbox', { name: 'Select all 3 on this page' }).check();
   await page.getByRole('button', { name: 'Send email…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Send invitation emails' });
-  await expect(dialog).toContainText('2 households will get the invitation email.');
+  await expect(dialog).toContainText('2 invitations will be emailed.');
   await expect(dialog).toContainText('1 has no email. Add an email or copy their link.');
   await dialog.getByRole('button', { name: 'Send 2 emails' }).click();
   const result = page.getByRole('dialog', { name: 'Invitations queued' });
