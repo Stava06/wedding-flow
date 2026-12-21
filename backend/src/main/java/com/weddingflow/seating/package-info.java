@@ -8,7 +8,7 @@
 @ApplicationModule(
         displayName = "Seating",
         allowedDependencies = {"guest", "invitation", "wedding", "audit", "shared", "platform", "platform :: tx",
-                "platform :: web"})
+                "platform :: web", "platform :: ratelimit"})
 package com.weddingflow.seating;
 
 import org.springframework.modulith.ApplicationModule;

@@ -1,0 +1,255 @@
+package com.weddingflow.seating.internal.app;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import tools.jackson.databind.json.JsonMapper;
+
+import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.GuestSeating.SeatingGuest;
+import com.weddingflow.seating.internal.ai.AdvisorException;
+import com.weddingflow.seating.internal.ai.AdvisorReply;
+import com.weddingflow.seating.internal.ai.SeatingAdvisor;
+import com.weddingflow.seating.internal.ai.SeatingAiProperties;
+import com.weddingflow.seating.internal.ai.SuggestionPrompt;
+import com.weddingflow.seating.internal.domain.suggest.SeatingChecker;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
+import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
+import com.weddingflow.seating.internal.persistence.SeatingSql;
+import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
+import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
+import com.weddingflow.seating.internal.persistence.SuggestionSql;
+import com.weddingflow.seating.internal.persistence.SuggestionSql.SuggestionRow;
+import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.TenantContext;
+import com.weddingflow.shared.WeddingId;
+
+/**
+ * Generates one suggestion in the background (D-103; LLD §3.5, "AI seating suggestion"):
+ * <ol>
+ *   <li>after the creating transaction commits, a virtual thread waits for one of
+ *       {@code max-concurrent} permits;</li>
+ *   <li><b>prepare</b>, one short transaction bound to the wedding ({@link TenantContext#callAs},
+ *       RLS): {@code PENDING → RUNNING} (conditional: a discarded suggestion is gone), the plan's
+ *       snapshot as a {@link SeatingModel} and its revision, and the aliased request; returns DTOs
+ *       only, never entities;</li>
+ *   <li>the Claude call, <b>outside</b> any transaction (it can take a minute);</li>
+ *   <li>the checker ({@link SeatingChecker#repair}): the AI's proposal minus everything that breaks
+ *       a hard rule, plus a greedy pass;</li>
+ *   <li><b>finish</b>, another short transaction: {@code RUNNING → READY} with the draft, or
+ *       {@code FAILED} with a closed code; 0 rows means it was discarded or timed out meanwhile,
+ *       and the result is dropped.</li>
+ * </ol>
+ * The usage log line carries ids, counts and token numbers only (no names, no request text).
+ */
+@Component
+public class SuggestionRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(SuggestionRunner.class);
+
+    private final SuggestionSql suggestions;
+    private final SeatingSql sql;
+    private final GuestSeating guests;
+    private final SeatingAttendance attendance;
+    private final SeatingAdvisor advisor;
+    private final TenantContext tenant;
+    private final TransactionTemplate transactions;
+    private final JsonMapper json;
+    private final Clock clock;
+    private final Semaphore permits;
+    private final java.time.Duration staleAfter;
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+
+    SuggestionRunner(SuggestionSql suggestions, SeatingSql sql, GuestSeating guests, SeatingAttendance attendance,
+                     SeatingAdvisor advisor, TenantContext tenant, PlatformTransactionManager transactionManager,
+                     JsonMapper json, Clock clock, SeatingAiProperties properties) {
+        this.suggestions = suggestions;
+        this.sql = sql;
+        this.guests = guests;
+        this.attendance = attendance;
+        this.advisor = advisor;
+        this.tenant = tenant;
+        this.transactions = new TransactionTemplate(transactionManager);
+        this.json = json;
+        this.clock = clock;
+        this.permits = new Semaphore(Math.max(1, properties.maxConcurrent()), true);
+        this.staleAfter = properties.staleAfter();
+    }
+
+    /** A run past {@code stale-after} already reads as TIMED_OUT; its late result must not change that. */
+    private Instant staleCutoff(Instant now) {
+        return now.minus(staleAfter);
+    }
+
+    /** Runs the suggestion once the current transaction commits (never on rollback). */
+    void startAfterCommit(WeddingId wedding, UUID suggestion) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                executor.execute(() -> run(wedding, suggestion));
+            }
+        });
+    }
+
+    /** One run; never throws. Public for tests that drive a run on their own thread. */
+    public void run(WeddingId wedding, UUID suggestion) {
+        try {
+            permits.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        try {
+            generate(wedding, suggestion);
+        } catch (RuntimeException e) {
+            log.warn("seating suggestion {} failed: {}", suggestion, e.getClass().getSimpleName());
+            finishFailed(wedding, suggestion, "INTERNAL_ERROR", AdvisorReply.Usage.NONE);
+        } finally {
+            permits.release();
+        }
+    }
+
+    private record Prepared(SeatingModel model, SuggestionPrompt prompt, String failure) {
+    }
+
+    private void generate(WeddingId wedding, UUID suggestion) {
+        Prepared prepared = inWedding(wedding, () -> prepare(wedding, suggestion));
+        if (prepared == null) {
+            return;                                                    // discarded or no longer PENDING
+        }
+        if (prepared.failure() != null) {
+            finishFailed(wedding, suggestion, prepared.failure(), AdvisorReply.Usage.NONE);
+            return;
+        }
+        AdvisorReply reply;
+        try {
+            reply = advisor.propose(prepared.prompt().request());
+        } catch (AdvisorException e) {
+            logUsage(suggestion, e.usage(), "failed " + e.failure());
+            finishFailed(wedding, suggestion, e.failure().name(), e.usage());
+            return;
+        }
+        SuggestionPrompt.Mapped mapped = prepared.prompt().map(reply);
+        SeatingChecker.Outcome outcome = SeatingChecker.repair(prepared.model(), mapped.proposed());
+        SuggestionDraft draft = draft(mapped, outcome);
+        String result = json.writeValueAsString(draft);
+        Integer updated = inWedding(wedding, () -> suggestions.markReady(wedding.value(), suggestion, result,
+                mapped.summary().isBlank() ? null : mapped.summary(), tokens(reply.usage().inputTokens()),
+                tokens(reply.usage().outputTokens()), clock.instant(), staleCutoff(clock.instant())));
+        logUsage(suggestion, reply.usage(), "placed=" + outcome.placed().size() + " unplaced="
+                + outcome.unplaced().size() + " repaired=" + draft.repaired() + " droppedAliases="
+                + mapped.droppedAliases());
+        if (updated == null || updated == 0) {
+            log.info("seating suggestion {} was discarded or timed out while running; result dropped", suggestion);
+        }
+    }
+
+    private Prepared prepare(WeddingId wedding, UUID id) {
+        SuggestionRow row = suggestions.suggestion(wedding.value(), id).orElse(null);
+        if (row == null || row.status() != SuggestionSql.Status.PENDING) {
+            return null;
+        }
+        List<TableRow> tables = sql.tables(wedding.value());
+        List<AssignmentRow> seats = sql.assignments(wedding.value());
+        String revision = SuggestionModels.revision(tables, seats);
+        if (suggestions.markRunning(wedding.value(), id, revision, clock.instant()) == 0) {
+            return null;
+        }
+        Set<GuestId> attending = attendance.attendingGuestIds(wedding);
+        Set<GuestId> involved = new HashSet<>(attending);
+        seats.forEach(s -> involved.add(GuestId.of(s.guestId())));
+        Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding, involved);
+        Map<UUID, AssignmentRow> seatOf = new LinkedHashMap<>();
+        seats.forEach(s -> seatOf.put(s.guestId(), s));
+        Map<UUID, Boolean> movable = new LinkedHashMap<>();
+        List<AssignmentRow> fixed = new ArrayList<>();
+        for (GuestId g : attending) {
+            SeatingGuest guest = details.get(g);
+            AssignmentRow seat = seatOf.get(g.value());
+            boolean placeable = guest != null && (seat == null
+                    || (row.mode() == SuggestionMode.START_OVER && !seat.needsAttention()));
+            if (placeable) {
+                movable.put(g.value(), guest.needsSeat());
+            }
+        }
+        seats.stream().filter(s -> !movable.containsKey(s.guestId())).forEach(fixed::add);
+        if (tables.isEmpty()) {
+            return new Prepared(null, null, "NO_TABLES");
+        }
+        if (movable.isEmpty()) {
+            return new Prepared(null, null, "NOTHING_TO_SEAT");
+        }
+        SeatingModel model = SuggestionModels.build(tables, sql.venueItems(wedding.value()), details, movable, fixed,
+                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()));
+        Map<java.util.UUID, String> tagNames = guests.tagNames(wedding, SuggestionModels.tagIds(model));
+        SuggestionPrompt prompt = SuggestionPrompt.build(model, row.mode(), tagNames,
+                suggestions.instructions(wedding.value()).orElse(null), json);
+        return new Prepared(model, prompt, null);
+    }
+
+    private static SuggestionDraft draft(SuggestionPrompt.Mapped mapped, SeatingChecker.Outcome outcome) {
+        List<SuggestionDraft.Seat> seats = outcome.placed().entrySet().stream()
+                .map(e -> new SuggestionDraft.Seat(e.getKey(), e.getValue())).toList();
+        List<SuggestionDraft.Unseated> unplaced = outcome.unplaced().stream()
+                .map(u -> new SuggestionDraft.Unseated(u.guest(), u.reason(), mapped.unplacedNotes().get(u.guest())))
+                .toList();
+        Set<UUID> usedTables = new HashSet<>(outcome.placed().values());
+        List<SuggestionDraft.TableNote> notes = mapped.tableNotes().entrySet().stream()
+                .filter(e -> usedTables.contains(e.getKey()))
+                .map(e -> new SuggestionDraft.TableNote(e.getKey(), e.getValue())).toList();
+        int repaired = 0;
+        for (Map.Entry<UUID, UUID> e : mapped.proposed().entrySet()) {
+            if (!e.getValue().equals(outcome.placed().get(e.getKey()))) {
+                repaired++;
+            }
+        }
+        for (UUID guest : outcome.placed().keySet()) {
+            if (!mapped.proposed().containsKey(guest)) {
+                repaired++;
+            }
+        }
+        return new SuggestionDraft(seats, unplaced, notes, mapped.droppedAliases(), repaired);
+    }
+
+    private void finishFailed(WeddingId wedding, UUID suggestion, String code, AdvisorReply.Usage usage) {
+        try {
+            inWedding(wedding, () -> suggestions.markFailed(wedding.value(), suggestion, code,
+                    tokens(usage.inputTokens()), tokens(usage.outputTokens()), clock.instant(),
+                    staleCutoff(clock.instant())));
+        } catch (RuntimeException e) {
+            log.warn("seating suggestion {} not marked failed: {}", suggestion, e.getClass().getSimpleName());
+        }
+    }
+
+    private static void logUsage(UUID suggestion, AdvisorReply.Usage usage, String outcome) {
+        log.info("seating suggestion {} model={} input_tokens={} output_tokens={} cache_read_tokens={} "
+                        + "cache_write_tokens={} {}", suggestion, usage.model(), usage.inputTokens(),
+                usage.outputTokens(), usage.cacheReadTokens(), usage.cacheWriteTokens(), outcome);
+    }
+
+    private static int tokens(long count) {
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0, count));
+    }
+
+    private <T> T inWedding(WeddingId wedding, java.util.function.Supplier<T> work) {
+        return tenant.callAs(wedding, () -> transactions.execute(status -> work.get()));
+    }
+}
