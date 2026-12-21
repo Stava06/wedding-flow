@@ -28,8 +28,8 @@ import type {
 } from '../src/api/generated/model';
 import { invalidBody, newId, problem, type Reply, type Shape } from './fakeBff';
 
-const CREATE: Shape<CreateTableRequest> = { name: 'optional', capacity: 'required', shape: 'optional', posX: 'optional', posY: 'optional', number: 'optional', coupleTable: 'optional' };
-const UPDATE: Shape<UpdateTableRequest> = { name: 'optional', number: 'optional', capacity: 'optional', shape: 'optional', posX: 'optional', posY: 'optional', coupleTable: 'optional', version: 'required' };
+const CREATE: Shape<CreateTableRequest> = { name: 'optional', capacity: 'required', shape: 'optional', posX: 'optional', posY: 'optional', number: 'optional', coupleTable: 'optional', rotation: 'optional' };
+const UPDATE: Shape<UpdateTableRequest> = { name: 'optional', number: 'optional', capacity: 'optional', shape: 'optional', posX: 'optional', posY: 'optional', coupleTable: 'optional', rotation: 'optional', version: 'required' };
 const ASSIGN: Shape<AssignSeatRequest> = { guestId: 'required', tableId: 'required' };
 const MOVE: Shape<MoveSeatRequest> = { tableId: 'required', fromTableId: 'required' };
 const PLAN: Shape<UpdateSeatingPlanRequest> = { defaultTableCapacity: 'optional', version: 'required' };
@@ -38,8 +38,8 @@ const BULK_DELETE: Shape<DeleteEmptyTablesRequest> = { tableIds: 'required' };
 const FROM_HOUSEHOLDS: Shape<CreateTablesFromHouseholdsRequest> = { householdIds: 'required', capacity: 'optional', shape: 'optional' };
 const FROM_TAG: Shape<CreateTablesFromTagRequest> = { tagId: 'required', capacity: 'optional', shape: 'optional' };
 const RENUMBER: Shape<RenumberTablesRequest> = { readingDirection: 'optional', rowTolerance: 'optional' };
-const CREATE_ITEM: Shape<CreateVenueItemRequest> = { kind: 'required', label: 'optional', posX: 'optional', posY: 'optional', width: 'optional', height: 'optional' };
-const UPDATE_ITEM: Shape<UpdateVenueItemRequest> = { kind: 'optional', label: 'optional', posX: 'optional', posY: 'optional', width: 'optional', height: 'optional', version: 'required' };
+const CREATE_ITEM: Shape<CreateVenueItemRequest> = { kind: 'required', label: 'optional', posX: 'optional', posY: 'optional', width: 'optional', height: 'optional', rotation: 'optional' };
+const UPDATE_ITEM: Shape<UpdateVenueItemRequest> = { kind: 'optional', label: 'optional', posX: 'optional', posY: 'optional', width: 'optional', height: 'optional', rotation: 'optional', version: 'required' };
 const ITEM_SIZE = { DANCE_FLOOR: [400, 400], STAGE: [400, 150], BAR: [300, 100], ENTRANCE: [200, 50] } as const;
 const TABLES_MAX = 150;
 const ITEMS_MAX = 30;
@@ -55,6 +55,7 @@ export interface StoredTable {
   shape: 'ROUND' | 'RECT';
   posX: number;
   posY: number;
+  rotation: number;
   version: number;
 }
 
@@ -108,7 +109,7 @@ export class FakeSeating {
   addTable(name: string | null, capacity: number, shape: 'ROUND' | 'RECT' = 'ROUND', extra: Partial<StoredTable> = {}): string {
     const id = newId();
     this.planId ??= newId();
-    this.tables.set(id, { id, number: this.freeNumber(), customName: name, seed: null, coupleTable: false, capacity, shape, posX: 0, posY: 0, version: 0, ...extra });
+    this.tables.set(id, { id, number: this.freeNumber(), customName: name, seed: null, coupleTable: false, capacity, shape, posX: 0, posY: 0, rotation: 0, version: 0, ...extra });
     return id;
   }
 
@@ -116,7 +117,7 @@ export class FakeSeating {
     const id = newId();
     this.planId ??= newId();
     const [width, height] = ITEM_SIZE[kind];
-    this.venueItems.set(id, { id, kind, label, posX, posY, width, height, version: 0 });
+    this.venueItems.set(id, { id, kind, label, posX, posY, width, height, rotation: 0, version: 0 });
     return id;
   }
 
@@ -161,8 +162,8 @@ export class FakeSeating {
         const since = this.flagged.get(guest.guestId) ?? null;
         return { guestId: guest.guestId, tableId: table.id, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: since !== null, attentionReason: since === null ? null : ('DECLINED' as const), attentionSince: since };
       });
-    const { id, number, coupleTable, capacity, shape, posX, posY, version } = table;
-    return { id, number, coupleTable, capacity, shape, posX, posY, version, ...this.naming(table), seatsTaken: this.seatsTaken(table.id), assignments };
+    const { id, number, coupleTable, capacity, shape, posX, posY, rotation, version } = table;
+    return { id, number, coupleTable, capacity, shape, posX, posY, rotation, version, ...this.naming(table), seatsTaken: this.seatsTaken(table.id), assignments };
   }
 
   private sortedTables(): StoredTable[] {
@@ -295,6 +296,7 @@ export class FakeSeating {
       const id = this.addTable(request.name?.trim() ?? null, request.capacity, request.shape ?? 'ROUND', {
         posX: request.posX ?? 0,
         posY: request.posY ?? 0,
+        rotation: request.rotation ?? 0,
         coupleTable: request.coupleTable ?? false,
         ...(request.number === undefined ? {} : { number: request.number }),
       });
@@ -385,6 +387,7 @@ export class FakeSeating {
           shape: request.shape ?? table.shape,
           posX: request.posX ?? table.posX,
           posY: request.posY ?? table.posY,
+          rotation: request.rotation ?? table.rotation,
           coupleTable: request.coupleTable ?? table.coupleTable,
           version: table.version + 1,
         };
@@ -400,7 +403,7 @@ export class FakeSeating {
       if (this.venueItems.size >= ITEMS_MAX) return this.limit();
       const id = this.addVenueItem(request.kind, request.posX ?? 0, request.posY ?? 0, request.label?.trim() || null);
       const item = this.venueItems.get(id) as VenueItem;
-      const stored = { ...item, width: request.width ?? item.width, height: request.height ?? item.height };
+      const stored = { ...item, width: request.width ?? item.width, height: request.height ?? item.height, rotation: request.rotation ?? 0 };
       this.venueItems.set(id, stored);
       return { status: 201, body: stored, headers: { location: `/api/v1/weddings/x/seating/venue-items/${id}` } };
     }
@@ -424,6 +427,7 @@ export class FakeSeating {
           posY: request.posY ?? item.posY,
           width: request.width ?? item.width,
           height: request.height ?? item.height,
+          rotation: request.rotation ?? item.rotation,
           version: item.version + 1,
         };
         this.venueItems.set(item.id, updated);

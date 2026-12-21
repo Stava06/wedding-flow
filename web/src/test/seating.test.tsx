@@ -37,6 +37,7 @@ function plan(seated: boolean, seatsTaken = seated ? 1 : 0): SeatingPlan {
         shape: 'ROUND',
         posX: 0,
         posY: 0,
+        rotation: 0,
         seatsTaken,
         version: 4,
         assignments: seated ? [{ guestId: RUTH, tableId: T2, tableNumber: 2, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }] : [],
@@ -170,6 +171,7 @@ function twoTables(guests: SeatingGuest[], attention: readonly string[] = []): S
       shape: 'ROUND' as const,
       posX,
       posY: 0,
+      rotation: 0,
       seatsTaken: seated.length,
       version: 1,
       assignments: seated.map((candidate) => ({

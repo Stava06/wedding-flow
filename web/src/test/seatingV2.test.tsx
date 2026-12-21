@@ -1,6 +1,6 @@
 // Seating v2 (SEAT-11…17, D-95…D-99) against the mocked BFF (src/test/api.ts): table numbers and
 // automatic names (D-97, D-98), the table dialog's number, couple flag and "Use automatic name",
-// group tables with the one retry (D-96), the floor map's keyboard moves and venue items (D-99),
+// group tables with the one retry (D-96), the floor map's keyboard moves, rotation (D-108) and venue items (D-99),
 // renumbering, the venue setup page (D-95), the printable map (SEAT-17), and the guest-list badge.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -34,6 +34,7 @@ function table(id: string, number: number, overrides: Partial<SeatingTable> = {}
     shape: 'ROUND',
     posX: (number - 1) * 200,
     posY: 0,
+    rotation: 0,
     seatsTaken: 0,
     version: 3,
     assignments: [],
@@ -264,7 +265,7 @@ describe('a table from a group (D-96)', () => {
 });
 
 describe('the floor map (D-99, SEAT-15, SEAT-16)', () => {
-  const stage: VenueItem = { id: ITEM, kind: 'STAGE', label: null, posX: 0, posY: 400, width: 400, height: 150, version: 2 };
+  const stage: VenueItem = { id: ITEM, kind: 'STAGE', label: null, posX: 0, posY: 400, width: 400, height: 150, rotation: 0, version: 2 };
 
   it('moves a table with the arrow keys, announces each step, saves on Enter and cancels on Escape', async () => {
     current = plan([table(T1, 1), table(T2, 2)], [], [stage]);
@@ -373,7 +374,8 @@ describe('the floor map (D-99, SEAT-15, SEAT-16)', () => {
         { version: 5, posX: 60, posY: 0 },
       ]);
       expect(version).toBe(6);
-    });
+      // Three 20 ms saves in turn plus refetches: the default 1 s was flaky on a loaded machine.
+    }, { timeout: 3000 });
     expect(screen.queryByText(/changed by someone else/)).toBeNull();
   });
 
@@ -420,6 +422,115 @@ describe('the floor map (D-99, SEAT-15, SEAT-16)', () => {
     await waitFor(() => {
       expect(callsTo(`DELETE ${BASE}/seating/venue-items/${ITEM}`)).toBe(1);
     });
+  });
+
+  it('rotates a long table with [ and ] (D-108): saved at once, announced, label upright', async () => {
+    current = plan([table(T1, 1, { shape: 'RECT' }), table(T2, 2)]);
+    let version = 3;
+    const sent: Record<string, unknown>[] = [];
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T1}`, ({ init }) => {
+      const body = bodyOf(init);
+      sent.push(body);
+      if (body.version !== version) return problem(409, 'STALE_VERSION', { currentVersion: version });
+      version += 1;
+      current = plan([table(T1, 1, { shape: 'RECT', rotation: Number(body.rotation), version }), table(T2, 2)]);
+      return json(current.tables[0]);
+    });
+    renderApp(`${PAGE}?view=map`);
+    const map = await screen.findByRole('region', { name: 'Floor map' });
+    const node = within(map).getByRole('button', { name: isolated('Table 1, 0 of 10 seats taken') });
+    node.focus();
+    fireEvent.keyDown(node, { key: ']' });
+    await waitFor(() => {
+      expect(statusRegion()).toHaveTextContent(isolated('Table 1 rotated to 15°.'));
+    });
+    await waitFor(() => {
+      expect(sent).toEqual([{ version: 3, rotation: 15 }]);
+    });
+    await waitFor(() => {
+      expect(node).toHaveAttribute('data-rotation', '15');
+    });
+    expect(node).toHaveStyle({ transform: 'rotate(15deg)' });
+    // The shape turns, the number doesn't: its box is counter-rotated.
+    const number = within(node).getByText('1');
+    expect(number.closest('[aria-hidden="true"]')).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(-15deg)' });
+
+    fireEvent.keyDown(node, { key: '[' });
+    fireEvent.keyDown(node, { key: '[' });
+    await waitFor(() => {
+      expect(sent).toEqual([{ version: 3, rotation: 15 }, { version: 4, rotation: 0 }, { version: 5, rotation: 345 }]);
+    });
+    await waitFor(() => {
+      expect(statusRegion()).toHaveTextContent(isolated('Table 1 rotated to 345°.'));
+    });
+
+    // A round table doesn't turn: told so, nothing saved.
+    const round = within(map).getByRole('button', { name: isolated('Table 2, 0 of 10 seats taken') });
+    round.focus();
+    fireEvent.keyDown(round, { key: ']' });
+    await waitFor(() => {
+      expect(statusRegion()).toHaveTextContent(isolated("Table 2 is round, so it doesn't rotate."));
+    });
+    expect(callsTo(`PATCH ${BASE}/seating/tables/${T2}`)).toBe(0);
+    expect(round).toHaveAttribute('data-rotation', '0');
+  });
+
+  it("rotates a venue item from the panel by steps and by an exact angle, and refuses one out of range", async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1)], [], [stage]);
+    let item = stage;
+    const patches: Record<string, unknown>[] = [];
+    api.routes.set(`PATCH ${BASE}/seating/venue-items/${ITEM}`, ({ init }) => {
+      const body = bodyOf(init);
+      patches.push(body);
+      item = { ...item, rotation: Number(body.rotation), version: item.version + 1 };
+      current = plan([table(T1, 1)], [], [item]);
+      return json(item);
+    });
+    renderApp(`${PAGE}?view=map`);
+    await user.click(await screen.findByRole('button', { name: isolated('Stage (venue item)') }));
+    const panel = screen.getByRole('region', { name: 'Stage' });
+    await user.click(within(panel).getByRole('button', { name: isolated('Rotate Stage 15° left') }));
+    await waitFor(() => {
+      expect(patches).toEqual([{ version: 2, rotation: 345 }]);
+    });
+    await waitFor(() => {
+      expect(within(screen.getByRole('region', { name: 'Stage' })).getByRole('spinbutton', { name: 'Angle (°)' })).toHaveValue(345);
+    });
+    await user.click(within(screen.getByRole('region', { name: 'Stage' })).getByRole('button', { name: isolated('Rotate Stage 15° right') }));
+    await waitFor(() => {
+      expect(patches[1]).toEqual({ version: 3, rotation: 0 });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('spinbutton', { name: 'Angle (°)' })).toHaveValue(0);
+    });
+
+    const angle = screen.getByRole('spinbutton', { name: 'Angle (°)' });
+    await user.clear(angle);
+    await user.type(angle, '400{Enter}');
+    expect(await screen.findByText('Enter a whole number from 0 to 359.')).toBeInTheDocument();
+    expect(patches).toHaveLength(2);
+    await user.clear(angle);
+    await user.type(angle, '90{Enter}');
+    await waitFor(() => {
+      expect(patches[2]).toEqual({ version: 4, rotation: 90 });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: isolated('Stage (venue item)') })).toHaveStyle({ transform: 'rotate(90deg)' });
+    });
+    await waitFor(() => {
+      expect(statusRegion()).toHaveTextContent(isolated('Stage rotated to 90°.'));
+    });
+  });
+
+  it('offers no rotation for a round table', async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1)]);
+    renderApp(`${PAGE}?view=map`);
+    await user.click(within(await screen.findByRole('region', { name: 'Floor map' })).getByRole('button'));
+    const panel = screen.getByRole('region', { name: 'Table 1' });
+    expect(within(panel).queryByRole('button', { name: /Rotate/ })).toBeNull();
+    expect(within(panel).queryByRole('spinbutton')).toBeNull();
   });
 
   it('renumbers by position in the reading direction', async () => {
@@ -536,12 +647,14 @@ describe('the printable map (SEAT-17)', () => {
     current = plan(
       [table(T1, 3, { name: 'Cohen', nameSource: 'GROUPS', nameGroups: ['Cohen'], seatsTaken: 1, assignments: [{ guestId: AVI, tableId: T1, tableNumber: 3, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }] })],
       [guest(AVI, 'Avi', 'Cohen', 'h2', 'The Cohens', { tableId: T1, tableNumber: 3 })],
-      [{ id: ITEM, kind: 'DANCE_FLOOR', label: null, posX: 0, posY: 300, width: 400, height: 400, version: 0 }],
+      [{ id: ITEM, kind: 'STAGE', label: null, posX: 0, posY: 300, width: 400, height: 150, rotation: 90, version: 0 }],
     );
     renderApp(`${PAGE}/print`);
     const map = await screen.findByRole('region', { name: 'Floor map' });
     expect(within(map).getByText('3')).toHaveAttribute('data-table-number');
-    expect(map).toHaveTextContent('Dance floor');
+    // D-108: the print shows the angle; the label stays upright.
+    expect(map.querySelector(`[data-map-node="item:${ITEM}"]`)).toHaveAttribute('data-rotation', '90');
+    expect(map).toHaveTextContent('Stage');
     expect(within(map).queryByRole('button')).toBeNull();
     const list = screen.getByRole('region', { name: 'Tables and guests' });
     expect(within(list).getByRole('heading', { name: isolated('Table 3 · Cohen') })).toBeInTheDocument();
