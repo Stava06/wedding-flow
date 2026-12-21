@@ -3,7 +3,6 @@ import { Button, SwitchButton, SwitchField } from 'react-aria-components';
 import { setPersonalLinks } from '../../api/generated/endpoints/invitation/invitation';
 import type { Invitation, PersonalInvitation } from '../../api/generated/model';
 import { canRegenerate, linkUnreadable, personalTarget, type LinkTarget } from '../../api/invitations';
-import { ApiProblemError } from '../../api/http/problem';
 import { useRefresh } from '../../api/weddings';
 import { rowButton } from '../../components/buttons';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -56,7 +55,6 @@ export function PersonalLinks({
       await refresh.wedding(wedding.id);
     } catch (error) {
       setConfirmOff(false);
-      if (error instanceof ApiProblemError && error.code === 'ANONYMIZED') announce(t('invitations.error.anonymized'));
       onActionError(error);
     } finally {
       setPending(false);
