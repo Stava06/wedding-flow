@@ -58,6 +58,13 @@ WeddingFlow is a multi-tenant SaaS for planning and running weddings. It is a po
     4. changes no other path (code, migrations, `contracts/`, `CLAUDE.md`, `.claude/**`, `.gitignore`, `CODEOWNERS` or other `.github/**` files).
     If any of these doesn't hold, the owner merges it. Tell the owner after every such merge.
     **Exception, `claude-review.yml` only (D-82):** that workflow may use `secrets.CLAUDE_CODE_OAUTH_TOKEN` and the job permissions `pull-requests: write`, `checks: read` and `id-token: write` (for the Claude GitHub App token). Conditions 1–2 apply to every other workflow. Any PR that adds or changes `claude-review.yml` is merged only by the owner.
+  - **Design-only PRs (owner decision, 2026-12-22: "for design only PR's - you can merge by your own after review").** A design-only PR is one where **every** changed path is visual front-end presentation:
+    - web styles, design tokens, fonts and images;
+    - component and page markup and classes, and motion;
+    - their web tests and snapshots;
+    - the `web/src/i18n/*.json` strings for the changed UI;
+    - Markdown under `docs/ux/`.
+    It must not change API calls, data flow or app behaviour. The orchestrator may squash-merge it under the same conditions 1–2 as a docs-only planning PR. If it touches backend code, migrations, `contracts/`, `web/package.json` or the lockfile, CI, `infra/` (CSP or Caddy), `CLAUDE.md`, `.claude/**` or `.gitignore`, the owner merges it. Tell the owner after every such merge.
   - **Every other PR** is merged **only by the owner**. That includes code, migrations, build, infrastructure, dependencies, `contracts/`, and any change to `CLAUDE.md`, `.claude/**`, `.gitignore` or `.github/**` other than the PR template and CI PRs as defined above, because these define the agents' rules and permissions or protect secrets.
   - **Merging is not gate approval.** Phase gates (MVP scope, architecture, initial DB schema, moving to implementation, tool installs, paid services, deployment) still require the owner's explicit answer, even when the PR that records them has merged.
   - Author and reviewer agents never merge. Nobody force-pushes or rewrites `main`.
