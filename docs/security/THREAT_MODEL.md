@@ -188,8 +188,8 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `cancelWedding` | ✓ʷ | 403 | 403 | 404 | 401 | 401 |
 | `deleteWedding` | ✓ | 403 | 403 | 404 | 401 | 401 |
 | **Guests and households** | | | | | | |
-| `listHouseholds`, `searchHouseholds`, `getHousehold`, `listGuests`, `searchGuests`, `getGuest`, `listTags` | ✓ | ✓ | ✓ᵈ | 404 | 401 | 401 |
-| `createHousehold`, `updateHousehold`, `deleteHousehold`, `createGuest`, `updateGuest`, `deleteGuest`, `bulkTagGuests`, `bulkDeleteGuests`, `moveGuests`, `createTag`, `updateTag`, `deleteTag` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
+| `listHouseholds`, `searchHouseholds`, `getHousehold`, `listGuests`, `searchGuests`, `getGuest`, `listTags`, `listRelationTypes`, `listGuestLinks` | ✓ | ✓ | ✓ᵈ | 404 | 401 | 401 |
+| `createHousehold`, `updateHousehold`, `deleteHousehold`, `createGuest`, `updateGuest`, `deleteGuest`, `bulkTagGuests`, `bulkDeleteGuests`, `moveGuests`, `createTag`, `updateTag`, `deleteTag`, `bulkSetGuestRelations`, `createRelationType`, `updateRelationType`, `deleteRelationType`, `createGuestLink`, `updateGuestLink`, `deleteGuestLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | `eraseGuest` | ✓ | ✓ | 403 | 404 | 401 | 401 |
 | **Import and export** | | | | | | |
 | `createImport`, `commitImport`, `cancelImport` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
