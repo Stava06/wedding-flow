@@ -3,7 +3,7 @@ import type { SeatingGuest, SeatingPlan, SeatingSuggestion, SeatingTable } from 
 import { draftPreview, failureKey, parseSubjectKey, pollInterval, subjectChoices, subjectKey } from './seatingAi';
 
 function table(id: string, number: number, extra: Partial<SeatingTable> = {}): SeatingTable {
-  return { id, number, name: `Table ${String(number)}`, nameSource: 'NUMBER', nameGroups: [], coupleTable: false, capacity: 4, shape: 'ROUND', posX: 0, posY: 0, seatsTaken: 0, version: 1, assignments: [], ...extra };
+  return { id, number, name: `Table ${String(number)}`, nameSource: 'NUMBER', nameGroups: [], coupleTable: false, capacity: 4, shape: 'ROUND', posX: 0, posY: 0, rotation: 0, seatsTaken: 0, version: 1, assignments: [], ...extra };
 }
 
 function guest(guestId: string, householdId: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {
