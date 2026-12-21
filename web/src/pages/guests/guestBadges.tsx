@@ -26,7 +26,7 @@ export function SeatingBadge({ seating, tableName, tableNumber }: { seating: str
   const labels = useTableLabels();
   const label = useEnumLabel();
   const attention = seating === 'NEEDS_ATTENTION';
-  const table = tableNumber === null ? tableName : labels.reference(tableNumber, tableName ?? '');
+  const table = tableNumber === null ? tableName : labels.reference(tableNumber, tableName);
   const text = table !== null && seating !== 'UNSEATED' ? t('guests.seatedAt', { state: label('seating', seating), table }) : label('seating', seating);
   return (
     <span className={`${BADGE} ${attention ? 'bg-warning-subtle text-warning-fg' : 'bg-surface text-fg-muted'}`}>

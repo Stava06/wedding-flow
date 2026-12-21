@@ -246,7 +246,20 @@ export class FakeSeating {
       const guest = this.guests.get(guestId);
       const table = guest?.tableId == null ? undefined : this.tables.get(guest.tableId);
       if (guest === undefined || table === undefined) return [];
-      return [{ guestId, tableId: table.id, reason: this.reason(guestId), since, guestName: { firstName: guest.firstName, lastName: guest.lastName }, tableName: this.naming(table).name, tableNumber: table.number }];
+      const naming = this.naming(table);
+      return [
+        {
+          guestId,
+          tableId: table.id,
+          reason: this.reason(guestId),
+          since,
+          guestName: { firstName: guest.firstName, lastName: guest.lastName },
+          tableName: naming.name,
+          tableNameSource: naming.nameSource,
+          tableNameGroups: naming.nameGroups,
+          tableNumber: table.number,
+        },
+      ];
     });
   }
 

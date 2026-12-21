@@ -5,16 +5,11 @@ import { Link, useSearchParams } from 'react-router';
 import {
   assignSeat,
   createVenueItem,
-  deleteEmptyTables,
-  deleteTable,
   getGetSeatingPlanQueryKey,
   getListSeatingAttentionQueryKey,
   getSeatingPlan,
   listSeatingAttention,
   moveSeat,
-  resetSeating,
-  resetSeatingByTag,
-  restoreSeating,
   unassignSeat,
   updateTable,
   updateVenueItem,
@@ -30,6 +25,7 @@ import { ErrorPanel } from '../../shell/ErrorPanel';
 import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useActionError } from '../../shell/useActionError';
+import { useMediaQuery } from '../../shell/useMediaQuery';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { AiAssistantButton } from './ai/AiAssistantButton';
 import { FloorMap, type FloorMapEditing } from './FloorMap';
@@ -40,20 +36,19 @@ import {
   deleteTableCommand,
   editTableCommand,
   groupTablesCommand,
-  type HistoryApi,
   isFamilyConflict,
   type Placement,
   moveItemCommand,
   moveTableCommand,
   runReset as runHistoryReset,
   runResetByTag,
-  SeatingHistory,
   seatCommand,
   type SeatingCommand,
   type StepLabel,
   type StepResult,
   tableState,
 } from './history';
+import { useSeatingHistory } from './historyStore';
 import { HistoryToolbar, ResetAllDialog, ResetByTagDialog, UndoSessionDialog, type ResetDialog } from './HistoryToolbar';
 import { DeleteVenueItemDialog, RenumberDialog, VenueItemDialog } from './LayoutDialogs';
 import { SeatingContext, usePauseTokens, useSeating, type SeatingContextValue } from './seatingContext';
@@ -121,21 +116,6 @@ class RemoteChangeTracker {
   }
 }
 
-/** The writes of the page's undo history (D-110), on the generated client. */
-function historyApi(weddingId: string): HistoryApi {
-  return {
-    assign: (guestId, tableId) => assignSeat(weddingId, { guestId, tableId }),
-    move: (guestId, tableId, fromTableId) => moveSeat(weddingId, guestId, { tableId, fromTableId }),
-    unassign: (guestId, fromTableId) => unassignSeat(weddingId, guestId, { fromTableId }),
-    updateTable: (tableId, patch) => updateTable(weddingId, tableId, patch),
-    updateVenueItem: (itemId, patch) => updateVenueItem(weddingId, itemId, patch),
-    deleteTable: (tableId) => deleteTable(weddingId, tableId),
-    deleteEmptyTables: (tableIds) => deleteEmptyTables(weddingId, { tableIds }),
-    reset: (deleteTables) => resetSeating(weddingId, { deleteTables }),
-    resetByTag: (tagId) => resetSeatingByTag(weddingId, { tagId }),
-    restore: (request) => restoreSeating(weddingId, request),
-  };
-}
 
 /** Whether a key press belongs to a text field (the browser's own undo stays there). */
 /** The node's placement before a floor-map change: the same fields the change sets (D-99, D-108). */
@@ -152,22 +132,6 @@ function isTextEntry(target: EventTarget | null): boolean {
   return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
 }
 
-function useMediaQuery(query: string): boolean {
-  const get = () => (typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : true);
-  const [matches, setMatches] = useState(get);
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
-    const list = window.matchMedia(query);
-    const onChange = () => {
-      setMatches(list.matches);
-    };
-    list.addEventListener('change', onChange);
-    return () => {
-      list.removeEventListener('change', onChange);
-    };
-  }, [query]);
-  return matches;
-}
 
 /**
  * Needs attention (UX.md §6.10): seated guests who then declined (D-15, SEAT-7), and infants seated
@@ -201,7 +165,10 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
         {shown.map((item) => {
           const name = personName(item.guestName);
           const seatedAt = context.plan.tables.find((table) => table.id === item.tableId);
-          const table = seatedAt === undefined ? labels.reference(item.tableNumber, item.tableName) : labels.label(seatedAt);
+          const table =
+            seatedAt === undefined
+              ? labels.label({ number: item.tableNumber, name: item.tableName, nameSource: item.tableNameSource, nameGroups: item.tableNameGroups })
+              : labels.label(seatedAt);
           const infant = item.reason === 'INFANT_WITHOUT_FAMILY';
           const guest = context.plan.guests.find((candidate) => candidate.guestId === item.guestId);
           const familyTable = infant ? familyTableFor(context.plan, item.guestId) : undefined;
@@ -303,8 +270,8 @@ export function SeatingPage() {
   const [groupResult, setGroupResult] = useState<string>();
   const [resetPending, setResetPending] = useState(false);
   const instructionsId = useId();
-  // The undo/redo history of this page (D-110): per page and per wedding, lost on reload.
-  const history = useMemo(() => new SeatingHistory(historyApi(wedding.id)), [wedding.id]);
+  // The undo/redo history (D-110): per wedding, shared with the AI assistant page, lost on reload.
+  const history = useSeatingHistory(wedding.id);
   const describe = useCallback((label: StepLabel) => t(label.key, label.values), [t]);
 
   const paused = menuOrDragOpen || inFlight > 0 || dialog !== undefined;

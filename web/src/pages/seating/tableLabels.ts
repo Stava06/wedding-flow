@@ -16,11 +16,11 @@ export interface TableLabels {
   /** "Table 12 · Cohen & Levi", or "Table 12" alone when the table has no name (D-98). */
   label: (table: NamedTable) => string;
   /**
-   * The same label from a seat reference that carries only the number and the server's name (the
-   * guest list, needs attention): the server names an unnamed table "Table 12" in English, which
-   * is replaced by the localized form.
+   * The same label from a guest-list seat reference, which carries the number and the name; the
+   * server leaves the name out (null) for a table named by its number only, shown as the localized
+   * "Table 12" (#78 review: no matching of the server's English text).
    */
-  reference: (number: number, name: string) => string;
+  reference: (number: number, name: string | null) => string;
 }
 
 /**
@@ -47,7 +47,7 @@ export function useTableLabels(): TableLabels {
       number,
       name,
       label: (table) => (table.nameSource === 'NUMBER' ? number(table.number) : withName(table.number, name(table))),
-      reference: (value, tableName) => (tableName === '' || tableName === `Table ${String(value)}` ? number(value) : withName(value, tableName)),
+      reference: (value, tableName) => (tableName === null || tableName === '' ? number(value) : withName(value, tableName)),
     };
   }, [t]);
 }

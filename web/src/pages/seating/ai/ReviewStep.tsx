@@ -5,7 +5,7 @@ import { applySeatingSuggestion } from '../../../api/generated/endpoints/seating
 import type { AppliedSeatingSuggestion, SeatingPlan, SeatingSuggestion, SeatingSuggestionUnplacedReason, SeatingTable } from '../../../api/generated/model';
 import { ApiProblemError } from '../../../api/http/problem';
 import { usePersonName } from '../../../api/guests';
-import { draftPreview, type DraftTable } from '../../../api/seatingAi';
+import { draftPreview, type DraftPreview, type DraftTable } from '../../../api/seatingAi';
 import { primaryButton, primaryLink, secondaryButton } from '../../../components/buttons';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { formatInstantDateTime } from '../../../i18n/format';
@@ -13,8 +13,11 @@ import { useI18n } from '../../../i18n/I18nProvider';
 import { useAnnounce } from '../../../shell/LiveRegions';
 import { useActionError } from '../../../shell/useActionError';
 import { useCurrentWedding } from '../../../shell/WeddingContext';
-import { FloorMap } from '../FloorMap';
-import { useTableLabels } from '../tableLabels';
+import { useMediaQuery } from '../../../shell/useMediaQuery';
+import { FloorMap, type TableMark } from '../FloorMap';
+import { recordAiApply, type SeatingCommand, type SeatingHistory } from '../history';
+import { useHistoryState } from '../HistoryToolbar';
+import { useTableLabels, type TableLabels } from '../tableLabels';
 import type { SuggestionFlow } from './useSuggestionFlow';
 
 type Translate = ReturnType<typeof useI18n>['t'];
@@ -34,7 +37,43 @@ function appliedText(t: Translate, result: AppliedSeatingSuggestion): string {
   const parts = [t('seatingAi.apply.done', { count: result.seated })];
   if (result.unseated > 0) parts.push(t('seatingAi.apply.unseated', { count: result.unseated }));
   if (result.skipped.length > 0) parts.push(t('seatingAi.apply.skipped', { count: result.skipped.length }));
+  if (result.addedTables.length > 0) parts.push(t('seatingAi.apply.tablesAdded', { count: result.addedTables.length }));
+  if (result.removedTables.length > 0) parts.push(t('seatingAi.apply.tablesRemoved', { count: result.removedTables.length }));
+  const enlarged = result.capacityChanges.filter((change) => !result.addedTables.some((table) => table.tableId === change.tableId)).length;
+  if (enlarged > 0) parts.push(t('seatingAi.apply.tablesEnlarged', { count: enlarged }));
   return parts.join(' ');
+}
+
+/** "· adds 2 tables · removes 1 · enlarges 1" (D-115), empty when the draft changes no table. */
+function tableStats(t: Translate, preview: DraftPreview): string[] {
+  return [
+    ...(preview.added > 0 ? [t('seatingAi.draft.stat.added', { count: preview.added })] : []),
+    ...(preview.removed.length > 0 ? [t('seatingAi.draft.stat.removed', { count: preview.removed.length })] : []),
+    ...(preview.enlarged > 0 ? [t('seatingAi.draft.stat.enlarged', { count: preview.enlarged })] : []),
+  ];
+}
+
+/**
+ * The Apply confirmation's table sentences (D-115: "every added/removed table shows in the review"):
+ * "Adds 2 tables: Table 12, Table 13." "Removes 1 empty table: Table 5." "Gives more seats to Table 3 (10 → 12)."
+ */
+function tableSentences(t: Translate, labels: TableLabels, locale: string, preview: DraftPreview): string[] {
+  const list = (items: string[]) => new Intl.ListFormat(locale, { type: 'conjunction' }).format(items);
+  const added = preview.tables.filter((entry) => entry.change === 'added');
+  const enlarged = preview.tables.filter((entry) => entry.raise !== null && entry.change !== 'added');
+  return [
+    ...(added.length > 0 ? [t('seatingAi.apply.confirmAdds', { count: added.length, tables: list(added.map((entry) => labels.number(entry.table.number))) })] : []),
+    ...(preview.removed.length > 0
+      ? [t('seatingAi.apply.confirmRemoves', { count: preview.removed.length, tables: list(preview.removed.map((entry) => labels.number(entry.table.number))) })]
+      : []),
+    ...(enlarged.length > 0
+      ? [
+          t('seatingAi.apply.confirmEnlarges', {
+            tables: list(enlarged.map((entry) => t('seatingAi.apply.enlargedTable', { table: labels.number(entry.table.number), from: entry.raise?.from ?? 0, to: entry.raise?.to ?? 0 }))),
+          }),
+        ]
+      : []),
+  ];
 }
 
 /**
@@ -43,7 +82,21 @@ function appliedText(t: Translate, result: AppliedSeatingSuggestion): string {
  * and why, the notes) with Apply and Discard in a sticky bar; after Apply, the result with "Go to
  * the seating plan".
  */
-export function ReviewStep({ flow, plan, tables, canEdit, refetchSeating }: { flow: SuggestionFlow; plan: SeatingPlan; tables: readonly SeatingTable[]; canEdit: boolean; refetchSeating: () => Promise<unknown> }) {
+export function ReviewStep({
+  flow,
+  plan,
+  tables,
+  canEdit,
+  refetchSeating,
+  history,
+}: {
+  flow: SuggestionFlow;
+  plan: SeatingPlan;
+  tables: readonly SeatingTable[];
+  canEdit: boolean;
+  refetchSeating: () => Promise<unknown>;
+  history: SeatingHistory;
+}) {
   const { t, locale } = useI18n();
   const { wedding } = useCurrentWedding();
   const { current, outcome } = flow;
@@ -54,7 +107,7 @@ export function ReviewStep({ flow, plan, tables, canEdit, refetchSeating }: { fl
       </p>
     ) : null;
 
-  if (outcome?.kind === 'applied') return <AppliedResult result={outcome.result} plan={plan} />;
+  if (outcome?.kind === 'applied') return <AppliedResult result={outcome.result} command={outcome.command} plan={plan} canEdit={canEdit} history={history} refetchSeating={refetchSeating} />;
   if (current?.status === 'READY') {
     return (
       <>
@@ -67,7 +120,10 @@ export function ReviewStep({ flow, plan, tables, canEdit, refetchSeating }: { fl
           canEdit={canEdit}
           outdated={outcome?.kind === 'outdated'}
           onApplied={(result) => {
-            flow.setOutcome({ kind: 'applied', result });
+            // One step of the wedding's undo history (D-110), shared with the seating page.
+            const infants = new Set(plan.guests.filter((guest) => guest.ageGroup === 'INFANT').map((guest) => guest.guestId));
+            const command = recordAiApply(history, result, infants);
+            flow.setOutcome({ kind: 'applied', result, command });
             void refetchSeating();
             flow.refetchHistory();
           }}
@@ -133,19 +189,28 @@ function Draft({
   onDiscard: () => void;
   onSuggestAgain: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { wedding } = useCurrentWedding();
   const announce = useAnnounce();
   const personName = usePersonName();
+  const labels = useTableLabels();
   const onActionError = useActionError(wedding.id);
   const tablesHeadingId = useId();
+  const removedHeadingId = useId();
   const unplacedHeadingId = useId();
   const notesHeadingId = useId();
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState(false);
   const [showMap, setShowMap] = useState(false);
-  const mapAvailable = typeof window.matchMedia === 'function' ? window.matchMedia(MAP_MIN_WIDTH).matches : false;
+  const mapAvailable = useMediaQuery(MAP_MIN_WIDTH, false);
   const preview = draftPreview(plan, tables, suggestion);
+  const tableChanges = tableSentences(t, labels, locale, preview);
+  const marks = new Map<string, TableMark>();
+  for (const entry of preview.tables) {
+    if (entry.change === 'added') marks.set(entry.table.id, { kind: 'new' });
+    else if (entry.raise !== null) marks.set(entry.table.id, { kind: 'enlarged', from: entry.raise.from, to: entry.raise.to });
+  }
+  for (const entry of preview.removed) marks.set(entry.table.id, { kind: 'removed' });
   const guestName = (guestId: string) => {
     const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
     return guest === undefined ? t('seatingAi.guestUnknown') : personName(guest);
@@ -198,6 +263,7 @@ function Draft({
     t('seatingAi.draft.stat.new', { count: preview.newSeats }),
     t('seatingAi.draft.stat.moved', { count: preview.moves }),
     ...(suggestion.unplaced.length > 0 ? [t('seatingAi.draft.stat.unplaced', { count: suggestion.unplaced.length })] : []),
+    ...tableStats(t, preview),
   ];
   return (
     <div data-draft className="flex flex-col gap-6">
@@ -264,14 +330,43 @@ function Draft({
             </Button>
           )}
         </div>
-        <Legend />
-        {mapAvailable && showMap && <FloorMap tables={preview.tables.map((entry) => entry.table)} venueItems={plan.venueItems} label={t('seatingAi.draft.mapLabel')} />}
+        <Legend tableChanges={{ added: preview.added > 0, removed: preview.removed.length > 0, enlarged: preview.enlarged > 0 }} />
+        {mapAvailable && showMap && (
+          <FloorMap
+            tables={[...preview.tables, ...preview.removed].map((entry) => entry.table)}
+            venueItems={plan.venueItems}
+            label={t('seatingAi.draft.mapLabel')}
+            marks={marks}
+          />
+        )}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] items-start gap-3">
           {preview.tables.map((entry) => (
             <DraftTableCard key={entry.table.id} entry={entry} tables={tables} guestName={guestName} />
           ))}
         </div>
       </section>
+
+      {preview.removed.length > 0 && (
+        <section aria-labelledby={removedHeadingId} className="flex flex-col gap-2">
+          <h3 id={removedHeadingId} className="text-lg font-semibold">
+            {t('seatingAi.draft.removedHeading', { count: preview.removed.length })}
+          </h3>
+          <ul className="flex flex-wrap gap-3">
+            {preview.removed.map((entry) => (
+              <li
+                key={entry.table.id}
+                data-removed-table
+                aria-label={t('seatingAi.table.removedLabel', { table: labels.label(entry.table) })}
+                className={`flex flex-col gap-1 border-2 border-dashed border-line-strong bg-sunken p-3 text-fg-muted ${entry.table.shape === 'ROUND' ? 'rounded-lg' : 'rounded-sm'}`}
+              >
+                <span className="text-xl font-semibold line-through">{labels.label(entry.table)}</span>
+                <span className="text-sm font-semibold">{t('seatingAi.table.removed')}</span>
+                <span className="text-sm">{t('seatingAi.table.removedEmpty')}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {(suggestion.summary !== null || suggestion.repaired > 0) && (
         <section aria-labelledby={notesHeadingId} className="flex flex-col gap-2">
@@ -292,7 +387,9 @@ function Draft({
 
       {canEdit && (
         <div data-action-bar className="sticky bottom-0 z-(--wf-z-sticky) -mx-4 flex flex-wrap items-center gap-3 border-t border-line-strong bg-canvas px-4 py-3 shadow-2 sm:-mx-5 sm:px-5">
-          <p className="hidden min-w-0 flex-1 basis-label-min text-sm sm:block">{t('seatingAi.draft.applyHint')}</p>
+          <p className="hidden min-w-0 flex-1 basis-label-min text-sm sm:block">
+            {tableChanges.length > 0 ? t('seatingAi.draft.applyHintTables') : t('seatingAi.draft.applyHint')}
+          </p>
           <div className="ms-auto flex flex-wrap gap-2">
             <Button isDisabled={applying} onPress={onDiscard} className={secondaryButton}>
               {t('seatingAi.draft.discard')}
@@ -302,7 +399,8 @@ function Draft({
               isPending={applying && !confirming}
               onPress={() => {
                 if (blocked || applying) return;
-                if (startOver) setConfirming(true);
+                // Start over replaces seats; table changes (D-115) are listed before anything happens.
+                if (startOver || tableChanges.length > 0) setConfirming(true);
                 else apply();
               }}
               className={primaryButton}
@@ -317,12 +415,22 @@ function Draft({
         onOpenChange={(open) => {
           if (!open && !applying) setConfirming(false);
         }}
-        title={t('seatingAi.apply.confirmTitle')}
+        title={startOver ? t('seatingAi.apply.confirmTitle') : t('seatingAi.apply.confirmTablesTitle')}
         confirmLabel={t('seatingAi.draft.apply')}
         onConfirm={apply}
         pending={applying}
       >
-        <p>{t('seatingAi.apply.confirmBody', { count: replaced })}</p>
+        {startOver && <p>{t('seatingAi.apply.confirmBody', { count: replaced })}</p>}
+        {tableChanges.length > 0 && (
+          <ul data-confirm-tables className="flex flex-col gap-1 ps-5">
+            {tableChanges.map((sentence) => (
+              <li key={sentence} className="list-disc">
+                {sentence}
+              </li>
+            ))}
+          </ul>
+        )}
+        {tableChanges.length > 0 && <p className="text-sm text-fg-muted">{t('seatingAi.apply.undoHint')}</p>}
       </ConfirmDialog>
     </div>
   );
@@ -333,7 +441,7 @@ const chipKept = `${chipBase} border border-line-strong`;
 const chipChanged = `${chipBase} border-2 border-dashed border-accent bg-selected`;
 
 /** The key to the draft's table cards; the changes are marked by outline and text, not colour alone. */
-function Legend() {
+function Legend({ tableChanges }: { tableChanges: { added: boolean; removed: boolean; enlarged: boolean } }) {
   const { t } = useI18n();
   return (
     <dl className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
@@ -351,9 +459,33 @@ function Legend() {
         <dt className={chipKept}>{t('seatingAi.legend.keptSample')}</dt>
         <dd>{t('seatingAi.legend.kept')}</dd>
       </div>
+      {tableChanges.added && (
+        <div className="flex items-center gap-2">
+          <dt className={badgeNew}>{t('seatingAi.table.new')}</dt>
+          <dd>{t('seatingAi.legend.newTable')}</dd>
+        </div>
+      )}
+      {tableChanges.removed && (
+        <div className="flex items-center gap-2">
+          <dt className={`${badgeBase} border border-dashed border-line-strong text-fg-muted line-through`}>{t('seatingAi.legend.removedSample')}</dt>
+          <dd>{t('seatingAi.legend.removed')}</dd>
+        </div>
+      )}
+      {tableChanges.enlarged && (
+        <div className="flex items-center gap-2">
+          <dt className={badgeRaise} dir="ltr">
+            {t('seatingAi.legend.enlargedSample')}
+          </dt>
+          <dd>{t('seatingAi.legend.enlarged')}</dd>
+        </div>
+      )}
     </dl>
   );
 }
+
+const badgeBase = 'rounded-full px-2 text-sm font-semibold';
+const badgeNew = `${badgeBase} border-2 border-dashed border-accent bg-selected`;
+const badgeRaise = `${badgeBase} border border-accent`;
 
 /** A table of the draft, read-only, in the seating page's `TableCard` style (UX.md §6.10). */
 function DraftTableCard({ entry, tables, guestName }: { entry: DraftTable; tables: readonly SeatingTable[]; guestName: (guestId: string) => string }) {
@@ -362,15 +494,20 @@ function DraftTableCard({ entry, tables, guestName }: { entry: DraftTable; table
   const { table } = entry;
   const label = labels.label(table);
   const over = table.seatsTaken > table.capacity;
+  const added = entry.change === 'added';
   return (
     <section
-      aria-label={label}
+      aria-label={added ? t('seatingAi.table.newLabel', { table: label }) : label}
+      data-draft-table={entry.change}
       className={`flex flex-col gap-2 border-2 bg-canvas p-3 ${table.shape === 'ROUND' ? 'rounded-lg' : 'rounded-sm'} ${
-        over ? 'border-warning-fg' : 'border-line-strong'
+        over ? 'border-warning-fg' : added ? 'border-dashed border-accent' : 'border-line-strong'
       }`}
     >
       <h4 className="flex flex-col">
-        <span className="text-2xl font-semibold whitespace-nowrap">{labels.number(table.number)}</span>
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-2xl font-semibold whitespace-nowrap">{labels.number(table.number)}</span>
+          {added && <span className={badgeNew}>{t('seatingAi.table.new')}</span>}
+        </span>
         {table.nameSource !== 'NUMBER' && (
           <>
             <span className="sr-only"> · </span>
@@ -389,6 +526,13 @@ function DraftTableCard({ entry, tables, guestName }: { entry: DraftTable; table
         </span>
         {entry.newCount > 0 && <span className="rounded-full bg-info-subtle px-2 font-medium text-info-fg">{t('seatingAi.draft.newBadge', { count: entry.newCount })}</span>}
       </div>
+      {entry.raise !== null && !added && (
+        <p data-raise className="flex flex-col text-sm">
+          <span className={`${badgeRaise} self-start`}>{t('seatingAi.table.raise', { from: entry.raise.from, to: entry.raise.to })}</span>
+          <span className="text-fg-muted">{t(`seatingAi.raise.${entry.raise.reason}`)}</span>
+        </p>
+      )}
+      {entry.raise !== null && added && <p className="text-sm text-fg-muted">{t(`seatingAi.raise.${entry.raise.reason}`)}</p>}
       {entry.note !== null && (
         <p dir="auto" className="text-sm text-fg-muted italic">
           {entry.note}
@@ -416,11 +560,31 @@ function DraftTableCard({ entry, tables, guestName }: { entry: DraftTable; table
   );
 }
 
-function AppliedResult({ result, plan }: { result: AppliedSeatingSuggestion; plan: SeatingPlan }) {
+type UndoState = { kind: 'idle' } | { kind: 'working' } | { kind: 'done'; skipped: number } | { kind: 'conflict' };
+
+function AppliedResult({
+  result,
+  command,
+  plan,
+  canEdit,
+  history,
+  refetchSeating,
+}: {
+  result: AppliedSeatingSuggestion;
+  command: SeatingCommand | undefined;
+  plan: SeatingPlan;
+  canEdit: boolean;
+  history: SeatingHistory;
+  refetchSeating: () => Promise<unknown>;
+}) {
   const { t } = useI18n();
   const { wedding } = useCurrentWedding();
   const personName = usePersonName();
+  const announce = useAnnounce();
+  const onActionError = useActionError(wedding.id);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [undo, setUndo] = useState<UndoState>({ kind: 'idle' });
+  const historyState = useHistoryState(history);
   // Apply removed the button that had focus: the result takes it (its text is announced too).
   useEffect(() => {
     heading.current?.focus();
@@ -429,6 +593,48 @@ function AppliedResult({ result, plan }: { result: AppliedSeatingSuggestion; pla
     const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
     return guest === undefined ? t('seatingAi.guestUnknown') : personName(guest);
   };
+  // Offered while this apply is the latest step of the wedding's history (nothing done after it).
+  const canUndo = canEdit && command !== undefined && historyState.undo === command && undo.kind === 'idle';
+  const runUndo = () => {
+    if (command === undefined || history.nextUndo !== command || history.busy) return;
+    setUndo({ kind: 'working' });
+    history
+      .undo()
+      .then((step) => {
+        if (step.status === 'done') {
+          setUndo({ kind: 'done', skipped: step.outcome.skipped });
+          announce(
+            step.outcome.skipped > 0 ? `${t('seatingAi.undo.done')} ${t('seatingAi.undo.skipped', { count: step.outcome.skipped })}` : t('seatingAi.undo.done'),
+          );
+        } else if (step.status === 'conflict') {
+          setUndo({ kind: 'conflict' });
+          announce(t('seatingAi.undo.conflict'), 'assertive');
+        } else {
+          setUndo({ kind: 'idle' });
+        }
+      })
+      .catch((error: unknown) => {
+        setUndo({ kind: 'idle' });
+        onActionError(error);
+      })
+      .finally(() => {
+        void refetchSeating();
+      });
+  };
+  if (undo.kind === 'done' || undo.kind === 'conflict') {
+    return (
+      <div data-undone className="flex flex-col gap-3 rounded-md border-2 border-line-strong bg-surface p-4">
+        {/* Announced once through the live announcer when the undo ends (not a live region too). */}
+        <p className={undo.kind === 'conflict' ? 'text-warning-fg' : 'font-semibold'}>
+          {undo.kind === 'conflict' ? t('seatingAi.undo.conflict') : t('seatingAi.undo.done')}
+          {undo.kind === 'done' && undo.skipped > 0 && ` ${t('seatingAi.undo.skipped', { count: undo.skipped })}`}
+        </p>
+        <Link to={`/weddings/${wedding.id}/seating`} className={`${primaryLink} self-start`}>
+          {t('seatingAi.apply.open')}
+        </Link>
+      </div>
+    );
+  }
   return (
     <div role="status" data-applied className="flex flex-col gap-3 rounded-md border-2 border-success-fg bg-success-subtle p-4">
       <h3 ref={heading} tabIndex={-1} className="text-xl font-semibold">
@@ -449,9 +655,17 @@ function AppliedResult({ result, plan }: { result: AppliedSeatingSuggestion; pla
         </div>
       )}
       <p>{t('seatingAi.apply.next')}</p>
-      <Link to={`/weddings/${wedding.id}/seating`} className={`${primaryLink} self-start`}>
-        {t('seatingAi.apply.open')}
-      </Link>
+      <div className="flex flex-wrap items-center gap-3">
+        <Link to={`/weddings/${wedding.id}/seating`} className={primaryLink}>
+          {t('seatingAi.apply.open')}
+        </Link>
+        {(canUndo || undo.kind === 'working') && (
+          <Button isPending={undo.kind === 'working'} onPress={runUndo} className={secondaryButton}>
+            {undo.kind === 'working' ? t('seatingAi.undo.working') : t('seatingAi.undo.button')}
+          </Button>
+        )}
+      </div>
+      {canUndo && <p className="text-sm text-fg-muted">{t('seatingAi.undo.hint')}</p>}
     </div>
   );
 }
