@@ -186,18 +186,32 @@ weddingflow:
   # (rotation). From the environment only; the app does not start without it.
   tokens:
     keys: ${WF_TOKEN_KEYS}
-  # AI seating suggestion (D-101…D-104, SEAT-18…23; LLD §3.5). The Claude API key comes from the
-  # environment only (ANTHROPIC_API_KEY, a paid key, D-101); without it the feature is off
-  # (aiSuggestionsAvailable: false) and nothing is ever sent. Never put a key in this file.
+  # AI seating suggestion (D-101…D-104, D-113, SEAT-18…23; LLD §3.5). provider picks the AI:
+  #   unset (default): claude when ANTHROPIC_API_KEY is set, otherwise off — so a deployment that
+  #                    only sets the key behaves exactly as before D-113;
+  #   off:             the feature is off (aiSuggestionsAvailable: false) and nothing is ever sent;
+  #   claude:          the Claude API (paid); the key comes from the environment only, never this file;
+  #   ollama:          a local Ollama runtime (D-113, development only): nothing leaves the machine
+  #                    as long as base-url points at it. Startup never contacts it; a suggestion
+  #                    fails cleanly (AI_UNAVAILABLE) when it isn't running.
   seating:
     ai:
+      provider: ${WF_SEATING_AI_PROVIDER:}
       api-key: ${ANTHROPIC_API_KEY:}
-      model: claude-opus-5-5
+      model: claude-opus-5-5              # Claude only, like effort, max-tokens and timeout
       effort: high                        # output_config.effort; thinking is always on for this model
       max-tokens: 32000                   # thinking + the plan's JSON (~15 tokens per guest)
       timeout: 4m                         # one streamed attempt; 2 attempts (1 retry) must end before stale-after
-      max-concurrent: 2                   # suggestions generated at once on this instance
+      max-concurrent: 2                   # suggestions generated at once on this instance (any provider)
       stale-after: 10m                    # a PENDING/RUNNING suggestion older than this fails as TIMED_OUT
+      ollama:
+        base-url: ${WF_OLLAMA_BASE_URL:http://localhost:11434}
+        model: ${WF_OLLAMA_MODEL:qwen3:8b} # must already be pulled (ollama pull qwen3:8b)
+        timeout: 8m                       # the whole call, one attempt; must be shorter than stale-after
+        think: false                      # qwen3's thinking mode: slower, no better here (backend README)
+        temperature: 0.2
+        num-ctx: 16384                    # Ollama cuts a longer prompt silently; ~60 tokens per guest
+        max-tokens: 8192                  # num_predict: the reply (and thinking, when on)
   # wedding jobs (LLD §4.5), UTC Spring cron; "-" disables one.
   wedding:
     jobs:
