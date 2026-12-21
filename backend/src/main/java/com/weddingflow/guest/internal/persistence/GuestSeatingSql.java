@@ -129,6 +129,27 @@ public class GuestSeatingSql {
                 .list();
     }
 
+    /**
+     * D-111 amendment (the infant attention flag): the listed live (not erased) guests' household
+     * and whether each is an infant, unlocked. Erased or gone guests are absent.
+     */
+    public List<FamilyRow> memberships(UUID wedding, Collection<UUID> guests) {
+        if (guests.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                SELECT g.household_id, g.id, g.age_group = 'INFANT'
+                  FROM guest.guest g
+                 WHERE g.wedding_id = :wedding AND g.id = ANY (:guests) AND g.anonymized_at IS NULL
+                 ORDER BY g.id
+                """)
+                .param("wedding", wedding)
+                .param("guests", guests.stream().sorted().toArray(UUID[]::new))
+                .query((rs, row) -> new FamilyRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getBoolean(3)))
+                .list();
+    }
+
     public Optional<String> tagName(UUID wedding, UUID tag) {
         return jdbc.sql("SELECT name FROM guest.tag WHERE wedding_id = :wedding AND id = :tag")
                 .param("wedding", wedding)

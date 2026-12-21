@@ -41,14 +41,17 @@ export function useTableChoice() {
   };
 }
 
-/** The chip's details after the name: age group, "no seat" for infants without one (D-19), the D-15 flag, the bringer (D-106). */
+/**
+ * The chip's details after the name: age group, "no seat" for infants without one (D-19), the
+ * attention flag: "declined" (D-15) or "without family" (D-111), and the bringer (D-106).
+ */
 function useChipDetails() {
   const { t } = useI18n();
-  return (guest: SeatingGuest, needsAttention: boolean): string[] => {
+  return (guest: SeatingGuest, needsAttention: boolean, attentionReason: string | null): string[] => {
     const details: string[] = [];
     if (guest.ageGroup === 'CHILD') details.push(t('seating.chip.child'));
     if (guest.ageGroup === 'INFANT') details.push(guest.needsSeat ? t('seating.chip.infant') : t('seating.chip.infantNoSeat'));
-    if (needsAttention) details.push(t('seating.chip.declined'));
+    if (needsAttention) details.push(attentionReason === 'INFANT_WITHOUT_FAMILY' ? t('seating.chip.withoutFamily') : t('seating.chip.declined'));
     // D-106: whose plus-one this is ("Dana Levi +1").
     if (guest.broughtByName !== null) details.push(t('guests.broughtBy', { name: guest.broughtByName }));
     return details;
@@ -61,11 +64,19 @@ function useChipDetails() {
  * alternative to dragging, 2.5.7), and a drag source for pointer users (React Aria `useDrag`). For
  * a VIEWER plain text.
  */
-export function GuestChip({ guest, needsAttention = false }: { guest: SeatingGuest; needsAttention?: boolean }) {
+export function GuestChip({
+  guest,
+  needsAttention = false,
+  attentionReason = null,
+}: {
+  guest: SeatingGuest;
+  needsAttention?: boolean;
+  attentionReason?: string | null;
+}) {
   const { t } = useI18n();
   const { plan, tables, canEdit, guestName, place } = useSeating();
   const tableChoice = useTableChoice();
-  const details = useChipDetails()(guest, needsAttention);
+  const details = useChipDetails()(guest, needsAttention, attentionReason);
   const name = guestName(guest);
   const text = details.length === 0 ? name : t('seating.chip.withDetails', { name, details: details.join(', ') });
   // The menu is the keyboard path, so the drag needs no separate drag button: only the native

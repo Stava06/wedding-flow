@@ -73,8 +73,19 @@ public interface GuestSeating {
      */
     Map<HouseholdId, List<FamilyMember>> families(WeddingId wedding, Collection<HouseholdId> households);
 
+    /**
+     * D-111 amendment (2026-12-21, the {@code INFANT_WITHOUT_FAMILY} attention flag): the listed
+     * guests' household and whether each is an infant, unlocked. Only live guests: an erased or
+     * deleted guest is absent, so it neither needs family nor counts as family.
+     */
+    Map<GuestId, Membership> memberships(WeddingId wedding, Collection<GuestId> guests);
+
     /** @param infant the guest's age group is {@link AgeGroup#INFANT} (D-111), read with {@code needsSeat} */
     record SeatRequirement(GuestId guest, HouseholdId household, boolean needsSeat, boolean infant) {
+    }
+
+    /** A live guest's household and whether the guest is an infant (D-111 attention flag). */
+    record Membership(GuestId guest, HouseholdId household, boolean infant) {
     }
 
     /** A household member for the D-111 rule: an infant, or a family member an infant can sit with. */

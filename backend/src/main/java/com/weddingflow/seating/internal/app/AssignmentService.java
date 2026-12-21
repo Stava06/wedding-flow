@@ -41,7 +41,8 @@ import com.weddingflow.wedding.WeddingAccess;
  * member of its household sits; when the last such member leaves a table (move or unassign), the
  * household's infants there leave with them, in the same transaction. Every check runs under L6
  * on the table it is about, so an infant being seated and its parent leaving serialize (CONCURRENCY
- * §2a). The domain 409s are never retried; a guest that moved household between the unlocked read
+ * §2a). The same L6 covers the D-111 attention flag ({@link InfantAttention}): after each write
+ * the infants at the tables it touched are re-checked. The domain 409s are never retried; a guest that moved household between the unlocked read
  * and L4 re-runs the whole transaction ({@link ConcurrentMoveDetected}), so no attempt ever takes
  * L2 after L4.
  */
@@ -86,6 +87,7 @@ public class AssignmentService {
         } catch (DuplicateKeyException e) {
             throw SeatingProblems.alreadySeated(guest.value());       // SEAT-4: a concurrent assign committed
         }
+        family.flagInfantsAt(wedding, List.of(table.id()));                                         // D-111 flag
         return sql.assignmentOf(wedding.value(), guest.value()).orElseThrow();
     }
 
@@ -148,6 +150,7 @@ public class AssignmentService {
             sql.moveAssignment(wedding.value(), follower.guest().value(), fromTable, table.id(), table.planId(),
                     follower.needsSeat(), now);
         }
+        family.flagInfantsAt(wedding, tables.keySet());                                             // D-111 flag
         return sql.assignmentOf(wedding.value(), guest.value()).orElseThrow();
     }
 
@@ -181,6 +184,7 @@ public class AssignmentService {
         List<GuestId> followers = family.followers(wedding, members, guest, table.id());
         sql.deleteAssignment(wedding.value(), guest.value());                                       // L7
         sql.deleteAssignmentsAt(wedding.value(), table.id(), followers.stream().map(GuestId::value).toList());
+        family.flagInfantsAt(wedding, List.of(table.id()));             // D-111 flag: only a declined parent may stay
     }
 
     /**

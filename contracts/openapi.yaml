@@ -5652,8 +5652,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Temporarily unavailable, try again"
-      summary: "Seated guests who then declined (D-15), oldest first; unassign to\
-        \ resolve"
+      summary: "Seats that need attention, oldest first: guests who declined after\
+        \ being seated (D-15; unassign to resolve) and infants seated without family\
+        \ (D-111; seat a parent there or move the infant)"
       tags:
       - seating
       x-problem-types:
@@ -8219,8 +8220,8 @@ components:
           type:
           - string
           - "null"
-          description: "DECLINED (the only reason in the MVP) while needsAttention,\
-            \ else null"
+          description: "DECLINED or INFANT_WITHOUT_FAMILY while needsAttention, else\
+            \ null"
         attentionSince:
           type:
           - string
@@ -8231,7 +8232,9 @@ components:
           format: uuid
         needsAttention:
           type: boolean
-          description: "Seated, then declined (D-15); unassign to resolve"
+          description: "Seated, then declined (D-15; unassign to resolve), or an infant\
+            \ seated without family (D-111; seat a parent there or move the infant\
+            \ to its family)"
         tableId:
           type: string
           format: uuid
@@ -8263,6 +8266,7 @@ components:
           type: string
           enum:
           - DECLINED
+          - INFANT_WITHOUT_FAMILY
         since:
           type: string
           format: date-time

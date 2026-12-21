@@ -89,8 +89,10 @@ class GuestRsvpService implements GuestRsvp {
         GuestFields current = guest.fields();
         GuestFields next = fields(details, current);
         Instant now = clock.instant();
-        if (next.needsSeat() != current.needsSeat()) {
-            events.publishEvent(new GuestSeatRequirementChanged(wedding, id, next.needsSeat(), now));
+        boolean infant = next.ageGroup() == AgeGroup.INFANT;
+        if (next.needsSeat() != current.needsSeat() || infant != (current.ageGroup() == AgeGroup.INFANT)) {
+            events.publishEvent(new GuestSeatRequirementChanged(wedding, household, id, next.needsSeat(), infant,
+                    now));
         }
         if (guest.update(next, now)) {
             guests.saveAndFlush(guest);

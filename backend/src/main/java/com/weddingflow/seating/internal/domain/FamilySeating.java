@@ -1,12 +1,16 @@
 package com.weddingflow.seating.internal.domain;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import com.weddingflow.guest.GuestSeating.FamilyMember;
+import com.weddingflow.guest.GuestSeating.Membership;
 import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
 
 /**
  * D-111, an infant sits with its family (PRD SEAT-24): an infant may only be seated at a table
@@ -15,6 +19,10 @@ import com.weddingflow.shared.GuestId;
  * household leaves a table (moved or unseated), the household's infants at that table leave with
  * them. Pure functions over the household's members and their current tables; the callers hold the
  * locks that make the answer stable (CONCURRENCY §2a).
+ *
+ * <p>D-111 amendment (owner, 2026-12-21): the other ways an infant ends up alone are flagged, not
+ * blocked ({@link #infantsWithoutFamily}): a seated infant with no attending non-infant member of
+ * its household at its table needs attention ({@code INFANT_WITHOUT_FAMILY}).
  */
 public final class FamilySeating {
 
@@ -57,5 +65,40 @@ public final class FamilySeating {
                 .map(FamilyMember::guest)
                 .sorted((a, b) -> a.value().compareTo(b.value()))
                 .toList();
+    }
+
+    /** A seat for {@link #infantsWithoutFamily}: the guest and its table. */
+    public record Seat(GuestId guest, UUID table) {
+    }
+
+    /**
+     * The D-111 attention flag: the seated infants that have no family at their table, where
+     * family is a live non-infant member of the infant's household seated at the same table who
+     * hasn't declined. Unlike the blocking rule, an infants-only household isn't exempt: its
+     * infants have no family at any table. Only {@code seats}' tables are looked at, so the caller
+     * passes every seat at each table it asks about.
+     *
+     * @param members  the seated guests that are live, with household and infant flag (others absent)
+     * @param declined the seated guests whose answer is "not attending" (D-15)
+     */
+    public static Set<GuestId> infantsWithoutFamily(Collection<Seat> seats, Map<GuestId, Membership> members,
+                                                    Set<GuestId> declined) {
+        record Family(UUID table, HouseholdId household) {
+        }
+        Set<Family> present = new HashSet<>();
+        for (Seat seat : seats) {
+            Membership m = members.get(seat.guest());
+            if (m != null && !m.infant() && !declined.contains(seat.guest())) {
+                present.add(new Family(seat.table(), m.household()));
+            }
+        }
+        Set<GuestId> alone = new HashSet<>();
+        for (Seat seat : seats) {
+            Membership m = members.get(seat.guest());
+            if (m != null && m.infant() && !present.contains(new Family(seat.table(), m.household()))) {
+                alone.add(seat.guest());
+            }
+        }
+        return alone;
     }
 }
