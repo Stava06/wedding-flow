@@ -3,6 +3,8 @@ package com.weddingflow.seating.internal.app;
 import java.util.List;
 import java.util.UUID;
 
+import com.weddingflow.seating.internal.domain.TableShape;
+import com.weddingflow.seating.internal.domain.suggest.SeatingChecker.RaiseReason;
 import com.weddingflow.seating.internal.domain.suggest.UnplacedReason;
 
 /**
@@ -10,16 +12,43 @@ import com.weddingflow.seating.internal.domain.suggest.UnplacedReason;
  * API (SEAT-20): real ids only, never aliases or names (D-102). Notes are the AI's text for the
  * couple, with aliases replaced and capped ({@code SuggestionPrompt}).
  *
- * @param droppedAliases AI assignments dropped because an alias was unknown or repeated
- * @param repaired       guests the checker removed from the AI's proposal or seated itself
+ * <p>D-115 adds the table changes; a draft stored before them reads them as empty.
+ *
+ * @param droppedAliases  AI assignments and table changes dropped because an alias was unknown or repeated
+ * @param repaired        guests the checker removed from the AI's proposal or seated itself
+ * @param addedTables     tables the draft adds; their {@code id} becomes the real table's id at apply,
+ *                        and {@code assignments} may point at it
+ * @param removedTableIds empty plan tables the draft removes
+ * @param capacityChanges raised capacities, of plan tables and of added ones
  */
 public record SuggestionDraft(List<Seat> assignments, List<Unseated> unplaced, List<TableNote> tableNotes,
-                              int droppedAliases, int repaired) {
+                              int droppedAliases, int repaired, List<AddedTable> addedTables,
+                              List<UUID> removedTableIds, List<CapacityChange> capacityChanges) {
 
     public SuggestionDraft {
         assignments = List.copyOf(assignments);
         unplaced = List.copyOf(unplaced);
         tableNotes = List.copyOf(tableNotes);
+        addedTables = addedTables == null ? List.of() : List.copyOf(addedTables);
+        removedTableIds = removedTableIds == null ? List.of() : List.copyOf(removedTableIds);
+        capacityChanges = capacityChanges == null ? List.of() : List.copyOf(capacityChanges);
+    }
+
+    public SuggestionDraft(List<Seat> assignments, List<Unseated> unplaced, List<TableNote> tableNotes,
+                           int droppedAliases, int repaired) {
+        this(assignments, unplaced, tableNotes, droppedAliases, repaired, List.of(), List.of(), List.of());
+    }
+
+    /**
+     * A table the draft adds (D-115), at the plan's default size ({@code capacity}; a raise is in
+     * {@code capacityChanges}), automatically named, with the number and floor-map position it
+     * was given when the draft was made. Apply keeps the number when it is still free.
+     */
+    public record AddedTable(UUID id, int number, int capacity, TableShape shape, int posX, int posY) {
+    }
+
+    /** A raised capacity (D-115): {@code from} the table's size when the draft was made. */
+    public record CapacityChange(UUID tableId, int from, int to, RaiseReason reason) {
     }
 
     public record Seat(UUID guestId, UUID tableId) {

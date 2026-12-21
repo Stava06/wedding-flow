@@ -307,6 +307,42 @@ public class SuggestionSql {
                 .update();
     }
 
+    /**
+     * D-115 apply: deletes the listed tables that have no seat (the draft left them empty). Under the
+     * apply's L6 locks on every table (CONCURRENCY §4d); the {@code NOT EXISTS} is a backstop.
+     * Returns how many were deleted.
+     */
+    public int deleteEmptyTables(UUID wedding, Collection<UUID> tables) {
+        if (tables.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("""
+                DELETE FROM seating.seating_table t
+                 WHERE t.wedding_id = :wedding AND t.id = ANY (:tables)
+                   AND NOT EXISTS (SELECT 1 FROM seating.seat_assignment a
+                                    WHERE a.wedding_id = t.wedding_id AND a.table_id = t.id)
+                """)
+                .param("wedding", wedding)
+                .param("tables", tables.stream().sorted().toArray(UUID[]::new))
+                .update();
+    }
+
+    /**
+     * D-115 apply: raises a table's capacity from {@code from} to {@code to}, bumping its version so
+     * a stale edit of it fails (CONCURRENCY §10). Under the apply's L6 lock on the table; 0 rows
+     * when the capacity isn't {@code from} any more (can't happen under that lock).
+     */
+    public int raiseCapacity(UUID wedding, UUID table, int from, int to, Instant now) {
+        return jdbc.sql("""
+                UPDATE seating.seating_table
+                   SET capacity = :to, version = version + 1, updated_at = :now
+                 WHERE wedding_id = :wedding AND id = :table AND capacity = :from AND :to > :from
+                """)
+                .param("wedding", wedding).param("table", table).param("from", from).param("to", to)
+                .param("now", utc(now))
+                .update();
+    }
+
     private static SuggestionRow suggestionRow(ResultSet rs) throws SQLException {
         int input = rs.getInt(9);
         Integer inputTokens = rs.wasNull() ? null : input;

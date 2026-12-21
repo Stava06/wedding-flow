@@ -13,7 +13,7 @@ function guest(guestId: string, householdId: string, extra: Partial<SeatingGuest
 const seat = (guestId: string, tableId: string, needsAttention = false) => ({ guestId, tableId, tableNumber: 1, takesSeat: true, needsAttention, attentionReason: null, attentionSince: null });
 
 function suggestion(mode: SeatingSuggestion['mode'], assignments: SeatingSuggestion['assignments']): SeatingSuggestion {
-  return { id: 's', status: 'READY', mode, errorCode: null, summary: null, planChanged: false, assignments, unplaced: [], tableNotes: [{ tableId: 't1', tableNumber: 1, note: 'Family' }], repaired: 0, createdAt: '', finishedAt: null, appliedAt: null };
+  return { id: 's', status: 'READY', mode, errorCode: null, summary: null, planChanged: false, assignments, unplaced: [], tableNotes: [{ tableId: 't1', tableNumber: 1, note: 'Family' }], repaired: 0, addedTables: [], removedTableIds: [], capacityChanges: [], createdAt: '', finishedAt: null, appliedAt: null };
 }
 
 /** a seated at t1, b seated at t2 (flagged: declined after seating), c and an infant d unseated, e declined at t2. */
