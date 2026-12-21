@@ -230,6 +230,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | SEAT-15 | **Floor map editing (D-99).** Tables and venue items are dragged freely on the map with grid snap; a keyboard user selects one and moves it with the arrow keys. Positions are saved per wedding. The map is never mirrored in right-to-left languages | M |
 | SEAT-16 | **Venue items and the couple's table (D-99).** Fixed items of the hall (dance floor, stage, bar, entrance) are placed, moved, resized and labeled on the map (at most 30 per plan). The couple's table is a real table with a flag, because guests can sit at it; a plan has at most one | M |
 | SEAT-17 | **Printable floor map (D-99, the printable half of SEAT-10).** A print view of the map with every table's number and name and the venue items | M |
+| SEAT-18 | **An infant sits with their family (D-111).** An infant is seated only at a table where a non-infant member of its household sits; seating it elsewhere is refused with the reason. When the household's last non-infant member at a table moves or is unseated, the household's infants there move or are unseated with them (all or nothing, within the destination's capacity). A household of only infants is exempt; tables made from a group leave out infants whose family isn't seated with them | M |
 
 ### 5.8 Notifications (NTF)
 | ID | Requirement | P |
