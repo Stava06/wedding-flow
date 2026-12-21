@@ -169,8 +169,9 @@ public class GroupSeatingService {
         Map<GuestId, Boolean> takesSeat = new LinkedHashMap<>();
         eligible.forEach(r -> takesSeat.put(r.guest(), r.needsSeat()));
         List<SeatingTable> created = new ArrayList<>();
-        int baseY = sql.tables(wedding.value()).stream().mapToInt(t -> t.posY()).max().stream()
-                .map(y -> y + TableService.GRID_STEP).findFirst().orElse(0);
+        // Clamped rows can stack only when a table was dragged near POSITION_LIMIT (the 150-table cap
+        // fills 19 grid rows of the 500 that fit); the couple then moves them apart on the map.
+        int baseY = sql.nextGridRowY(wedding.value(), TableService.GRID_STEP);
         for (int i = 0; i < bins.size(); i++) {
             Integer index = tag != null && bins.size() > 1 ? i + 1 : null;
             TableFields fields = new TableFields(null, bins.get(i).capacity(), shape,

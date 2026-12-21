@@ -108,8 +108,8 @@ public class TableService {
             throw SeatingProblems.limitReached("tables", MAX_TABLES);
         }
         List<Integer> numbers = TableNumbers.free(used, total);
-        int firstRow = sql.tables(wedding.value()).stream().mapToInt(TableRow::posY).max()
-                .stream().map(y -> y + GRID_STEP).findFirst().orElse(0);
+        // As in GroupSeatingService: the clamp stacks rows only below a table dragged near the limit.
+        int firstRow = sql.nextGridRowY(wedding.value(), GRID_STEP);
         List<SeatingTable> created = new ArrayList<>();
         int i = 0;
         for (InventoryRow row : rows) {

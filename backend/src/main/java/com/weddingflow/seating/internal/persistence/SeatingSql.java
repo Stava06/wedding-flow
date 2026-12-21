@@ -349,12 +349,26 @@ public class SeatingSql {
                 .list();
     }
 
+    /** Reads {@link #TABLE_SELECT}'s columns by name, so a change to the select list can't shift them. */
     private static TableRow tableRow(ResultSet rs) throws SQLException {
-        int groupIndex = rs.getInt(10);
+        int groupIndex = rs.getInt("group_index");
         Integer index = rs.wasNull() ? null : groupIndex;
-        return new TableRow(rs.getObject(1, UUID.class), rs.getInt(2), rs.getString(3), rs.getInt(4),
-                TableShape.valueOf(rs.getString(5)), rs.getInt(6), rs.getInt(7), rs.getInt(13), rs.getBoolean(8),
-                rs.getObject(9, UUID.class), index, rs.getInt(11), rs.getLong(12));
+        return new TableRow(rs.getObject("id", UUID.class), rs.getInt("number"), rs.getString("name"),
+                rs.getInt("capacity"), TableShape.valueOf(rs.getString("shape")), rs.getInt("pos_x"),
+                rs.getInt("pos_y"), rs.getInt("rotation"), rs.getBoolean("couple_table"),
+                rs.getObject("group_tag_id", UUID.class), index, rs.getInt("seats_taken"), rs.getLong("version"));
+    }
+
+    /**
+     * Where the next grid row of new tables starts: one step below the lowest table, or 0 with no
+     * tables. A plain {@code max(pos_y)}, without {@link #TABLE_SELECT}'s per-table seat count.
+     */
+    public int nextGridRowY(UUID wedding, int step) {
+        return jdbc.sql("SELECT coalesce(max(pos_y) + :step, 0) FROM seating.seating_table WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .param("step", step)
+                .query(Integer.class)
+                .single();
     }
 
     public int tableCount(UUID wedding) {
