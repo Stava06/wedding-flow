@@ -137,6 +137,18 @@ const SAMPLE_VALUES = {
   invited: 50,
   days: 12,
   seated: 96,
+  second: 'Levi',
+  group: 'School friends',
+  tag: 'School friends',
+  tables: 2,
+  tableList: 'Table 5, Table 6',
+  seats: 324,
+  short: 34,
+  expected: 290,
+  awaiting: 50,
+  item: 'Dance floor',
+  kind: 'Stage',
+  shape: 'Round',
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */
