@@ -26,6 +26,8 @@ import com.weddingflow.guest.GuestQueries.GuestExportRow;
 import com.weddingflow.invitation.RsvpQueries;
 import com.weddingflow.invitation.RsvpQueries.Attendance;
 import com.weddingflow.invitation.RsvpQueries.RsvpExportAnswer;
+import com.weddingflow.platform.ratelimit.RateLimit;
+import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.seating.SeatingQueries;
 import com.weddingflow.shared.AccessIntent;
@@ -42,7 +44,8 @@ import com.weddingflow.wedding.WeddingQueries.MealOptionRef;
  * {@code READ} intent, so it works on every status (D-37). A read-write transaction: the audit
  * entry {@code GUESTS_EXPORTED} is written, and commits, before any byte reaches the client. The
  * file is built in memory (≤ 1,000 guests per wedding, A-03, well under 1 MB) rather than
- * streamed, so a failure can't leave a half-written download.
+ * streamed, so a failure can't leave a half-written download. W4 (API.md §A8): 20 an hour per
+ * user, then 429 before anything is read or audited.
  *
  * <p>The RSVP and seating columns come from one query each, joined in memory by guest id (no
  * per-row query): {@code RsvpQueries.answersForExport} (notes included: the export is
@@ -59,9 +62,11 @@ public class GuestExportService {
     private final WeddingQueries weddings;
     private final AuditLog audit;
     private final Clock clock;
+    private final RateLimiter limits;
 
     GuestExportService(WeddingAccess access, GuestQueries guests, RsvpQueries rsvp, SeatingQueries seating,
-                       WeddingQueries weddings, AuditLog audit, Clock clock) {
+                       WeddingQueries weddings, AuditLog audit, Clock clock, RateLimiter limits) {
+        this.limits = limits;
         this.access = access;
         this.guests = guests;
         this.rsvp = rsvp;
@@ -78,6 +83,7 @@ public class GuestExportService {
     @Transactional
     public GuestExport export(WeddingId wedding) {
         WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.READ);
+        limits.consume(RateLimit.W4, ctx.userId().value().toString());
         List<GuestExportRow> rows = guests.exportRows(wedding);
         audit.record(new AuditEntry(Optional.of(wedding), new Actor.User(ctx.userId()), AuditAction.GUESTS_EXPORTED,
                 Optional.of(new TargetRef("WEDDING", wedding.value())),

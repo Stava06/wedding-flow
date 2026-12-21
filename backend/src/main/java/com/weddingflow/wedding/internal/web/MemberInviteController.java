@@ -3,6 +3,8 @@ package com.weddingflow.wedding.internal.web;
 import java.util.List;
 import java.util.UUID;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +19,14 @@ import org.springframework.web.bind.annotation.RestController;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import com.weddingflow.identity.CurrentUserProvider;
+import com.weddingflow.platform.ratelimit.ClientAddress;
+import com.weddingflow.platform.ratelimit.RateLimit;
+import com.weddingflow.platform.ratelimit.RateLimitExceeded;
+import com.weddingflow.platform.ratelimit.RateLimiter;
+import com.weddingflow.platform.ratelimit.TokenBuckets.Decision;
 import com.weddingflow.platform.web.ProblemTypes;
+import com.weddingflow.shared.DomainProblem;
 import com.weddingflow.shared.MemberInviteId;
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.WeddingId;
@@ -35,9 +44,13 @@ class MemberInviteController {
     private static final String INVITES = "/api/v1/weddings/{weddingId}/member-invites";
 
     private final MemberInviteService invites;
+    private final CurrentUserProvider currentUser;
+    private final RateLimiter limits;
 
-    MemberInviteController(MemberInviteService invites) {
+    MemberInviteController(MemberInviteService invites, CurrentUserProvider currentUser, RateLimiter limits) {
         this.invites = invites;
+        this.currentUser = currentUser;
+        this.limits = limits;
     }
 
     @GetMapping(path = INVITES, produces = MediaType.APPLICATION_JSON_VALUE)
@@ -53,10 +66,12 @@ class MemberInviteController {
     @ResponseStatus(HttpStatus.CREATED)   // documents 201; the ResponseEntity adds Location
     @Operation(operationId = "createMemberInvite", summary = "Invite a co-owner or editor by email",
             description = "Revokes any open invite to the same address and emails a single-use link valid for "
-                    + "7 days. An address that already belongs to a member → 400 code ALREADY_MEMBER.")
+                    + "7 days. An address that already belongs to a member → 400 code ALREADY_MEMBER. "
+                    + "At most 20 invites a day per wedding (API.md §A8 W1) → 429 with Retry-After.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
-            ProblemType.INVITE_PENDING, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.INVITE_PENDING, ProblemType.RATE_LIMITED, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
     ResponseEntity<MemberInviteResponse> createMemberInvite(@PathVariable UUID weddingId,
                                                             @RequestBody CreateMemberInviteRequest request) {
         MemberInviteResponse created = MemberInviteResponse.of(invites.create(WeddingId.of(weddingId),
@@ -77,12 +92,32 @@ class MemberInviteController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(operationId = "acceptMemberInvite", summary = "Accept a co-owner invite",
             description = "The token travels in the body only. Every failure (unknown, expired, revoked, used, "
-                    + "email mismatch or unverified, read-only wedding) is the same 404 invalid-invite (D-26).")
+                    + "email mismatch or unverified, read-only wedding) is the same 404 invalid-invite (D-26). "
+                    + "After 10 failures per user or per IP (one more allowed every 6 minutes, API.md §A8 U2) "
+                    + "every attempt gets 429 with Retry-After.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
-            ProblemType.INVALID_INVITE, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.TEMPORARILY_UNAVAILABLE,
-            ProblemType.INTERNAL_ERROR})
-    AcceptMemberInviteResponse acceptMemberInvite(@RequestBody AcceptMemberInviteRequest request) {
-        MemberInviteService.Accepted accepted = invites.accept(request.token() == null ? "" : request.token());
-        return new AcceptMemberInviteResponse(accepted.weddingId(), accepted.role());
+            ProblemType.INVALID_INVITE, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.RATE_LIMITED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    AcceptMemberInviteResponse acceptMemberInvite(@RequestBody AcceptMemberInviteRequest request,
+                                                  HttpServletRequest http) {
+        // U2 (API.md §A8): while the user's or the address's failure bucket is empty, every attempt
+        // gets 429, so the generic invalid-invite (D-26) can't be used as an oracle.
+        String userKey = "user:" + currentUser.current().id().value();
+        String ipKey = "ip:" + ClientAddress.key(http.getRemoteAddr());
+        Decision byUser = limits.peek(RateLimit.U2, userKey);
+        Decision byIp = limits.peek(RateLimit.U2, ipKey);
+        if (!byUser.allowed() || !byIp.allowed()) {
+            throw new RateLimitExceeded(Math.max(byUser.retryAfterSeconds(), byIp.retryAfterSeconds()));
+        }
+        try {
+            MemberInviteService.Accepted accepted = invites.accept(request.token() == null ? "" : request.token());
+            return new AcceptMemberInviteResponse(accepted.weddingId(), accepted.role());
+        } catch (DomainProblem failure) {
+            if (failure.type() == ProblemType.INVALID_INVITE) {
+                limits.tryConsume(RateLimit.U2, userKey);
+                limits.tryConsume(RateLimit.U2, ipKey);
+            }
+            throw failure;
+        }
     }
 }

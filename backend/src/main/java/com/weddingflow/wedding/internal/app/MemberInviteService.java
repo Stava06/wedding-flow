@@ -19,6 +19,8 @@ import com.weddingflow.identity.CurrentUser;
 import com.weddingflow.identity.CurrentUserProvider;
 import com.weddingflow.identity.UserDirectory;
 import com.weddingflow.platform.crypto.TokenCodec;
+import com.weddingflow.platform.ratelimit.RateLimit;
+import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.DomainProblem;
@@ -64,11 +66,13 @@ public class MemberInviteService {
     private final WeddingAudit audit;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final RateLimiter limits;
 
     MemberInviteService(WeddingAccess access, CurrentUserProvider currentUser, TenantContext tenant, WeddingSql sql,
                         WeddingRepository weddings, WeddingMemberRepository members, UserDirectory users,
                         TokenCodec tokens, InviteEmails emails, WeddingAudit audit, ApplicationEventPublisher events,
-                        Clock clock) {
+                        Clock clock, RateLimiter limits) {
+        this.limits = limits;
         this.access = access;
         this.currentUser = currentUser;
         this.tenant = tenant;
@@ -96,7 +100,8 @@ public class MemberInviteService {
      * new one (L1a; a concurrent create to the same address → 409 {@code invite-pending} from the
      * unique index), cancels the old invites' queued emails and queues the new one (L8), audits
      * {@code INVITE_CREATED}. An address that already belongs to a member → 400
-     * {@code ALREADY_MEMBER}.
+     * {@code ALREADY_MEMBER}. A valid request takes a W1 token (API.md §A8: 20 a day per wedding,
+     * so the platform can't become a spam relay, TM-A5); none left → 429 before anything changes.
      */
     @RetryOnTransientDbError
     @Transactional
@@ -112,6 +117,7 @@ public class MemberInviteService {
             throw FieldErrors.named("/email", FieldErrorCode.ALREADY_MEMBER,
                     "This address already belongs to a member.");
         }
+        limits.consume(RateLimit.W1, wedding.value().toString());
         Instant now = clock.instant();
         List<UUID> replaced = sql.revokeOpenInvitesTo(wedding.value(), email, now);         // L1a
         UUID id = Ids.newId();

@@ -1,5 +1,6 @@
 package com.weddingflow.platform.openapi;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -83,10 +84,20 @@ class OpenApiConfiguration {
             ApiResponses responses = operation.getResponses() == null ? new ApiResponses() : operation.getResponses();
             Map<Integer, List<ProblemType>> byStatus = types.stream()
                     .collect(Collectors.groupingBy(ProblemType::status, TreeMap::new, Collectors.toList()));
-            byStatus.forEach((status, sameStatus) -> responses.addApiResponse(String.valueOf(status), new ApiResponse()
-                    .description(sameStatus.stream().map(ProblemType::title).collect(Collectors.joining("; ")))
-                    .content(new Content().addMediaType(PROBLEM_MEDIA_TYPE, new MediaType()
-                            .schema(new Schema<>().$ref("#/components/schemas/" + PROBLEM_SCHEMA))))));
+            byStatus.forEach((status, sameStatus) -> {
+                ApiResponse response = new ApiResponse()
+                        .description(sameStatus.stream().map(ProblemType::title).collect(Collectors.joining("; ")))
+                        .content(new Content().addMediaType(PROBLEM_MEDIA_TYPE, new MediaType()
+                                .schema(new Schema<>().$ref("#/components/schemas/" + PROBLEM_SCHEMA))));
+                if (status == 429) {
+                    // API.md §A8: every rate-limited answer says when to try again.
+                    response.addHeaderObject("Retry-After", new Header()
+                            .description("Seconds until the next request can be accepted")
+                            .required(true)
+                            .schema(new IntegerSchema().minimum(BigDecimal.ONE)));
+                }
+                responses.addApiResponse(String.valueOf(status), response);
+            });
             operation.setResponses(responses);
             return operation;
         };

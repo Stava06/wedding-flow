@@ -135,12 +135,13 @@ class InvitationController {
                     + "skipped and reported, not errors. Idempotency-Key is required (D-33): a "
                     + "retry with the same key and body replays the first response without sending again; the same "
                     + "key with another body → 422. Keys expire after 24 h; a key reused after that is a new request, "
-                    + "which re-sends SENT and FAILED invitations.",
+                    + "which re-sends SENT and FAILED invitations. At most 30 requests an hour per wedding (API.md "
+                    + "§A8 W2; a replay is free) → 429 with Retry-After.",
             parameters = @Parameter(name = IdempotencyKey.HEADER, in = ParameterIn.HEADER, required = true,
                     schema = @Schema(type = "string", maxLength = 255, pattern = "^[A-Za-z0-9._:-]+$")))
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
-            ProblemType.WEDDING_NOT_PLANNING, ProblemType.IDEMPOTENCY_KEY_REUSED,
+            ProblemType.WEDDING_NOT_PLANNING, ProblemType.IDEMPOTENCY_KEY_REUSED, ProblemType.RATE_LIMITED,
             ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     SendInvitationsResponse sendInvitations(@PathVariable UUID weddingId,
                                             @Parameter(hidden = true)
@@ -155,10 +156,11 @@ class InvitationController {
     @ResponseStatus(HttpStatus.OK)
     @Operation(operationId = "revealInvitationLink", summary = "Copy a household's link (decrypted on demand, audited)",
             description = "EDITOR or OWNER (INV-5). A POST, so it is never prefetched or cached; the response is "
-                    + "no-store. Every reveal is audited (LINK_REVEALED).")
+                    + "no-store. Every reveal is audited (LINK_REVEALED). At most 300 an hour per user (API.md §A8 "
+                    + "W5) → 429 with Retry-After.")
     @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
             ProblemType.WEDDING_ARCHIVED, ProblemType.WEDDING_NOT_PLANNING, ProblemType.INVITATION_REVOKED,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.RATE_LIMITED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     ResponseEntity<InvitationLinkResponse> revealInvitationLink(@PathVariable UUID weddingId,
                                                                 @PathVariable UUID invitationId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())

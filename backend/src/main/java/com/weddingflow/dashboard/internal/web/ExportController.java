@@ -38,11 +38,12 @@ class ExportController {
     @GetMapping(path = "/guests.csv", produces = TEXT_CSV)
     @Operation(operationId = "exportGuests", summary = "The guest list as CSV (EDITOR and OWNER, D-42)",
             description = "The import template's columns plus rsvp_status, meal, dietary_notes, table and origin. "
-                    + "Cells starting with =, +, -, @, TAB or CR are prefixed with '. Audited (GUESTS_EXPORTED).",
+                    + "Cells starting with =, +, -, @, TAB or CR are prefixed with '. Audited (GUESTS_EXPORTED). "
+                    + "At most 20 exports an hour per user (API.md §A8 W4) → 429 with Retry-After.",
             responses = @ApiResponse(responseCode = "200", description = "OK",
                     content = @Content(mediaType = TEXT_CSV, schema = @Schema(type = "string"))))
     @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.RATE_LIMITED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     ResponseEntity<byte[]> exportGuests(@PathVariable UUID weddingId) {
         GuestExport export = exports.export(WeddingId.of(weddingId));
         return ResponseEntity.ok()

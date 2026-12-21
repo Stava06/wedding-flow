@@ -43,6 +43,8 @@ import com.weddingflow.platform.idempotency.IdempotencyKey;
 import com.weddingflow.platform.idempotency.IdempotentExecutor;
 import com.weddingflow.platform.idempotency.IdempotentExecutor.StoredResponse;
 import com.weddingflow.platform.idempotency.RequestFingerprint;
+import com.weddingflow.platform.ratelimit.RateLimit;
+import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.DomainProblem;
@@ -86,11 +88,13 @@ public class InvitationService {
     private final AuditLog audit;
     private final Clock clock;
     private final String appBaseUrl;
+    private final RateLimiter limits;
 
     InvitationService(WeddingAccess access, WeddingQueries weddings, GuestQueries guests, InvitationSql sql,
                       RsvpSql rsvp, JsonMapper json, OutboundEmails emails, IdempotentExecutor idempotency,
                       TokenCodec tokens, AuditLog audit, Clock clock,
-                      @Value("${weddingflow.app.base-url}") String appBaseUrl) {
+                      @Value("${weddingflow.app.base-url}") String appBaseUrl, RateLimiter limits) {
+        this.limits = limits;
         this.access = access;
         this.weddings = weddings;
         this.guests = guests;
@@ -169,7 +173,9 @@ public class InvitationService {
      * {@code inv:{id}:{requestId}} (L8). Revoked invitations, invitations failed with
      * {@code LINK_UNREADABLE} (D-86: they need a regenerate, not a re-send), households without a
      * contact email and invitations already {@code SENDING} are skipped and reported. The emails go out
-     * asynchronously; their outcome moves the invitation to {@code SENT} or {@code FAILED}.
+     * asynchronously; their outcome moves the invitation to {@code SENT} or {@code FAILED}. A first
+     * execution takes a W2 token (API.md §A8: 30 an hour per wedding); a replay of a stored
+     * response doesn't, so the SPA's same-key retries (§A7) are free.
      */
     @RetryOnTransientDbError
     @Transactional
@@ -185,6 +191,7 @@ public class InvitationService {
 
     private SendSummary doSend(WeddingContext ctx, Set<UUID> ids) {
         requirePlanning(ctx);
+        limits.consume(RateLimit.W2, ctx.weddingId().value().toString());
         WeddingId wedding = ctx.weddingId();
         List<InvitationRow> locked = sql.lockForSend(wedding.value(), ids);                      // L2 asc
         if (locked.size() != ids.size()) {
@@ -233,12 +240,14 @@ public class InvitationService {
      * {@code revealInvitationLink} (INV-5, HLD §9.1): {@code EDITOR}+, decrypted in memory, audited
      * as {@code LINK_REVEALED} in the same transaction. A revoked link → 409
      * {@code invitation-revoked}; a wedding no longer in planning → 409 (the link is dead, INV-7).
+     * W5 (API.md §A8): 300 an hour per user, then 429.
      */
     @RetryOnTransientDbError
     @Transactional
     public RevealedLink revealLink(WeddingId wedding, UUID id) {
         WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
         requirePlanning(ctx);
+        limits.consume(RateLimit.W5, ctx.userId().value().toString());
         InvitationRow row = sql.find(wedding.value(), id).orElseThrow(InvitationService::notFound);
         InvitationSql.SealedToken sealed = sql.tokenOf(wedding.value(), id)
                 .orElseThrow(() -> revoked(id));

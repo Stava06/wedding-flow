@@ -43,6 +43,8 @@ import com.weddingflow.platform.idempotency.IdempotencyKey;
 import com.weddingflow.platform.idempotency.IdempotentExecutor;
 import com.weddingflow.platform.idempotency.IdempotentExecutor.StoredResponse;
 import com.weddingflow.platform.idempotency.RequestFingerprint;
+import com.weddingflow.platform.ratelimit.RateLimit;
+import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.DomainProblem;
@@ -103,10 +105,11 @@ public class ImportService {
     private final GuestAudit audit;
     private final JsonMapper json;
     private final Clock clock;
+    private final RateLimiter limits;
 
     ImportService(WeddingAccess access, GuestImportSql sql, HouseholdRepository households, GuestRepository guests,
                   TagRepository tags, IdempotentExecutor idempotency, ApplicationEventPublisher events,
-                  GuestAudit audit, JsonMapper json, Clock clock) {
+                  GuestAudit audit, JsonMapper json, Clock clock, RateLimiter limits) {
         this.access = access;
         this.sql = sql;
         this.households = households;
@@ -117,9 +120,13 @@ public class ImportService {
         this.audit = audit;
         this.json = json;
         this.clock = clock;
+        this.limits = limits;
     }
 
-    /** {@code createImport}: parse, validate, find duplicates, store the preview (24 h). */
+    /**
+     * {@code createImport}: parse, validate, find duplicates, store the preview (24 h). A file within
+     * the size limit takes a W3 token before the parse (API.md §A8: 20 an hour per user).
+     */
     @RetryOnTransientDbError
     @Transactional
     public BatchView create(WeddingId wedding, byte[] file) {
@@ -127,6 +134,7 @@ public class ImportService {
         if (file.length > ImportCsv.MAX_BYTES) {
             throw new DomainProblem(ProblemType.PAYLOAD_TOO_LARGE, "The file is larger than 1 MB.");
         }
+        limits.consume(RateLimit.W3, ctx.userId().value().toString());
         List<ImportCsv.RawRow> rows = ImportCsv.parse(file);
         ImportPreview preview = ImportPreview.of(rows, sql.existingGuests(wedding.value()), sql.tagKeys(wedding.value()));
         ImportPreview.Counts counts = preview.counts();
