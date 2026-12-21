@@ -163,11 +163,11 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 ### 5.3 Guests and households (GST)
 | ID | Requirement | P |
 |---|---|---|
-| GST-1 | Create, read, update and delete households: display name, contact email, contact phone (optional, E.164), number of allowed extra guests (0–10), notes | M |
+| GST-1 | Create, read, update and delete households: display name, contact email, contact phone (optional, E.164), number of allowed extra guests (0–10), notes. **Solo guests (D-112):** "Add guest" adds one person directly; the app creates a one-person household named after them ("First Last") in the same transaction. The name follows the guest's name until the owner renames it or a second member joins. Wherever a household has one member, the UI, the RSVP page and the emails show just the person and never say "household"; "Add a family member" turns it into an ordinary household | M |
 | GST-2 | Create, read, update and delete guests within a household: first and last name, age group (`ADULT`/`CHILD`/`INFANT`), `needs_seat` (always true for adults and children; default false for infants), email and phone (optional), tags, notes | M |
 | GST-3 | A guest list page with server-side pagination, search by name, and filters by RSVP status, tag and seated/unseated | M |
 | GST-4 | Tags per wedding (create, rename, delete), assignable to many guests | M |
-| GST-5 | CSV import: upload, then a preview with errors per row and duplicate warnings, then commit or cancel. All-or-nothing commit. At most 2,000 rows or 1 MB per file. Defensive parsing (encoding, injection) | M |
+| GST-5 | CSV import: upload, then a preview with errors per row and duplicate warnings, then commit or cancel. All-or-nothing commit. A row with an empty `household` becomes a solo guest (D-112). At most 2,000 rows or 1 MB per file. Defensive parsing (encoding, injection) | M |
 | GST-6 | Duplicate detection compares normalized full name and normalized email or phone, within the same wedding. Matches produce warnings, not hard errors | M |
 | GST-7 | Export the guest list and RSVPs as CSV (also serves the GDPR right of access and data portability). Cells are escaped against formula injection | M |
 | GST-8 | Bulk actions: tag, delete, and move to another household | S |

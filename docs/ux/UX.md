@@ -185,6 +185,18 @@ Product name, one-line value proposition, "Sign in" and "Create account" (both t
 - **States:** "No guests match these filters" with "Clear filters"; read-only (§5.2) hides add/import/bulk and keeps Export for E+.
 - **Mobile:** cards (name, household, RSVP and seating badges); the filter chips scroll horizontally; the bulk bar sticks to the bottom.
 
+### 6.5a Solo guests: Add guest (`/weddings/:wid/guests/new`, D-112)
+The guest list's primary action is **Add guest**; **Add family / group** (the household form, `/households/new`) is the second action, and the empty states on the guest list and the dashboard offer both. Add guest is one person's form (first and last name, age group, email, phone, tags, plus-one allowance) with no household question; the email doubles as the invitation's address. Saving creates a one-person household named "First Last" in one request and opens it.
+
+A household is **solo** while it has one member (erased members excluded). Solo households never say "household":
+- **Guest list:** the column is "Invited with"; a solo row shows a muted "On their own" link (accessible name "On their own: open <name>") instead of the household name. Sorting by it reads "Family or group".
+- **Household editor (§6.6):** the h1 is the person's name; the sections are "Invitation details" (name on the invitation, the invitation's email and phone) and "Guest"; the action is **Add a family member** with a hint that this turns it into a family invitation answered together. Deleting reads "Delete guest…". With a second member the page is the ordinary household editor.
+- **Invitations (§6.9):** rows show the person's name; the column is "Invitation for"; the row's link reads "Open guest". Bulk-send, revoke and error texts count "invitations", not households.
+- **Import (§6.7):** `household` is optional; a row without one becomes a solo guest, shown as "On their own" in the preview. The template includes a solo row.
+- **Seating (§6.10):** an unseated solo guest is a single chip with no group heading and no "Seat household together…".
+- **Public RSVP page (§6.15) and emails:** with exactly one guest (plus-ones excluded) the page asks "Will you attend?" and the emails speak to the person ("This link is personal to you").
+- **Dashboard (§6.4):** answer counts read "invitations answered".
+
 ### 6.6 Household editor (`/weddings/:wid/households/:hid`, ASCII wireframe)
 ```
 ┌ Guests › The Levi family ───────────────────────────────────────────────┐
