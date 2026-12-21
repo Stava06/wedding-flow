@@ -4992,6 +4992,8 @@ paths:
       - internal-error
   /api/v1/weddings/{weddingId}/seating/assignments/{guestId}:
     delete:
+      description: "With fromTableId (an undo, D-110), only a seat at that table is\
+        \ removed: a guest seated at another table meanwhile → 409 seat-changed."
       operationId: unassignSeat
       parameters:
       - in: path
@@ -5003,6 +5005,13 @@ paths:
       - in: path
         name: guestId
         required: true
+        schema:
+          type: string
+          format: uuid
+      - description: The table the client saw the guest at
+        in: query
+        name: fromTableId
+        required: false
         schema:
           type: string
           format: uuid
@@ -5032,7 +5041,7 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
-          description: Wedding is read-only
+          description: Wedding is read-only; Seat was changed by someone else
         "429":
           content:
             application/problem+json:
@@ -5067,6 +5076,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - seat-changed
       - rate-limited
       - temporarily-unavailable
       - internal-error
@@ -5242,6 +5252,310 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/reset:
+    post:
+      description: "One transaction: L5a → L6 on every table, ascending id → L7. Venue\
+        \ items always stay. Returns what it removed, so the SPA can undo it with\
+        \ restoreSeating."
+      operationId: resetSeating
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetSeatingRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingResetResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Unseat everyone; optionally delete every table too (D-110)
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/reset-by-tag:
+    post:
+      description: "Tables stay, even when one ends up empty. One transaction: L5a\
+        \ → L7."
+      operationId: resetSeatingByTag
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetSeatingByTagRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingResetResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Unseat every guest with the tag (D-110)
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/restore:
+    post:
+      description: "One transaction: L2 asc → L4 asc → L5a → L6 on the existing target\
+        \ tables, ascending id → new tables → L7. Seats that can't be restored (guest\
+        \ gone, seated elsewhere, not attending, table gone or full) are skipped and\
+        \ listed, never failed. A taken number gets the smallest free one; a second\
+        \ couple's table loses its flag."
+      operationId: restoreSeating
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreSeatingRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoreSeatingResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Re-create tables and seats in one step (the undo, D-110)"
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
       - rate-limited
       - temporarily-unavailable
       - internal-error
@@ -7299,6 +7613,20 @@ components:
       - eventDate
       - partner1Name
       - timeZone
+    CreatedTableRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The new table's id
+        ref:
+          type: string
+          format: uuid
+          description: "The request's tables[].id"
+      required:
+      - id
+      - ref
     Dashboard:
       type: object
       description: Computed from the source tables on every call (DSH-6); never cached
@@ -8711,6 +9039,95 @@ components:
             \ table starts a new row"
           maximum: 10000
           minimum: 0
+    RenumberedTable:
+      type: object
+      properties:
+        number:
+          type: integer
+          format: int32
+        ref:
+          type: string
+          format: uuid
+        requested:
+          type: integer
+          format: int32
+      required:
+      - number
+      - ref
+      - requested
+    ResetSeatingByTagRequest:
+      type: object
+      properties:
+        tagId:
+          type: string
+          format: uuid
+      required:
+      - tagId
+    ResetSeatingRequest:
+      type: object
+      properties:
+        deleteTables:
+          type: boolean
+          default: false
+          description: "false: unseat everyone; tables, names, numbers and positions\
+            \ stay. true: also delete every table. Venue items always stay"
+    RestoreSeatingRequest:
+      type: object
+      properties:
+        assignments:
+          type: array
+          description: "0–3,000 seats, one per guest; tableId is an existing table\
+            \ or one of tables[].id"
+          items:
+            $ref: "#/components/schemas/SeatRef"
+        tables:
+          type: array
+          description: "0–150 tables to re-create, distinct ids and numbers"
+          items:
+            $ref: "#/components/schemas/TableDefinition"
+    RestoreSeatingResult:
+      type: object
+      properties:
+        coupleTableDropped:
+          type: boolean
+          description: "A re-created couple's table lost its flag: the plan has one\
+            \ again (D-99)"
+        renumbered:
+          type: array
+          description: Re-created tables whose number was taken meanwhile and got
+            the smallest free one
+          items:
+            $ref: "#/components/schemas/RenumberedTable"
+        seatedGuestIds:
+          type: array
+          description: Guests seated where the request said (including those already
+            there)
+          items:
+            type: string
+            format: uuid
+        skipped:
+          type: array
+          description: "Seats not restored: the guest is gone, seated elsewhere or\
+            \ not attending, or the table is gone or full"
+          items:
+            $ref: "#/components/schemas/SkippedSeat"
+        tableIds:
+          type: array
+          description: Each re-created table's new id
+          items:
+            $ref: "#/components/schemas/CreatedTableRef"
+        tables:
+          type: array
+          description: "The re-created tables, by number"
+          items:
+            $ref: "#/components/schemas/SeatingTable"
+      required:
+      - coupleTableDropped
+      - renumbered
+      - seatedGuestIds
+      - skipped
+      - tableIds
+      - tables
     RsvpAnswer:
       type: object
       properties:
@@ -9011,6 +9428,19 @@ components:
           minLength: 2
       required:
       - q
+    SeatRef:
+      type: object
+      description: A guest and a table
+      properties:
+        guestId:
+          type: string
+          format: uuid
+        tableId:
+          type: string
+          format: uuid
+      required:
+      - guestId
+      - tableId
     SeatingGuest:
       type: object
       properties:
@@ -9132,6 +9562,31 @@ components:
       - defaultTableCapacity
       - planId
       - version
+    SeatingResetResult:
+      type: object
+      properties:
+        deletedTables:
+          type: array
+          description: "The deleted tables, by number (empty unless deleteTables)"
+          items:
+            $ref: "#/components/schemas/TableDefinition"
+        guestsUnseated:
+          type: integer
+          format: int32
+        tablesDeleted:
+          type: integer
+          format: int32
+        unseated:
+          type: array
+          description: "The seats removed, as they were: what restoreSeating takes\
+            \ to undo the reset"
+          items:
+            $ref: "#/components/schemas/SeatRef"
+      required:
+      - deletedTables
+      - guestsUnseated
+      - tablesDeleted
+      - unseated
     SeatingTable:
       type: object
       properties:
@@ -9262,6 +9717,92 @@ components:
       required:
       - invitationId
       - reason
+    SkippedSeat:
+      type: object
+      properties:
+        guestId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum:
+          - GUEST_GONE
+          - SEATED_ELSEWHERE
+          - NOT_ATTENDING
+          - TABLE_GONE
+          - TABLE_FULL
+      required:
+      - guestId
+      - reason
+    TableDefinition:
+      type: object
+      description: "Everything needed to re-create a table (D-110). In a restore,\
+        \ id is the client's key for the new table (the deleted table's old id), which\
+        \ seats in the same request may name"
+      properties:
+        capacity:
+          type: integer
+          format: int32
+          maximum: 30
+          minimum: 1
+        coupleTable:
+          type: boolean
+        groupIndex:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: Its index when the tag's group was split; needs groupTagId
+          maximum: 999
+          minimum: 1
+        groupTagId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The tag the table was created from (D-96); one that is gone
+            is dropped
+        id:
+          type: string
+          format: uuid
+        name:
+          type:
+          - string
+          - "null"
+          description: "The custom name, or null for an automatic one (D-97)"
+          maxLength: 50
+          minLength: 1
+        number:
+          type: integer
+          format: int32
+          maximum: 9999
+          minimum: 1
+        posX:
+          type: integer
+          format: int32
+          maximum: 100000
+          minimum: -100000
+        posY:
+          type: integer
+          format: int32
+          maximum: 100000
+          minimum: -100000
+        shape:
+          type: string
+          enum:
+          - ROUND
+          - RECT
+      required:
+      - capacity
+      - coupleTable
+      - groupIndex
+      - groupTagId
+      - id
+      - name
+      - number
+      - posX
+      - posY
+      - shape
     TableNumber:
       type: object
       properties:

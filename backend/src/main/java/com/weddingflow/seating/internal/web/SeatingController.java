@@ -37,6 +37,9 @@ import com.weddingflow.platform.web.ProblemTypes;
 import com.weddingflow.seating.internal.app.AssignmentService;
 import com.weddingflow.seating.internal.app.GroupSeatingService;
 import com.weddingflow.seating.internal.app.SeatingPlanService;
+import com.weddingflow.seating.internal.app.SeatingResetService;
+import com.weddingflow.seating.internal.app.SeatingResetService.RestoreSeat;
+import com.weddingflow.seating.internal.app.SeatingResetService.RestoreTable;
 import com.weddingflow.seating.internal.app.TableService;
 import com.weddingflow.seating.internal.app.TableSuggestionService;
 import com.weddingflow.seating.internal.app.VenueItemService;
@@ -54,6 +57,13 @@ import com.weddingflow.seating.internal.web.SeatingDtos.DeleteEmptyTablesRequest
 import com.weddingflow.seating.internal.web.SeatingDtos.GroupTablesResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.InventoryRowRequest;
 import com.weddingflow.seating.internal.web.SeatingDtos.RenumberTablesRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.ResetSeatingByTagRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.ResetSeatingRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.RestoreSeatingRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.RestoreSeatingResponse;
+import com.weddingflow.seating.internal.web.SeatingDtos.SeatRef;
+import com.weddingflow.seating.internal.web.SeatingDtos.SeatingResetResponse;
+import com.weddingflow.seating.internal.web.SeatingDtos.TableDefinition;
 import com.weddingflow.seating.internal.web.SeatingDtos.SeatingPlanSettingsResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.SeatingTableListResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.TableNumberListResponse;
@@ -77,7 +87,7 @@ import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.WeddingId;
 
-/** Seating (API.md §B9; SEAT-1…9, SEAT-11…17, D-15, D-19, D-29, D-95…D-99). */
+/** Seating (API.md §B9; SEAT-1…9, SEAT-11…20, D-15, D-19, D-29, D-95…D-99, D-110). */
 @RestController
 @RequestMapping("/api/v1/weddings/{weddingId}/seating")
 @Tag(name = "seating")
@@ -92,17 +102,19 @@ class SeatingController {
     private final GroupSeatingService groups;
     private final TableSuggestionService suggestions;
     private final VenueItemService venueItems;
+    private final SeatingResetService resets;
     private final MergePatchReader patches;
 
     SeatingController(SeatingPlanService plans, TableService tables, AssignmentService assignments,
                       GroupSeatingService groups, TableSuggestionService suggestions, VenueItemService venueItems,
-                      MergePatchReader patches) {
+                      SeatingResetService resets, MergePatchReader patches) {
         this.plans = plans;
         this.tables = tables;
         this.assignments = assignments;
         this.groups = groups;
         this.suggestions = suggestions;
         this.venueItems = venueItems;
+        this.resets = resets;
         this.patches = patches;
     }
 
@@ -440,11 +452,118 @@ class SeatingController {
 
     @DeleteMapping("/assignments/{guestId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(operationId = "unassignSeat", summary = "Unseat a guest (also when not seated); resolves a D-15 flag")
+    @Operation(operationId = "unassignSeat", summary = "Unseat a guest (also when not seated); resolves a D-15 flag",
+            description = "With fromTableId (an undo, D-110), only a seat at that table is removed: a guest seated "
+                    + "at another table meanwhile → 409 seat-changed.")
     @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
-            ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
-    void unassignSeat(@PathVariable UUID weddingId, @PathVariable UUID guestId) {
-        assignments.unassign(WeddingId.of(weddingId), GuestId.of(guestId));
+            ProblemType.WEDDING_ARCHIVED, ProblemType.SEAT_CHANGED, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
+    void unassignSeat(@PathVariable UUID weddingId, @PathVariable UUID guestId,
+                      @Parameter(description = "The table the client saw the guest at")
+                      @RequestParam(required = false) UUID fromTableId) {
+        assignments.unassign(WeddingId.of(weddingId), GuestId.of(guestId), fromTableId);
+    }
+
+    @PostMapping(path = "/reset", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "resetSeating", summary = "Unseat everyone; optionally delete every table too (D-110)",
+            description = "One transaction: L5a → L6 on every table, ascending id → L7. Venue items always stay. "
+                    + "Returns what it removed, so the SPA can undo it with restoreSeating.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    SeatingResetResponse resetSeating(@PathVariable UUID weddingId, @RequestBody ResetSeatingRequest request) {
+        return SeatingResetResponse.of(resets.reset(WeddingId.of(weddingId),
+                Boolean.TRUE.equals(request.deleteTables())));
+    }
+
+    @PostMapping(path = "/reset-by-tag", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "resetSeatingByTag", summary = "Unseat every guest with the tag (D-110)",
+            description = "Tables stay, even when one ends up empty. One transaction: L5a → L7.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    SeatingResetResponse resetSeatingByTag(@PathVariable UUID weddingId,
+                                           @RequestBody ResetSeatingByTagRequest request) {
+        return SeatingResetResponse.of(resets.resetByTag(WeddingId.of(weddingId), required(request.tagId(), "/tagId")));
+    }
+
+    @PostMapping(path = "/restore", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "restoreSeating", summary = "Re-create tables and seats in one step (the undo, D-110)",
+            description = "One transaction: L2 asc → L4 asc → L5a → L6 on the existing target tables, ascending id "
+                    + "→ new tables → L7. Seats that can't be restored (guest gone, seated elsewhere, not attending, "
+                    + "table gone or full) are skipped and listed, never failed. A taken number gets the smallest "
+                    + "free one; a second couple's table loses its flag.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    RestoreSeatingResponse restoreSeating(@PathVariable UUID weddingId, @RequestBody RestoreSeatingRequest request) {
+        List<TableDefinition> defs = request.tables() == null ? List.of() : request.tables();
+        List<SeatRef> seats = request.assignments() == null ? List.of() : request.assignments();
+        FieldErrors errors = new FieldErrors();
+        if (defs.isEmpty() && seats.isEmpty()) {
+            errors.add("/assignments", FieldErrorCode.TOO_FEW_ITEMS);
+        }
+        if (defs.size() > TableService.MAX_TABLES) {
+            errors.add("/tables", FieldErrorCode.TOO_MANY_ITEMS);
+        }
+        if (seats.size() > SeatingResetService.MAX_RESTORE_SEATS) {
+            errors.add("/assignments", FieldErrorCode.TOO_MANY_ITEMS);
+        }
+        errors.throwIfAny();
+        List<RestoreTable> tablesToCreate = new ArrayList<>();
+        Set<UUID> refs = new LinkedHashSet<>();
+        Set<Integer> numbers = new LinkedHashSet<>();
+        for (int i = 0; i < defs.size(); i++) {
+            String at = "/tables/" + i;
+            TableDefinition d = defs.get(i);
+            if (d == null) {
+                errors.add(at, FieldErrorCode.REQUIRED);
+                continue;
+            }
+            if (d.id() == null) {
+                errors.add(at + "/id", FieldErrorCode.REQUIRED);
+            } else if (!refs.add(d.id())) {
+                errors.add(at + "/id", FieldErrorCode.DUPLICATE_VALUE);
+            }
+            TableFields.checkNumber(d.number(), at + "/number", errors);
+            if (d.number() != null && !numbers.add(d.number())) {
+                errors.add(at + "/number", FieldErrorCode.DUPLICATE_VALUE);
+            }
+            if (d.groupIndex() != null && (d.groupTagId() == null || d.groupIndex() < 1 || d.groupIndex() > 999)) {
+                errors.add(at + "/groupIndex", FieldErrorCode.OUT_OF_RANGE);
+            }
+            TableFields fields = TableFields.of(d.name(), d.capacity(), d.shape(), d.posX(), d.posY(),
+                    Boolean.TRUE.equals(d.coupleTable()), at, errors);
+            if (fields != null && d.id() != null && d.number() != null) {
+                tablesToCreate.add(new RestoreTable(d.id(), d.number(), fields, d.groupTagId(), d.groupIndex()));
+            }
+        }
+        List<RestoreSeat> restore = new ArrayList<>();
+        Set<UUID> guests = new LinkedHashSet<>();
+        for (int i = 0; i < seats.size(); i++) {
+            String at = "/assignments/" + i;
+            SeatRef seat = seats.get(i);
+            if (seat == null) {
+                errors.add(at, FieldErrorCode.REQUIRED);
+                continue;
+            }
+            if (seat.guestId() == null) {
+                errors.add(at + "/guestId", FieldErrorCode.REQUIRED);
+            } else if (!guests.add(seat.guestId())) {
+                errors.add(at + "/guestId", FieldErrorCode.DUPLICATE_VALUE);
+            }
+            if (seat.tableId() == null) {
+                errors.add(at + "/tableId", FieldErrorCode.REQUIRED);
+            }
+            if (seat.guestId() != null && seat.tableId() != null) {
+                restore.add(new RestoreSeat(seat.guestId(), seat.tableId()));
+            }
+        }
+        errors.throwIfAny();
+        return RestoreSeatingResponse.of(resets.restore(WeddingId.of(weddingId), tablesToCreate, restore));
     }
 
     private static <T> T required(T value, String pointer) {

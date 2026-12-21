@@ -231,6 +231,12 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         actual.put("getDashboard", api.get(owner, path + "/dashboard"));
         actual.put("unassignSeat", api.delete(owner, seating + "/assignments/" + seatedGuest));
         actual.put("deleteTable", api.delete(owner, seating + "/tables/" + seatingTable.id()));
+        // D-110: the resets and their undo.
+        actual.put("resetSeatingByTag", api.postJson(owner, seating + "/reset-by-tag", Map.of("tagId", groupTag)));
+        Response reset = api.postJson(owner, seating + "/reset", Map.of("deleteTables", true));
+        actual.put("resetSeating", reset);
+        actual.put("restoreSeating", api.postJson(owner, seating + "/restore", Map.of(
+                "tables", reset.body().get("deletedTables"), "assignments", reset.body().get("unseated"))));
 
         actual.put("cancelWedding", api.postJson(owner, path + "/cancellation",
                 Map.of("version", api.get(owner, path).version())));

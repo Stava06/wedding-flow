@@ -1,0 +1,305 @@
+package com.weddingflow.seating.internal.app;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.GuestSeating.SeatRequirement;
+import com.weddingflow.guest.GuestSeating.SeatingGuest;
+import com.weddingflow.guest.GuestSeating.TaggedGuests;
+import com.weddingflow.platform.tx.ConcurrentMoveDetected;
+import com.weddingflow.platform.tx.RetryOnTransientDbError;
+import com.weddingflow.seating.internal.app.SeatingPlanService.TableView;
+import com.weddingflow.seating.internal.domain.SeatingTable;
+import com.weddingflow.seating.internal.domain.TableFields;
+import com.weddingflow.seating.internal.persistence.SeatingSql;
+import com.weddingflow.seating.internal.persistence.SeatingSql.LockedTable;
+import com.weddingflow.seating.internal.persistence.SeatingSql.PlanRow;
+import com.weddingflow.seating.internal.persistence.SeatingSql.RemovedSeat;
+import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
+import com.weddingflow.seating.internal.persistence.SeatingTableRepository;
+import com.weddingflow.shared.AccessIntent;
+import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
+import com.weddingflow.shared.Ids;
+import com.weddingflow.shared.WeddingContext;
+import com.weddingflow.shared.WeddingId;
+import com.weddingflow.shared.WeddingRole;
+import com.weddingflow.wedding.WeddingAccess;
+
+/**
+ * Seating resets and their undo (D-110, SEAT-18…SEAT-20; CONCURRENCY §4d). Each operation is one
+ * transaction in the D-29 lock order, and each returns exactly what it changed, so the SPA's
+ * per-page history can undo it:
+ * <ul>
+ *   <li>{@link #reset}: L5a on the plan → L6 on every table, ascending id ({@code FOR NO KEY UPDATE}
+ *       to unseat; {@code FOR UPDATE} when the tables are deleted too, like CONCURRENCY §4c) → the
+ *       L7 delete. Holding every table's L6 waits for an assignment in flight, so after the reset
+ *       nobody is seated (or no table is left), not "almost nobody". Venue items are never touched.</li>
+ *   <li>{@link #resetByTag}: the tag's guests from the guest module's public API (never its
+ *       tables), L5a, then the L7 delete of their seats. It only lowers counts, so no L6
+ *       (CONCURRENCY §2 rule). Tables stay, even if empty.</li>
+ *   <li>{@link #restore}: L2 asc → L4 asc → L5a → L6 on the existing target tables, ascending id
+ *       → new tables → L7 inserts, as group seating does (CONCURRENCY §4a). Guests who are gone,
+ *       seated elsewhere, no longer attending, or whose table is gone or full are skipped and
+ *       reported, never failed.</li>
+ * </ul>
+ * None of them publishes an event, so the D-35 end-of-transaction rule has nothing to defer.
+ */
+@Service
+public class SeatingResetService {
+
+    /** A restore carries at most this many seats: the plan read is sized for about 1,000 guests (API.md §B9). */
+    public static final int MAX_RESTORE_SEATS = 3000;
+
+    private final WeddingAccess access;
+    private final GuestSeating guests;
+    private final SeatingAttendance attendance;
+    private final SeatingSql sql;
+    private final SeatingTableRepository tables;
+    private final TableService tableService;
+    private final Clock clock;
+
+    SeatingResetService(WeddingAccess access, GuestSeating guests, SeatingAttendance attendance, SeatingSql sql,
+                        SeatingTableRepository tables, TableService tableService, Clock clock) {
+        this.access = access;
+        this.guests = guests;
+        this.attendance = attendance;
+        this.sql = sql;
+        this.tables = tables;
+        this.tableService = tableService;
+        this.clock = clock;
+    }
+
+    /** What a reset removed: the seats (guest and table) and, when tables were deleted, their full definitions. */
+    public record ResetResult(List<RemovedSeat> unseated, List<TableRow> deletedTables) {
+
+        public ResetResult {
+            unseated = List.copyOf(unseated);
+            deletedTables = List.copyOf(deletedTables);
+        }
+
+        static ResetResult nothing() {
+            return new ResetResult(List.of(), List.of());
+        }
+    }
+
+    /** {@code resetSeating}: unseat everyone; with {@code deleteTables}, delete every table as well. */
+    @RetryOnTransientDbError
+    @Transactional
+    public ResetResult reset(WeddingId wedding, boolean deleteTables) {
+        access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        if (sql.plan(wedding.value()).isEmpty()) {
+            return ResetResult.nothing();                    // no plan: nothing seated, no table; none created
+        }
+        sql.lockPlan(wedding.value(), Ids.newId(), clock.instant());                                // L5a
+        List<TableRow> deleted = List.of();
+        if (deleteTables) {
+            sql.lockAllTablesForDelete(wedding.value());                                            // L6 asc
+            deleted = sql.tables(wedding.value());
+        } else {
+            sql.lockAllTables(wedding.value());                                                     // L6 asc
+        }
+        List<RemovedSeat> unseated = sql.deleteAllAssignments(wedding.value());                     // L7
+        if (deleteTables) {
+            sql.deleteAllTables(wedding.value());
+        }
+        return new ResetResult(unseated, deleted);
+    }
+
+    /** {@code resetSeatingByTag}: unseat the tag's guests; 404 when the wedding has no such tag. */
+    @RetryOnTransientDbError
+    @Transactional
+    public ResetResult resetByTag(WeddingId wedding, UUID tag) {
+        access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        TaggedGuests tagged = guests.taggedGuests(wedding, tag).orElseThrow(SeatingProblems::notFound);
+        if (sql.plan(wedding.value()).isEmpty() || tagged.guests().isEmpty()) {
+            return ResetResult.nothing();
+        }
+        sql.lockPlan(wedding.value(), Ids.newId(), clock.instant());                                // L5a
+        return new ResetResult(sql.deleteAssignmentsOf(wedding.value(),                             // L7
+                tagged.guests().keySet().stream().map(GuestId::value).toList()), List.of());
+    }
+
+    /**
+     * A table to re-create: {@code ref} is the client's key for it (the deleted table's old id), which
+     * seats in the same request may name as their table.
+     */
+    public record RestoreTable(UUID ref, int number, TableFields fields, UUID groupTagId, Integer groupIndex) {
+    }
+
+    /** A seat to restore: {@code tableId} is an existing table of the wedding, or a {@link RestoreTable#ref}. */
+    public record RestoreSeat(UUID guestId, UUID tableId) {
+    }
+
+    public enum SkipReason {
+        /** The guest was deleted meanwhile. */
+        GUEST_GONE,
+        /** The guest has a seat already, at another table. */
+        SEATED_ELSEWHERE,
+        /** The guest's answer isn't attending any more (SEAT-7). */
+        NOT_ATTENDING,
+        /** The table was deleted meanwhile. */
+        TABLE_GONE,
+        /** The table has no free seat left (SEAT-5). */
+        TABLE_FULL
+    }
+
+    public record Skipped(UUID guestId, SkipReason reason) {
+    }
+
+    /** A re-created table whose number was taken meanwhile got the smallest free one instead (D-98). */
+    public record Renumbered(UUID ref, int requested, int number) {
+    }
+
+    public record CreatedTable(UUID ref, UUID id) {
+    }
+
+    /**
+     * @param coupleTableDropped a re-created table was the couple's, but the plan has one again
+     *                           (D-99: at most one), so it came back without the flag
+     */
+    public record RestoreResult(List<TableView> tables, List<CreatedTable> tableIds, List<UUID> seatedGuestIds,
+                                List<Skipped> skipped, List<Renumbered> renumbered, boolean coupleTableDropped) {
+    }
+
+    /** {@code restoreSeating}: re-create tables and seats a reset (or another step) removed. */
+    @RetryOnTransientDbError
+    @Transactional
+    public RestoreResult restore(WeddingId wedding, List<RestoreTable> newTables, List<RestoreSeat> seats) {
+        WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        Set<GuestId> requested = new LinkedHashSet<>();
+        seats.forEach(s -> requested.add(GuestId.of(s.guestId())));
+        // The guests that exist and their households, unlocked (CONCURRENCY §4a step 1); L4 re-checks.
+        Map<GuestId, SeatingGuest> found = guests.seatingGuests(wedding, requested);
+        Set<HouseholdId> households = new HashSet<>();
+        found.values().forEach(g -> households.add(g.householdId()));
+        Map<GuestId, RsvpStatus> answers = found.isEmpty() ? Map.of()
+                : attendance.lockForSeating(wedding, households, found.keySet());                   // L2 asc
+        Map<GuestId, SeatRequirement> locked = found.isEmpty() ? Map.of()
+                : guests.lockSeatRequirements(wedding, found.keySet());                              // L4 asc
+        for (SeatRequirement r : locked.values()) {
+            if (!r.household().equals(found.get(r.guest()).householdId())) {
+                throw new ConcurrentMoveDetected();     // moved after the unlocked read: its L2 isn't held
+            }
+        }
+        Instant now = clock.instant();
+        PlanRow plan = sql.lockPlan(wedding.value(), Ids.newId(), now);                              // L5a
+
+        Set<UUID> refs = new HashSet<>();
+        newTables.forEach(t -> refs.add(t.ref()));
+        Set<UUID> existingTargets = new HashSet<>();
+        seats.stream().map(RestoreSeat::tableId).filter(id -> !refs.contains(id)).forEach(existingTargets::add);
+        Map<UUID, LockedTable> existing = sql.lockTables(wedding.value(), existingTargets);         // L6 asc
+
+        // New tables (L6 rows nobody else sees yet): requested numbers when free, else the smallest free.
+        List<Integer> used = sql.tableNumbers(wedding.value());
+        if (used.size() + newTables.size() > TableService.MAX_TABLES) {
+            throw SeatingProblems.limitReached("tables", TableService.MAX_TABLES);
+        }
+        List<Integer> numbers = TableNumbers.keepOrFree(used, newTables.stream().map(RestoreTable::number).toList());
+        boolean coupleTaken = !newTables.isEmpty() && sql.hasCoupleTable(wedding.value());
+        boolean coupleDropped = false;
+        Map<UUID, UUID> idOf = new HashMap<>();
+        Map<UUID, Integer> capacityOf = new HashMap<>();
+        Map<UUID, Integer> seatsTaken = new HashMap<>();
+        List<SeatingTable> created = new ArrayList<>();
+        List<CreatedTable> createdIds = new ArrayList<>();
+        List<Renumbered> renumbered = new ArrayList<>();
+        Set<UUID> knownTags = groupTags(wedding, newTables);
+        for (int i = 0; i < newTables.size(); i++) {
+            RestoreTable t = newTables.get(i);
+            int number = numbers.get(i);
+            if (number != t.number()) {
+                renumbered.add(new Renumbered(t.ref(), t.number(), number));
+            }
+            TableFields fields = t.fields();
+            if (fields.coupleTable()) {
+                if (coupleTaken) {
+                    fields = new TableFields(fields.name(), fields.capacity(), fields.shape(), fields.posX(),
+                            fields.posY(), false);
+                    coupleDropped = true;
+                }
+                coupleTaken = true;
+            }
+            boolean tagKnown = t.groupTagId() != null && knownTags.contains(t.groupTagId());
+            UUID id = Ids.newId();
+            created.add(SeatingTable.create(id, wedding.value(), plan.id(), number, fields,
+                    tagKnown ? t.groupTagId() : null, tagKnown ? t.groupIndex() : null, now));
+            createdIds.add(new CreatedTable(t.ref(), id));
+            idOf.put(t.ref(), id);
+            capacityOf.put(id, fields.capacity());
+            seatsTaken.put(id, 0);
+        }
+        if (!created.isEmpty()) {
+            tables.saveAllAndFlush(created);
+        }
+        existing.values().forEach(t -> {
+            idOf.put(t.id(), t.id());
+            capacityOf.put(t.id(), t.capacity());
+            seatsTaken.put(t.id(), sql.seatsTaken(wedding.value(), t.id()));                         // under L6
+        });
+
+        Map<UUID, UUID> seatedAt = new HashMap<>();
+        if (!locked.isEmpty()) {
+            sql.assignmentsOf(wedding.value(), locked.keySet().stream().map(GuestId::value).toList())
+                    .forEach(a -> seatedAt.put(a.guestId(), a.tableId()));
+        }
+        List<UUID> seatedNow = new ArrayList<>();
+        List<Skipped> skipped = new ArrayList<>();
+        for (RestoreSeat seat : seats) {
+            SeatRequirement guest = locked.get(GuestId.of(seat.guestId()));
+            UUID table = idOf.get(seat.tableId());
+            SkipReason reason = null;
+            if (guest == null) {
+                reason = SkipReason.GUEST_GONE;
+            } else if (answers.getOrDefault(guest.guest(), RsvpStatus.NO_ANSWER) != RsvpStatus.ATTENDING) {
+                reason = SkipReason.NOT_ATTENDING;
+            } else if (seatedAt.containsKey(seat.guestId())) {
+                if (seatedAt.get(seat.guestId()).equals(table)) {
+                    seatedNow.add(seat.guestId());          // back where they were already: nothing to do
+                    continue;
+                }
+                reason = SkipReason.SEATED_ELSEWHERE;
+            } else if (table == null) {
+                reason = SkipReason.TABLE_GONE;
+            } else if (guest.needsSeat() && seatsTaken.get(table) + 1 > capacityOf.get(table)) {
+                reason = SkipReason.TABLE_FULL;
+            }
+            if (reason != null) {
+                skipped.add(new Skipped(seat.guestId(), reason));
+                continue;
+            }
+            if (sql.insertAssignmentIfAbsent(Ids.newId(), wedding.value(), plan.id(), table, seat.guestId(),   // L7
+                    guest.needsSeat(), ctx.userId().value(), now) == 0) {
+                skipped.add(new Skipped(seat.guestId(), SkipReason.SEATED_ELSEWHERE));   // a concurrent assign won
+                continue;
+            }
+            seatedAt.put(seat.guestId(), table);
+            if (guest.needsSeat()) {
+                seatsTaken.merge(table, 1, Integer::sum);
+            }
+            seatedNow.add(seat.guestId());
+        }
+        return new RestoreResult(tableService.views(wedding, created.stream().map(SeatingTable::id).toList()),
+                createdIds, seatedNow, skipped, renumbered, coupleDropped);
+    }
+
+    /** The re-created tables' group tags that still exist in this wedding; another wedding's id never matches. */
+    private Set<UUID> groupTags(WeddingId wedding, List<RestoreTable> newTables) {
+        Set<UUID> tags = new LinkedHashSet<>();
+        newTables.stream().map(RestoreTable::groupTagId).filter(t -> t != null).forEach(tags::add);
+        return tags.isEmpty() ? Set.of() : new HashSet<>(guests.tagNames(wedding, tags).keySet());
+    }
+}

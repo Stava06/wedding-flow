@@ -28,4 +28,25 @@ final class TableNumbers {
         }
         return free;
     }
+
+    /**
+     * D-110, the restore: every requested number that is still free is kept; the others (taken
+     * meanwhile) get the smallest free numbers, in request order, so as many tables as possible
+     * come back under their old number.
+     */
+    static List<Integer> keepOrFree(Collection<Integer> used, List<Integer> requested) {
+        Set<Integer> taken = new HashSet<>(used);
+        List<Integer> out = new ArrayList<>(requested.size());
+        for (int number : requested) {
+            out.add(taken.add(number) ? number : null);
+        }
+        for (int i = 0; i < out.size(); i++) {
+            if (out.get(i) == null) {
+                int assigned = free(taken, 1).getFirst();
+                taken.add(assigned);
+                out.set(i, assigned);
+            }
+        }
+        return out;
+    }
 }

@@ -96,12 +96,21 @@ public class AssignmentService {
         return sql.assignmentOf(wedding.value(), guest.value()).orElseThrow();
     }
 
-    /** {@code unassignSeat}: L7 delete; also resolves a D-15 flag (LLD §3.5). Idempotent. */
+    /**
+     * {@code unassignSeat}: L7 delete; also resolves a D-15 flag (LLD §3.5). Idempotent. With
+     * {@code fromTable} (the SPA's undo, D-110) the seat is deleted only at that table: a guest
+     * seated at another table meanwhile → 409 {@code seat-changed}; not seated → nothing to do.
+     */
     @RetryOnTransientDbError
     @Transactional
-    public void unassign(WeddingId wedding, GuestId guest) {
+    public void unassign(WeddingId wedding, GuestId guest, UUID fromTable) {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
-        sql.deleteAssignment(wedding.value(), guest.value());
+        if (fromTable == null) {
+            sql.deleteAssignment(wedding.value(), guest.value());
+        } else if (sql.deleteAssignmentAt(wedding.value(), guest.value(), fromTable) == 0
+                && sql.assignmentOf(wedding.value(), guest.value()).isPresent()) {
+            throw SeatingProblems.seatChanged(guest.value());
+        }
     }
 
     /**

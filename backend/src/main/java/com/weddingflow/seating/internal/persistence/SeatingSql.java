@@ -247,6 +247,55 @@ public class SeatingSql {
                 .update();
     }
 
+    /**
+     * L6 {@code FOR NO KEY UPDATE} on the listed tables, ascending id (the restore, D-110,
+     * CONCURRENCY §4d), with their capacity. Missing tables are absent.
+     */
+    public Map<UUID, LockedTable> lockTables(UUID wedding, Collection<UUID> tables) {
+        Map<UUID, LockedTable> locked = new LinkedHashMap<>();
+        if (tables.isEmpty()) {
+            return locked;
+        }
+        jdbc.sql("""
+                SELECT id, plan_id, capacity FROM seating.seating_table
+                 WHERE wedding_id = :wedding AND id = ANY (:tables) ORDER BY id FOR NO KEY UPDATE
+                """)
+                .param("wedding", wedding)
+                .param("tables", ids(tables))
+                .query((rs, row) -> new LockedTable(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getInt(3)))
+                .list()
+                .forEach(t -> locked.put(t.id(), t));
+        return locked;
+    }
+
+    /** L6 {@code FOR UPDATE} on every table of the wedding, ascending id (the reset that deletes tables, D-110). */
+    public int lockAllTablesForDelete(UUID wedding) {
+        return jdbc.sql("SELECT id FROM seating.seating_table WHERE wedding_id = :wedding ORDER BY id FOR UPDATE")
+                .param("wedding", wedding)
+                .query(UUID.class)
+                .list()
+                .size();
+    }
+
+    /** Every table of the wedding (the reset, D-110); their seats are gone already. Venue items stay. */
+    public int deleteAllTables(UUID wedding) {
+        return jdbc.sql("DELETE FROM seating.seating_table WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .update();
+    }
+
+    /**
+     * Whether the plan has a couple's table (D-99). A flag set concurrently by {@code updateTable}
+     * (no L5a) still meets the unique index (409 {@code couple-table-exists}).
+     */
+    public boolean hasCoupleTable(UUID wedding) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM seating.seating_table WHERE wedding_id = :wedding AND couple_table)")
+                .param("wedding", wedding)
+                .query(Boolean.class)
+                .single();
+    }
+
     /** {@code deleteTable}: its assignments cascade, so its guests become unseated. */
     public int deleteTable(UUID wedding, UUID table) {
         return jdbc.sql("DELETE FROM seating.seating_table WHERE wedding_id = :wedding AND id = :table")
@@ -526,6 +575,77 @@ public class SeatingSql {
         return jdbc.sql("DELETE FROM seating.seat_assignment WHERE wedding_id = :wedding AND guest_id = :guest")
                 .param("wedding", wedding)
                 .param("guest", guest)
+                .update();
+    }
+
+    /**
+     * {@code unassignSeat} with {@code fromTableId} (an undo, D-110): deletes the guest's seat only
+     * at that table. 0 rows: not seated, or seated elsewhere (the caller tells them apart).
+     */
+    public int deleteAssignmentAt(UUID wedding, UUID guest, UUID table) {
+        return jdbc.sql("""
+                DELETE FROM seating.seat_assignment
+                 WHERE wedding_id = :wedding AND guest_id = :guest AND table_id = :table
+                """)
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .param("table", table)
+                .update();
+    }
+
+    /** A seat as a reset removed it (D-110): the guest and the table they sat at. */
+    public record RemovedSeat(UUID guestId, UUID tableId) {
+    }
+
+    /**
+     * The reset's L7 delete (D-110, CONCURRENCY §4d): every seat of the wedding, returned as
+     * deleted, so the undo restores exactly what was removed.
+     */
+    public List<RemovedSeat> deleteAllAssignments(UUID wedding) {
+        return jdbc.sql("""
+                DELETE FROM seating.seat_assignment WHERE wedding_id = :wedding RETURNING guest_id, table_id
+                """)
+                .param("wedding", wedding)
+                .query((rs, row) -> new RemovedSeat(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)))
+                .list();
+    }
+
+    /** The reset by tag's L7 delete (D-110): the listed guests' seats, returned as deleted. */
+    public List<RemovedSeat> deleteAssignmentsOf(UUID wedding, Collection<UUID> guests) {
+        if (guests.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                DELETE FROM seating.seat_assignment
+                 WHERE wedding_id = :wedding AND guest_id = ANY (:guests) RETURNING guest_id, table_id
+                """)
+                .param("wedding", wedding)
+                .param("guests", ids(guests))
+                .query((rs, row) -> new RemovedSeat(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)))
+                .list();
+    }
+
+    /**
+     * The restore's L7 insert (D-110): {@code ON CONFLICT DO NOTHING}, so a guest a concurrent
+     * {@code assignSeat} seated first is skipped instead of failing the whole restore. 0 = skipped.
+     */
+    public int insertAssignmentIfAbsent(UUID id, UUID wedding, UUID plan, UUID table, UUID guest, boolean takesSeat,
+                                        UUID assignedBy, Instant now) {
+        return jdbc.sql("""
+                INSERT INTO seating.seat_assignment
+                       (id, wedding_id, plan_id, table_id, guest_id, takes_seat, assigned_by_user_id, assigned_at,
+                        updated_at)
+                VALUES (:id, :wedding, :plan, :table, :guest, :takesSeat, :assignedBy, :now, :now)
+                ON CONFLICT DO NOTHING
+                """)
+                .param("id", id)
+                .param("wedding", wedding)
+                .param("plan", plan)
+                .param("table", table)
+                .param("guest", guest)
+                .param("takesSeat", takesSeat)
+                .param("assignedBy", assignedBy)
+                .param("now", utc(now))
                 .update();
     }
 
