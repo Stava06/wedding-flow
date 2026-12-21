@@ -6411,7 +6411,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Temporarily unavailable, try again"
-      summary: "Move, resize or relabel a venue item (JSON Merge Patch)"
+      summary: "Move, resize, rotate or relabel a venue item (JSON Merge Patch)"
       tags:
       - seating
       x-problem-types:
@@ -7113,6 +7113,13 @@ components:
           default: 0
           maximum: 100000
           minimum: -100000
+        rotation:
+          type: integer
+          format: int32
+          default: 0
+          description: Degrees clockwise (D-108)
+          maximum: 359
+          minimum: 0
         shape:
           type: string
           default: ROUND
@@ -7214,6 +7221,13 @@ components:
           default: 0
           maximum: 100000
           minimum: -100000
+        rotation:
+          type: integer
+          format: int32
+          default: 0
+          description: Degrees clockwise (D-108)
+          maximum: 359
+          minimum: 0
         width:
           type: integer
           format: int32
@@ -9180,6 +9194,13 @@ components:
         posY:
           type: integer
           format: int32
+        rotation:
+          type: integer
+          format: int32
+          description: Degrees clockwise about the shape's centre (D-108); posX/posY
+            stay the unrotated top-left corner. The SPA draws ROUND tables unrotated
+          maximum: 359
+          minimum: 0
         seatsTaken:
           type: integer
           format: int32
@@ -9204,6 +9225,7 @@ components:
       - number
       - posX
       - posY
+      - rotation
       - seatsTaken
       - shape
       - version
@@ -9526,6 +9548,12 @@ components:
           format: int32
           maximum: 100000
           minimum: -100000
+        rotation:
+          type: integer
+          format: int32
+          description: Degrees clockwise (D-108)
+          maximum: 359
+          minimum: 0
         shape:
           type: string
           enum:
@@ -9578,6 +9606,12 @@ components:
           format: int32
           maximum: 100000
           minimum: -100000
+        rotation:
+          type: integer
+          format: int32
+          description: Degrees clockwise (D-108)
+          maximum: 359
+          minimum: 0
         version:
           type: integer
           format: int64
@@ -9689,6 +9723,13 @@ components:
         posY:
           type: integer
           format: int32
+        rotation:
+          type: integer
+          format: int32
+          description: Degrees clockwise about the item's centre (D-108); posX/posY
+            stay the unrotated top-left corner
+          maximum: 359
+          minimum: 0
         version:
           type: integer
           format: int64
@@ -9704,6 +9745,7 @@ components:
       - label
       - posX
       - posY
+      - rotation
       - version
       - width
     Wedding:

@@ -162,7 +162,7 @@ public class GroupSeatingService {
             TableFields fields = new TableFields(null, bins.get(i).capacity(), shape,
                     (i % TableService.GRID_COLUMNS) * TableService.GRID_STEP,
                     Math.min(baseY + (i / TableService.GRID_COLUMNS) * TableService.GRID_STEP,
-                            SeatingTable.POSITION_LIMIT), false);
+                            SeatingTable.POSITION_LIMIT), false, 0);
             created.add(SeatingTable.create(Ids.newId(), wedding.value(), plan.id(), numbers.get(i), fields, tag,
                     index, now));
         }

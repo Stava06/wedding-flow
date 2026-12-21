@@ -100,6 +100,9 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) TableShape shape,
             @Schema(requiredMode = RequiredMode.REQUIRED) int posX,
             @Schema(requiredMode = RequiredMode.REQUIRED) int posY,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0", maximum = "359",
+                    description = "Degrees clockwise about the shape's centre (D-108); posX/posY stay the unrotated "
+                            + "top-left corner. The SPA draws ROUND tables unrotated") int rotation,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "The couple's table (D-99); at most one")
             boolean coupleTable,
             @Schema(requiredMode = RequiredMode.REQUIRED,
@@ -112,7 +115,7 @@ final class SeatingDtos {
             TableRow t = view.table();
             TableNames.Name name = view.name();
             return new SeatingTableResponse(t.id(), t.number(), name.display(), name.source(), name.groups(),
-                    t.capacity(), t.shape(), t.posX(), t.posY(), t.coupleTable(), t.seatsTaken(), t.version(),
+                    t.capacity(), t.shape(), t.posX(), t.posY(), t.rotation(), t.coupleTable(), t.seatsTaken(), t.version(),
                     view.assignments().stream().map(AssignmentResponse::of).toList());
         }
     }
@@ -237,11 +240,14 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) int posY,
             @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "10", maximum = "5000") int width,
             @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "10", maximum = "5000") int height,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0", maximum = "359",
+                    description = "Degrees clockwise about the item's centre (D-108); posX/posY stay the unrotated "
+                            + "top-left corner") int rotation,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
 
         static VenueItemResponse of(VenueItemRow i) {
             return new VenueItemResponse(i.id(), i.kind(), i.label(), i.posX(), i.posY(), i.width(), i.height(),
-                    i.version());
+                    i.rotation(), i.version());
         }
     }
 
@@ -252,7 +258,9 @@ final class SeatingDtos {
             @Schema(minimum = "-100000", maximum = "100000", defaultValue = "0") Integer posX,
             @Schema(minimum = "-100000", maximum = "100000", defaultValue = "0") Integer posY,
             @Schema(minimum = "10", maximum = "5000", description = "Default per kind") Integer width,
-            @Schema(minimum = "10", maximum = "5000", description = "Default per kind") Integer height) {
+            @Schema(minimum = "10", maximum = "5000", description = "Default per kind") Integer height,
+            @Schema(minimum = "0", maximum = "359", defaultValue = "0", description = "Degrees clockwise (D-108)")
+            Integer rotation) {
     }
 
     @Schema(name = "UpdateVenueItemRequest")
@@ -263,6 +271,7 @@ final class SeatingDtos {
             @Schema(minimum = "-100000", maximum = "100000") Integer posY,
             @Schema(minimum = "10", maximum = "5000") Integer width,
             @Schema(minimum = "10", maximum = "5000") Integer height,
+            @Schema(minimum = "0", maximum = "359", description = "Degrees clockwise (D-108)") Integer rotation,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 
@@ -353,7 +362,9 @@ final class SeatingDtos {
                     description = "Absent = the smallest free number; taken → 409 table-number-taken (D-98)")
             Integer number,
             @Schema(defaultValue = "false", description = "The couple's table (D-99); at most one per plan")
-            Boolean coupleTable) {
+            Boolean coupleTable,
+            @Schema(minimum = "0", maximum = "359", defaultValue = "0", description = "Degrees clockwise (D-108)")
+            Integer rotation) {
     }
 
     @Schema(name = "UpdateTableRequest")
@@ -369,6 +380,7 @@ final class SeatingDtos {
             @Schema(minimum = "-100000", maximum = "100000") Integer posX,
             @Schema(minimum = "-100000", maximum = "100000") Integer posY,
             @Schema(description = "Another table already flagged → 409 couple-table-exists (D-99)") Boolean coupleTable,
+            @Schema(minimum = "0", maximum = "359", description = "Degrees clockwise (D-108)") Integer rotation,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 
