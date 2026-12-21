@@ -12,10 +12,13 @@
 #   backend tests read contracts/openapi.yaml (OpenApiContractIT) and docs/api/PROBLEM_TYPES.md;
 #   web tests read contracts/openapi.yaml (api:generate), docs/api/API.md (cspDoc.test.ts) and
 #   infra/caddy/Caddyfile (cspCaddy.test.ts); the stack images copy backend/, web/, contracts/
-#   and infra/caddy/, and the Compose check reads compose.yaml, .env.example and infra/.
+#   and infra/caddy/, and the Compose check reads compose.yaml, .env.example and infra/; a backend
+#   test (ThrowawayKeyGuardTest) reads .env.example.
 #
 # On pull_request, actions/checkout checks out GitHub's merge commit (fetch-depth: 2), so HEAD^1
 # is the base branch tip and `git diff HEAD^1 HEAD` is exactly what the PR changes against it.
+# --no-renames lists a moved file under both its old and its new path, so moving a file out of
+# backend/ or web/ (into docs/, say) still runs the jobs that may have needed it.
 set -euo pipefail
 
 event="${1:?usage: ci-changes.sh <event-name>}"
@@ -37,7 +40,7 @@ if [[ "$event" != "pull_request" ]]; then
 fi
 
 cd "$(git rev-parse --show-toplevel)"
-if ! files="$(git diff --name-only HEAD^1 HEAD)"; then
+if ! files="$(git diff --name-only --no-renames HEAD^1 HEAD)"; then
   echo "::warning::Could not diff against the base branch; running every job."
   emit true true true
   exit 0
@@ -52,7 +55,8 @@ while IFS= read -r f; do
     contracts/*)            backend=true; web=true; stack=true ;;
     docs/api/*)             backend=true; web=true ;;
     infra/*)                web=true; stack=true ;;   # infra/caddy is read by web tests
-    compose.yaml|.env.example) stack=true ;;
+    .env.example)           backend=true; stack=true ;;
+    compose.yaml)           stack=true ;;
     docs/*)                 ;;                         # other docs: no build or test reads them
     *)
       if [[ "$f" != */* && "$f" == *.md ]]; then

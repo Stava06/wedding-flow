@@ -163,7 +163,7 @@ Nothing else needs to be enabled. Until the secret exists, the workflow skips wi
 ## Quality bar
 
 Every pull request runs one pipeline, [`ci.yml`](.github/workflows/ci.yml), whose single gate job, **CI passed**, is the required status check. It runs only the job groups a change needs (a docs-only PR builds nothing; anything it can't classify runs everything), and every push to `main` runs all of them:
-- **Workflows:** actionlint (with shellcheck on every `run:` script) and shellcheck on `.github/scripts/`.
+- **Workflows:** actionlint (with shellcheck on the `run:` scripts of every workflow) and shellcheck on `.github/scripts/`.
 - **Backend:** `./mvnw verify` with unit tests and integration tests against real PostgreSQL through Testcontainers, including the Spring Modulith and ArchUnit boundary tests, tenant-isolation and concurrency races; then the OpenAPI drift check against `contracts/openapi.yaml`.
 - **Migrations:** naming conventions, and no change to a migration that is already on `main`.
 - **Stack:** the Compose file validates, both images build, and Caddy's config validates.
