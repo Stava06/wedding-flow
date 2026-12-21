@@ -933,6 +933,7 @@
   "seating.menu.noTables": "No tables yet",
   "seating.household.seatTogether": "Seat together…",
   "seating.household.seatTogetherFor": "Seat <bdi>{household}</bdi> together…",
+  "seating.household.seatTogetherLabel": "Seat together… <bdi>{household}</bdi>",
   "seating.household.seatAt": "Seat <bdi>{household}</bdi> ({count, plural, one {# guest} other {# guests}}) at…",
   "seating.household.seatAtWaiting": "Seat <bdi>{household}</bdi> ({count, plural, one {# guest} other {# guests}}; {waiting, number} waiting for RSVP) at\u2026",
   "seating.household.seated": "{count, plural, one {# guest} other {# guests}} seated at <bdi>{table}</bdi>. {taken, number} of {capacity, number} seats taken.",

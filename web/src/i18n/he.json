@@ -933,6 +933,7 @@
   "seating.menu.noTables": "אין עדיין שולחנות",
   "seating.household.seatTogether": "להושיב יחד…",
   "seating.household.seatTogetherFor": "להושיב את <bdi>{household}</bdi> יחד…",
+  "seating.household.seatTogetherLabel": "להושיב יחד… <bdi>{household}</bdi>",
   "seating.household.seatAt": "להושיב את <bdi>{household}</bdi> ({count, plural, one {אורח אחד} two {שני אורחים} other {# אורחים}}) ב…",
   "seating.household.seatAtWaiting": "להושיב את <bdi>{household}</bdi> ({count, plural, one {אורח אחד} two {שני אורחים} other {# אורחים}}; {waiting, number} ממתינים לאישור הגעה) ב…",
   "seating.household.seated": "{count, plural, one {אורח אחד הושב} two {שני אורחים הושבו} other {# אורחים הושבו}} בשולחן <bdi>{table}</bdi>. {taken, number} מתוך {capacity, number} מקומות תפוסים.",
