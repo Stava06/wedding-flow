@@ -49,8 +49,9 @@ public class GuestSeatingSql {
                 .optional();
     }
 
+    /** {@code broughtByGuestId}, {@code broughtByName}: D-106 ("Dana Levi +1"); {@code null} without a bringer. */
     public record SeatingGuestRow(UUID id, String firstName, String lastName, UUID householdId, String householdName,
-                                  AgeGroup ageGroup, boolean needsSeat) {
+                                  AgeGroup ageGroup, boolean needsSeat, UUID broughtByGuestId, String broughtByName) {
     }
 
     /** The listed guests with their household's name, by household name, then last and first name, then id. */
@@ -59,9 +60,12 @@ public class GuestSeatingSql {
             return List.of();
         }
         return jdbc.sql("""
-                SELECT g.id, g.first_name, g.last_name, g.household_id, h.display_name, g.age_group, g.needs_seat
+                SELECT g.id, g.first_name, g.last_name, g.household_id, h.display_name, g.age_group, g.needs_seat,
+                       g.brought_by_guest_id,
+                       CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END
                   FROM guest.guest g
                   JOIN guest.household h ON h.wedding_id = g.wedding_id AND h.id = g.household_id
+                  LEFT JOIN guest.guest b ON b.wedding_id = g.wedding_id AND b.id = g.brought_by_guest_id
                  WHERE g.wedding_id = :wedding AND g.id = ANY (:ids)
                  ORDER BY lower(h.display_name), h.id, lower(g.last_name) NULLS FIRST, lower(g.first_name), g.id
                 """)
@@ -69,7 +73,7 @@ public class GuestSeatingSql {
                 .param("ids", guests.stream().sorted().toArray(UUID[]::new))
                 .query((rs, row) -> new SeatingGuestRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getObject(4, UUID.class), rs.getString(5), AgeGroup.valueOf(rs.getString(6)),
-                        rs.getBoolean(7)))
+                        rs.getBoolean(7), rs.getObject(8, UUID.class), rs.getString(9)))
                 .list();
     }
 

@@ -161,6 +161,9 @@ class GuestController {
         if (patch.has("tagIds")) {
             WebParams.required(p.tagIds(), "/tagIds");
         }
+        if (patch.has("plusOneAllowance")) {
+            WebParams.required(p.plusOneAllowance(), "/plusOneAllowance");
+        }
         return GuestResponse.of(guests.update(WeddingId.of(weddingId), GuestId.of(guestId), g -> new GuestInput(
                 patch.has("firstName") ? p.firstName() : g.firstName(),
                 patch.has("lastName") ? p.lastName() : g.lastName(),
@@ -170,7 +173,9 @@ class GuestController {
                 patch.has("email") ? p.email() : g.email(),
                 patch.has("phone") ? p.phone() : g.phone(),
                 patch.has("notes") ? p.notes() : g.notes(),
-                patch.has("tagIds") ? p.tagIds() : null), p.version()));
+                patch.has("tagIds") ? p.tagIds() : null,
+                patch.has("plusOneAllowance") ? p.plusOneAllowance() : g.plusOneAllowance()), p.version(),
+                patch.has("plusOneAllowance")));
     }
 
     @DeleteMapping("/{guestId}")
