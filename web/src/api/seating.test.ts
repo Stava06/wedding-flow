@@ -13,12 +13,17 @@ const guest = (guestId: string, overrides: Partial<SeatingGuest> = {}): SeatingG
   needsSeat: true,
   rsvpStatus: 'ATTENDING',
   tableId: null,
+  tableNumber: null,
   tags: [],
   ...overrides,
 });
 const table = (id: string, overrides: Partial<SeatingTable> = {}): SeatingTable => ({
   id,
+  number: 1,
   name: id,
+  nameSource: 'CUSTOM',
+  nameGroups: [],
+  coupleTable: false,
   capacity: 2,
   shape: 'ROUND',
   posX: 0,
@@ -52,7 +57,7 @@ describe('seating helpers', () => {
   });
 
   it('applies a placement optimistically: assign, move and unseat', () => {
-    const plan: SeatingPlan = { planId: 'p', tables: [table('t1'), table('t2')], guests: [guest('a'), guest('i', { ageGroup: 'INFANT', needsSeat: false })] };
+    const plan: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, planVersion: 0, venueItems: [], tables: [table('t1'), table('t2')], guests: [guest('a'), guest('i', { ageGroup: 'INFANT', needsSeat: false })] };
     const seated = applyPlacement(plan, 'a', 't1');
     expect(seated.tables[0]).toMatchObject({ seatsTaken: 1, assignments: [{ guestId: 'a', takesSeat: true }] });
     const moved = applyPlacement(seated, 'a', 't2');

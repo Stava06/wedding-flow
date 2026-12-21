@@ -49,6 +49,7 @@ function guest(id: string, firstName: string, overrides: Partial<GuestListItem> 
     mealOptionId: null,
     tableId: null,
     tableName: null,
+    tableNumber: null,
     ...overrides,
   };
 }
