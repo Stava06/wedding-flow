@@ -54,7 +54,7 @@ export function SeatingPrintPage() {
   let width = 1;
   let height = 1;
   for (const table of tables) {
-    const size = tableFootprint(table.shape);
+    const size = tableFootprint(table.shape, table.capacity);
     width = Math.max(width, table.posX + size.width);
     height = Math.max(height, table.posY + size.height);
   }
