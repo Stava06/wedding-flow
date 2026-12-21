@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-21 (L5b and §4d: the AI seating suggestion, D-101…D-104) |
 | Requirements | IAM-3/US-01, SEAT-4/5/6/7/8, D-15, D-19, RSVP-4/5/6/9, INV-4/6, GST-5/9, WED-2/3/4, PRV-2, PRD §6 Concurrency, PRD §8.4 |
 | Resolves | HLD §13 items 5, 11 (lock order, plus-one removal, `40P01`/`40001` retry) |
 
@@ -34,6 +34,7 @@ Every transaction that takes more than one row lock takes them **in this order**
 | L4 | `guest.guest` | `FOR SHARE` (seating reads `needs_seat`) / `FOR NO KEY UPDATE` (edits) / `FOR UPDATE` (delete) |
 | L5 | `invitation.rsvp_response`, `invitation.rsvp_submission` | row writes |
 | L5a | `seating.seating_plan` (one per wedding) | `FOR NO KEY UPDATE` (table numbering, the plan's caps, group seating; seating v2, D-95…D-99, §4a–§4c) |
+| L5b | `seating.seating_suggestion` | `FOR UPDATE` (applying a suggestion, §4d) / conditional `UPDATE` (the run's state changes) |
 | L6 | `seating.seating_table` | `FOR NO KEY UPDATE` (capacity, renumbering) / `FOR UPDATE` (batch delete, §4c) |
 | L7 | `seating.seat_assignment` | row writes |
 | L8 | `notification.email_message` | insert / coalescing upsert |
@@ -163,7 +164,24 @@ Every concurrency test also asserts that **no `40P01` was raised** (from a SQLST
 - **Protocol:** **L6** `FOR UPDATE` on every listed table in ascending id (a delete would take `FOR UPDATE` anyway), then count the assignments of each; any non-zero → 409 `table-not-empty` listing them, nothing deleted. Otherwise one `DELETE`.
 - **Why it is safe:** an assignment or move *to* one of the tables holds its L6 `FOR NO KEY UPDATE` until commit, which conflicts with `FOR UPDATE`. Either the assignment commits first, and the count sees it, or the delete commits first, and the assignment then finds no table (404). The single-table `deleteTable` stays as before: it cascades the seats away by design (SEAT-3), so it needs no count.
 
-## 4d. Resets and restoring for undo (SEAT-18…20, D-110) (seating v2)
+## 4d. Applying an AI seating suggestion (SEAT-22, D-103) (V14)
+
+- **Invariant:** everything of §2 and §3 holds for every seat the apply writes (attending, one seat per guest, capacity counted with `takes_seat`), households stay together, the couple's rules and pins hold, a suggestion is applied at most once, and the operation is all or nothing.
+- **Transaction:** `POST …/seating/suggestions/{id}/apply`, one transaction. The AI call itself never runs inside a transaction: the run reads the plan in one short transaction (`PENDING → RUNNING`), calls the AI with no connection held, and stores the draft in a second (`RUNNING → READY` by a conditional `UPDATE … WHERE status = 'RUNNING' AND created_at >= <stale cutoff>`, so a discarded or timed-out run writes nothing).
+- **Protocol (L2 → L4 → L5a → L5b → L6 → L7):**
+  1. `WeddingAccess.require(w, EDITOR)`; an unlocked read of the suggestion (must be `READY`, else 409 `suggestion-not-ready`), its draft, and the candidate guests: the draft's guests, plus for `START_OVER` every seated guest; their households (unlocked).
+  2. **L2** `lockAttendanceForSeating(households, guests)`: `FOR SHARE` on the invitations in ascending id, then the answers.
+  3. **L4** `lockSeatRequirements(guests)`: `FOR SHARE` in ascending id; a household that changed since step 1 → `ConcurrentMoveDetected`, the whole transaction re-runs (§2 step 3).
+  4. **L5a** the plan, `FOR NO KEY UPDATE`.
+  5. **L5b** the suggestion, `SELECT … FOR UPDATE`, and `READY` checked again: two applies of the same suggestion serialize here and the second sees `APPLIED` (409 `suggestion-not-ready`).
+  6. **L6** `FOR NO KEY UPDATE` on **every** table of the plan, ascending id (the draft may use any of them; the same lock every capacity-raising writer of §2, §4 and §4a holds).
+  7. The tables and seats are read under those locks and fingerprinted; a `START_OVER` draft whose fingerprint differs from the one it was made on → 409 `suggestion-outdated`, nothing written. Otherwise the model is rebuilt from the locked state (movable = attending guests that are unseated, plus for `START_OVER` the seated ones not flagged D-15) and `SeatingChecker.validate` keeps the draft seats that still hold; the rest are returned as `skipped`.
+  8. **L7** for `START_OVER` the movable guests' current seats are deleted, then one `seat_assignment` per kept seat. `23505` on `(plan_id, guest_id)` can't happen under the locks above (a concurrent `assignSeat` of the same guest holds or waits for the same L6); if it did, → 409 `guest-already-seated` and the transaction rolls back. Then the suggestion becomes `APPLIED` (conditional `UPDATE`) and the audit row is written.
+- **Why L5b sits between L5a and L6:** the suggestion row is only ever locked by apply, after the plan; the run's own updates are single-row conditional `UPDATE`s with no other lock held, so they can wait on L5b but never hold anything apply needs. Creating a suggestion inserts the row (the partial unique index `uq_seating_suggestion_active` serializes two creates; the loser gets 409 `suggestion-in-progress`) and takes no other lock than the plan insert of §4a step 4.
+- **Rules and pins** (`createSeatingRule`, `createSeatingPin`) take L5a for the 100-per-plan caps, then insert; the unique indexes answer duplicates (409 `seating-rule-exists`). Deleting a table cascades its pins (L6 → the pin rows); `GuestDeleted` deletes the guest's rules and pins after its L7 delete.
+- **Tests (`SeatingSuggestionIT`):** `applyRacingAManualAssignmentKeepsEverySeatingInvariant` (8 rounds: apply of a draft seating a guest at the last seat of a table against a concurrent `assignSeat` of another guest to that seat; exactly one gets it: either the apply skips its guest with `NO_ROOM` or the assignment gets 409 `capacity-exceeded`; the table never exceeds its capacity); the outdated and changed-plan cases; a second apply → `suggestion-not-ready`.
+
+## 4e. Resets and restoring for undo (SEAT-24…26, D-110) (seating v2)
 
 - **Invariants:** a reset removes exactly the seats it reports (`DELETE … RETURNING`), so the client's undo snapshot matches the server and not its possibly stale cache; a restore never exceeds a table's capacity, never seats a guest twice and never seats a guest who isn't attending (the same rules as `assignSeat`).
 - **Reset all** (`resetSeating {deleteTables}`): no plan → nothing, and no plan is created. Otherwise **L5a**, then **L6** on every table of the plan in ascending id: `FOR NO KEY UPDATE` to unseat, `FOR UPDATE` when the tables are deleted too. Then one `DELETE` of the plan's assignments and, with `deleteTables`, one `DELETE` of its tables (their definitions are read first and returned). An `assignSeat` in flight holds its table's L6 until commit, so the reset waits for it and removes that seat as well; an assignment that comes after waits for the reset and then sees an empty plan (or 404 for a deleted table). Removing seats only lowers counts, so without the deletion the L6 locks are only there to include in-flight assignments.

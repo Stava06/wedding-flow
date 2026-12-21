@@ -4,7 +4,7 @@
 |---|---|
 | Status | **APPROVED (MVP scope, 2026-12-15)** |
 | Phase | 0 — Discovery (closed) |
-| Last updated | 2026-12-15 (Q-02…Q-06 and Q-09 resolved) |
+| Last updated | 2026-12-21 (SEAT-18…23, the AI seating suggestion, D-101…D-104; earlier: Q-02…Q-06 and Q-09 resolved 2026-12-15) |
 | Related | [ASSUMPTIONS](../ASSUMPTIONS.md) · [OPEN_QUESTIONS](../OPEN_QUESTIONS.md) · [ROADMAP](../ROADMAP.md) |
 
 Items marked **[A-nn]** depend on an unvalidated assumption. Items marked **[Q-nn]** depend on an open question.
@@ -30,11 +30,11 @@ A single platform where a couple's guest list is the one source of truth for inv
 3. Run as a hosted demo for **≤ $20/month**, using synthetic data only.
 
 ### 1.4 Non-goals for the MVP
-- Payment processing, a vendor marketplace, or AI assistants.
+- Payment processing, a vendor marketplace, or AI assistants. (Exception, added by the owner on 2026-12-21: the AI seating suggestion, SEAT-18…23, D-101…D-104.)
 - Paid SMS or WhatsApp delivery.
 - Native mobile apps. (The API must support them later.)
 - Interfaces for planners, vendors or event staff. (The data model must support them later.)
-- An automatic seating optimizer (Phase 8).
+- An automatic seating optimizer (Phase 8). The first part of it, an AI-drafted first seating checked against the couple's hard rules, joined the MVP on 2026-12-21 (SEAT-18…23).
 - Budget, tasks, timeline and documents (Phase 9).
 
 ### 1.5 Market and context
@@ -230,9 +230,15 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | SEAT-15 | **Floor map editing (D-99).** Tables and venue items are dragged freely on the map with grid snap; a keyboard user selects one and moves it with the arrow keys. Positions are saved per wedding. The map is never mirrored in right-to-left languages | M |
 | SEAT-16 | **Venue items and the couple's table (D-99).** Fixed items of the hall (dance floor, stage, bar, entrance) are placed, moved, resized and labeled on the map (at most 30 per plan). The couple's table is a real table with a flag, because guests can sit at it; a plan has at most one | M |
 | SEAT-17 | **Printable floor map (D-99, the printable half of SEAT-10).** A print view of the map with every table's number and name and the venue items | M |
-| SEAT-18 | **Reset all (D-110).** "Reset all…" unseats every guest, and on request also deletes every table; tables keep their names, numbers and positions when they stay, and venue items always stay. The dialog states the counts, and the reset can be undone (SEAT-20) | M |
-| SEAT-19 | **Reset by tag (D-110).** "Reset by tag…" unseats only the guests with the chosen tag; tables stay, even when they end up empty. The dialog lists only tags held by seated guests, with the count; undoable (SEAT-20) | M |
-| SEAT-20 | **Undo and redo this session (D-110).** Back and Forward buttons and Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z and Ctrl+Y undo and redo every seating step since the page was opened: seat, unseat or move a guest, move a table or venue item, add, edit or delete a table, tables from a group, and both resets. "Undo this session's changes…" undoes them all after a confirmation with the count. The history is lost on reload and isn't shared between devices. A step whose table or guest someone else changed meanwhile stops with a message instead of overwriting their change | M |
+| SEAT-18 | **AI seating suggestion (D-101, D-103).** Owner request, 2026-12-21: "I want AI agent that suggest the first seating by all data he has from owners. then, they can change and work on his suggestion." An `EDITOR`+ asks for a draft in one of two modes, **Fill empty seats** (unseated attending guests around the current seats) or **Start over** (a new plan that keeps needs-attention seats). Claude proposes it and the server's rule checker enforces every hard rule (capacity with D-19, attending only, one seat each, households together unless larger than every table, SEAT-19's rules and pins), fixing or dropping what breaks one. Off when the server has no Claude API key | M |
+| SEAT-19 | **Seating preferences (D-104).** Keep-together / keep-apart rules between two subjects (a guest, a household or a tag); pins of a subject to a table or near a venue item; one free-text instructions box (≤ 2,000 characters) for the AI. Rules and pins are hard constraints the suggestion never breaks; the text guides the AI only. The box tells couples not to type personal details (D-102) | M |
+| SEAT-20 | **Preview with reasons.** A ready draft shows each proposed seat against the current one, a short reason per table, the guests it left out and why (no room, a rule conflict), and a summary. Guest data sent to the AI is minimized: aliases, groupings, tags, age groups and the plan, never names, contacts, notes or meals (D-102) | M |
+| SEAT-21 | **One job at a time.** Generation runs in the background (pending → running → ready or failed, polled); one per wedding at a time, at most 10 a day; a failure says why in plain words; drafts can be discarded | M |
+| SEAT-22 | **Apply.** Applying writes the draft in one transaction under SEAT-4…7 and the seating lock order. If the plan changed since the draft, "Fill empty seats" applies what still holds and lists the rest; "Start over" is refused and offers to suggest again (D-103) | M |
+| SEAT-23 | **Fix warnings (D-103, designed; a follow-up PR).** A third mode for a plan with warnings (tables over capacity after late attendees, D-107; needs-attention seats): the smallest set of moves (whole households or groups, plus-ones with their bringer, adding seats up to 30, empty tables), each with a one-line reason, as a draft the couple applies | S |
+| SEAT-24 | **Reset all (D-110).** "Reset all…" unseats every guest, and on request also deletes every table; tables keep their names, numbers and positions when they stay, and venue items always stay. The dialog states the counts, and the reset can be undone (SEAT-26) | M |
+| SEAT-25 | **Reset by tag (D-110).** "Reset by tag…" unseats only the guests with the chosen tag; tables stay, even when they end up empty. The dialog lists only tags held by seated guests, with the count; undoable (SEAT-26) | M |
+| SEAT-26 | **Undo and redo this session (D-110).** Back and Forward buttons and Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z and Ctrl+Y undo and redo every seating step since the page was opened: seat, unseat or move a guest, move a table or venue item, add, edit or delete a table, tables from a group, and both resets. "Undo this session's changes…" undoes them all after a confirmation with the count. The history is lost on reload and isn't shared between devices. A step whose table or guest someone else changed meanwhile stops with a message instead of overwriting their change | M |
 
 ### 5.8 Notifications (NTF)
 | ID | Requirement | P |
@@ -278,15 +284,15 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 ## 7. MVP scope
 
 ### In scope
-IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…20 (seating v2 and resets with undo, added by the owner on 2026-12-21, D-95…D-99 and D-110), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
+IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), SEAT-18…22 (the AI seating suggestion, added by the owner on 2026-12-21, D-101…D-104), SEAT-24…26 (seating resets and undo, added by the owner on 2026-12-21, D-110), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
 
 ### "Should" items, in the MVP if time allows
-WED-6, GST-8, INV-9, DSH-5, SEAT-10, NTF-3, PRV-4.
+WED-6, GST-8, INV-9, DSH-5, SEAT-10, SEAT-23 (designed, a follow-up PR), NTF-3, PRV-4.
 
 ### Explicitly deferred
 | Feature | Target phase |
 |---|---|
-| Seating optimizer (greedy → CP-SAT), seating constraints, plan versioning, publish workflow | 8 |
+| Seating optimizer (greedy → CP-SAT), soft constraints and scoring, plan versioning, publish workflow (the AI draft, hard rules and pins of SEAT-18…22 are in the MVP) | 8 |
 | Vendors, budget, tasks and timeline, documents, advanced notifications, analytics | 9 |
 | Planner workspaces and a multi-wedding dashboard; workspace member management UI | 9+ |
 | Vendor portal and platform-wide vendor identity | 9+ |

@@ -227,6 +227,30 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 Map.of("posX", 200, "version", 0)));
         actual.put("deleteVenueItem", api.delete(owner, seating + "/venue-items/" + venueItem.id()));
         actual.put("listSeatingAttention", api.get(owner, seating + "/attention"));
+        // AI seating suggestion (D-101…D-104), with the fake advisor of TestBeans.
+        actual.put("getSeatingPreferences", api.get(owner, seating + "/preferences"));
+        actual.put("updateSeatingPreferences", api.patchJson(owner, seating + "/preferences",
+                Map.of("instructions", "Family near the stage.",
+                        "version", api.get(owner, seating + "/preferences").body().get("version").asLong())));
+        Response rule = api.postJson(owner, seating + "/rules", Map.of("kind", "APART",
+                "a", Map.of("type", "GUEST", "id", seatedGuest), "b", Map.of("type", "TAG", "id", groupTag)));
+        actual.put("createSeatingRule", rule);
+        actual.put("deleteSeatingRule", api.delete(owner, seating + "/rules/" + rule.id()));
+        Response pin = api.postJson(owner, seating + "/pins", Map.of("subject",
+                Map.of("type", "GUEST", "id", seatedGuest), "tableId", otherTable.id()));
+        actual.put("createSeatingPin", pin);
+        actual.put("deleteSeatingPin", api.delete(owner, seating + "/pins/" + pin.id()));
+        Response waiting = api.postJson(owner, path + "/households", Map.of("displayName", "The Peretzes",
+                "guests", List.of(Map.of("firstName", "Noa"))));
+        attendance.answer(UUID.fromString(waiting.body().get("members").get(0).get("id").asString()),
+                RsvpStatus.ATTENDING);
+        Response suggestion = api.postJson(owner, seating + "/suggestions", Map.of("mode", "FILL_EMPTY"));
+        actual.put("createSeatingSuggestion", suggestion);
+        actual.put("getSeatingSuggestion", awaitSuggestion(api, owner, seating + "/suggestions/" + suggestion.id()));
+        actual.put("listSeatingSuggestions", api.get(owner, seating + "/suggestions"));
+        actual.put("applySeatingSuggestion",
+                api.postJson(owner, seating + "/suggestions/" + suggestion.id() + "/apply", Map.of()));
+        actual.put("discardSeatingSuggestion", api.delete(owner, seating + "/suggestions/" + suggestion.id()));
         // Slice 7.7: the dashboard (API.md §B8), while tables, seats and invitations exist.
         actual.put("getDashboard", api.get(owner, path + "/dashboard"));
         actual.put("unassignSeat", api.delete(owner, seating + "/assignments/" + seatedGuest));
@@ -255,6 +279,20 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                         .isNotBlank();
             }
         });
+    }
+
+    /** Polls a seating suggestion until its run finished (the fake advisor answers at once). */
+    private static Response awaitSuggestion(WeddingApi api, User user, String url) throws Exception {
+        for (int i = 0; i < 200; i++) {
+            Response r = api.get(user, url);
+            String status = r.body().get("status").asString();
+            if (!status.equals("PENDING") && !status.equals("RUNNING")) {
+                assertThat(status).as(r.body().toString()).isEqualTo("READY");
+                return r;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("suggestion still running: " + url);
     }
 
     record Documented(Set<String> successStatuses, boolean createdHasLocation) {

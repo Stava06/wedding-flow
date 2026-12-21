@@ -249,7 +249,7 @@ public class SeatingSql {
 
     /**
      * L6 {@code FOR NO KEY UPDATE} on the listed tables, ascending id (the restore, D-110,
-     * CONCURRENCY §4d), with their capacity. Missing tables are absent.
+     * CONCURRENCY §4e), with their capacity. Missing tables are absent.
      */
     public Map<UUID, LockedTable> lockTables(UUID wedding, Collection<UUID> tables) {
         Map<UUID, LockedTable> locked = new LinkedHashMap<>();
@@ -598,7 +598,7 @@ public class SeatingSql {
     }
 
     /**
-     * The reset's L7 delete (D-110, CONCURRENCY §4d): every seat of the wedding, returned as
+     * The reset's L7 delete (D-110, CONCURRENCY §4e): every seat of the wedding, returned as
      * deleted, so the undo restores exactly what was removed.
      */
     public List<RemovedSeat> deleteAllAssignments(UUID wedding) {

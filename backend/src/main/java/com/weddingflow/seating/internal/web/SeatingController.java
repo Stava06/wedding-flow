@@ -87,7 +87,7 @@ import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.WeddingId;
 
-/** Seating (API.md §B9; SEAT-1…9, SEAT-11…20, D-15, D-19, D-29, D-95…D-99, D-110). */
+/** Seating (API.md §B9; SEAT-1…9, SEAT-11…17, SEAT-24…26, D-15, D-19, D-29, D-95…D-99, D-110). */
 @RestController
 @RequestMapping("/api/v1/weddings/{weddingId}/seating")
 @Tag(name = "seating")

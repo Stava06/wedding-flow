@@ -41,7 +41,7 @@ import com.weddingflow.support.WeddingApi.Response;
 import com.weddingflow.support.WeddingApi.User;
 
 /**
- * Seating resets and their undo (D-110, SEAT-18…SEAT-20; API.md §B9; CONCURRENCY §4d): reset all
+ * Seating resets and their undo (D-110, SEAT-24…SEAT-26; API.md §B9; CONCURRENCY §4e): reset all
  * (unseat, or unseat and delete the tables), reset by tag, the restore that undoes them, the
  * conditional unassign, roles, tenancy and the locks.
  */
@@ -380,7 +380,7 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
         assertThat(api.delete(alice, path + "/assignments/" + guest + "?fromTableId=" + t2).status()).isEqualTo(204);
     }
 
-    // ---- locks (CONCURRENCY §4d) ----------------------------------------------------------------
+    // ---- locks (CONCURRENCY §4e) ----------------------------------------------------------------
 
     /**
      * An assignment in flight holds its table's L6 until it commits. The reset waits for that L6

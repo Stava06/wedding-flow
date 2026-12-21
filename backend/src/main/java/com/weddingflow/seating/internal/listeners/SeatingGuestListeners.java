@@ -14,6 +14,7 @@ import com.weddingflow.seating.internal.app.SeatingProblems;
 import com.weddingflow.seating.internal.persistence.SeatingSql;
 import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.LockedTable;
+import com.weddingflow.seating.internal.persistence.SuggestionSql;
 import com.weddingflow.wedding.WeddingDeleted;
 
 /**
@@ -39,11 +40,13 @@ class SeatingGuestListeners {
     static final int WEDDING_DELETED_END_PHASE_ORDER = 2;
 
     private final SeatingSql sql;
+    private final SuggestionSql suggestions;
     private final EndOfTransaction endOfTransaction;
     private final Clock clock;
 
-    SeatingGuestListeners(SeatingSql sql, EndOfTransaction endOfTransaction, Clock clock) {
+    SeatingGuestListeners(SeatingSql sql, SuggestionSql suggestions, EndOfTransaction endOfTransaction, Clock clock) {
         this.sql = sql;
+        this.suggestions = suggestions;
         this.endOfTransaction = endOfTransaction;
         this.clock = clock;
     }
@@ -51,11 +54,13 @@ class SeatingGuestListeners {
     /**
      * GST-9, CONCURRENCY §7: the seat goes with the guest, in the same transaction (L7, no L6: a
      * delete only lowers the table's count). The deferred SEAT-6 FK would fail the commit otherwise.
+     * The guest's AI-suggestion rules and pins go too (V14: their subject ids have no FK).
      */
     @EventListener
     @Order(GUEST_DELETED_ORDER)
     void on(GuestDeleted event) {
         sql.deleteAssignment(event.weddingId().value(), event.guestId().value());                // L7
+        suggestions.deleteRulesAndPinsOf(event.weddingId().value(), event.guestId().value());
     }
 
     /**

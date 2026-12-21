@@ -226,7 +226,7 @@ export function UnseatedPanel() {
                     }}
                   />
                 )}
-                <h3 className="min-w-0 flex-1 text-sm font-semibold">
+                <h3 className="min-w-0 grow basis-label-min text-sm font-semibold break-words">
                   <bdi>{name}</bdi>
                 </h3>
                 {canEdit && members.length > 0 && members.length + waiting.length > 1 && (

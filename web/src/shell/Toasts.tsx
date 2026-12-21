@@ -119,7 +119,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext value={value}>
       {children}
-      <section aria-label={t('shell.notifications')} className="pointer-events-none fixed bottom-4 end-4 z-(--wf-z-toast) w-full max-w-narrow px-4">
+      <section aria-label={t('shell.notifications')} className="pointer-events-none fixed bottom-4 end-0 z-(--wf-z-toast) w-full max-w-narrow px-4">
         {/* The live regions announce; the list itself isn't live, so nothing is read twice. */}
         <ol className="flex flex-col gap-2">
           {toasts.map((toast) => (

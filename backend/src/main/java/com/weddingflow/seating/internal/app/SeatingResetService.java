@@ -39,7 +39,7 @@ import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.wedding.WeddingAccess;
 
 /**
- * Seating resets and their undo (D-110, SEAT-18…SEAT-20; CONCURRENCY §4d). Each operation is one
+ * Seating resets and their undo (D-110, SEAT-24…SEAT-26; CONCURRENCY §4e). Each operation is one
  * transaction in the D-29 lock order, and each returns exactly what it changed, so the SPA's
  * per-page history can undo it:
  * <ul>
