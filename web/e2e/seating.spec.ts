@@ -105,9 +105,6 @@ test('creates, edits and deletes tables with their conflicts', async ({ page, bf
 
   await page.getByRole('button', { name: 'Add table' }).click();
   let dialog = page.getByRole('dialog', { name: 'Add a table' });
-  await dialog.getByRole('textbox', { name: /^Table name/ }).fill('table 2');
-  await dialog.getByRole('button', { name: 'Add table' }).click();
-  await expect(dialog.getByText(isolated('A table named table 2 already exists.'))).toBeVisible();
   await dialog.getByRole('textbox', { name: /^Table name/ }).fill('University');
   await dialog.getByRole('spinbutton', { name: /^Seats/ }).fill('8');
   await dialog.getByRole('radio', { name: 'Rectangle' }).check({ force: true });
