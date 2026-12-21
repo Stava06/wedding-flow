@@ -257,7 +257,7 @@ export function InvitationsPage() {
       )}
 
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-64">
           <TextInput
             id="invitation-search"
             label={t('invitations.search')}

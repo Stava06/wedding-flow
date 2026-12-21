@@ -183,7 +183,7 @@ export function GuestListPage() {
   return (
     <Page titleKey="guests.title">
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-64">
           <TextInput
             id="guest-search"
             label={t('guests.search')}
