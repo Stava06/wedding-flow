@@ -81,7 +81,12 @@ public class RsvpService {
 
     static final int NOTES_MAX = 500;
     static final int MAX_ANSWERS = 200;
-    /** RSVP-4 with D-106: the pool (≤ 10) plus every member's own allowance (≤ 10 each). */
+    /**
+     * A request-size guard, not the allowance: the real limits (each bringer's own allowance, the
+     * household pool for the rest; RSVP-4, D-106) are checked under L3. 100 covers the pool (≤ 10)
+     * plus nine adults at the maximum of 10 each; a household whose allowances add up to more is
+     * refused here with {@code TOO_MANY_PLUS_ONES} (accepted: far beyond a real household).
+     */
     static final int MAX_PLUS_ONES = 100;
 
     private final InvitationSql invitations;
