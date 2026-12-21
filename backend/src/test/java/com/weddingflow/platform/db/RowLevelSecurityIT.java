@@ -62,7 +62,8 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
             "invitation.invitation", "invitation.rsvp_submission", "invitation.rsvp_response",
             "invitation.personal_invitation",
             "seating.seating_plan", "seating.seating_table", "seating.seat_assignment",
-            "seating.venue_item", "notification.email_message", "notification.email_attempt", "platform.idempotency_key", "audit.audit_entry");
+            "seating.venue_item", "seating.seating_rule", "seating.seating_pin", "seating.seating_suggestion",
+            "notification.email_message", "notification.email_attempt", "platform.idempotency_key", "audit.audit_entry");
 
     @Autowired
     MockMvc mvc;
@@ -339,6 +340,19 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
                 .isLessThan(300);
         assertThat(api.postJson(owner, seating + "/venue-items", Map.of("kind", "DANCE_FLOOR")).status())
                 .isEqualTo(201);
+        assertThat(api.postJson(owner, seating + "/rules", Map.of("kind", "TOGETHER",
+                "a", Map.of("type", "GUEST", "id", guest), "b", Map.of("type", "GUEST", "id", noa))).status())
+                .isEqualTo(201);
+        assertThat(api.postJson(owner, seating + "/pins", Map.of("subject", Map.of("type", "GUEST", "id", guest),
+                "tableId", table)).status()).isEqualTo(201);
+        UUID suggestion = created(api.postJson(owner, seating + "/suggestions", Map.of("mode", "FILL_EMPTY")));
+        for (int i = 0; i < 200; i++) {        // let the run finish before the checks read the tables
+            String status = api.get(owner, seating + "/suggestions/" + suggestion).body().get("status").asString();
+            if (!status.equals("PENDING") && !status.equals("RUNNING")) {
+                break;
+            }
+            Thread.sleep(50);
+        }
         return wedding;
     }
 

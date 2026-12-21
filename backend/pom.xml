@@ -29,6 +29,9 @@
         <!-- D-49: CSV import and export. MIT licence, no transitive dependencies (checked against
              the 4.4.1 POM on Maven Central). Pinned exactly. -->
         <fastcsv.version>4.4.1</fastcsv.version>
+        <!-- D-101: the Claude API for the AI seating suggestion (SEAT-18). Official Anthropic Java
+             SDK, MIT licence. Pinned exactly; it brings OkHttp and Kotlin's stdlib. -->
+        <anthropic-java.version>3.25.0</anthropic-java.version>
     </properties>
 
     <dependencyManagement>
@@ -91,6 +94,14 @@
             <groupId>de.siegmar</groupId>
             <artifactId>fastcsv</artifactId>
             <version>${fastcsv.version}</version>
+        </dependency>
+
+        <!-- The Claude API client (D-101, SEAT-18). Used only behind seating's SeatingAdvisor port;
+             no bean calls it unless ANTHROPIC_API_KEY is set. -->
+        <dependency>
+            <groupId>com.anthropic</groupId>
+            <artifactId>anthropic-java</artifactId>
+            <version>${anthropic-java.version}</version>
         </dependency>
 
         <!-- Flyway: Boot 4 moved its auto-configuration into spring-boot-flyway (pulled in by

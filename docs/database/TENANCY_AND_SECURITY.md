@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-21 (V14 tables in §3.2 and §5.3) |
 | Decisions applied | D-04, D-10, D-14, D-20, **D-21**, D-22; [ADR-003](../adr/ADR-003-multi-tenancy.md); accepted [ADR-008](../adr/ADR-008-migrations-and-db-roles.md), [ADR-009](../adr/ADR-009-database-tenant-isolation.md) |
 | Tables referenced | [DATABASE_DESIGN](DATABASE_DESIGN.md) |
 
@@ -97,7 +97,7 @@ GRANT EXECUTE ON FUNCTION platform.ctx_wedding_id(), platform.ctx_user_id() TO w
 - `wedding_id = NULL` is never true, so a missing context matches nothing in `USING` and fails every `WITH CHECK`.
 
 ### 3.2 Policy template for wedding-owned tables
-Applied to: `wedding.meal_option`, `wedding.member_invite`, `guest.household`, `guest.guest`, `guest.tag`, `guest.guest_tag`, `guest.import_batch`, `invitation.invitation`, `invitation.rsvp_response`, `invitation.rsvp_submission`, `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13 ships its own policy, as every table after V11 must), `notification.email_message`, `notification.email_attempt`, `platform.idempotency_key`.
+Applied to: `wedding.meal_option`, `wedding.member_invite`, `guest.household`, `guest.guest`, `guest.tag`, `guest.guest_tag`, `guest.import_batch`, `invitation.invitation`, `invitation.rsvp_response`, `invitation.rsvp_submission`, `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13 ships its own policy, as every table after V11 must), `seating.seating_rule`, `seating.seating_pin`, `seating.seating_suggestion` (V14, the AI seating suggestion, D-101…D-104), `notification.email_message`, `notification.email_attempt`, `platform.idempotency_key`.
 
 ```sql
 ALTER TABLE guest.guest ENABLE ROW LEVEL SECURITY;
@@ -280,6 +280,8 @@ After claiming, the worker handles each message in its own transaction with `app
 
 **Event-driven work** (`RsvpSubmitted`, `WeddingRetentionDue`, `EmailDispatched`, …) needs no function: every durable event carries `weddingId` (HLD §6), and the listener binds it before touching data.
 
+**The AI seating suggestion run** (V14, D-101) is the same: it starts after the creating transaction commits, on a virtual thread, with the wedding id it was given, and binds it with `TenantContext.callAs` around each of its two short transactions (read the plan, store the draft); the AI call in between holds no connection and no context. Stale runs are failed lazily, by the wedding's own next request, so no cross-tenant sweep or definer function is needed.
+
 ---
 
 ## 5. Database roles and GRANTs
@@ -341,7 +343,7 @@ No `CREATE` on any schema for `wf_app` or `wf_readonly`. No `ALTER DEFAULT PRIVI
 | `invitation.rsvp_response` | S I U D | S | |
 | `invitation.rsvp_submission` | S I U D | S | U: scrub (PRV-3); D: retention |
 | `invitation.personal_invitation` (V16, D-106) | S I U D | S | D: switch off, guest deleted or moved to a household without personal links; cascades with the household's invitation |
-| `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13) | S I U D | S | |
+| `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13), `seating.seating_rule`, `seating.seating_pin`, `seating.seating_suggestion` (V14) | S I U D | S | |
 | `notification.email_message` | S I U D | S | D: `cancelAll` on wedding deletion |
 | `notification.email_attempt` | S I | S | append-only; D by cascade from `email_message` (runs as the owner) |
 | `audit.audit_entry` | **I** | S | append-only by privilege (PRV-5) |

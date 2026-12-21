@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 4, combined Phase 3+4 gate approved 2026-12-16; with [API.md](../api/API.md) and [PROBLEM_TYPES](../api/PROBLEM_TYPES.md)) |
-| Last updated | 2026-12-17 (UX gaps G-1, G-4, G-7: TM-I3, TM-I14, TM-I15, §5, §7, §8) |
+| Last updated | 2026-12-21 (AI seating suggestion, D-101…D-104: A11, TB5, TM-T11, TM-I16, TM-D6, §5, §8) |
 | Scope | The MVP of [PRD §7](../product/PRD.md#7-mvp-scope) on the hosted-demo topology ([ADR-006](../adr/ADR-006-hosted-demo-topology.md)). Phase 11 mobile Bearer path is out of scope (not registered, HLD §7.5) |
 | Method | STRIDE per trust boundary; every mitigation traces to a decision (D-xx), an ADR/design section, and a test. Test ids: `T1…T14` = [TENANCY §7](../database/TENANCY_AND_SECURITY.md#7-tests-that-prove-isolation); `CONC §n` = the tests of that [CONCURRENCY](../database/CONCURRENCY.md) section; `S1…S12` = [LLD §12](../architecture/LLD.md#12-phase-6-spike-items) spikes; `AT-nn` = API security tests defined in §7 below |
 
@@ -23,6 +23,7 @@
 | A8 | Audit log | `audit.audit_entry` (append-only, ids only) | Repudiation | INSERT-only grant (T12), 24 months (D-30) |
 | A9 | Backups | Encrypted `pg_dump` off-site (ADR-006) | All of the above | Encryption, 8-week retention disclosed (D-31) |
 | A10 | Availability of the RSVP page near a deadline | App, DB | Guests can't answer | Rate limits, timeouts |
+| A11 | Claude API key `ANTHROPIC_API_KEY` (D-101) | Env secret on the VM only; never in the repo, `.env.example` (placeholder comment only), logs or `toString` | Paid usage billed to the operator; no data access (the API holds no WeddingFlow data) | Env only; the feature is off without it; W6 and the global concurrency cap bound the cost (TM-D6) |
 
 ## 2. Actors
 Couple members by role (`OWNER`, `EDITOR`, `VIEWER`); signed-in non-members (any other user); guests holding a link (possibly forwarded); anonymous internet clients and bots (incl. mail-link scanners); a malicious member (insider within one wedding); the platform operator (P5: SSH, Keycloak admin, SQL; audited by OS/Keycloak logs, no app UI); third parties: Google (IdP broker), the email provider, object storage.
@@ -48,6 +49,7 @@ flowchart LR
     end
     google["Google (OIDC)"]
     mail["Email provider"]
+    ai["Anthropic Claude API<br/>(AI seating suggestion)"]
     store["Object storage (backups)"]
     ops["Operator (SSH)"]
 
@@ -63,6 +65,7 @@ flowchart LR
     bff -- "TB4: back channel (token, JWKS, admin API, logout tokens)" --> kc
     kc -- "TB5: brokered login" --> google
     core -- "TB5: HTTPS API (rendered at send time)" --> mail
+    core -- "TB5: HTTPS API (aliases only, D-102)" --> ai
     pg -. "TB5: encrypted dump" .-> store
     ops -- "TB6: SSH key, firewall" --> vm
 ```
@@ -73,7 +76,7 @@ flowchart LR
 | TB2 Edge → app chains | Proxied requests | App trusts `X-Forwarded-For` only from Caddy's fixed address (a `/32`, API.md §A8); two filter chains with disjoint credentials (LLD §9.1) |
 | TB3 App → DB | SQL | Non-owner `wf_app` without `BYPASSRLS` (D-21), composite FKs, RLS from slice 7.6 (D-10), definer functions only for cross-wedding lookups (TEN §4) |
 | TB4 App ↔ Keycloak | OIDC back channel | Confidential client + PKCE, ID-token validation, signed logout tokens, admin client limited to `manage-users` (ADR-004) |
-| TB5 App → third parties | Login federation, email, backups | Tokens rendered into emails only at send time (HLD §6.3); provider idempotency key; backups encrypted |
+| TB5 App → third parties | Login federation, email, backups, the AI seating suggestion | Tokens rendered into emails only at send time (HLD §6.3); provider idempotency key; backups encrypted; the Claude request carries opaque aliases and couple-authored labels only, never guest names, contacts, notes, dietary notes or meals (D-102, TM-I16) |
 | TB6 Operator → host | SSH, Keycloak console, SQL | Key-only SSH, admin console not public (ADR-006), read-only DB role without session access (TEN §5) |
 
 ## 4. STRIDE threats and mitigations
@@ -102,6 +105,7 @@ flowchart LR
 | TM-T8 | Retried send emails households twice | `Idempotency-Key` required; unique email idempotency key; provider idempotency key | INV-4, D-33, HLD §6.3; CONC §8, AT-12 |
 | TM-T9 | Malicious CSV: formula injection, bad encoding, oversized | 1 MB / 2,000 rows; strict UTF-8; control chars rejected; export escapes `= + - @ TAB CR` | GST-5, GST-7, US-03; AT-10 |
 | TM-T10 | Swapping ciphertexts between DB rows to reveal another household's link | AES-GCM AAD = `wedding_id‖id`: decryption fails on any other row | D-14, DBD §4.4 |
+| TM-T11 | Prompt injection through couple-authored text (instructions, tag names, venue labels) or a manipulated AI reply | The AI has no tools and no data beyond the one wedding's aliased plan; its reply is untrusted input: strict JSON schema, only known aliases map back (others dropped), the rule checker re-enforces every hard rule (capacity, attending only, one seat, households, rules, pins) and apply re-checks against the current plan in one transaction; AI text is stripped of control characters, aliases replaced, capped (300/1,000) and rendered as text (TM-I6); a draft changes nothing until a member applies it | D-101, D-103, SEAT-20; `SeatingCheckerTest`, `SuggestionPromptTest`, `SeatingSuggestionIT` |
 
 ### Repudiation
 | ID | Threat | Mitigation | Trace |
@@ -128,6 +132,7 @@ flowchart LR
 | TM-I13 | Cross-tenant facts through constraint errors | Covert-channel review; errors mapped to generic types | TEN §2.3 |
 | TM-I14 | Guest names in request URIs end up in Caddy access logs, app or trace logs (name search) | Free-text search is a POST body (`searchGuests`, `searchHouseholds`, `searchInvitations`); query strings carry only ids, enums and numbers; the SPA keeps the search out of its own URL too (UX.md §12) | UX gap G-4, D-66, API.md §A3, §B10; AT-14 |
 | TM-I15 | A `VIEWER` reads guests' dietary notes (health or religion, §8.2) | Withheld on the server by role: notes not even selected for a `VIEWER`; `dietaryNotes: null` + `dietaryNotesRedacted: true` on every answer, so existence isn't revealed; `dietaryNotes` entries filtered out of the RSVP history in SQL (`jsonb_path_query_array`, never selected); a notes-only edit shows a `VIEWER` an empty diff, indistinguishable from a no-op save because every `PUT` records a submission (CONC §5 step 7); export `EDITOR`+ | D-57, D-67, D-42, API.md §B10; AT-18 |
+| TM-I16 | Guest personal data sent to the AI provider (Anthropic as a sub-processor, §8.1) | Data minimization (D-102): per-request aliases (G1, H1, T1…, never real UUIDs), household groupings, tag names, age groups, takes-a-seat, table numbers/capacities/shapes/positions, venue items, rules, pins and the couple's instructions only. Never names, emails, phones, notes, dietary notes, meal choices or RSVP data. The instructions box tells couples not to enter personal details. The request's `toString` is redacted; logs carry the suggestion id, token counts and outcome only | D-102, SEAT-19; `SuggestionPromptTest`, `SeatingSuggestionIT` (the prompt holds no name, email, note or id) |
 
 | TM-I16 | D-106: a personal RSVP link, forwarded or leaked, exposes the family; or the holder reads relatives' answers | A personal page shows only its person and the plus-ones they brought: no other member's name or answer (PQ-106: "Only themselves (Recommended)"); same token handling as the household link (256-bit, hashed + sealed, fragment only, never logged, generic 404 for every invalid cause, P1–P4 per link); revoke/regenerate per person; the switch off kills every personal link of the household at once; links die with INV-7, the guest's erasure or deletion, a move to a household without the switch, and retention. The confirmation email goes only to the person's own address. Residual: a holder can still add plus-ones within their own allowance, as the household link can | RSVP-2, INV-10…13, API.md §B7, CONCURRENCY §5a; `PersonalLinkIT` |
 
@@ -139,6 +144,7 @@ flowchart LR
 | TM-D3 | Expensive operations (CSV parse, export, dashboard) | W3/W4, row/size limits, `statement_timeout` 60 s on import commit | GST-5, CONC §9 |
 | TM-D4 | One long transaction blocks others | `lock_timeout` 5 s → 503 + `Retry-After: 1`, SPA retries once | D-36, CONC §0.3 |
 | TM-D5 | One wedding exhausts the daily email quota | W1/W2; queue spreads sends across days | ADR-006 (Resend 100/day), HLD R4 |
+| TM-D6 | Cost exhaustion of the paid Claude API (a member requests suggestions in a loop) | `EDITOR`+ only; W6 = 10 per wedding per day; one running suggestion per wedding (partial unique index); at most `max-concurrent` (2) calls in flight server-wide; `max_tokens` 32,000, a 4-minute timeout per attempt and one SDK retry (checked at startup to end before stale-after); stale runs fail after 10 minutes and a run that waited that long never starts its call. Discarding a running suggestion frees the slot but doesn't abort the call in flight (its result is dropped), so a member can have a few paid calls in flight by discarding and re-creating; W6 and the global cap bound that | D-101, D-103, API.md §A8; `SeatingSuggestionIT` |
 
 ### Elevation of privilege
 | ID | Threat | Mitigation | Trace |
@@ -199,6 +205,8 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `getDashboard`, `getSeatingPlan`, `listSeatingAttention`, `getTableSuggestion` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
 | `createTable`, `updateTable`, `deleteTable`, `assignSeat`, `moveSeat`, `unassignSeat` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | Seating v2 (D-95…D-99): `updateSeatingPlan`, `createTables`, `deleteEmptyTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `renumberTables`, `createVenueItem`, `updateVenueItem`, `deleteVenueItem` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
+| AI seating suggestion (D-101…D-104): `getSeatingPreferences`, `listSeatingSuggestions`, `getSeatingSuggestion` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
+| `updateSeatingPreferences`, `createSeatingRule`, `deleteSeatingRule`, `createSeatingPin`, `deleteSeatingPin`, `createSeatingSuggestion`, `applySeatingSuggestion`, `discardSeatingSuggestion` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 
 Notes: **✓ᵈ** = allowed, with guests' dietary notes withheld (D-57): `getHousehold` returns `dietaryNotes: null`, `dietaryNotesRedacted: true` on every answer, and `listRsvpSubmissions` leaves out `dietaryNotes` changes (D-67, API.md §B10); the other operations in those rows carry no notes for any role. The `…/search` operations are POSTs with `READ` intent, so they work on every status and need the CSRF header (AT-01). The "non-member" outcome is also what any member gets for a child id belonging to another wedding (US-02). The 401 for "guest token" holds because the BFF chain never reads `Authorization: Invitation` (TM-E3). `deleteAccount` can still end in 409 `last-owner` (D-39), and `acceptMemberInvite` in 404 `invalid-invite` (D-26), for any caller.
 
@@ -245,13 +253,14 @@ HLD §13 "Phase 4" item; applied in the committed realm export (synthetic users 
 ## 8. Data privacy (GDPR baseline, D-03)
 
 ### 8.1 Roles
-For guest data the couple is the **controller** and WeddingFlow the **processor** (A-10, not yet legally reviewed); the RSVP page's privacy notice says so (PRV-6). For account data (couple members' email, name, sign-in) WeddingFlow is the controller. Sub-processors in the demo: the VM host (ADR-006), the email provider (Q-08), off-site object storage for backups, Google only for users who choose Google sign-in.
+For guest data the couple is the **controller** and WeddingFlow the **processor** (A-10, not yet legally reviewed); the RSVP page's privacy notice says so (PRV-6). For account data (couple members' email, name, sign-in) WeddingFlow is the controller. Sub-processors in the demo: the VM host (ADR-006), the email provider (Q-08), Anthropic (the Claude API, only when the operator sets `ANTHROPIC_API_KEY` and a couple asks for an AI seating suggestion; it receives the aliased plan and couple-authored text of D-102, never guest names or contacts), off-site object storage for backups, Google only for users who choose Google sign-in.
 
 ### 8.2 PII inventory
 The authoritative column-level inventory, with the erasure and retention action for each column, is [DATABASE_DESIGN §6](../database/DATABASE_DESIGN.md#6-pii-inventory-and-retention). API-level additions:
 - The public `RsvpPage` exposes only the household's names, answers and the wedding's public details; never contact details or notes (API.md §B7).
 - `Me`, `Member` and `DeletionPreview` expose co-members' display names and emails only to members of the same wedding.
 - `invitationMessage` and the couple's names/venue are couple data shown to their guests by design.
+- The AI seating suggestion (D-102) sends Anthropic the aliased plan: household groupings, tag names, age groups, takes-a-seat, tables, venue items, rules, pins and the couple's free-text instructions. Tag names, venue labels and instructions are couple-authored text and go as written; the UI tells couples not to put personal details in them (UX.md §6.10a). The draft stored back (`seating_suggestion.result`) holds ids and the AI's notes with aliases replaced; it never holds names.
 - Dietary notes may reveal health or religion (GDPR Art. 9 categories). Mitigations: optional, 500 chars, UI warning (PRV-1), nulled on erasure and retention; in the portal readable by `EDITOR`+ only (D-57: `getHousehold`, the RSVP history, the export; TM-I15). Not encrypted at column level (accepted; disk encryption is a Phase 10 item).
 
 ### 8.3 Data-subject rights mapping
@@ -262,7 +271,7 @@ The authoritative column-level inventory, with the erasure and retention action 
 | Erasure (Art. 17) | `eraseGuest` (PRV-3, also on `ARCHIVED`/`CANCELLED`, D-37); `deleteGuest`/`deleteHousehold`; whole wedding `deleteWedding` (WED-6) | `deleteAccount` (PRV-4, D-17, D-39; never stuck behind a read-only wedding, D-47) |
 | Portability (Art. 20) | `exportGuests` CSV (GST-7) | Weddings' CSV exports |
 | Restriction / objection (Art. 18/21) | No feature; the couple can stop processing by erasing or deleting | Delete account |
-| Automated decisions (Art. 22) | None | None |
+| Automated decisions (Art. 22) | None: the AI seating suggestion is a draft a couple member previews and applies (D-103); nothing about a guest is decided automatically | None |
 
 ### 8.4 Retention (summary; sources in brackets)
 | Data | Retention |
@@ -270,6 +279,7 @@ The authoritative column-level inventory, with the erasure and retention action 
 | Guest PII | Anonymized 12 months after the event; `CANCELLED`: after the earlier of cancellation and event date (D-11, D-23, OPERATIONS §3) |
 | RSVP history (`rsvp_submission`) | Deleted at retention; scrubbed on erasure (DBD §6) |
 | Import previews | Nulled on commit/cancel; deleted after 24 h |
+| AI seating suggestions (`seating_suggestion`, ids and AI notes) | Finished ones deleted 30 days after creation (at the wedding's next request); with the wedding (D-102) |
 | Email queue rows (recipient addresses) | 90 days after finishing |
 | Closed co-owner invites | 30 days after closing |
 | Idempotency rows | 24 h |
@@ -296,3 +306,4 @@ Data minimization in responses (public page, list items without notes); no IP or
 | A read-only wedding can end with no `OWNER` member after its last owner leaves (D-47) | It stays with its workspace, read-only, is anonymized by retention and deleted with the workspace owner's account | — |
 | No self-service "export my account" file for account holders | Account data is minimal (profile from Keycloak, memberships visible in the app) | Before real users |
 | `manage-users` service account can modify any realm user | Keycloak's coarsest fitting role; secret only in env | Phase 10 |
+| Couples may type personal details into the AI instructions, tag names or venue labels, which go to Anthropic as written (D-102) | Couple-authored text the couple chose to send; the UI warns next to the box; the text is capped at 2,000 characters and used for that one request; filtering names out of free text is unreliable | Before real users (Anthropic DPA and zero-retention terms reviewed with A-10) |

@@ -49,6 +49,9 @@
   --spacing-16: var(--wf-space-16);
   --spacing-target-min: var(--wf-size-target-min);
   --spacing-target: var(--wf-size-target-comfortable);
+  --spacing-target-row: var(--wf-size-target-row);
+  --spacing-field-min: var(--wf-size-field-min);
+  --spacing-label-min: var(--wf-size-label-min);
   --spacing-control: var(--wf-size-control-md);
   --spacing-sidebar: var(--wf-size-sidebar);
   --spacing-topbar: var(--wf-size-topbar);

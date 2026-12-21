@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 4; the owner approved the combined Phase 3 + 4 API gate on 2026-12-16) |
-| Last updated | 2026-12-17 (UX gaps G-1…G-8, [§B10](#b10-ux-gap-additions-g-1g-8)) |
+| Last updated | 2026-12-21 (AI seating suggestion, D-101…D-104: [§B9a](#b9a-ai-seating-suggestion-seat-1823-d-101d-104), W6 in §A8) |
 | Scope | Every MVP endpoint ([PRD §7](../product/PRD.md#7-mvp-scope)) plus the should-haves the LLD already designs (WED-6, GST-8, PRV-4). Standards in Part A, endpoints in Part B |
 | Binding inputs | [PRD](../product/PRD.md); D-01…D-40 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); **D-41…D-47**, the owner's answers to this document's questions (2026-12-16, [Decisions](#decisions-raised-by-the-api-design-d-41d-47); recorded in OPEN_QUESTIONS by the Phase 4 bookkeeping PR); ADR-001…009 (esp. [ADR-004](../adr/ADR-004-authentication.md), [ADR-005](../adr/ADR-005-api-design.md)); [HLD](../architecture/HLD.md) §13 "Phase 4"; [LLD](../architecture/LLD.md) §3, §9, §10; `docs/database/*` |
 | Companions | [PROBLEM_TYPES](PROBLEM_TYPES.md) (error catalog) · [THREAT_MODEL](../security/THREAT_MODEL.md) (STRIDE, authorization matrix, privacy) |
@@ -84,6 +84,7 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 | W3 uploads per user | `createImport` | 20 / h (1 per 3 min) | CPU-heavy parse (≤ 5 s per file) |
 | W4 export per user | `exportGuests` | 20 / h (1 per 3 min) | Bulk PII; also audited |
 | W5 reveal per user | `revealInvitationLink`, `revealPersonalInvitationLink` (one shared bucket, D-106) | 300 / h (1 per 12 s) | "Copy link" for every household of a 180-household wedding in one sitting |
+| W6 AI suggestions per wedding | `createSeatingSuggestion` | 10 / day (1 per 144 min) | Each run is a paid Claude call (D-101; THREAT_MODEL TM-D6). Charged after the access check, the feature check and the one-running check; refunded when a concurrent create wins the one-active index |
 
 **Status (slice 7.2, owner answer 2026-12-17, "Defer, track it (Recommended)"):** *(Superseded: enforced since the pre-deploy hardening PR, see "As built" below.)* no limiter exists yet, so W1 and U2 are not in slice 7.2; like L1/L2 they must be in place and tested **before any public deployment** (Phase 10). Until then `invalid-invite` stays generic for every cause (D-26), so it is no oracle, and invite tokens are 256-bit.
 
@@ -93,12 +94,13 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 
 **Status (slice 7.5):** P1–P4 are **enforced** on the public chain by an in-memory token-bucket component (`platform.ratelimit.TokenBuckets`, no dependency), the first limiter in the app; the login (L1/L2) and the other deferred buckets can now use it. AT-04 is covered by `RsvpEndpointIT`.
 
-**As built (pre-deploy hardening, 2026-12-21; U1 and the atomic U2 in the follow-up PR): every bucket in the table is enforced.** One mechanism: `platform.ratelimit.RateLimiter` holds a `TokenBuckets` per `RateLimit` (P1–P4, L1, L2, U1, U2, W1–W5, with the capacities and refills above), in memory on the single instance (D-41), no new dependency and no migration. A refusal is 429 `rate-limited` with `Retry-After` (whole seconds until one token is back, ≥ 1), thrown as `RateLimitExceeded` in MVC or written by `ProblemResponseWriter.writeRateLimited` in filters; it is logged as `security_event=RATE_LIMITED rate_limit=<name>` (first refusal, then every 1,000th, no key). The contract documents the 429 with a required `Retry-After` header on every operation that can return it. Where each bucket is charged:
+**As built (pre-deploy hardening, 2026-12-21; U1 and the atomic U2 in the follow-up PR): every bucket in the table is enforced.** One mechanism: `platform.ratelimit.RateLimiter` holds a `TokenBuckets` per `RateLimit` (P1–P4, L1, L2, U1, U2, W1–W6, with the capacities and refills above), in memory on the single instance (D-41), no new dependency and no migration. A refusal is 429 `rate-limited` with `Retry-After` (whole seconds until one token is back, ≥ 1), thrown as `RateLimitExceeded` in MVC or written by `ProblemResponseWriter.writeRateLimited` in filters; it is logged as `security_event=RATE_LIMITED rate_limit=<name>` (first refusal, then every 1,000th, no key). The contract documents the 429 with a required `Retry-After` header on every operation that can return it. Where each bucket is charged:
 - **P1–P4:** `InvitationTokenFilter` (public chain): P1 → body cap → token → P2 on failure (404 while P2 has a token, 429 once empty) → P3 → P4 for `PUT`.
 - **L1/L2:** `LoginRateLimitFilter` in the BFF chain, before Spring's authorization-request and login filters, so a refused start writes no pre-auth session.
 - **U1:** `ProvisioningFilter` (BFF chain, after authentication and provisioning, before the tenant is bound): every `/api/v1/**` request of a signed-in user, keyed by `app_user.id`. The contract adds `rate-limited` to every operation that lists `unauthenticated` (the OpenAPI customizer does it, so no `@ProblemTypes` can forget it).
 - **U2:** `acceptMemberInvite`: each attempt **reserves** one token from the user's and the address's buckets at once (`tryConsumeAll`, all or nothing under one lock), so concurrent attempts can't overrun the budget (the first version peeked and charged afterwards, which let a parallel burst through). Either bucket empty → 429, even for a valid token, so `invalid-invite` stays no oracle (D-26). Only an `invalid-invite` keeps the token; a success or any other outcome refunds it.
 - **W1–W5:** in the service, after the access check (an outsider can't drain a wedding's bucket) and after the cheap validation, before any work: W1 per wedding before the invite is written; W2 per wedding inside the idempotent execution, so a replay of a stored response is free (the SPA's same-key retries, §A7); W3 per user after the 1 MB check, before the parse; W4 per user before the rows are read or audited; W5 per user before the decryption. A transient-error retry (LLD §7.2) of the same request can take a second token; accepted (rare, and at most 3).
+- **W6** (AI seating suggestion, D-101): per wedding in `SeatingSuggestionService.create`, after the access check, the feature check (`ai-suggestions-unavailable`) and the one-running check (`suggestion-in-progress`); refunded when the insert loses the one-active index to a concurrent create. Tested in `SeatingSuggestionIT` (10 then 429).
 - **Keys:** IP = `ClientAddress.key` (IPv4, or the IPv6 /64), user = `app_user.id`, wedding = `wedding.id`; P3/P4 = invitation id (or personal invitation id, D-106) and token generation. No token or email is ever a key.
 - **Key map:** per limit, ≤ 100k keys in access order; a key untouched for capacity × refill (when it is full again, so dropping it changes nothing) expires, and at the bound the least recently used key is evicted. The PR #60 behaviour (clearing the whole map when the idle sweep didn't get it under the bound, which reset every client's limits at once) is gone.
 - **Public body cap:** 32 KB on the bytes received, not only on `Content-Length`: a chunked body, or one with no length, is read up to 32 KB + 1 into memory before the token lookup; more → 413 `payload-too-large`.
@@ -596,6 +598,61 @@ Validation (DBD §4.5): `name` 1–50 when given (names may repeat since D-97; V
 - **Automatic names (D-97)** are computed on every read from the seated guests' households, and from the tag a table was created from (`group_tag_id`, with its index when the group was split): one group "Cohen", two "Cohen & Levi", more "Cohen, Levi +2"; an empty table without a group is "Table <number>" with `nameSource: 'NUMBER'`, which the SPA localizes. Nothing is written when guests move, so moves take no extra lock and no table's version changes. `nameGroups` lets the SPA re-join the labels in the user's language.
 - **Group seating (D-96)** seats only guests who are attending and not seated yet; the others are counted in `skippedNotAttending`/`skippedAlreadySeated`. Packing is first-fit decreasing by seats needed; a household larger than the table size but ≤ 30 gets a table of its own sized to it. A concurrent `assignSeat` of one of the guests that commits first makes the whole request fail with `guest-already-seated` (all or nothing); a retry leaves that guest out.
 - **Action endpoints answer 200** (`createTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `renumberTables`) like the other `POST …/<action>` operations (`moveGuests`, `bulkTagGuests`): they return a result for several resources, so there is no single `Location`.
+
+### B9a. AI seating suggestion (SEAT-18…23, D-101…D-104)
+
+The couple asks an AI (Claude, D-101) for a first seating, previews it, and applies it or throws it away; the couple's **hard constraints** (keep-together / keep-apart rules and pins, D-104) are enforced by a rule checker on the server, never left to the AI. The AI sees aliases only (D-102). Without `ANTHROPIC_API_KEY` on the server the feature is off: `aiSuggestionsAvailable: false`, and `createSeatingSuggestion` → 409 `ai-suggestions-unavailable`; rules, pins and instructions still work.
+
+| operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
+|---|---|---|---|---|---|---|
+| `getSeatingPreferences` | `GET …/seating/preferences` | V · R | 200 `SeatingPreferences` | — | Instructions, rules and pins with display labels (`label: null` when the subject was deleted), the plan's `version`, `aiSuggestionsAvailable` | SEAT-18, SEAT-19 |
+| `updateSeatingPreferences` | `PATCH …/seating/preferences` (merge patch) | E · W | 200 `SeatingPreferences` | 409 `stale-version` | The free-text instructions (≤ 2,000, line feeds allowed, blank clears). Versioned with the plan (CONC §10); creates the plan if needed | SEAT-19 |
+| `createSeatingRule` | `POST …/seating/rules` | E · W | 201 `SeatingRule` | 409 `seating-rule-exists`; 400 `LIMIT_REACHED` (> 100); 400 `DUPLICATE_VALUE` (`/b`, same subject twice) | `TOGETHER` or `APART` between two subjects (guest, household or tag); one rule per unordered pair (stored in canonical order, V14). L5a for the cap | SEAT-19 |
+| `deleteSeatingRule` | `DELETE …/seating/rules/{ruleId}` | E · W | 204 | — | | SEAT-19 |
+| `createSeatingPin` | `POST …/seating/pins` | E · W | 201 `SeatingPin` | 409 `seating-rule-exists` (the subject has a pin); 400 `LIMIT_REACHED` (> 100) | A subject at a table, or near a venue item (exactly one). Deleting the table or item deletes the pin (FK cascade) | SEAT-19 |
+| `deleteSeatingPin` | `DELETE …/seating/pins/{pinId}` | E · W | 204 | — | | SEAT-19 |
+| `createSeatingSuggestion` | `POST …/seating/suggestions` | E · W | **202** `SeatingSuggestion` + `Location` | 409 `ai-suggestions-unavailable`; 409 `suggestion-in-progress` (`suggestionId`); 429 W6 | `mode`: `FILL_EMPTY` or `START_OVER` (`FIX_WARNINGS` is designed, below, and comes in a follow-up). Inserts a `PENDING` row (one active per wedding, partial unique index) and starts the run after commit | SEAT-18, SEAT-21 |
+| `listSeatingSuggestions` | `GET …/seating/suggestions` | V · R | 200 `SeatingSuggestionList` | — | The latest 10, newest first, without drafts; `aiSuggestionsAvailable` | SEAT-21 |
+| `getSeatingSuggestion` | `GET …/seating/suggestions/{suggestionId}` | V · R | 200 `SeatingSuggestion` | — | Polled every 2–3 s while `PENDING`/`RUNNING`. The draft (`assignments`, `unplaced`, `tableNotes`) once `READY`; `planChanged` when the tables or seats changed since | SEAT-20 |
+| `applySeatingSuggestion` | `POST …/seating/suggestions/{suggestionId}/apply` | E · W | 200 `AppliedSeatingSuggestion` | 409 `suggestion-not-ready` (`suggestionStatus`); 409 `suggestion-outdated` (`START_OVER` after a change) | One transaction, CONC §4d. The checker re-validates the draft against the current plan and rules | SEAT-22 |
+| `discardSeatingSuggestion` | `DELETE …/seating/suggestions/{suggestionId}` | E · W | 204 | — | Deletes it; a running one's call is not aborted, its result is dropped (W6 and the global concurrency cap bound the cost, THREAT_MODEL TM-D6) | SEAT-21 |
+
+```ts
+type SubjectType = 'GUEST' | 'HOUSEHOLD' | 'TAG';
+type SeatingSubject = { type: SubjectType; id: UUID; label: string | null /* null: subject deleted */ };
+type SeatingRule = { id: UUID; kind: 'TOGETHER' | 'APART'; a: SeatingSubject; b: SeatingSubject; createdAt: Instant };
+type SeatingPin = { id: UUID; subject: SeatingSubject; tableId: UUID | null; tableNumber: number | null;
+                    venueItemId: UUID | null; venueItemKind: VenueItemKind | null; venueItemLabel: string | null;
+                    createdAt: Instant };
+type SeatingPreferences = { instructions: string | null; version: number /* the plan's */;
+                            rules: SeatingRule[]; pins: SeatingPin[]; aiSuggestionsAvailable: boolean };
+type UpdateSeatingPreferencesRequest = { instructions?: string | null; version: number };   // merge patch
+type CreateSeatingRuleRequest = { kind: 'TOGETHER' | 'APART'; a: { type: SubjectType; id: UUID };
+                                  b: { type: SubjectType; id: UUID } };
+type CreateSeatingPinRequest = { subject: { type: SubjectType; id: UUID }; tableId?: UUID; venueItemId?: UUID };
+type CreateSeatingSuggestionRequest = { mode: 'FILL_EMPTY' | 'START_OVER' };
+type UnplacedReason = 'NO_ROOM' | 'RULE_CONFLICT' | 'NOT_PLACEABLE' | 'TABLE_GONE';
+type SeatingSuggestion = { id: UUID; status: 'PENDING' | 'RUNNING' | 'READY' | 'FAILED' | 'APPLIED';
+                           mode: 'FILL_EMPTY' | 'START_OVER'; errorCode: string | null /* PROBLEM_TYPES §6a */;
+                           summary: string | null; planChanged: boolean;
+                           assignments: { guestId: UUID; tableId: UUID; tableNumber: number | null;
+                                          currentTableId: UUID | null }[];
+                           unplaced: { guestId: UUID; reason: UnplacedReason; note: string | null }[];
+                           tableNotes: { tableId: UUID; tableNumber: number | null; note: string }[];
+                           repaired: number; createdAt: Instant; finishedAt: Instant | null; appliedAt: Instant | null };
+type SeatingSuggestionList = { aiSuggestionsAvailable: boolean;
+                               items: Omit<SeatingSuggestion, 'summary' | 'planChanged' | 'assignments' | 'unplaced' |
+                                           'tableNotes' | 'repaired'>[] };
+type AppliedSeatingSuggestion = { suggestionId: UUID; seated: number; unseated: number;
+                                  skipped: { guestId: UUID; reason: UnplacedReason }[]; planChanged: boolean };
+```
+
+- **Life cycle.** `PENDING` (created) → `RUNNING` (the run read the plan) → `READY` (a checked draft) or `FAILED` (`errorCode`: `NO_TABLES`, `NOTHING_TO_SEAT`, `AI_REFUSED`, `AI_INCOMPLETE`, `AI_INVALID_OUTPUT`, `AI_UNAVAILABLE`, `TIMED_OUT`, `INTERNAL_ERROR`); `READY` → `APPLIED`. A run older than 10 minutes reads as `FAILED`/`TIMED_OUT` (lazily: no cross-tenant job) and its late result is dropped. Finished suggestions are deleted 30 days after creation, at the wedding's next create.
+- **What the AI gets (D-102).** Aliases created for the request (G1…, H1…, T1…, K1…, V1…; never real ids), households, tag names, age groups, takes-a-seat, tables (number, capacity, free seats, shape, position, couple table), venue items, the seated guests (`FILL_EMPTY`), the rules, the pins (with the tables near a venue item), and the instructions. Never names, emails, phones, notes, dietary notes, meals or RSVP data.
+- **The checker (SEAT-20).** Unknown or repeated aliases are dropped (`droppedAliases`, logged). Then, in order: households together (at the table of a member already seated, else where most of them are; a household larger than every table may split), pins, `TOGETHER`, `APART`, capacity; violators are removed as whole household units and a greedy pass re-seats the unplaced (most constrained first, tag affinity, then the lowest number). Every hard rule holds on the result; a table already over capacity (D-107) is never given anyone. `repaired` counts the guests the checker changed.
+- **Modes.** `FILL_EMPTY`: unseated attending guests around the current seats, which stay. `START_OVER`: every attending guest; the seats flagged needs-attention (D-15) and those of guests not attending stay where they are.
+- **Apply when the plan changed (D-103).** `FILL_EMPTY` applies every draft seat that still holds under the current plan and rules and returns the rest in `skipped` (with `planChanged: true`); the couple saw exactly those seats and nothing is removed. `START_OVER` would also remove seats, possibly ones made after the preview, so it returns 409 `suggestion-outdated` and changes nothing; the SPA offers to suggest again. "Changed" is a fingerprint of the tables (id, capacity) and the seats (guest, table, takes-a-seat, flag), not the plan's `version`.
+- **`FIX_WARNINGS` (designed, follow-up PR; D-103).** A third mode for a plan with warnings: tables over capacity (D-107) and needs-attention seats. It proposes the smallest set of moves (whole households or groups, plus-ones with their bringer, a capacity raise up to 30, empty tables) with a one-line reason per move, as a draft the couple applies. The contract will add `'FIX_WARNINGS'` to `mode`, `moves: { guestId; fromTableId; toTableId; reason }[]` and `capacityChanges: { tableId; from; to }[]` to `SeatingSuggestion`; apply then also moves seated guests and raises capacities, under the same lock order, refused with `suggestion-outdated` after any change. The checker already accepts an over-capacity start and never makes it worse.
 
 ### B10. UX gap additions (G-1…G-8)
 The UX design ([UX.md §13](../ux/UX.md#13-api-gaps-found-by-the-ux-design)) found eight places where the screens need more than this API returned. They are closed here, before the slices that use them, by the types and rows marked "G-n" in §B4–§B9. Every change is additive under §A15 (new fields, new operations, new filter values), with one exception: the `q` parameter is removed from three `GET` lists before any of them exists in `contracts/openapi.yaml` (G-4), so no deployed client is affected. None needs a migration.

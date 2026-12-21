@@ -1,0 +1,398 @@
+package com.weddingflow.seating.internal.ai;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import tools.jackson.databind.json.JsonMapper;
+
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Area;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Guest;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Pin;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Rule;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Subject;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Table;
+import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
+
+/**
+ * Builds the request the AI sees and maps its reply back (D-102, SEAT-19). The plan goes out as
+ * aliases created for this request only: guests G1…, households H1…, tables T1…, tags K1…, venue
+ * items V1…. What is sent: household groupings, tag names, age groups, whether a guest takes a
+ * seat, who is already seated where, table numbers, capacities, shapes and positions, venue items
+ * (kind, label, position, size), the couple's rules and pins in aliases, and their free-text
+ * instructions. What is never sent, because the {@link SeatingModel} doesn't even hold it: names,
+ * emails, phone numbers, dietary notes, meal choices, RSVP notes and real ids.
+ *
+ * <p>The reply comes back in aliases: unknown aliases are dropped, and the AI's free text (notes,
+ * summary) has its aliases replaced ("T3" → "Table 7", "G12" → "a guest") and is cut to length.
+ */
+public final class SuggestionPrompt {
+
+    /** Cap on one table note or unplaced note shown to the couple. */
+    public static final int NOTE_MAX = 300;
+    /** Cap on the summary (the {@code summary} column allows 2,000). */
+    public static final int SUMMARY_MAX = 1000;
+    /** Cap on the couple's instructions (V14's CHECK). */
+    public static final int INSTRUCTIONS_MAX = 2000;
+
+    private static final Pattern ALIAS = Pattern.compile("\\b([GHTKV])(\\d{1,5})\\b");
+    private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}&&[^\\n]]");
+
+    static final String SYSTEM_PROMPT = """
+            You are a wedding seating planner. You get one wedding's seating plan as JSON and propose \
+            who sits at which table. Your proposal is a draft: the couple previews it, may apply it, \
+            and then edits it freely.
+
+            The data uses opaque aliases created for this request: guests G1, G2…, households H1…, \
+            tables T1…, tags K1…, venue items V1…. You never see names. Tables also carry the number \
+            the couple sees ("number").
+
+            What you get:
+            - tables: id, number, capacity, shape (ROUND or RECT), position x/y on the floor map \
+            (y grows downwards), coupleTable (the couple's own table), and freeSeats left after \
+            the guests already seated there.
+            - venueItems: fixed items of the hall (DANCE_FLOOR, STAGE, BAR, ENTRANCE) with an \
+            optional label, position and size.
+            - tags: the couple's labels for groups of guests (for example "School friends", \
+            "Groom's family").
+            - households: who came together (a family, a couple, a guest and their plus-one).
+            - seated: guests who already have a seat and keep it. Do not list them in your answer. \
+            They count against their table's capacity.
+            - toSeat: the guests to place. ageGroup is ADULT, CHILD or INFANT; takesSeat is false \
+            for an infant on a parent's lap (it uses no seat but sits with its household).
+            - rules: TOGETHER (every guest of a and b at one table) or APART (no guest of a shares \
+            a table with a guest of b). A subject is a guest, a household or a tag alias.
+            - pins: a subject must sit at a given table, or at one of the tables near a venue item \
+            (nearTables lists them).
+            - instructions: the couple's own words. Follow them where they don't break a hard rule.
+
+            Hard rules (a checker enforces them after you; a proposal that breaks one loses those \
+            seats, so get them right):
+            1. Only guests from toSeat, each at most once, at a table from tables.
+            2. The guests taking a seat at a table never exceed its freeSeats.
+            3. A household sits together at one table, unless it is larger than every table.
+            4. Every rule and every pin holds.
+
+            Good seating, in order of importance:
+            - Seat as many toSeat guests as the hard rules allow.
+            - Keep guests who share a tag together, and mix compatible groups at the same table \
+            rather than leaving tables half empty. Prefer filling tables already in use before \
+            opening new ones, but don't seat strangers together when a better fit exists.
+            - Keep children with their household; seat groups of children or of young adults \
+            together when the tags suggest it.
+            - The couple's closest family belongs at or near the couple's table, when the tags or \
+            instructions say who that is.
+            - Older guests (as the instructions or tags indicate) away from loud areas such as the \
+            dance floor and stage, unless asked otherwise.
+
+            Your answer (JSON matching the schema):
+            - assignments: one entry per guest you seat, {guest, table} in aliases.
+            - unplaced: every toSeat guest you don't seat, with a short reason.
+            - tableNotes: for each table you use, one short sentence on why these guests sit \
+            together.
+            - summary: two or three sentences on the overall plan.
+            Write notes and the summary in plain English for the couple. Refer to groups by their \
+            tag names and to tables as "Table <number>"; never invent names. Do not include \
+            internal or system XML tags in your answer.
+            """;
+
+    private final Map<String, UUID> guestAliases = new LinkedHashMap<>();
+    private final Map<UUID, String> guestOf = new HashMap<>();
+    private final Map<UUID, String> householdOf = new LinkedHashMap<>();
+    private final Map<String, UUID> tableAliases = new LinkedHashMap<>();
+    private final Map<UUID, String> tableOf = new HashMap<>();
+    private final Map<String, Integer> tableNumbers = new HashMap<>();
+    private final Map<UUID, String> tagOf = new LinkedHashMap<>();
+    private final Map<String, String> tagNames = new HashMap<>();
+    private final Map<UUID, String> areaOf = new LinkedHashMap<>();
+    private final Map<String, String> areaLabels = new HashMap<>();
+    private final AdvisorRequest request;
+
+    private SuggestionPrompt(SeatingModel model, SuggestionMode mode, Map<UUID, String> tags, String instructions,
+                             JsonMapper json) {
+        aliasEverything(model, tags);
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("mode", mode == SuggestionMode.FILL_EMPTY
+                ? "Seat the toSeat guests; everyone in seated keeps their seat."
+                : "Plan the whole room: seat every toSeat guest; seated lists only seats that must stay.");
+        plan.put("tables", tables(model));
+        plan.put("venueItems", model.areas().stream().map(this::area).toList());
+        plan.put("tags", tagOf.entrySet().stream()
+                .map(e -> Map.of("id", e.getValue(), "name", tags.get(e.getKey()))).toList());
+        plan.put("households", households(model));
+        plan.put("seated", guests(model, true));
+        plan.put("toSeat", guests(model, false));
+        plan.put("rules", rules(model));
+        plan.put("pins", pins(model));
+        plan.put("instructions", instructions == null ? "" : instructions);
+        request = new AdvisorRequest(SYSTEM_PROMPT, "Here is the seating plan as JSON. Propose the seating.\n\n"
+                + json.writeValueAsString(plan), replySchema());
+    }
+
+    /**
+     * @param tags         the names of the tags the model's guests carry (couple-authored labels)
+     * @param instructions the couple's free text, or {@code null}
+     */
+    public static SuggestionPrompt build(SeatingModel model, SuggestionMode mode, Map<UUID, String> tags,
+                                         String instructions, JsonMapper json) {
+        return new SuggestionPrompt(model, mode, tags, instructions, json);
+    }
+
+    public AdvisorRequest request() {
+        return request;
+    }
+
+    // ---- aliases ---------------------------------------------------------------------------------
+
+    private void aliasEverything(SeatingModel model, Map<UUID, String> tags) {
+        List<Guest> ordered = model.guests().values().stream()
+                .sorted(Comparator.comparing(Guest::household).thenComparing(Guest::id)).toList();
+        for (Guest g : ordered) {
+            householdOf.computeIfAbsent(g.household(), h -> "H" + (householdOf.size() + 1));
+            String alias = "G" + (guestOf.size() + 1);
+            guestOf.put(g.id(), alias);
+            guestAliases.put(alias, g.id());
+            g.tags().stream().filter(tags::containsKey).sorted()
+                    .forEach(t -> tagOf.computeIfAbsent(t, x -> "K" + (tagOf.size() + 1)));
+        }
+        // Tags only named by rules or pins get an alias too, so the rule reads sensibly.
+        java.util.stream.Stream.concat(model.rules().stream().flatMap(r -> java.util.stream.Stream.of(r.a(), r.b())),
+                        model.pins().stream().map(Pin::subject))
+                .filter(s -> s.type() == com.weddingflow.seating.internal.domain.suggest.SubjectType.TAG)
+                .map(Subject::id).filter(tags::containsKey).sorted()
+                .forEach(t -> tagOf.computeIfAbsent(t, x -> "K" + (tagOf.size() + 1)));
+        tagOf.forEach((id, alias) -> tagNames.put(alias, tags.get(id)));
+        for (Table t : model.tables()) {
+            String alias = "T" + (tableOf.size() + 1);
+            tableOf.put(t.id(), alias);
+            tableAliases.put(alias, t.id());
+            tableNumbers.put(alias, t.number());
+        }
+        for (Area a : model.areas()) {
+            String alias = "V" + (areaOf.size() + 1);
+            areaOf.put(a.id(), alias);
+            areaLabels.put(alias, a.label() != null ? a.label() : a.kind().name().replace('_', ' ').toLowerCase());
+        }
+    }
+
+    private List<Map<String, Object>> tables(SeatingModel model) {
+        Map<UUID, Integer> load = new HashMap<>();
+        model.fixed().forEach((g, t) -> load.merge(t, model.guests().get(g).takesSeat() ? 1 : 0, Integer::sum));
+        return model.tables().stream().map(t -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", tableOf.get(t.id()));
+            m.put("number", t.number());
+            m.put("capacity", t.capacity());
+            m.put("freeSeats", Math.max(0, t.capacity() - load.getOrDefault(t.id(), 0)));
+            m.put("shape", t.shape().name());
+            m.put("x", t.x());
+            m.put("y", t.y());
+            m.put("coupleTable", t.coupleTable());
+            return m;
+        }).toList();
+    }
+
+    private Map<String, Object> area(Area a) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", areaOf.get(a.id()));
+        m.put("kind", a.kind().name());
+        m.put("label", a.label() == null ? "" : a.label());
+        m.put("x", a.x());
+        m.put("y", a.y());
+        m.put("width", a.width());
+        m.put("height", a.height());
+        return m;
+    }
+
+    private List<Map<String, Object>> households(SeatingModel model) {
+        Map<UUID, List<String>> members = new LinkedHashMap<>();
+        householdOf.keySet().forEach(h -> members.put(h, new ArrayList<>()));
+        guestOf.forEach((id, alias) -> members.get(model.guests().get(id).household()).add(alias));
+        return members.entrySet().stream()
+                .map(e -> Map.<String, Object>of("id", householdOf.get(e.getKey()),
+                        "guests", e.getValue().stream().sorted(Comparator.comparingInt(a -> Integer.parseInt(a.substring(1))))
+                                .toList()))
+                .toList();
+    }
+
+    private List<Map<String, Object>> guests(SeatingModel model, boolean seated) {
+        return guestAliases.entrySet().stream()
+                .filter(e -> seated ? model.fixed().containsKey(e.getValue()) : model.movable().contains(e.getValue()))
+                .map(e -> {
+                    Guest g = model.guests().get(e.getValue());
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", e.getKey());
+                    m.put("household", householdOf.get(g.household()));
+                    m.put("ageGroup", g.ageGroup() == null ? "ADULT" : g.ageGroup().name());
+                    m.put("takesSeat", g.takesSeat());
+                    m.put("tags", g.tags().stream().filter(tagOf::containsKey).map(tagOf::get).sorted().toList());
+                    if (seated) {
+                        m.put("table", tableOf.get(model.fixed().get(g.id())));
+                    }
+                    return m;
+                }).toList();
+    }
+
+    private List<Map<String, Object>> rules(SeatingModel model) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Rule r : model.rules()) {
+            String a = alias(r.a());
+            String b = alias(r.b());
+            if (a != null && b != null) {
+                out.add(Map.of("kind", r.kind().name(), "a", a, "b", b));
+            }
+        }
+        return out;
+    }
+
+    private List<Map<String, Object>> pins(SeatingModel model) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Pin p : model.pins()) {
+            String who = alias(p.subject());
+            Set<UUID> allowed = model.allowedTables(p);
+            if (who == null || allowed.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("subject", who);
+            if (p.table() != null) {
+                m.put("table", tableOf.get(p.table()));
+            } else {
+                m.put("near", areaOf.get(p.area()));
+                m.put("nearTables", allowed.stream().map(tableOf::get)
+                        .sorted(Comparator.comparingInt(a -> Integer.parseInt(a.substring(1)))).toList());
+            }
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** The subject's alias, or null when nothing in the plan carries it. */
+    private String alias(Subject s) {
+        return switch (s.type()) {
+            case GUEST -> guestOf.get(s.id());
+            case HOUSEHOLD -> householdOf.get(s.id());
+            case TAG -> tagOf.get(s.id());
+        };
+    }
+
+    /** The structured-output schema (strict: every property required, no others). */
+    static Map<String, Object> replySchema() {
+        return object(Map.of(
+                "assignments", array(object(Map.of("guest", string(), "table", string()))),
+                "unplaced", array(object(Map.of("guest", string(), "reason", string()))),
+                "tableNotes", array(object(Map.of("table", string(), "why", string()))),
+                "summary", string()));
+    }
+
+    private static Map<String, Object> object(Map<String, Object> properties) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "object");
+        m.put("properties", new java.util.TreeMap<>(properties));
+        m.put("required", properties.keySet().stream().sorted().toList());
+        m.put("additionalProperties", false);
+        return m;
+    }
+
+    private static Map<String, Object> array(Map<String, Object> items) {
+        return Map.of("type", "array", "items", items);
+    }
+
+    private static Map<String, Object> string() {
+        return Map.of("type", "string");
+    }
+
+    // ---- the reply ---------------------------------------------------------------------------------
+
+    /**
+     * The checked shape of a reply in real ids: assignments of known guests to known tables (an
+     * unknown alias or a second seat for the same guest is dropped), the AI's note per unplaced
+     * guest and per table, and the summary, all with aliases replaced and cut to length.
+     */
+    public record Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
+                         String summary, int droppedAliases) {
+    }
+
+    public Mapped map(AdvisorReply reply) {
+        Map<UUID, UUID> proposed = new LinkedHashMap<>();
+        int dropped = 0;
+        for (AdvisorReply.Assignment a : reply.assignments()) {
+            UUID guest = a.guest() == null ? null : guestAliases.get(a.guest().trim());
+            UUID table = a.table() == null ? null : tableAliases.get(a.table().trim());
+            if (guest == null || table == null || proposed.containsKey(guest)) {
+                dropped++;
+            } else {
+                proposed.put(guest, table);
+            }
+        }
+        Map<UUID, String> unplaced = new LinkedHashMap<>();
+        for (AdvisorReply.Unplaced u : reply.unplaced()) {
+            UUID guest = u.guest() == null ? null : guestAliases.get(u.guest().trim());
+            if (guest != null && u.reason() != null) {
+                unplaced.putIfAbsent(guest, text(u.reason(), NOTE_MAX));
+            }
+        }
+        Map<UUID, String> tables = new LinkedHashMap<>();
+        for (AdvisorReply.TableNote n : reply.tableNotes()) {
+            UUID table = n.table() == null ? null : tableAliases.get(n.table().trim());
+            if (table != null && n.why() != null) {
+                tables.putIfAbsent(table, text(n.why(), NOTE_MAX));
+            }
+        }
+        return new Mapped(proposed, unplaced, tables, text(reply.summary(), SUMMARY_MAX), dropped);
+    }
+
+    /** The AI's free text for the couple: aliases replaced, control characters gone, trimmed and capped. */
+    String text(String raw, int max) {
+        Matcher m = ALIAS.matcher(CONTROL.matcher(raw).replaceAll(" "));
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String alias = m.group();
+            String replacement = switch (m.group(1)) {
+                case "T" -> tableNumbers.containsKey(alias) ? "Table " + tableNumbers.get(alias) : "a table";
+                case "K" -> tagNames.containsKey(alias) ? "\"" + tagNames.get(alias) + "\"" : "a group";
+                case "V" -> areaLabels.getOrDefault(alias, "a venue item");
+                case "H" -> "a household";
+                default -> "a guest";
+            };
+            m.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        m.appendTail(out);
+        String clean = out.toString().replaceAll("[ \\t]+", " ").strip();
+        return clean.length() <= max ? clean : clean.substring(0, max - 1).strip() + "…";
+    }
+
+    /** For tests: the alias the request used for a guest. */
+    String guestAlias(UUID guest) {
+        return guestOf.get(guest);
+    }
+
+    /** For tests: the alias the request used for a table. */
+    String tableAlias(UUID table) {
+        return tableOf.get(table);
+    }
+
+    /** The alias maps hold real ids only on the server side; for diagnostics, counts only. */
+    @Override
+    public String toString() {
+        return "SuggestionPrompt[guests=" + guestOf.size() + ", tables=" + tableOf.size() + "]";
+    }
+
+    static Set<String> aliasesIn(String text) {
+        Set<String> out = new java.util.HashSet<>();
+        Matcher m = ALIAS.matcher(text);
+        while (m.find()) {
+            out.add(m.group());
+        }
+        return out.stream().collect(Collectors.toSet());
+    }
+}

@@ -56,6 +56,13 @@ public interface GuestSeating {
     /** The listed tags' current names; tags that are gone are absent (D-97 automatic names). */
     Map<UUID, String> tagNames(WeddingId wedding, Collection<UUID> tags);
 
+    /**
+     * The listed households' display names, unlocked; households that aren't the wedding's are
+     * absent. The labels of the AI suggestion's rules and pins (SEAT-21); PII, never logged and
+     * never sent to the AI (D-102).
+     */
+    Map<HouseholdId, String> householdNames(WeddingId wedding, Collection<HouseholdId> households);
+
     /** Every live guest who takes a seat (D-19), unlocked: the table suggestion's head count (D-95). */
     Set<GuestId> seatTakingGuestIds(WeddingId wedding);
 

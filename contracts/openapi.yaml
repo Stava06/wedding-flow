@@ -5650,6 +5650,547 @@ paths:
       - rate-limited
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/seating/pins:
+    post:
+      description: A hard rule (D-104). One pin per subject (409 seating-rule-exists);
+        at most 100.
+      operationId: createSeatingPin
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSeatingPinRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingPin"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; A rule for these guests already exists
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Pin a guest, household or tag to a table, or near a venue item"
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - seating-rule-exists
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/pins/{pinId}:
+    delete:
+      operationId: deleteSeatingPin
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: pinId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Remove a pin
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/preferences:
+    get:
+      operationId: getSeatingPreferences
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingPreferences"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The couple's seating rules, pins and AI instructions, and whether\
+        \ AI suggestions are on"
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    patch:
+      description: Versioned with the seating plan. The text is sent to the AI provider
+        without names (D-102); it guides the suggestion but is never enforced (D-104).
+      operationId: updateSeatingPreferences
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/UpdateSeatingPreferencesRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingPreferences"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; Wedding is read-only
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Edit the free-text instructions for the AI (JSON Merge Patch)
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/rules:
+    post:
+      description: "A hard rule (D-104): the suggestion never breaks it. At most 100\
+        \ per wedding; one rule per pair (409 seating-rule-exists)."
+      operationId: createSeatingRule
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSeatingRuleRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingRule"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; A rule for these guests already exists
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Keep two guests, households or tags together or apart"
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - seating-rule-exists
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/rules/{ruleId}:
+    delete:
+      operationId: deleteSeatingRule
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: ruleId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Remove a seating rule
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/seating/suggestion:
     get:
       description: "Seat-taking guests attending plus those who haven't answered,\
@@ -5728,6 +6269,413 @@ paths:
       - validation-failed
       - unauthenticated
       - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/suggestions:
+    get:
+      operationId: listSeatingSuggestions
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingSuggestionList"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The latest suggestions, newest first"
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    post:
+      description: "Starts a job and returns it PENDING; poll getSeatingSuggestion.\
+        \ One running job per wedding (409 suggestion-in-progress, with suggestionId);\
+        \ 10 a day (W6). 409 ai-suggestions-unavailable when the server has no Claude\
+        \ API key (D-101)."
+      operationId: createSeatingSuggestion
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSeatingSuggestionRequest"
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingSuggestion"
+          description: Accepted
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; AI seating suggestions are off; A seating
+            suggestion is already running
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Ask the AI for a seating draft (asynchronous)
+      tags:
+      - seating
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - ai-suggestions-unavailable
+      - suggestion-in-progress
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/suggestions/{suggestionId}:
+    delete:
+      operationId: discardSeatingSuggestion
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: suggestionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Discard a suggestion (a running one is dropped)
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    get:
+      operationId: getSeatingSuggestion
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: suggestionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatingSuggestion"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: A suggestion with its draft once READY
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/seating/suggestions/{suggestionId}/apply:
+    post:
+      description: Re-checks every hard rule against the current plan (D-103). FILL_EMPTY
+        applies what still holds and lists the rest in skipped; START_OVER after the
+        plan changed → 409 suggestion-outdated. Not READY → 409 suggestion-not-ready.
+      operationId: applySeatingSuggestion
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: suggestionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppliedSeatingSuggestion"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; The suggestion can't be applied; The
+            seating changed since the suggestion
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Write a READY draft's seats in one transaction
+      tags:
+      - seating
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - suggestion-not-ready
+      - suggestion-outdated
       - rate-limited
       - temporarily-unavailable
       - internal-error
@@ -7212,6 +8160,34 @@ components:
       required:
       - role
       - weddingId
+    AppliedSeatingSuggestion:
+      type: object
+      properties:
+        planChanged:
+          type: boolean
+        seated:
+          type: integer
+          format: int32
+          description: Seats written
+        skipped:
+          type: array
+          description: "Draft seats that no longer hold under the current plan, and\
+            \ why"
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionSkipped"
+        suggestionId:
+          type: string
+          format: uuid
+        unseated:
+          type: integer
+          format: int32
+          description: "START_OVER: seats removed and not given back"
+      required:
+      - planChanged
+      - seated
+      - skipped
+      - suggestionId
+      - unseated
     AssignSeatRequest:
       type: object
       properties:
@@ -7487,6 +8463,49 @@ components:
       required:
       - email
       - role
+    CreateSeatingPinRequest:
+      type: object
+      description: Give exactly one of tableId and venueItemId
+      properties:
+        subject:
+          $ref: "#/components/schemas/SeatingSubjectRef"
+        tableId:
+          type: string
+          format: uuid
+        venueItemId:
+          type: string
+          format: uuid
+      required:
+      - subject
+    CreateSeatingRuleRequest:
+      type: object
+      properties:
+        a:
+          $ref: "#/components/schemas/SeatingSubjectRef"
+        b:
+          $ref: "#/components/schemas/SeatingSubjectRef"
+        kind:
+          type: string
+          enum:
+          - TOGETHER
+          - APART
+      required:
+      - a
+      - b
+      - kind
+    CreateSeatingSuggestionRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          description: "FILL_EMPTY seats only unseated attending guests around the\
+            \ current seats; START_OVER proposes a new plan, keeping needs-attention\
+            \ seats (D-103)"
+          enum:
+          - FILL_EMPTY
+          - START_OVER
+      required:
+      - mode
     CreateTableRequest:
       type: object
       properties:
@@ -9709,6 +10728,55 @@ components:
       - tableId
       - tableNumber
       - tags
+    SeatingPin:
+      type: object
+      description: Exactly one of tableId and venueItemId is set
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        subject:
+          $ref: "#/components/schemas/SeatingSubject"
+        tableId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        tableNumber:
+          type:
+          - integer
+          - "null"
+          format: int32
+        venueItemId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        venueItemKind:
+          type:
+          - string
+          - "null"
+          enum:
+          - DANCE_FLOOR
+          - STAGE
+          - BAR
+          - ENTRANCE
+        venueItemLabel:
+          type:
+          - string
+          - "null"
+      required:
+      - createdAt
+      - id
+      - subject
+      - tableId
+      - tableNumber
+      - venueItemId
+      - venueItemKind
+      - venueItemLabel
     SeatingPlan:
       type: object
       properties:
@@ -9772,6 +10840,319 @@ components:
       - defaultTableCapacity
       - planId
       - version
+    SeatingPreferences:
+      type: object
+      properties:
+        aiSuggestionsAvailable:
+          type: boolean
+          description: "False when the server has no Claude API key: hide the Suggest\
+            \ button"
+        instructions:
+          type:
+          - string
+          - "null"
+          description: Free-text instructions for the AI only (D-104); never enforced
+            as a rule
+          maxLength: 2000
+        pins:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeatingPin"
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeatingRule"
+        version:
+          type: integer
+          format: int64
+          description: The plan's version; send it back with updateSeatingPreferences
+      required:
+      - aiSuggestionsAvailable
+      - instructions
+      - pins
+      - rules
+      - version
+    SeatingRule:
+      type: object
+      properties:
+        a:
+          $ref: "#/components/schemas/SeatingSubject"
+        b:
+          $ref: "#/components/schemas/SeatingSubject"
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - TOGETHER
+          - APART
+      required:
+      - a
+      - b
+      - createdAt
+      - id
+      - kind
+    SeatingSubject:
+      type: object
+      description: "A guest, a household or a tag (D-104)"
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type:
+          - string
+          - "null"
+          description: The display name; null when the subject was deleted (the rule
+            then does nothing)
+        type:
+          type: string
+          enum:
+          - GUEST
+          - HOUSEHOLD
+          - TAG
+      required:
+      - id
+      - label
+      - type
+    SeatingSubjectRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+          - GUEST
+          - HOUSEHOLD
+          - TAG
+      required:
+      - id
+      - type
+    SeatingSuggestion:
+      type: object
+      description: PENDING → RUNNING → READY | FAILED; READY → APPLIED. The draft
+        fields are set for READY and APPLIED only; poll getSeatingSuggestion every
+        2–3 s while PENDING or RUNNING.
+      properties:
+        appliedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        assignments:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionSeat"
+        createdAt:
+          type: string
+          format: date-time
+        errorCode:
+          type:
+          - string
+          - "null"
+          description: Set when FAILED; PROBLEM_TYPES.md §6a lists the codes
+        finishedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum:
+          - FILL_EMPTY
+          - START_OVER
+        planChanged:
+          type: boolean
+          description: "READY only: tables or seats changed since the draft was made"
+        repaired:
+          type: integer
+          format: int32
+          description: Guests the rule checker removed from the AI's proposal or seated
+            itself
+        status:
+          type: string
+          enum:
+          - PENDING
+          - RUNNING
+          - READY
+          - FAILED
+          - APPLIED
+        summary:
+          type:
+          - string
+          - "null"
+          maxLength: 1000
+        tableNotes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionTableNote"
+        unplaced:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionUnplaced"
+      required:
+      - appliedAt
+      - assignments
+      - createdAt
+      - errorCode
+      - finishedAt
+      - id
+      - mode
+      - planChanged
+      - repaired
+      - status
+      - summary
+      - tableNotes
+      - unplaced
+    SeatingSuggestionList:
+      type: object
+      properties:
+        aiSuggestionsAvailable:
+          type: boolean
+        items:
+          type: array
+          description: "Newest first, at most 10"
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionSummary"
+      required:
+      - aiSuggestionsAvailable
+      - items
+    SeatingSuggestionSeat:
+      type: object
+      properties:
+        currentTableId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: Where the guest sits now; null when unseated
+        guestId:
+          type: string
+          format: uuid
+        tableId:
+          type: string
+          format: uuid
+        tableNumber:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: Null when the table was deleted since
+      required:
+      - currentTableId
+      - guestId
+      - tableId
+      - tableNumber
+    SeatingSuggestionSkipped:
+      type: object
+      properties:
+        guestId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum:
+          - NO_ROOM
+          - RULE_CONFLICT
+          - NOT_PLACEABLE
+          - TABLE_GONE
+      required:
+      - guestId
+      - reason
+    SeatingSuggestionSummary:
+      type: object
+      properties:
+        appliedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        errorCode:
+          type:
+          - string
+          - "null"
+        finishedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum:
+          - FILL_EMPTY
+          - START_OVER
+        status:
+          type: string
+          enum:
+          - PENDING
+          - RUNNING
+          - READY
+          - FAILED
+          - APPLIED
+      required:
+      - appliedAt
+      - createdAt
+      - errorCode
+      - finishedAt
+      - id
+      - mode
+      - status
+    SeatingSuggestionTableNote:
+      type: object
+      properties:
+        note:
+          type: string
+          maxLength: 300
+        tableId:
+          type: string
+          format: uuid
+        tableNumber:
+          type:
+          - integer
+          - "null"
+          format: int32
+      required:
+      - note
+      - tableId
+      - tableNumber
+    SeatingSuggestionUnplaced:
+      type: object
+      properties:
+        guestId:
+          type: string
+          format: uuid
+        note:
+          type:
+          - string
+          - "null"
+          description: "The AI's reason, when it left the guest out itself"
+          maxLength: 300
+        reason:
+          type: string
+          enum:
+          - NO_ROOM
+          - RULE_CONFLICT
+          - NOT_PLACEABLE
+          - TABLE_GONE
+      required:
+      - guestId
+      - note
+      - reason
     SeatingTable:
       type: object
       properties:
@@ -10166,6 +11547,22 @@ components:
           type: integer
           format: int64
           description: The plan's version (planVersion); 0 before the plan exists
+      required:
+      - version
+    UpdateSeatingPreferencesRequest:
+      type: object
+      properties:
+        instructions:
+          type:
+          - string
+          - "null"
+          description: "Line feeds allowed; blank or null clears it. Don't put personal\
+            \ details here: it is sent to the AI provider (D-102)."
+          maxLength: 2000
+        version:
+          type: integer
+          format: int64
+          description: The plan's version; 0 before the plan exists
       required:
       - version
     UpdateTableRequest:

@@ -422,6 +422,20 @@ describe('the floor map (D-99, SEAT-15, SEAT-16)', () => {
     });
   });
 
+  it('deletes a table from the floor map', async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1), table(T2, 2)]);
+    api.routes.set(`DELETE ${BASE}/seating/tables/${T1}`, () => new Response(null, { status: 204 }));
+    renderApp(`${PAGE}?view=map`);
+    const map = await screen.findByRole('region', { name: 'Floor map' });
+    await user.click(within(map).getByRole('button', { name: isolated('Table 1, 0 of 10 seats taken') }));
+    await user.click(within(screen.getByRole('region', { name: 'Table 1' })).getByRole('button', { name: 'Delete table…' }));
+    await user.click(within(await screen.findByRole('alertdialog', { name: isolated('Delete Table 1?') })).getByRole('button', { name: 'Delete table' }));
+    await waitFor(() => {
+      expect(callsTo(`DELETE ${BASE}/seating/tables/${T1}`)).toBe(1);
+    });
+  });
+
   it('renumbers by position in the reading direction', async () => {
     const user = userEvent.setup();
     current = plan([table(T1, 1), table(T2, 2)]);

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 3; the owner approved the combined Phase 3+4 gate on 2026-12-16) |
-| Last updated | 2026-12-17 (UX gaps G-1, G-2, G-5, G-7, G-8: §3.3–§3.6, §5.2; API.md §B10) |
+| Last updated | 2026-12-21 (§3.5 the AI seating suggestion, D-101…D-104; earlier: UX gaps G-1, G-2, G-5, G-7, G-8: §3.3–§3.6, §5.2; API.md §B10) |
 | Scope | The MVP in [PRD §7](../product/PRD.md#7-mvp-scope). Class-level design, module APIs, events, state machines, critical flows, transactions, RLS hook, security configuration, error mapping, package rules |
 | Binding inputs | [HLD](HLD.md) (amended in this PR, see HLD §14); ADR-001…009; [DATABASE_DESIGN](../database/DATABASE_DESIGN.md), [CONCURRENCY](../database/CONCURRENCY.md), [TENANCY_AND_SECURITY](../database/TENANCY_AND_SECURITY.md), [MIGRATIONS](../database/MIGRATIONS_AND_ENVIRONMENTS.md), [OPERATIONS](../database/OPERATIONS.md); decisions D-01…D-34 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved); D-26…D-34 from the Phase 2 gate, PR #7), and **D-35…D-40** (owner's answers to this LLD's questions, 2026-12-16, §13; recorded in OPEN_QUESTIONS); **D-41…D-47** (owner's answers to the [API design](../api/API.md)'s questions, 2026-12-16; applied here by the Phase 4 bookkeeping PR, API.md §C4) |
 
@@ -439,6 +439,13 @@ Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTI
 - **Guest side additions.** `GuestSeating` gains `householdMembers(w, households)`, `taggedGuests(w, tag)`, `lockSeatRequirements(w, guests)` (L4 `FOR SHARE`, ascending id, `MANDATORY`), `tagNames(w, tags)` and `seatTakingGuestIds(w)` (suggestion). Anonymized guests are never candidates. `SeatingAttendance` gains the bulk `lockForSeating`, backed by the new `RsvpQueries.lockAttendanceForSeating(w, households, guests)`.
 - **Problems.** `table-number-taken`, `couple-table-exists`, `table-not-empty`, `no-guests-to-seat`, `household-too-large` (all 409), and 400 `validation-failed` with `LIMIT_REACHED` for the caps (PROBLEM_TYPES §2.2). `uq_seating_table_number` and `uq_seating_table_couple` are mapped by `SeatingConstraintProblems`, so a lost race returns the same 409 as the service check.
 
+**AI seating suggestion (V14, D-101…D-104; SEAT-18…22).**
+- **Domain** (`internal/domain/suggest`, pure): `SeatingModel` (guests with household, tags, age group, takes-a-seat; tables with number, capacity, shape, position, couple flag; venue items as areas; fixed seats; movable guests; rules; pins), `Proximity` (a pin "near" a venue item = the tables within 400 units of its rectangle, else the closest), `PlanRevision` (a SHA-256 fingerprint of tables and seats: "did the plan change since the draft"), and `SeatingChecker`: `repair` (the run: drop unknown guests and tables, then households together → pins → `TOGETHER` → `APART` → capacity, each removing whole household units, then a deterministic greedy pass that re-seats the unplaced), `validate` (apply: the same removals, no greedy pass, reasons `NO_ROOM`, `RULE_CONFLICT`, `NOT_PLACEABLE`, `TABLE_GONE`) and an independent `violations` used by the tests. A table already over capacity (D-107) is never given anyone, so a run never makes a plan worse.
+- **The AI port** (`internal/ai`): `SeatingAdvisor` (`available()`, `propose(AdvisorRequest)`), with `ClaudeSeatingAdvisor` (Anthropic Java SDK 3.25.0, D-101: beta Messages API, streamed with `BetaMessageAccumulator`; `claude-opus-5-5`, `output_config.effort` from config, a strict `output_config.format` JSON schema, `fallbacks: "default"` with the `server-side-fallback-2026-07-01` beta, the system prompt with `cache_control`; `stop_reason` `refusal` → `AI_REFUSED`, `max_tokens`/context exceeded → `AI_INCOMPLETE`, unparsable → `AI_INVALID_OUTPUT`, API errors → `AI_UNAVAILABLE`) and `DisabledSeatingAdvisor` when `weddingflow.seating.ai.api-key` (`ANTHROPIC_API_KEY`) is empty. `SuggestionPrompt` builds the aliases (G/H/T/K/V, D-102) and the user JSON, and maps the reply back: unknown or repeated aliases are dropped, the AI's text has aliases replaced ("Table 4", the tag's name, "a guest"), control characters removed and is capped (300 per note, 1,000 for the summary). Tests use `FakeSeatingAdvisor` (`TestBeans`), never the API.
+- **Services.** `SeatingPreferencesService` (instructions on `seating_plan`, versioned with the plan; rules and pins with L5a for the 100 caps; labels resolved through `GuestSeating.seatingGuests`, `householdNames` and `tagNames`). `SeatingSuggestionService`: `create` (EDITOR, feature check, lazy stale-run failure and 30-day purge, one active per wedding, W6, audit `SEATING_SUGGESTION_REQUESTED`, then `SuggestionRunner.startAfterCommit`), `get`/`list` (VIEWER), `discard` and `apply` (CONC §4d; audit `SEATING_SUGGESTION_APPLIED` with counts). `SuggestionRunner` runs on a virtual thread after commit, bounded by a semaphore (`max-concurrent`, 2): transaction 1 marks `RUNNING` and reads the model under `TenantContext.callAs` (RLS); the AI call runs **outside any transaction**; `SeatingChecker.repair`; transaction 2 stores the draft (`READY`, ids only) unless it was discarded or went stale meanwhile. Token usage is logged with the suggestion id and counts only.
+- **Listeners.** `GuestDeleted` also deletes the guest's rules and pins. A deleted table or venue item deletes its pins (FK cascade); a rule or pin whose household or tag is gone stays, shows `label: null` and is ignored.
+- **`FIX_WARNINGS`** (D-103) is designed in API.md §B9a and comes in a follow-up PR.
+
 ### 3.6 `notification`
 
 **Domain**
@@ -512,7 +519,8 @@ public sealed interface Actor {
 public enum AuditAction { MEMBER_ADDED, MEMBER_ROLE_CHANGED, MEMBER_REMOVED, INVITE_CREATED, INVITE_REVOKED,
     INVITE_ACCEPTED, LINK_REVEALED, LINK_REVOKED, LINK_REGENERATED, GUESTS_EXPORTED, GUEST_DELETED,
     GUEST_ERASED, GUESTS_MOVED, HOUSEHOLD_DELETED, WEDDING_CANCELLED, WEDDING_DELETED, WEDDING_TRANSFERRED,
-    IMPORT_COMMITTED, ACCOUNT_DELETED }
+    IMPORT_COMMITTED, ACCOUNT_DELETED,
+    SEATING_SUGGESTION_REQUESTED, SEATING_SUGGESTION_APPLIED }   // the AI seating suggestion (D-101, V14)
 public record TargetRef(String type, UUID id) { }
 /** Only ids and counts: the type makes free text (and so PII) impossible to put in an entry. */
 public record AuditDetails(Map<String, UUID> ids, Map<String, Integer> counts) {
