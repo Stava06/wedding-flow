@@ -6,8 +6,12 @@ import com.weddingflow.shared.FieldErrorCode;
 import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.TextInput;
 
-/** A venue item's editable fields, validated (API.md §B9, DATABASE_DESIGN §4.5). {@code label} is optional. */
-public record VenueItemFields(VenueItemKind kind, String label, int posX, int posY, int width, int height) {
+/**
+ * A venue item's editable fields, validated (API.md §B9, DATABASE_DESIGN §4.5). {@code label} is
+ * optional; {@code rotation} is 0–359 degrees clockwise about the centre (D-108).
+ */
+public record VenueItemFields(VenueItemKind kind, String label, int posX, int posY, int width, int height,
+                              int rotation) {
 
     public static final int LABEL_MAX = 50;
     public static final int SIZE_MIN = 10;
@@ -18,7 +22,7 @@ public record VenueItemFields(VenueItemKind kind, String label, int posX, int po
     }
 
     public static VenueItemFields of(VenueItemKind kind, String rawLabel, Integer posX, Integer posY, Integer width,
-                                     Integer height) {
+                                     Integer height, Integer rotation) {
         FieldErrors errors = new FieldErrors();
         if (kind == null) {
             errors.add("/kind", FieldErrorCode.REQUIRED);
@@ -38,8 +42,9 @@ public record VenueItemFields(VenueItemKind kind, String label, int posX, int po
         TableFields.checkPosition(posY, "/posY", errors);
         checkSize(width, "/width", errors);
         checkSize(height, "/height", errors);
+        TableFields.checkRotation(rotation, "/rotation", errors);
         errors.throwIfAny();
-        return new VenueItemFields(kind, label, posX, posY, width, height);
+        return new VenueItemFields(kind, label, posX, posY, width, height, rotation);
     }
 
     private static void checkSize(Integer value, String pointer, FieldErrors errors) {

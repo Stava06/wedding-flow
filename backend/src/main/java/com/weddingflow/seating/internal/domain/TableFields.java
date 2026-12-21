@@ -11,7 +11,11 @@ import com.weddingflow.shared.TextInput;
  * couple's custom name, or {@code null} for an automatic one (D-97): the name then follows the
  * groups seated at the table and is computed when the table is read ({@link TableNames}).
  */
-public record TableFields(String name, int capacity, TableShape shape, int posX, int posY, boolean coupleTable) {
+public record TableFields(String name, int capacity, TableShape shape, int posX, int posY, boolean coupleTable,
+                          int rotation) {
+
+    /** Degrees clockwise about the shape's centre, 0–359 (D-108). */
+    public static final int ROTATION_MAX = 359;
 
     public TableFields {
         Objects.requireNonNull(shape, "shape");
@@ -21,23 +25,24 @@ public record TableFields(String name, int capacity, TableShape shape, int posX,
      * Validates raw input. A {@code null} name means automatic; a blank one is {@code REQUIRED}
      * (send {@code null} to reset). {@code null} for another required value is {@code REQUIRED}.
      * Every problem is collected under its JSON pointer and thrown at once (400
-     * {@code validation-failed}).
+     * {@code validation-failed}). {@code rotation} is 0–359 (D-108); a round table keeps its angle
+     * (the SPA draws it unrotated).
      */
     public static TableFields of(String rawName, Integer capacity, TableShape shape, Integer posX, Integer posY,
-                                 boolean coupleTable) {
+                                 boolean coupleTable, Integer rotation) {
         FieldErrors errors = new FieldErrors();
-        TableFields fields = of(rawName, capacity, shape, posX, posY, coupleTable, "", errors);
+        TableFields fields = of(rawName, capacity, shape, posX, posY, coupleTable, rotation, "", errors);
         errors.throwIfAny();
         return fields;
     }
 
     /**
-     * As {@link #of(String, Integer, TableShape, Integer, Integer, boolean)}, collecting the problems
+     * As {@link #of(String, Integer, TableShape, Integer, Integer, boolean, Integer)}, collecting the problems
      * under {@code prefix} (for example {@code /tables/3}) instead of throwing; {@code null} when
      * the input is invalid. For requests that carry several tables (the restore, D-110).
      */
     public static TableFields of(String rawName, Integer capacity, TableShape shape, Integer posX, Integer posY,
-                                 boolean coupleTable, String prefix, FieldErrors errors) {
+                                 boolean coupleTable, Integer rotation, String prefix, FieldErrors errors) {
         int before = errors.items().size();
         String name = rawName == null ? null : TextInput.normalize(rawName);
         if (rawName != null) {
@@ -55,7 +60,9 @@ public record TableFields(String name, int capacity, TableShape shape, int posX,
         }
         checkPosition(posX, prefix + "/posX", errors);
         checkPosition(posY, prefix + "/posY", errors);
-        return errors.items().size() > before ? null : new TableFields(name, capacity, shape, posX, posY, coupleTable);
+        checkRotation(rotation, prefix + "/rotation", errors);
+        return errors.items().size() > before ? null
+                : new TableFields(name, capacity, shape, posX, posY, coupleTable, rotation);
     }
 
     /** {@code number} 1–9999 (D-98). */
@@ -79,6 +86,15 @@ public record TableFields(String name, int capacity, TableShape shape, int posX,
         if (value == null) {
             errors.add(pointer, FieldErrorCode.REQUIRED);
         } else if (Math.abs((long) value) > SeatingTable.POSITION_LIMIT) {
+            errors.add(pointer, FieldErrorCode.OUT_OF_RANGE);
+        }
+    }
+
+    /** {@code rotation} 0–359 (D-108): a whole number of degrees, never normalized silently. */
+    public static void checkRotation(Integer value, String pointer, FieldErrors errors) {
+        if (value == null) {
+            errors.add(pointer, FieldErrorCode.REQUIRED);
+        } else if (value < 0 || value > ROTATION_MAX) {
             errors.add(pointer, FieldErrorCode.OUT_OF_RANGE);
         }
     }

@@ -246,7 +246,7 @@ public class SeatingResetService {
             if (fields.coupleTable()) {
                 if (coupleTaken) {
                     fields = new TableFields(fields.name(), fields.capacity(), fields.shape(), fields.posX(),
-                            fields.posY(), false);
+                            fields.posY(), false, fields.rotation());
                     coupleDropped = true;
                 }
                 coupleTaken = true;

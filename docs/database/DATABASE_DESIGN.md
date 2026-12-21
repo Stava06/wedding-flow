@@ -451,10 +451,11 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `capacity` | smallint | no | | `BETWEEN 1 AND 30` (SEAT-2) |
 | `shape` | text | no | `'ROUND'` | `IN ('ROUND','RECT')` |
 | `pos_x`, `pos_y` | integer | no | `0` | canvas units, `BETWEEN -100000 AND 100000` |
+| `rotation` | smallint | no | `0` | *(V17, D-108)* `BETWEEN 0 AND 359` (`ck_seating_table_rotation`): whole degrees clockwise about the shape's centre; `pos_x`/`pos_y` stay the unrotated top-left corner. Kept for `ROUND` too (the SPA draws round tables unrotated), so a shape change doesn't lose it |
 | `couple_table` | boolean | no | `false` | *(V13, D-99)* at most one per plan (`uq_seating_table_couple`, partial unique on `(wedding_id, plan_id) WHERE couple_table`) |
 | `group_tag_id` | uuid | yes | | *(V13, D-96/D-97)* the tag a "from tag" table was created for; seeds its automatic name ("School friends 2"). **No FK** (see below) |
 | `group_index` | smallint | yes | | *(V13)* `BETWEEN 1 AND 999`; the split index; `CHECK (group_index IS NULL OR group_tag_id IS NOT NULL)` |
-| `version` | bigint | no | `0` | edits of name/number/shape/position (ADR-005) |
+| `version` | bigint | no | `0` | edits of name/number/shape/position/rotation (ADR-005) |
 | `created_at`, `updated_at` | timestamptz | no | `now()` | |
 
 - **No `seats_taken` counter column.** Capacity (SEAT-5) is checked by counting under a row lock on this table row ([CONCURRENCY §2](CONCURRENCY.md#2-seat-assignment-under-capacity-seat-5-d-19)). A trigger-maintained counter with `CHECK (seats_taken <= capacity)` was considered: it would make SEAT-5 declarative, but it puts hidden write logic in triggers, conflicts with the entity's JPA `@Version` (a trigger update of the same row either bumps it, causing spurious 409s on rename, or doesn't, leaving a stale entity that can overwrite the counter), and still needs the same lock ordering. At ≤ 30 seats per table, `count(*)` under the lock is ~free.
@@ -474,11 +475,13 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `label` | text | yes | | `1..50`; optional ("Main bar") |
 | `pos_x`, `pos_y` | integer | no | | `BETWEEN -100000 AND 100000`, same canvas units as tables |
 | `width`, `height` | integer | no | | `BETWEEN 10 AND 5000` |
+| `rotation` | smallint | no | `0` | *(V17, D-108)* `BETWEEN 0 AND 359` (`ck_venue_item_rotation`), as on `seating_table` |
 | `version` | bigint | no | `0` | ADR-005 |
 | `created_at`, `updated_at` | timestamptz | no | `now()` | |
 
 - Index `ix_venue_item_wedding_plan (wedding_id, plan_id)`; ≤ 30 items per plan (service check under L5a, 400 `validation-failed` with `LIMIT_REACHED`).
 - RLS `ENABLE` + `FORCE` with the `wedding_isolation` policy for `wf_app` and `wf_readonly`, and grants `S I U D` / `S`, in V13 itself (TENANCY §3.2, §5.3).
+- **Rotation (V17, D-108)** is one integer column per row, not a transform matrix or a float: the SPA turns shapes in 15° steps and the couple can type any whole angle, which is all a hall plan needs; an integer compares exactly (no-op edits keep the version) and needs no rounding rules. The existing `wedding_isolation` row policies and table grants cover the new columns without change.
 - The couple table is **not** a venue item: it is a real `seating_table` with `couple_table = true`, so it has seats, a number and capacity checks like any other.
 
 #### `seating.seat_assignment` (SEAT-4…7, D-15, D-19, GST-9)

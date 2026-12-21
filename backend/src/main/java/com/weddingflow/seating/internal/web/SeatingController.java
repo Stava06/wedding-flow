@@ -157,7 +157,7 @@ class SeatingController {
         TableFields fields = TableFields.of(request.name(), request.capacity(),
                 request.shape() == null ? TableShape.ROUND : request.shape(),
                 request.posX() == null ? 0 : request.posX(), request.posY() == null ? 0 : request.posY(),
-                Boolean.TRUE.equals(request.coupleTable()));
+                Boolean.TRUE.equals(request.coupleTable()), request.rotation() == null ? 0 : request.rotation());
         SeatingTableResponse created = SeatingTableResponse.of(tables.create(WeddingId.of(weddingId), fields,
                 request.number()));
         return ResponseEntity.created(location(weddingId, "tables", created.id())).body(created);
@@ -195,7 +195,8 @@ class SeatingController {
                 patch.has("shape") ? p.shape() : current.shape(),
                 patch.has("posX") ? p.posX() : Integer.valueOf(current.posX()),
                 patch.has("posY") ? p.posY() : Integer.valueOf(current.posY()),
-                patch.has("coupleTable") ? p.coupleTable() : current.coupleTable());
+                patch.has("coupleTable") ? p.coupleTable() : current.coupleTable(),
+                patch.has("rotation") ? p.rotation() : Integer.valueOf(current.rotation()));
         return SeatingTableResponse.of(tables.update(WeddingId.of(weddingId), tableId, patch.has("capacity"), apply,
                 patch.has("number") ? p.number() : null, p.version()));
     }
@@ -370,14 +371,15 @@ class SeatingController {
         VenueItemFields fields = VenueItemFields.of(kind, request.label(),
                 request.posX() == null ? 0 : request.posX(), request.posY() == null ? 0 : request.posY(),
                 request.width() != null ? request.width() : kind == null ? null : kind.defaultWidth(),
-                request.height() != null ? request.height() : kind == null ? null : kind.defaultHeight());
+                request.height() != null ? request.height() : kind == null ? null : kind.defaultHeight(),
+                request.rotation() == null ? 0 : request.rotation());
         VenueItemResponse created = VenueItemResponse.of(venueItems.create(WeddingId.of(weddingId), fields));
         return ResponseEntity.created(location(weddingId, "venue-items", created.id())).body(created);
     }
 
     @PatchMapping(path = "/venue-items/{itemId}", consumes = MergePatchReader.MEDIA_TYPE,
             produces = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(operationId = "updateVenueItem", summary = "Move, resize or relabel a venue item (JSON Merge Patch)",
+    @Operation(operationId = "updateVenueItem", summary = "Move, resize, rotate or relabel a venue item (JSON Merge Patch)",
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
                     mediaType = MergePatchReader.MEDIA_TYPE,
                     schema = @Schema(implementation = UpdateVenueItemRequest.class))))
@@ -394,7 +396,8 @@ class SeatingController {
                 patch.has("posX") ? p.posX() : Integer.valueOf(current.posX()),
                 patch.has("posY") ? p.posY() : Integer.valueOf(current.posY()),
                 patch.has("width") ? p.width() : Integer.valueOf(current.width()),
-                patch.has("height") ? p.height() : Integer.valueOf(current.height()));
+                patch.has("height") ? p.height() : Integer.valueOf(current.height()),
+                patch.has("rotation") ? p.rotation() : Integer.valueOf(current.rotation()));
         return VenueItemResponse.of(venueItems.update(WeddingId.of(weddingId), itemId, apply, p.version()));
     }
 
@@ -544,7 +547,7 @@ class SeatingController {
                 errors.add(at + "/groupIndex", FieldErrorCode.OUT_OF_RANGE);
             }
             TableFields fields = TableFields.of(d.name(), d.capacity(), d.shape(), d.posX(), d.posY(),
-                    Boolean.TRUE.equals(d.coupleTable()), at, errors);
+                    Boolean.TRUE.equals(d.coupleTable()), d.rotation(), at, errors);
             if (fields != null && d.id() != null && d.number() != null) {
                 tablesToCreate.add(new RestoreTable(d.id(), d.number(), fields, d.groupTagId(), d.groupIndex()));
             }

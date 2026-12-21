@@ -61,6 +61,9 @@ public class SeatingTable {
     @Column(name = "couple_table", nullable = false)
     private boolean coupleTable;
 
+    @Column(name = "rotation", nullable = false)
+    private short rotation;   // D-108: degrees clockwise, 0–359
+
     @Column(name = "group_tag_id", updatable = false)
     private UUID groupTagId;
 
@@ -122,10 +125,11 @@ public class SeatingTable {
         posX = fields.posX();
         posY = fields.posY();
         coupleTable = fields.coupleTable();
+        rotation = (short) fields.rotation();
     }
 
     public TableFields fields() {
-        return new TableFields(name, capacity, shape, posX, posY, coupleTable);
+        return new TableFields(name, capacity, shape, posX, posY, coupleTable, rotation);
     }
 
     public UUID id() {

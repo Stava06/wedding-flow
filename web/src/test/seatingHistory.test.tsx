@@ -30,6 +30,7 @@ function table(id: string, number: number, seated: string[] = []): SeatingTable 
     shape: 'ROUND',
     posX: (number - 1) * 200,
     posY: 0,
+    rotation: 0,
     seatsTaken: seated.length,
     version: 3,
     assignments: seated.map((guestId) => ({ guestId, tableId: id, tableNumber: number, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null })),
@@ -170,7 +171,7 @@ describe('the Reset menu (D-110)', () => {
       guestsUnseated: 2,
       tablesDeleted: 2,
       unseated: [{ guestId: DAN, tableId: T1 }, { guestId: RUTH, tableId: T2 }],
-      deletedTables: [T1, T2].map((id, index) => ({ id, number: index + 1, name: null, capacity: 10, shape: 'ROUND' as const, posX: index * 200, posY: 0, coupleTable: false, groupTagId: null, groupIndex: null })),
+      deletedTables: [T1, T2].map((id, index) => ({ id, number: index + 1, name: null, capacity: 10, shape: 'ROUND' as const, posX: index * 200, posY: 0, rotation: 0, coupleTable: false, groupTagId: null, groupIndex: null })),
     };
     let resetBody: Record<string, unknown> | undefined;
     api.routes.set(`POST ${BASE}/seating/reset`, ({ init }) => {

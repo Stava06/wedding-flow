@@ -307,8 +307,8 @@ public class SeatingSql {
      * @param groupTagId the tag the table was created from (D-96), if any; the tag may be gone
      */
     public record TableRow(UUID id, int number, String customName, int capacity, TableShape shape, int posX,
-                           int posY, boolean coupleTable, UUID groupTagId, Integer groupIndex, int seatsTaken,
-                           long version) {
+                           int posY, int rotation, boolean coupleTable, UUID groupTagId, Integer groupIndex,
+                           int seatsTaken, long version) {
     }
 
     private static final String TABLE_SELECT = """
@@ -316,7 +316,7 @@ public class SeatingSql {
                    t.group_index,
                    (SELECT count(*) FILTER (WHERE a.takes_seat) FROM seating.seat_assignment a
                      WHERE a.wedding_id = t.wedding_id AND a.table_id = t.id) AS seats_taken,
-                   t.version
+                   t.version, t.rotation
               FROM seating.seating_table t
              WHERE t.wedding_id = :wedding
             """;
@@ -353,7 +353,7 @@ public class SeatingSql {
         int groupIndex = rs.getInt(10);
         Integer index = rs.wasNull() ? null : groupIndex;
         return new TableRow(rs.getObject(1, UUID.class), rs.getInt(2), rs.getString(3), rs.getInt(4),
-                TableShape.valueOf(rs.getString(5)), rs.getInt(6), rs.getInt(7), rs.getBoolean(8),
+                TableShape.valueOf(rs.getString(5)), rs.getInt(6), rs.getInt(7), rs.getInt(13), rs.getBoolean(8),
                 rs.getObject(9, UUID.class), index, rs.getInt(11), rs.getLong(12));
     }
 
@@ -367,11 +367,11 @@ public class SeatingSql {
     // ---- venue items ----------------------------------------------------------------------------
 
     public record VenueItemRow(UUID id, VenueItemKind kind, String label, int posX, int posY, int width, int height,
-                               long version) {
+                               int rotation, long version) {
     }
 
     private static final String ITEM_SELECT = """
-            SELECT id, kind, label, pos_x, pos_y, width, height, version FROM seating.venue_item
+            SELECT id, kind, label, pos_x, pos_y, width, height, rotation, version FROM seating.venue_item
              WHERE wedding_id = :wedding
             """;
 
@@ -407,7 +407,7 @@ public class SeatingSql {
 
     private static VenueItemRow itemRow(ResultSet rs) throws SQLException {
         return new VenueItemRow(rs.getObject(1, UUID.class), VenueItemKind.valueOf(rs.getString(2)), rs.getString(3),
-                rs.getInt(4), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getLong(8));
+                rs.getInt(4), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(8), rs.getLong(9));
     }
 
     /**

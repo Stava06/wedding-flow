@@ -199,7 +199,7 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         actual.put("createTable", seatingTable);
         Response otherTable = api.postJson(owner, seating + "/tables", Map.of("name", "Friends", "capacity", 8));
         actual.put("updateTable", api.patchJson(owner, seating + "/tables/" + seatingTable.id(),
-                Map.of("name", "Kin", "version", 0)));
+                Map.of("name", "Kin", "rotation", 90, "version", 0)));
         Response seated = api.postJson(owner, path + "/households", Map.of("displayName", "The Azoulays",
                 "guests", List.of(Map.of("firstName", "Tal"))));
         UUID seatedGuest = UUID.fromString(seated.body().get("members").get(0).get("id").asString());
@@ -237,7 +237,7 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         Response venueItem = api.postJson(owner, seating + "/venue-items", Map.of("kind", "STAGE"));
         actual.put("createVenueItem", venueItem);
         actual.put("updateVenueItem", api.patchJson(owner, seating + "/venue-items/" + venueItem.id(),
-                Map.of("posX", 200, "version", 0)));
+                Map.of("posX", 200, "rotation", 45, "version", 0)));
         actual.put("deleteVenueItem", api.delete(owner, seating + "/venue-items/" + venueItem.id()));
         actual.put("listSeatingAttention", api.get(owner, seating + "/attention"));
         // AI seating suggestion (D-101…D-104), with the fake advisor of TestBeans.

@@ -555,7 +555,8 @@ type SeatingPlan = { planId: UUID | null; defaultTableCapacity: number /* 10 bef
 type SeatingTable = { id: UUID; number: number /* 1–9999, unique per plan, D-98 */;
                       name: string /* effective: custom, or automatic (D-97) */;
                       nameSource: 'CUSTOM' | 'GROUPS' | 'NUMBER'; nameGroups: string[];
-                      capacity: number; shape: 'ROUND' | 'RECT'; posX: number; posY: number; coupleTable: boolean;
+                      capacity: number; shape: 'ROUND' | 'RECT'; posX: number; posY: number;
+                      rotation: number /* 0–359, D-108 */; coupleTable: boolean;
                       seatsTaken: number; version: number; assignments: Assignment[] };
 type Assignment = { guestId: UUID; tableId: UUID; tableNumber: number; takesSeat: boolean; needsAttention: boolean;
                     attentionReason: 'DECLINED' | null; attentionSince: Instant | null };
@@ -567,10 +568,11 @@ type AttentionItem = { guestId: UUID; tableId: UUID; tableNumber: number; reason
                        guestName: PersonName; tableName: string };   // G-8, D-98
 type CreateTableRequest = { name?: string | null /* absent or null = automatic */; capacity: number;
                             shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number;
-                            number?: number /* absent = smallest free */; coupleTable?: boolean };
+                            number?: number /* absent = smallest free */; coupleTable?: boolean;
+                            rotation?: number /* default 0 */ };
 type UpdateTableRequest = { name?: string | null /* null = reset to automatic */; number?: number; capacity?: number;
                             shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number; coupleTable?: boolean;
-                            version: number };   // merge patch
+                            rotation?: number; version: number };   // merge patch
 type SeatingPlanSettings = { planId: UUID; defaultTableCapacity: number; version: number };
 type UpdateSeatingPlanRequest = { defaultTableCapacity?: number; version: number };   // merge patch
 type TableSuggestion = { tableCapacity: number; attendingGuests: number; awaitingGuests: number;
@@ -591,8 +593,8 @@ type ResetSeatingRequest = { deleteTables?: boolean /* default false */ };
 type ResetSeatingByTagRequest = { tagId: UUID };
 type SeatRef = { guestId: UUID; tableId: UUID };
 type TableDefinition = { id: UUID; number: number; name: string | null /* null = automatic */; capacity: number;
-                         shape: 'ROUND' | 'RECT'; posX: number; posY: number; coupleTable: boolean;
-                         groupTagId: UUID | null; groupIndex: number | null /* 1–999, needs groupTagId */ };
+                         shape: 'ROUND' | 'RECT'; posX: number; posY: number; rotation: number /* 0–359, D-108 */;
+                         coupleTable: boolean; groupTagId: UUID | null; groupIndex: number | null /* 1–999, needs groupTagId */ };
 type SeatingResetResult = { guestsUnseated: number; tablesDeleted: number; unseated: SeatRef[];
                             deletedTables: TableDefinition[] /* by number; empty unless deleteTables */ };
 type RestoreSeatingRequest = { tables?: TableDefinition[] /* ≤ 150, distinct ids and numbers */;
@@ -604,19 +606,20 @@ type RestoreSeatingResult = { tables: SeatingTable[]; tableIds: { ref: UUID; id:
                               coupleTableDropped: boolean };
 type VenueItemKind = 'DANCE_FLOOR' | 'STAGE' | 'BAR' | 'ENTRANCE';
 type VenueItem = { id: UUID; kind: VenueItemKind; label: string | null; posX: number; posY: number;
-                   width: number; height: number; version: number };
+                   width: number; height: number; rotation: number /* 0–359, D-108 */; version: number };
 type CreateVenueItemRequest = { kind: VenueItemKind; label?: string; posX?: number; posY?: number;
-                                width?: number; height?: number };
+                                width?: number; height?: number; rotation?: number /* default 0 */ };
 type UpdateVenueItemRequest = Partial<CreateVenueItemRequest> & { label?: string | null; version: number };
 type AssignSeatRequest = { guestId: UUID; tableId: UUID };
 type MoveSeatRequest = { tableId: UUID; fromTableId: UUID };
 ```
-Validation (DBD §4.5): `name` 1–50 when given (names may repeat since D-97; V13 dropped D-46's index), `number` 1–9,999, `capacity` and `defaultTableCapacity` 1–30, `posX`/`posY` −100,000…100,000, venue-item `width`/`height` 10–5,000 and `label` ≤ 50, `rowTolerance` 0–10,000; inventory `rows` 1–10 with `count` 1–150; `tableIds` 1–150 and `householdIds` 1–100, distinct; at most 150 tables and 30 venue items per plan (400 `LIMIT_REACHED`); `tableId ≠ fromTableId`. SEAT-10's CSV (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+Validation (DBD §4.5): `name` 1–50 when given (names may repeat since D-97; V13 dropped D-46's index), `number` 1–9,999, `capacity` and `defaultTableCapacity` 1–30, `posX`/`posY` −100,000…100,000, venue-item `width`/`height` 10–5,000 and `label` ≤ 50, `rotation` 0–359 for tables and venue items (D-108; a whole number, never wrapped by the server: 360 or −15 is 400 `OUT_OF_RANGE`, `null` in a patch is `REQUIRED`), `rowTolerance` 0–10,000; inventory `rows` 1–10 with `count` 1–150; `tableIds` 1–150 and `householdIds` 1–100, distinct; at most 150 tables and 30 venue items per plan (400 `LIMIT_REACHED`); `tableId ≠ fromTableId`. SEAT-10's CSV (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
 
 **Seating v2 (D-95…D-99, V13).**
 - **Numbers are visible everywhere (D-98).** Every response that returns a table carries `number`, and every seat reference carries it next to the table id: `Assignment.tableNumber`, `SeatingGuest.tableNumber`, `AttentionItem.tableNumber` and the guest list's `GuestListItem.tableNumber` (the `SEATING` facet badge's ref, §B4), so the SPA never needs an extra lookup. The guest-list export's `table` column is "Table <number> · <name>" (§B5).
 - **Automatic names (D-97)** are computed on every read from the seated guests' households, and from the tag a table was created from (`group_tag_id`, with its index when the group was split): one group "Cohen", two "Cohen & Levi", more "Cohen, Levi +2"; an empty table without a group is "Table <number>" with `nameSource: 'NUMBER'`, which the SPA localizes. Nothing is written when guests move, so moves take no extra lock and no table's version changes. `nameGroups` lets the SPA re-join the labels in the user's language.
 - **Group seating (D-96)** seats only guests who are attending and not seated yet; the others are counted in `skippedNotAttending`/`skippedAlreadySeated`. An infant is seated only with a non-infant member of its household who is seated with it (D-111); the others are counted in `skippedInfantsWithoutFamily`. Packing is first-fit decreasing by seats needed; a household larger than the table size but ≤ 30 gets a table of its own sized to it. A concurrent `assignSeat` of one of the guests that commits first makes the whole request fail with `guest-already-seated` (all or nothing); a retry leaves that guest out.
+- **Rotation (D-108, V17).** `rotation` is whole degrees clockwise about the shape's centre; `posX`/`posY` stay the unrotated shape's top-left corner, so a turn never moves the centre and a move never changes the angle. It is stored for every shape; the SPA draws `ROUND` tables unrotated. Edited with `updateTable`/`updateVenueItem` under the same `version` check as a move (409 `stale-version`); an unchanged angle doesn't bump the version.
 - **Action endpoints answer 200** (`createTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `renumberTables`) like the other `POST …/<action>` operations (`moveGuests`, `bulkTagGuests`): they return a result for several resources, so there is no single `Location`.
 
 ### B9a. AI seating suggestion (SEAT-18…23, D-101…D-104)

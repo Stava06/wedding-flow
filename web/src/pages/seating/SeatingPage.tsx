@@ -42,6 +42,7 @@ import {
   groupTablesCommand,
   type HistoryApi,
   isFamilyConflict,
+  type Placement,
   moveItemCommand,
   moveTableCommand,
   runReset as runHistoryReset,
@@ -137,6 +138,15 @@ function historyApi(weddingId: string): HistoryApi {
 }
 
 /** Whether a key press belongs to a text field (the browser's own undo stays there). */
+/** The node's placement before a floor-map change: the same fields the change sets (D-99, D-108). */
+function placementBefore(node: { posX: number; posY: number; rotation: number }, change: Placement): Placement {
+  return {
+    ...(change.posX === undefined ? {} : { posX: node.posX }),
+    ...(change.posY === undefined ? {} : { posY: node.posY }),
+    ...(change.rotation === undefined ? {} : { rotation: node.rotation }),
+  };
+}
+
 function isTextEntry(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
@@ -428,7 +438,7 @@ export function SeatingPage() {
   }, []);
 
   /**
-   * Saves a moved table or venue item on the floor map (D-99): optimistic, then the versioned
+   * Saves a moved or rotated table or venue item on the floor map (D-99, D-108): optimistic, then the versioned
    * PATCH; `stale-version` (someone changed it meanwhile) snaps it back with an explanation. Saves
    * of one node run one after another, and each reads the node's version from the cache when it
    * starts, where the previous save's response has put it, so quick moves never collide with
@@ -512,7 +522,7 @@ export function SeatingPage() {
                   const version = current.tables.find((candidate) => candidate.id === table.id)?.version ?? table.version;
                   const saved = await updateTable(wedding.id, table.id, { version, ...position });
                   history.context.versions.set(saved.id, saved.version);
-                  history.record(moveTableCommand({ id: table.id, label: labels.label(table) }, { posX: table.posX, posY: table.posY }, position));
+                  history.record(moveTableCommand({ id: table.id, label: labels.label(table) }, placementBefore(table, position), position));
                   return (latest, keepPosition) => ({
                     ...latest,
                     tables: latest.tables.map((candidate) =>
@@ -520,7 +530,7 @@ export function SeatingPage() {
                         ? candidate
                         : keepPosition
                           ? { ...candidate, version: saved.version }
-                          : { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY },
+                          : { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY, rotation: saved.rotation },
                     ),
                   });
                 },
@@ -534,11 +544,15 @@ export function SeatingPage() {
                   const version = current.venueItems.find((candidate) => candidate.id === item.id)?.version ?? item.version;
                   const saved = await updateVenueItem(wedding.id, item.id, { version, ...position });
                   history.context.versions.set(saved.id, saved.version);
-                  history.record(moveItemCommand(item.id, item.label ?? t(`seating.venue.kind.${item.kind}`), { posX: item.posX, posY: item.posY }, position));
+                  history.record(moveItemCommand(item.id, item.label ?? t(`seating.venue.kind.${item.kind}`), placementBefore(item, position), position));
                   return (latest, keepPosition) => ({
                     ...latest,
                     venueItems: latest.venueItems.map((candidate) =>
-                      candidate.id !== saved.id ? candidate : keepPosition ? { ...saved, posX: candidate.posX, posY: candidate.posY } : saved,
+                      candidate.id !== saved.id
+                        ? candidate
+                        : keepPosition
+                          ? { ...saved, posX: candidate.posX, posY: candidate.posY, rotation: candidate.rotation }
+                          : saved,
                     ),
                   });
                 },

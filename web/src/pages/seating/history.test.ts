@@ -34,7 +34,7 @@ class FakeServer implements HistoryApi {
 
   table(number: number, extra: Partial<TableDefinition> = {}): string {
     const id = this.id('t');
-    this.tables.set(id, { id, number, name: null, capacity: 10, shape: 'ROUND', posX: 0, posY: 0, coupleTable: false, groupTagId: null, groupIndex: null, version: 0, ...extra });
+    this.tables.set(id, { id, number, name: null, capacity: 10, shape: 'ROUND', posX: 0, posY: 0, rotation: 0, coupleTable: false, groupTagId: null, groupIndex: null, version: 0, ...extra });
     return id;
   }
 
@@ -52,7 +52,7 @@ class FakeServer implements HistoryApi {
     }));
     return {
       id, number: t.number, name: t.name ?? `Table ${String(t.number)}`, nameSource: t.name === null ? 'NUMBER' : 'CUSTOM', nameGroups: [],
-      capacity: t.capacity, shape: t.shape, posX: t.posX, posY: t.posY, coupleTable: t.coupleTable, seatsTaken: assignments.length, version: t.version, assignments,
+      capacity: t.capacity, shape: t.shape, posX: t.posX, posY: t.posY, rotation: t.rotation, coupleTable: t.coupleTable, seatsTaken: assignments.length, version: t.version, assignments,
     };
   }
 
@@ -92,7 +92,7 @@ class FakeServer implements HistoryApi {
     return Promise.resolve(this.view(tableId));
   };
 
-  updateVenueItem = (itemId: string, patch: { version: number; posX?: number; posY?: number }) => {
+  updateVenueItem = (itemId: string, patch: { version: number; posX?: number; posY?: number; rotation?: number }) => {
     const item = this.items.get(itemId);
     if (item === undefined) return Promise.reject(conflict('NOT_FOUND'));
     if (item.version !== patch.version) return Promise.reject(conflict('STALE_VERSION'));
@@ -247,12 +247,35 @@ describe('SeatingHistory', () => {
     await history.undo();
     expect(server.tables.get(t1)).toMatchObject({ name: null, capacity: 10, number: 1 });
 
-    server.items.set('i1', { id: 'i1', kind: 'BAR', label: null, posX: 0, posY: 0, width: 100, height: 100, version: 0 });
+    server.items.set('i1', { id: 'i1', kind: 'BAR', label: null, posX: 0, posY: 0, width: 100, height: 100, rotation: 0, version: 0 });
     const item = await server.updateVenueItem('i1', { version: 0, posX: 40 });
     history.context.versions.set('i1', item.version);
     history.record(moveItemCommand('i1', 'Bar', { posX: 0, posY: 0 }, { posX: 40, posY: 0 }));
     await history.undo();
     expect(server.items.get('i1')?.posX).toBe(0);
+  });
+
+  it('undoes and redoes a rotation (D-108) by its angle alone, named "rotate"', async () => {
+    const { server, history } = setUp();
+    const t1 = server.table(1, { shape: 'RECT', posX: 200 });
+    const rotated = await server.updateTable(t1, { version: 0, rotation: 90 });
+    history.context.versions.set(t1, rotated.version);
+    const step = moveTableCommand({ id: t1, label: 'Table 1' }, { rotation: 0 }, { rotation: 90 });
+    expect(step.label.key).toBe('seating.history.step.rotateTable');
+    history.record(step);
+    await history.undo();
+    expect(server.tables.get(t1)).toMatchObject({ rotation: 0, posX: 200 });
+    await history.redo();
+    expect(server.tables.get(t1)).toMatchObject({ rotation: 90, posX: 200 });
+
+    server.items.set('i1', { id: 'i1', kind: 'STAGE', label: null, posX: 0, posY: 0, width: 300, height: 100, rotation: 0, version: 0 });
+    const item = await server.updateVenueItem('i1', { version: 0, rotation: 45, posX: 20 });
+    history.context.versions.set('i1', item.version);
+    const both = moveItemCommand('i1', 'Stage', { posX: 0, rotation: 0 }, { posX: 20, rotation: 45 });
+    expect(both.label.key).toBe('seating.history.step.moveItem');
+    history.record(both);
+    await history.undo();
+    expect(server.items.get('i1')).toMatchObject({ posX: 0, rotation: 0 });
   });
 
   it('re-creates a deleted table with its guests, and older steps follow the new id', async () => {

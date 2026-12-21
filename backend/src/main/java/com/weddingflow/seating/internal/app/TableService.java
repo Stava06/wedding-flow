@@ -117,7 +117,7 @@ public class TableService {
                 int column = i % GRID_COLUMNS;
                 int line = i / GRID_COLUMNS;
                 TableFields fields = new TableFields(null, row.capacity(), row.shape(), column * GRID_STEP,
-                        Math.min(firstRow + line * GRID_STEP, SeatingTable.POSITION_LIMIT), false);
+                        Math.min(firstRow + line * GRID_STEP, SeatingTable.POSITION_LIMIT), false, 0);
                 created.add(SeatingTable.create(Ids.newId(), wedding.value(), plan.id(), numbers.get(i), fields, now));
             }
         }

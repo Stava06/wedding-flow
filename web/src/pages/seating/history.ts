@@ -94,6 +94,8 @@ export type StepKey =
   | 'seating.history.step.seatMany'
   | 'seating.history.step.moveTable'
   | 'seating.history.step.moveItem'
+  | 'seating.history.step.rotateTable'
+  | 'seating.history.step.rotateItem'
   | 'seating.history.step.editTable'
   | 'seating.history.step.createTable'
   | 'seating.history.step.deleteTable'
@@ -321,10 +323,15 @@ export function compositeCommand(label: StepLabel, steps: readonly SeatingComman
   };
 }
 
-interface Position {
-  posX: number;
-  posY: number;
+/** A floor-map placement: a position, a rotation (D-108), or both; only the fields that changed. */
+export interface Placement {
+  posX?: number;
+  posY?: number;
+  rotation?: number;
 }
+
+/** "rotate …" when only the angle changed, else "move …". */
+const placementStep = (to: Placement) => (to.posX === undefined && to.posY === undefined && to.rotation !== undefined ? 'rotate' : 'move');
 
 /** A versioned PATCH of a table; the version is the one this page's last write left. */
 async function patchTable({ api, ids, versions }: CommandContext, tableId: string, patch: Omit<UpdateTableRequest, 'version'>): Promise<void> {
@@ -335,10 +342,10 @@ async function patchTable({ api, ids, versions }: CommandContext, tableId: strin
   versions.set(saved.id, saved.version);
 }
 
-/** A table dragged or nudged on the floor map (D-99). */
-export function moveTableCommand(table: TableRef, from: Position, to: Position): SeatingCommand {
+/** A table dragged, nudged or rotated on the floor map (D-99, D-108). */
+export function moveTableCommand(table: TableRef, from: Placement, to: Placement): SeatingCommand {
   return {
-    label: { key: 'seating.history.step.moveTable', values: { table: table.label } },
+    label: { key: placementStep(to) === 'rotate' ? 'seating.history.step.rotateTable' : 'seating.history.step.moveTable', values: { table: table.label } },
     undo: async (context) => {
       await patchTable(context, table.id, from);
       return DONE;
@@ -350,9 +357,9 @@ export function moveTableCommand(table: TableRef, from: Position, to: Position):
   };
 }
 
-/** A venue item moved on the floor map (D-99). */
-export function moveItemCommand(itemId: string, item: string, from: Position, to: Position): SeatingCommand {
-  const go = async ({ api, versions }: CommandContext, position: Position) => {
+/** A venue item moved or rotated on the floor map (D-99, D-108). */
+export function moveItemCommand(itemId: string, item: string, from: Placement, to: Placement): SeatingCommand {
+  const go = async ({ api, versions }: CommandContext, position: Placement) => {
     const version = versions.get(itemId);
     if (version === undefined) throw new Error('No known version for the venue item');
     const saved = await api.updateVenueItem(itemId, { ...position, version });
@@ -360,7 +367,7 @@ export function moveItemCommand(itemId: string, item: string, from: Position, to
     return DONE;
   };
   return {
-    label: { key: 'seating.history.step.moveItem', values: { item } },
+    label: { key: placementStep(to) === 'rotate' ? 'seating.history.step.rotateItem' : 'seating.history.step.moveItem', values: { item } },
     undo: (context) => go(context, from),
     redo: (context) => go(context, to),
   };
@@ -421,6 +428,7 @@ export function tableDefinition(table: SeatingTable, group?: { tagId: string; in
     shape: table.shape,
     posX: table.posX,
     posY: table.posY,
+    rotation: table.rotation,
     coupleTable: table.coupleTable,
     groupTagId: group?.tagId ?? null,
     groupIndex: group?.index ?? null,

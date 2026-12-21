@@ -1,7 +1,7 @@
 // Seating v2 against the built SPA (D-70; UX.md §6.10, §10.5; SEAT-11…17, D-95…D-99): venue setup
 // with the suggestion and the inventory wizard, a table from a tag and from households, numbers as
 // the map's main label and "Table N · name" elsewhere, the floor map's pointer drag and keyboard
-// moves, venue items, renumbering, the printable map, and axe plus the unmirrored map in Hebrew.
+// moves, venue items, renumbering, the printable map, rotation (D-108), and axe plus the unmirrored map in Hebrew.
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import type { FakeBff } from './fakeBff';
@@ -261,4 +261,61 @@ test('quick move-button presses all stick against the versioned fake (no stale-v
   expect(store.tables.get(id)?.version).toBe(3);
   await expect(page.getByText(/changed by someone else/)).toHaveCount(0);
   expect(bff.calls('PATCH', `${API}/tables/${id}`).map((call) => (call.body as { version: number }).version)).toEqual([0, 1, 2]);
+});
+
+test('rotation: a long table and a stage turn, stay turned after a reload, and print turned (D-108)', async ({ page, bff }) => {
+  const store = seating(bff);
+  const head = store.addTable('Head', 12, 'RECT', { posX: 0, posY: 0 });
+  store.addTable(null, 10, 'ROUND', { posX: 400, posY: 0 });
+  const stage = store.addVenueItem('STAGE', 0, 400);
+  await page.goto(`${SEATING}?view=map`);
+  const table = mapNode(page, 'Table 1 · Head, 0 of 12 seats taken');
+
+  // The keyboard: ] turns 15° right, each turn saved and announced.
+  await table.focus();
+  for (let step = 0; step < 6; step++) await page.keyboard.press(']');
+  await expect(page.getByRole('status').filter({ hasText: 'rotated to' })).toHaveText(isolated('Table 1 · Head rotated to 90°.'));
+  await expect.poll(() => store.tables.get(head)?.rotation).toBe(90);
+  await expect(table).toHaveAttribute('data-rotation', '90');
+  // The shape turned (its box is now taller than wide), its name didn't (still wider than tall).
+  const turned = await table.boundingBox();
+  const name = await table.locator('bdi').first().boundingBox();
+  expect(turned !== null && turned.height > turned.width).toBe(true);
+  expect(name !== null && name.width > name.height).toBe(true);
+
+  // A round table doesn't turn.
+  await mapNode(page, 'Table 2, 0 of 10 seats taken').focus();
+  await page.keyboard.press(']');
+  await expect(page.getByRole('status')).toHaveText(isolated("Table 2 is round, so it doesn't rotate."));
+
+  // The stage: an exact angle from its panel.
+  await mapNode(page, 'Stage (venue item)').click();
+  const panel = page.getByRole('region', { name: 'Stage' });
+  await panel.getByRole('spinbutton', { name: 'Angle (°)' }).fill('90');
+  await panel.getByRole('spinbutton', { name: 'Angle (°)' }).press('Enter');
+  await expect.poll(() => store.venueItems.get(stage)?.rotation).toBe(90);
+  await panel.getByRole('button', { name: isolated('Rotate Stage 15° left') }).click();
+  await expect.poll(() => store.venueItems.get(stage)?.rotation).toBe(75);
+
+  // A turned table is still dragged by its turned shape: 120 px down = 200 units.
+  const box = await table.boundingBox();
+  if (box === null) throw new Error('no box');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 60, { steps: 4 });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 120, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => store.tables.get(head)?.posY).toBe(200);
+  expect(store.tables.get(head)?.rotation).toBe(90);
+
+  await page.reload();
+  await expect(mapNode(page, 'Table 1 · Head, 0 of 12 seats taken')).toHaveAttribute('data-rotation', '90');
+  await expect(mapNode(page, 'Stage (venue item)')).toHaveAttribute('data-rotation', '75');
+  expect(await axe(page)).toEqual([]);
+
+  await page.goto(`${SEATING}/print`);
+  const printed = page.getByRole('region', { name: 'Floor map' });
+  await expect(printed.locator(`[data-map-node="table:${head}"]`)).toHaveAttribute('data-rotation', '90');
+  await expect(printed.locator(`[data-map-node="item:${stage}"]`)).toHaveAttribute('data-rotation', '75');
+  expect(await axe(page)).toEqual([]);
 });

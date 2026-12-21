@@ -127,7 +127,8 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
         JsonNode groupTables = api.postJson(alice, path + "/tables/from-tag", Map.of("tagId", tag)).body()
                 .get("tables");
         assertThat(groupTables).hasSize(2);
-        UUID couple = table(Map.of("capacity", 4, "name", "Us", "coupleTable", true, "posX", 600, "shape", "RECT"))
+        UUID couple = table(Map.of("capacity", 4, "name", "Us", "coupleTable", true, "posX", 600, "shape", "RECT",
+                "rotation", 90))
                 .id();
         api.postJson(alice, path + "/venue-items", Map.of("kind", "BAR"));
 
@@ -143,6 +144,7 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
         assertThat(us.get("coupleTable").asBoolean()).isTrue();
         assertThat(us.get("shape").asString()).isEqualTo("RECT");
         assertThat(us.get("posX").asInt()).isEqualTo(600);
+        assertThat(us.get("rotation").asInt()).isEqualTo(90);                   // D-108
         JsonNode first = defs.get(0);
         assertThat(first.get("name").isNull()).isTrue();                 // automatic (D-97)
         assertThat(first.get("groupTagId").asString()).isEqualTo(tag.toString());
@@ -161,6 +163,7 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
         assertThat(plan).extracting(t -> t.get("name").asString())
                 .containsExactly("School 1", "School 2", "Us");
         assertThat(plan.get(2).get("coupleTable").asBoolean()).isTrue();
+        assertThat(plan.get(2).get("rotation").asInt()).isEqualTo(90);
         assertThat(plan).extracting(t -> t.get("seatsTaken").asInt()).containsExactly(2, 2, 0);
         Map<UUID, UUID> newIds = new HashMap<>();
         restored.body().get("tableIds").forEach(r -> newIds.put(uuid(r.get("ref")), uuid(r.get("id"))));
@@ -532,6 +535,7 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
         d.put("shape", "ROUND");
         d.put("posX", 0);
         d.put("posY", 0);
+        d.put("rotation", 0);
         d.put("coupleTable", false);
         d.put("groupTagId", tag);
         d.put("groupIndex", index);
