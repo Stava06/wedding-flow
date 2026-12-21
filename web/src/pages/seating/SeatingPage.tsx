@@ -431,14 +431,17 @@ export function SeatingPage() {
    * PATCH; `stale-version` (someone changed it meanwhile) snaps it back with an explanation. Saves
    * of one node run one after another, and each reads the node's version from the cache when it
    * starts, where the previous save's response has put it, so quick moves never collide with
-   * themselves.
+   * themselves. While later moves of the node are queued, a save's response updates only the
+   * version and no refetch runs: the newest optimistic position stays, so the next move builds on
+   * it. The last save of the run applies the server's position and refetches.
    */
   const [positionSaves] = useState(() => new Map<string, Promise<void>>());
+  const [queuedSaves] = useState(() => new Map<string, number>());
   const savePosition = useCallback(
     (
       key: string,
       patch: (plan: SeatingPlan) => SeatingPlan,
-      save: (plan: SeatingPlan) => Promise<(plan: SeatingPlan) => SeatingPlan>,
+      save: (plan: SeatingPlan) => Promise<(plan: SeatingPlan, keepPosition: boolean) => SeatingPlan>,
       name: string,
     ): Promise<void> => {
       // Optimistic at once (a queued move must already count for the next one), saved in turn.
@@ -448,12 +451,14 @@ export function SeatingPage() {
       queryClient.setQueryData(planKey, patch(before));
       setRejection(undefined);
       setInFlight((count) => count + 1);
+      queuedSaves.set(key, (queuedSaves.get(key) ?? 0) + 1);
       const run = async () => {
         try {
           const current = queryClient.getQueryData<SeatingPlan>(planKey) ?? before;
           const saved = await save(current);
           const latest = queryClient.getQueryData<SeatingPlan>(planKey);
-          if (latest !== undefined) queryClient.setQueryData(planKey, saved(latest));
+          const moreQueued = (queuedSaves.get(key) ?? 1) > 1;
+          if (latest !== undefined) queryClient.setQueryData(planKey, saved(latest, moreQueued));
         } catch (error) {
           // Snap back: the refetch below brings the server's position.
           if (error instanceof ApiProblemError && (error.code === 'STALE_VERSION' || error.code === 'NOT_FOUND')) {
@@ -462,8 +467,12 @@ export function SeatingPage() {
             onActionError(error);
           }
         } finally {
+          const left = (queuedSaves.get(key) ?? 1) - 1;
+          if (left > 0) queuedSaves.set(key, left);
+          else queuedSaves.delete(key);
           setInFlight((count) => count - 1);
-          void refetchSeating();
+          // A refetch now would bring back the server's older position under the queued moves.
+          if (left === 0) void refetchSeating();
         }
       };
       const next = (positionSaves.get(key) ?? Promise.resolve()).then(run);
@@ -473,7 +482,7 @@ export function SeatingPage() {
       });
       return next;
     },
-    [positionSaves, queryClient, planKey, t, onActionError, refetchSeating],
+    [positionSaves, queuedSaves, queryClient, planKey, t, onActionError, refetchSeating],
   );
 
   /** One "Add venue item" at a time: a double activation must not create two items. */
@@ -503,10 +512,14 @@ export function SeatingPage() {
                   const saved = await updateTable(wedding.id, table.id, { version, ...position });
                   history.context.versions.set(saved.id, saved.version);
                   history.record(moveTableCommand({ id: table.id, label: labels.label(table) }, { posX: table.posX, posY: table.posY }, position));
-                  return (latest) => ({
+                  return (latest, keepPosition) => ({
                     ...latest,
                     tables: latest.tables.map((candidate) =>
-                      candidate.id === saved.id ? { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY } : candidate,
+                      candidate.id !== saved.id
+                        ? candidate
+                        : keepPosition
+                          ? { ...candidate, version: saved.version }
+                          : { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY },
                     ),
                   });
                 },
@@ -521,9 +534,11 @@ export function SeatingPage() {
                   const saved = await updateVenueItem(wedding.id, item.id, { version, ...position });
                   history.context.versions.set(saved.id, saved.version);
                   history.record(moveItemCommand(item.id, item.label ?? t(`seating.venue.kind.${item.kind}`), { posX: item.posX, posY: item.posY }, position));
-                  return (latest) => ({
+                  return (latest, keepPosition) => ({
                     ...latest,
-                    venueItems: latest.venueItems.map((candidate) => (candidate.id === saved.id ? saved : candidate)),
+                    venueItems: latest.venueItems.map((candidate) =>
+                      candidate.id !== saved.id ? candidate : keepPosition ? { ...saved, posX: candidate.posX, posY: candidate.posY } : saved,
+                    ),
                   });
                 },
                 item.label ?? t(`seating.venue.kind.${item.kind}`),

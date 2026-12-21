@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.weddingflow.guest.internal.domain.GuestFields;
 import com.weddingflow.guest.internal.domain.HouseholdFields;
 import com.weddingflow.guest.internal.importing.ImportRowValidator.ImportedGuest;
 import com.weddingflow.guest.internal.importing.ImportRowValidator.Validated;
@@ -16,7 +17,9 @@ import com.weddingflow.guest.internal.importing.ImportRowValidator.Validated;
  * re-validated from their stored values, grouped into one <b>new</b> household per distinct
  * {@code household} value in first-appearance order (imports never merge into existing
  * households, GST-6). A household's email, phone and plus-one allowance are the first non-empty
- * values among its rows, in file order.
+ * values among its rows, in file order. D-112: a row without a {@code household} value is a solo
+ * guest: a household of its own named after the guest ({@link HouseholdFields#nameFor}), whose
+ * contact email and phone fall back to the guest's own.
  */
 public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames, int rowsImported) {
 
@@ -32,7 +35,8 @@ public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames
     }
 
     public static ImportPlan of(ImportPreview preview, Set<Integer> excludedRows) {
-        Map<String, List<ImportedGuest>> groups = new LinkedHashMap<>();
+        // Keyed by the household value, or by the row for a solo guest (never equal to a value).
+        Map<Object, List<ImportedGuest>> groups = new LinkedHashMap<>();
         Map<String, String> tagNames = new LinkedHashMap<>();
         int imported = 0;
         for (ImportPreview.Row row : preview.rows()) {
@@ -44,13 +48,23 @@ public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames
                 // Only if the validation rules changed since the upload (a deploy within the 24 h).
                 throw new Outdated();
             }
-            groups.computeIfAbsent(v.guest().household(), k -> new ArrayList<>()).add(v.guest());
+            Object key = v.guest().household() == null ? Integer.valueOf(row.rowNo()) : v.guest().household();
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(v.guest());
             v.guest().tags().forEach(t -> tagNames.putIfAbsent(ImportRowValidator.tagKey(t), t));
             imported++;
         }
         List<PlannedHousehold> households = new ArrayList<>(groups.size());
-        groups.forEach((name, guests) -> households.add(new PlannedHousehold(fields(name, guests), List.copyOf(guests))));
+        groups.forEach((key, guests) -> households.add(new PlannedHousehold(
+                key instanceof String name ? fields(name, guests) : solo(guests.getFirst()), List.copyOf(guests))));
         return new ImportPlan(List.copyOf(households), new LinkedHashSet<>(tagNames.values()), imported);
+    }
+
+    private static HouseholdFields solo(ImportedGuest guest) {
+        GuestFields person = guest.guest();
+        return new HouseholdFields(HouseholdFields.nameFor(person.firstName(), person.lastName()),
+                guest.householdEmail() != null ? guest.householdEmail() : person.email(),
+                guest.householdPhone() != null ? guest.householdPhone() : person.phone(),
+                guest.plusOneAllowance() == null ? 0 : guest.plusOneAllowance(), null);
     }
 
     private static HouseholdFields fields(String name, List<ImportedGuest> guests) {

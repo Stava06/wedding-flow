@@ -106,23 +106,32 @@ export function householdValues(household: Household): HouseholdValues {
   };
 }
 
-export function validateHousehold(values: HouseholdValues): Errors<HouseholdField> {
-  const allowance = values.plusOneAllowance.trim();
+/** "Extra guests allowed": a whole number from 0 to 10. */
+export function allowanceCode(value: string): string | undefined {
+  const allowance = value.trim();
   const count = Number(allowance);
+  if (allowance === '') return 'REQUIRED';
+  if (!/^\d+$/.test(allowance)) return 'INVALID_FORMAT';
+  return count < PLUS_ONES_MIN || count > PLUS_ONES_MAX ? 'OUT_OF_RANGE' : undefined;
+}
+
+export function validateHousehold(values: HouseholdValues): Errors<HouseholdField> {
   return compact<HouseholdField>({
     displayName: text(values.displayName, { required: true, max: DISPLAY_NAME_MAX }),
     contactEmail: email(values.contactEmail),
     contactPhone: phone(values.contactPhone),
-    plusOneAllowance:
-      allowance === ''
-        ? 'REQUIRED'
-        : !/^\d+$/.test(allowance)
-          ? 'INVALID_FORMAT'
-          : count < PLUS_ONES_MIN || count > PLUS_ONES_MAX
-            ? 'OUT_OF_RANGE'
-            : undefined,
+    plusOneAllowance: allowanceCode(values.plusOneAllowance),
     notes: text(values.notes, { max: NOTES_MAX, multiline: true }),
   });
+}
+
+/**
+ * D-112: a group of one is shown as just the person, without "household" wording. In the portal
+ * that is a household with exactly one member now (erased members excluded, as `memberCount` and
+ * `householdMemberCount` count them).
+ */
+export function isSolo(memberCount: number): boolean {
+  return memberCount === 1;
 }
 
 function householdApiValue(field: HouseholdField, value: string): string | number | null {
@@ -216,6 +225,51 @@ function guestApiValue(field: GuestField, values: GuestValues): unknown {
     default:
       return trimmed === '' ? null : trimmed;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Solo guests (D-112)
+
+/** "Add guest" fields: the person, plus the extra guests they may bring. */
+export const SOLO_FIELDS = [...GUEST_FIELDS, 'plusOneAllowance'] as const;
+export type SoloField = (typeof SOLO_FIELDS)[number];
+
+export function validateSoloGuest(guest: GuestValues, plusOneAllowance: string): Errors<SoloField> {
+  const errors: Errors<SoloField> = { ...validateGuest(guest) };
+  const allowance = allowanceCode(plusOneAllowance);
+  if (allowance !== undefined) errors.plusOneAllowance = allowance;
+  return errors;
+}
+
+/**
+ * "Add guest" (D-112) is one atomic `createHousehold` with one guest and no display name: the
+ * server names the household after the person. Their email and phone are also the household's
+ * contact details, so the invitation goes to them.
+ */
+export function toCreateSoloGuest(guest: GuestValues, plusOneAllowance: string): CreateHouseholdRequest {
+  const member = toNewGuest(guest);
+  const body: CreateHouseholdRequest = { plusOneAllowance: Number(plusOneAllowance.trim()), guests: [member] };
+  if (member.email !== undefined) body.contactEmail = member.email;
+  if (member.phone !== undefined) body.contactPhone = member.phone;
+  return body;
+}
+
+/**
+ * `createHousehold`'s field errors for "Add guest": the member's go to the person's fields; the
+ * household's contact email and phone are copies of the person's, so their errors go there too.
+ */
+export function mapSoloErrors(errors: readonly { pointer: string; code: string }[]): { fields: Errors<SoloField>; other: { pointer: string; code: string }[] } {
+  const mapped = mapHouseholdErrors(errors);
+  const fields: Errors<SoloField> = { ...(mapped.members.get(0) ?? {}) };
+  if (mapped.household.contactEmail !== undefined) fields.email ??= mapped.household.contactEmail;
+  if (mapped.household.contactPhone !== undefined) fields.phone ??= mapped.household.contactPhone;
+  if (mapped.household.plusOneAllowance !== undefined) fields.plusOneAllowance = mapped.household.plusOneAllowance;
+  const other = [...mapped.other];
+  for (const field of ['displayName', 'notes'] as const) {
+    const code = mapped.household[field];
+    if (code !== undefined) other.push({ pointer: `/${field}`, code });
+  }
+  return { fields, other };
 }
 
 // ---------------------------------------------------------------------------------------------

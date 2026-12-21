@@ -71,6 +71,15 @@ public interface GuestRsvp {
             members = List.copyOf(members);
         }
 
+        /**
+         * D-112: the invitation is for one person: exactly one member who is neither a plus-one nor
+         * erased. Guest-facing text (the RSVP page, the emails) then speaks to that person ("you")
+         * and never says "household"; the plus-ones they name are their guests.
+         */
+        public boolean solo() {
+            return members.stream().filter(m -> !m.erased() && m.origin() != GuestOrigin.PLUS_ONE).count() == 1;
+        }
+
         @Override
         public String toString() {
             return "RsvpHousehold[id=" + id + ", members=" + members.size() + "]";

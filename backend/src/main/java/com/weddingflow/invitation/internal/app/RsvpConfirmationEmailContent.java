@@ -107,10 +107,12 @@ class RsvpConfirmationEmailContent implements EmailContentProvider {
         String date = w.eventDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
                 .withLocale(hebrew ? Locale.forLanguageTag("he") : Locale.ENGLISH));
         String name = self.map(RsvpMember::firstName).orElse(household.get().displayName());
+        // D-106: one adult's own link; D-112: a solo guest. Both speak to the one person.
+        boolean onePerson = self.isPresent() || household.get().solo();
         StringBuilder text = new StringBuilder();
         StringBuilder html = new StringBuilder(hebrew ? "<div dir=\"rtl\" lang=\"he\">\n" : "");
-        if (hebrew && self.isPresent()) {
-            // Draft Hebrew, gender-neutral greeting (D-106).
+        if (hebrew && onePerson) {
+            // Draft Hebrew, gender-neutral greeting (D-106, D-112).
             text.append("שלום ").append(name).append(",\n\nתודה! אלה התשובות שלך לחתונה של ").append(couple)
                     .append(" (").append(date).append("):\n\n");
             html.append("<p>שלום ").append(bdi(name)).append(",</p>\n<p>תודה! אלה התשובות שלך לחתונה של ")
@@ -145,7 +147,7 @@ class RsvpConfirmationEmailContent implements EmailContentProvider {
                 : "You can change your answers until the RSVP deadline through the link in your invitation.";
         text.append('\n').append(outro).append('\n');
         html.append("</ul>\n<p>").append(escape(outro)).append("</p>\n").append(hebrew ? "</div>\n" : "");
-        String subject = (hebrew ? (self.isPresent() ? "התשובות שלך לחתונה של " : "התשובות שלכם לחתונה של ")
+        String subject = (hebrew ? (onePerson ? "התשובות שלך לחתונה של " : "התשובות שלכם לחתונה של ")
                 : "Your RSVP for the wedding of ")
                 + couple.replaceAll("[\\r\\n]+", " ");
         return new RenderOutcome.Render(subject, text.toString(), html.toString(),

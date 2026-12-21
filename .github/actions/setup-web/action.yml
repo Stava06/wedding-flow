@@ -1,0 +1,33 @@
+# Shared setup of the web jobs in ci.yml: pnpm, Node.js with the pnpm store cache, a frozen-lockfile
+# install and the Orval API client. The caller checks out the repository first.
+# Third-party actions are pinned to full commit SHAs; the comment names the release tag.
+name: Set up web
+description: pnpm, Node.js 26, pnpm install --frozen-lockfile and pnpm api:generate in web/
+
+runs:
+  using: composite
+  steps:
+    # pnpm version from web/package.json "packageManager" (corepack no longer ships with Node 25+).
+    - name: Set up pnpm
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: web/package.json
+
+    - name: Set up Node.js 26
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26"
+        cache: pnpm
+        cache-dependency-path: web/pnpm-lock.yaml
+
+    - name: Install (frozen lockfile)
+      shell: bash
+      working-directory: web
+      run: pnpm install --frozen-lockfile
+
+    # Orval (D-51) from the committed contracts/openapi.yaml (fails if it's missing); a contract
+    # change that breaks the SPA then fails typecheck (API.md §C3).
+    - name: Generate API client
+      shell: bash
+      working-directory: web
+      run: pnpm api:generate

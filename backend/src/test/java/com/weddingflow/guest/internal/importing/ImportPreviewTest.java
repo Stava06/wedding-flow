@@ -47,7 +47,7 @@ class ImportPreviewTest {
 
         assertThat(v.valid()).isFalse();
         assertThat(v.errors()).extracting(e -> e.column() + ":" + e.code()).containsExactlyInAnyOrder(
-                "household:REQUIRED", "first_name:TOO_LONG", "needs_seat:NEEDS_SEAT_REQUIRED", "email:INVALID_EMAIL",
+                "first_name:TOO_LONG", "needs_seat:NEEDS_SEAT_REQUIRED", "email:INVALID_EMAIL",
                 "phone:INVALID_PHONE", "tags:TOO_LONG", "household_email:INVALID_EMAIL",
                 "household_phone:INVALID_PHONE", "plus_one_allowance:OUT_OF_RANGE");
         assertThat(ImportRowValidator.validate(row("H,Dana\u0007,,,,,,,,,,")).errors())
@@ -123,15 +123,18 @@ class ImportPreviewTest {
                 "The Levis,Dana,,,,,,Family,,,,",
                 "The Cohens,Noa,,,,,,,,,1,",
                 "The Levis,Tom,,,,,,family;Kids,levis@example.test,+972501234567,2,",
-                ",Bad,,,,,,,,,,",
+                ",Solo,Guest,,,solo@example.test,,,,,,",
+                "The Levis,,,,,,,,,,,",
                 "The Levis,Ari,,,,,,,other@example.test,,0,",
                 "The Mizrahis,Avi,,,,,,Work,,,,"), List.of(), Set.of());
 
-        ImportPlan plan = ImportPlan.of(preview, Set.of(6));
+        ImportPlan plan = ImportPlan.of(preview, Set.of(7));
 
-        assertThat(plan.rowsImported()).isEqualTo(4);
+        assertThat(plan.rowsImported()).isEqualTo(5);
         assertThat(plan.households()).extracting(h -> h.fields().displayName())
-                .containsExactly("The Levis", "The Cohens");
+                .as("a row without a household is a solo guest named after them (D-112)")
+                .containsExactly("The Levis", "The Cohens", "Solo Guest");
+        assertThat(plan.households().get(2).fields().contactEmail()).isEqualTo("solo@example.test");
         ImportPlan.PlannedHousehold levis = plan.households().getFirst();
         assertThat(levis.guests()).extracting(g -> g.guest().firstName()).containsExactly("Dana", "Tom", "Ari");
         assertThat(levis.fields().contactEmail()).isEqualTo("levis@example.test");

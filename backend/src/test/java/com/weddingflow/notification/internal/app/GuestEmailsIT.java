@@ -205,12 +205,13 @@ class GuestEmailsIT extends AbstractPostgresIT {
         UUID wedding = api.createWedding(owner, Map.of("locale", "he", "partner1Name", "דנה", "partner2Name", "נועה",
                 "contactEmail", "couple@example.test")).id();
         String path = "/api/v1/weddings/" + wedding;
-        UUID household = household(path, "Levi family", "levis@example.test", "Ruth");
+        UUID household = household(path, "Levi family", "levis@example.test", "Ruth", "Ori");
         send(path, household);
         dispatcher(transport).dispatchDue();
         String token = token(transport.sent().getFirst().text());
-        String ruth = guestId(rsvp(token, null).body(), "Ruth");
-        rsvp(token, Map.of("rsvpVersion", 0, "answers", List.of(answer(ruth, true, null, null))));
+        JsonNode page = rsvp(token, null).body();
+        rsvp(token, Map.of("rsvpVersion", 0, "answers", List.of(answer(guestId(page, "Ruth"), true, null, null),
+                answer(guestId(page, "Ori"), false, null, null))));
         makeDue();
 
         HttpClient http = HttpClient.newHttpClient();
@@ -227,6 +228,63 @@ class GuestEmailsIT extends AbstractPostgresIT {
                 .contains("<div dir=\"rtl\" lang=\"he\">", "<bdi>Levi family</bdi> היקרים,", "<bdi>Ruth</bdi>: מגיע/ה")
                 .doesNotContain(token);
         assertThat(message.read("$.Text", String.class)).contains("- Ruth: מגיע/ה").doesNotContain("rsvp#");
+    }
+
+    /**
+     * D-112: a solo guest ("Add guest": one person, the household named after them) gets emails
+     * that speak to them and never say "household", in English and Hebrew; a plus-one they name
+     * doesn't turn the invitation into a household one.
+     */
+    @Test
+    void aSoloGuestsEmailsSpeakToThemWithoutHouseholdWording() throws Exception {
+        UUID wedding = api.createWedding(owner).id();
+        String path = "/api/v1/weddings/" + wedding;
+        UUID dana = solo(path, "Dana", "Levi", "dana@example.test");
+
+        send(path, dana);
+        dispatcher(transport).dispatchDue();
+        OutgoingEmail invitation = transport.sent().getFirst();
+        assertThat(invitation.text()).contains("Dear Dana Levi,", "This link is personal to you. Please don't forward it.")
+                .doesNotContainIgnoringCase("household");
+        assertThat(invitation.html()).contains("<p>Dear Dana Levi,</p>").doesNotContainIgnoringCase("household");
+        String token = token(invitation.text());
+        String danaId = guestId(rsvp(token, null).body(), "Dana");
+        Map<String, Object> ron = new LinkedHashMap<>();
+        ron.put("firstName", "Ron");
+        ron.put("ageGroup", "ADULT");
+        ron.put("attending", true);
+        Response saved = rsvp(token, Map.of("rsvpVersion", 0, "answers", List.of(answer(danaId, true, null, null)),
+                "plusOnes", List.of(ron)));
+        assertThat(saved.status()).as(String.valueOf(saved.body())).isEqualTo(200);
+        makeDue();
+        transport.reset();
+        dispatcher(transport).dispatchDue();
+        assertThat(transport.sent()).singleElement().satisfies(email -> {
+            assertThat(email.text()).contains("Dear Dana Levi,", "- Dana Levi: attending", "- Ron: attending")
+                    .doesNotContainIgnoringCase("household");
+        });
+
+        UUID hebrewWedding = api.createWedding(owner, Map.of("locale", "he", "partner1Name", "דנה",
+                "partner2Name", "נועה")).id();
+        String hebrew = "/api/v1/weddings/" + hebrewWedding;
+        UUID ruth = solo(hebrew, "Ruth", "Cohen", "ruth@example.test");
+        transport.reset();
+        send(hebrew, ruth);
+        dispatcher(transport).dispatchDue();
+        OutgoingEmail hebrewInvitation = transport.sent().getFirst();
+        assertThat(hebrewInvitation.html()).contains("<p>שלום <bdi>Ruth Cohen</bdi>,</p>", "מזמינים אותך לחתונתם",
+                "הקישור אישי עבורך").doesNotContain("משק הבית").doesNotContain("היקרים");
+        assertThat(hebrewInvitation.text()).contains("שלום Ruth Cohen,").doesNotContain("משק הבית");
+        String hebrewToken = token(hebrewInvitation.text());
+        String ruthId = guestId(rsvp(hebrewToken, null).body(), "Ruth");
+        rsvp(hebrewToken, Map.of("rsvpVersion", 0, "answers", List.of(answer(ruthId, false, null, null))));
+        makeDue();
+        transport.reset();
+        dispatcher(transport).dispatchDue();
+        assertThat(transport.sent()).singleElement().satisfies(email -> {
+            assertThat(email.subject()).isEqualTo("התשובות שלך לחתונה של דנה ונועה");
+            assertThat(email.text()).startsWith("שלום Ruth Cohen,").doesNotContain("היקרים");
+        });
     }
 
     /** TENANCY T2: the couple's address is read under the bound wedding only; another wedding's is invisible. */
@@ -296,6 +354,15 @@ class GuestEmailsIT extends AbstractPostgresIT {
         body.put("guests", java.util.Arrays.stream(guests).map(g -> Map.of("firstName", g)).toList());
         Response created = api.postJson(owner, path + "/households", body);
         assertThat(created.status()).as(String.valueOf(created.body())).isEqualTo(201);
+        return created.id();
+    }
+
+    /** "Add guest" (D-112): one guest, no display name, the guest's email as the contact email. */
+    private UUID solo(String path, String first, String last, String email) throws Exception {
+        Response created = api.postJson(owner, path + "/households", Map.of("contactEmail", email,
+                "plusOneAllowance", 1, "guests", List.of(Map.of("firstName", first, "lastName", last, "email", email))));
+        assertThat(created.status()).as(String.valueOf(created.body())).isEqualTo(201);
+        assertThat(created.text("displayName")).isEqualTo(first + " " + last);
         return created.id();
     }
 

@@ -17,6 +17,7 @@ import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { AddEmailLink, FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, useInvitationActions, type InvitationAction } from './InvitationActions';
+import { isSolo } from '../guests/guestForms';
 
 const SORTS = ['householdName', 'lastSentAt,desc', 'lastRespondedAt,desc'] as const;
 const SEARCH_MIN = 2;
@@ -95,7 +96,7 @@ export function InvitationMenu({ invitation, open }: { invitation: Invitation; o
             {t('invitations.action.history')}
           </MenuItem>
           <MenuItem id="household" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItem}>
-            {t('invitations.action.household')}
+            {isSolo(invitation.memberCount) ? t('invitations.action.guest') : t('invitations.action.household')}
           </MenuItem>
         </Menu>
       </Popover>

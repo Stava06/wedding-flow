@@ -38,7 +38,8 @@ const NEW_GUEST: Shape<NewGuest> = {
 const CREATE_HOUSEHOLD: Shape<CreateHouseholdRequest> = {
   contactEmail: 'optional',
   contactPhone: 'optional',
-  displayName: 'required',
+  // D-112: optional with exactly one guest (a solo guest, named after them).
+  displayName: 'optional',
   guests: 'optional',
   notes: 'optional',
   plusOneAllowance: 'optional',
@@ -62,6 +63,12 @@ const COMMIT: Shape<CommitImportRequest> = { excludedRows: 'optional', version: 
 const SEARCH: Shape<SearchRequest> = { q: 'required' };
 
 const PHONE = /^\+[1-9][0-9]{1,14}$/;
+
+/** D-112, as the server names a solo guest's household: "First Last", or the first name alone. */
+function soloName(firstName: string, lastName: string | null | undefined): string {
+  const last = lastName?.trim() ?? '';
+  return last === '' ? firstName.trim() : `${firstName.trim()} ${last}`;
+}
 const NOW = '2026-12-17T10:00:00Z';
 const BOM = '\uFEFF';
 
@@ -281,6 +288,7 @@ export class FakeGuests {
     return {
       ...rest,
       householdName: this.households.get(guest.householdId)?.displayName ?? '',
+      householdMemberCount: this.membersOf(guest.householdId).length,
       rsvpStatus: 'NO_ANSWER',
       seating: 'UNSEATED',
       mealOptionId: null,
@@ -320,8 +328,11 @@ export class FakeGuests {
       ...(invalidBody(guest, NEW_GUEST) === undefined ? [] : [{ pointer: `/guests/${String(index)}`, code: 'UNKNOWN_PROPERTY', detail: 'x' }]),
       ...(guest.phone != null && !PHONE.test(guest.phone) ? [{ pointer: `/guests/${String(index)}/phone`, code: 'INVALID_PHONE', detail: 'x' }] : []),
     ]);
+    const only = members.length === 1 ? members[0] : undefined;
+    const displayName = request.displayName?.trim() || (only === undefined ? '' : soloName(only.firstName, only.lastName));
+    if (displayName === '') errors.unshift({ pointer: '/displayName', code: 'REQUIRED', detail: 'x' });
     if (errors.length > 0) return problem(400, 'VALIDATION_FAILED', { errors });
-    const id = this.addHousehold(request.displayName);
+    const id = this.addHousehold(displayName);
     const household = this.households.get(id);
     if (household === undefined) return problem(500, 'INTERNAL_ERROR');
     this.households.set(id, {
@@ -360,6 +371,13 @@ export class FakeGuests {
     if (version !== guest.version) return problem(409, 'STALE_VERSION', { currentVersion: guest.version });
     const updated: StoredGuest = { ...guest, ...(changes as Partial<StoredGuest>), tagIds: tagIds ?? guest.tagIds, version: guest.version + 1 };
     this.guests.set(guest.id, updated);
+    // D-112: a solo guest's household follows their name while it still carries the automatic one.
+    const household = this.households.get(guest.householdId);
+    const before = soloName(guest.firstName, guest.lastName);
+    const after = soloName(updated.firstName, updated.lastName);
+    if (household !== undefined && before !== after && household.displayName === before && this.membersOf(household.id).length === 1) {
+      this.households.set(household.id, { ...household, displayName: after, version: household.version + 1 });
+    }
     return { status: 200, body: this.toGuest(updated) };
   }
 
@@ -437,7 +455,7 @@ export class FakeGuests {
     if (part === undefined) return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/file', code: 'REQUIRED', detail: 'x' }] });
     const [headerLine = '', ...lines] = part.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim() !== '');
     const header = headerLine.split(',').map((name) => name.trim().toLowerCase());
-    if (!header.includes('household') || !header.includes('first_name')) {
+    if (!header.includes('first_name')) {   // D-112: the household column is optional
       return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/file', code: 'CSV_HEADER', detail: 'x' }] });
     }
     const seen = new Map<string, number>();
@@ -497,8 +515,10 @@ export class FakeGuests {
     let tagsCreated = 0;
     for (const row of imported) {
       const name = row.values.household ?? '';
-      const householdId = households.get(name) ?? this.addHousehold(name);
-      households.set(name, householdId);
+      // D-112: a row without a household is a solo guest, in a household of its own.
+      const key = name === '' ? `row:${String(row.rowNo)}` : name;
+      const householdId = households.get(key) ?? this.addHousehold(name === '' ? soloName(row.values.first_name ?? '', row.values.last_name) : name);
+      households.set(key, householdId);
       const tagIds = (row.values.tags ?? '')
         .split(';')
         .map((tag) => tag.trim())

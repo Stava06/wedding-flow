@@ -181,7 +181,9 @@ final class GuestDtos {
 
     @Schema(name = "CreateHouseholdRequest")
     record CreateHouseholdRequest(
-            @Schema(requiredMode = RequiredMode.REQUIRED, maxLength = 200) String displayName,
+            @Schema(types = {"string", "null"}, maxLength = 200, description = "Required, except with exactly one "
+                    + "guest: absent or blank, the household is named after that guest, \"First Last\" (a solo "
+                    + "guest, D-112)") String displayName,
             @Schema(types = {"string", "null"}, maxLength = 320) String contactEmail,
             @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String contactPhone,
             @Schema(minimum = "0", maximum = "10", defaultValue = "0") Integer plusOneAllowance,
@@ -271,7 +273,10 @@ final class GuestDtos {
                     description = "D-106: the member who brought this plus-one; null for anyone else and for "
                             + "a plus-one of the household's pool") UUID broughtByGuestId,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
-                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName) {
+                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Members of the guest's household now, "
+                    + "erased members excluded (D-84); 1 = a solo guest, shown without household wording (D-112)")
+            int householdMemberCount) {
 
         static GuestListItemResponse of(GuestListItemView view) {
             GuestRow g = view.guest();
@@ -280,7 +285,8 @@ final class GuestDtos {
                     g.anonymized(), g.version(), g.createdAt(), g.updatedAt(),
                     RsvpStatusFilter.valueOf(view.rsvpStatus()), SeatingFilter.valueOf(view.seating()),
                     view.mealOptionId().orElse(null), view.tableId().orElse(null), view.tableName().orElse(null),
-                    view.tableNumber().orElse(null), g.plusOneAllowance(), g.broughtByGuestId(), g.broughtByName());
+                    view.tableNumber().orElse(null), g.plusOneAllowance(), g.broughtByGuestId(), g.broughtByName(),
+                    view.householdMemberCount());
         }
     }
 

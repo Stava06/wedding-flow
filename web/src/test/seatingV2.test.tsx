@@ -245,7 +245,7 @@ describe('a table from a group (D-96)', () => {
     renderApp(PAGE);
     await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Levi family') }));
     await user.click(screen.getByRole('checkbox', { name: isolated('Select The Cohens') }));
-    await user.click(screen.getByRole('button', { name: 'New table for the selected households (2)' }));
+    await user.click(screen.getByRole('button', { name: 'New table for the selected invitations (2)' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent(isolated('Seats 3 attending guests of The Levi family and The Cohens'));
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
@@ -366,6 +366,54 @@ describe('the floor map (D-99, SEAT-15, SEAT-16)', () => {
     await user.click(right);
     await user.click(right);
     await user.click(right);
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { version: 3, posX: 20, posY: 0 },
+        { version: 4, posX: 40, posY: 0 },
+        { version: 5, posX: 60, posY: 0 },
+      ]);
+      expect(version).toBe(6);
+    });
+    expect(screen.queryByText(/changed by someone else/)).toBeNull();
+  });
+
+  it('keeps queued moves when an earlier save returns (a click after it builds on the newest position)', async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1)]);
+    let version = 3;
+    const sent: Record<string, unknown>[] = [];
+    const replies: (() => void)[] = [];
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T1}`, async ({ init }) => {
+      const body = bodyOf(init);
+      sent.push(body);
+      // The server answers only when the test says so, so the order of events is fixed.
+      await new Promise<void>((resolve) => replies.push(resolve));
+      if (body.version !== version) return problem(409, 'STALE_VERSION', { currentVersion: version });
+      version += 1;
+      current = plan([table(T1, 1, { posX: Number(body.posX), version })]);
+      return json(current.tables[0]);
+    });
+    renderApp(`${PAGE}?view=map`);
+    await user.click(within(await screen.findByRole('region', { name: 'Floor map' })).getByRole('button'));
+    const right = screen.getByRole('button', { name: isolated('Move Table 1 right') });
+    // Two quick moves: the first save is on the wire, the second waits for it.
+    await user.click(right);
+    await user.click(right);
+    await waitFor(() => {
+      expect(replies).toHaveLength(1);
+    });
+    // The first save returns (posX 20) while the second (posX 40) is still queued; then a third move.
+    replies.shift()?.();
+    await waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    await user.click(right);
+    for (let answered = 0; answered < 2; answered += 1) {
+      await waitFor(() => {
+        expect(replies).toHaveLength(1);
+      });
+      replies.shift()?.();
+    }
     await waitFor(() => {
       expect(sent).toEqual([
         { version: 3, posX: 20, posY: 0 },
