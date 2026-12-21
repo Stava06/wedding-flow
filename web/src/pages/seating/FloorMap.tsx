@@ -99,17 +99,24 @@ export function FloorMap({
     });
   };
 
+  /** Saves a position; the page runs one node's saves in turn, so quick moves don't collide. */
+  const persist = (node: MapNode, position: Position): Promise<void> =>
+    editing === undefined ? Promise.resolve() : node.kind === 'table' ? editing.moveTable(node.table, position) : editing.moveItem(node.item, position);
+
+  // Nodes whose unsaved move is being saved: Enter then a quick Tab away must not save it twice.
+  const committing = useRef(new Set<string>());
   const commit = async (node: MapNode, position: Position | undefined) => {
-    if (editing === undefined || position === undefined) return;
+    if (editing === undefined || position === undefined || committing.current.has(node.key)) return;
     const from = nodePosition(node);
     if (position.posX === from.posX && position.posY === from.posY) {
       setDraft(node.key, undefined);
       return;
     }
+    committing.current.add(node.key);
     try {
-      if (node.kind === 'table') await editing.moveTable(node.table, position);
-      else await editing.moveItem(node.item, position);
+      await persist(node, position);
     } finally {
+      committing.current.delete(node.key);
       setDraft(node.key, undefined);
     }
   };
@@ -326,7 +333,7 @@ export function FloorMap({
           onMove={(key) => {
             const next = nudge(positionOf(selectedNode), key, false);
             announceMove(selectedNode, next);
-            void commit(selectedNode, next);
+            void persist(selectedNode, next);
           }}
           onEdit={() => {
             if (selectedNode.kind === 'table') editing.editTable(selectedNode.table);

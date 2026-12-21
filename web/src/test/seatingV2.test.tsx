@@ -346,6 +346,37 @@ describe('the floor map (D-99, SEAT-15, SEAT-16)', () => {
     });
   });
 
+  it('saves quick moves one after another with the version each save returned (no self-inflicted stale-version)', async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1)]);
+    let version = 3;
+    const sent: Record<string, unknown>[] = [];
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T1}`, async ({ init }) => {
+      const body = bodyOf(init);
+      sent.push(body);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (body.version !== version) return problem(409, 'STALE_VERSION', { currentVersion: version });
+      version += 1;
+      current = plan([table(T1, 1, { posX: Number(body.posX), version })]);
+      return json(current.tables[0]);
+    });
+    renderApp(`${PAGE}?view=map`);
+    await user.click(within(await screen.findByRole('region', { name: 'Floor map' })).getByRole('button'));
+    const right = screen.getByRole('button', { name: isolated('Move Table 1 right') });
+    await user.click(right);
+    await user.click(right);
+    await user.click(right);
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { version: 3, posX: 20, posY: 0 },
+        { version: 4, posX: 40, posY: 0 },
+        { version: 5, posX: 60, posY: 0 },
+      ]);
+      expect(version).toBe(6);
+    });
+    expect(screen.queryByText(/changed by someone else/)).toBeNull();
+  });
+
   it('adds, moves by button, edits and removes a venue item', async () => {
     const user = userEvent.setup();
     current = plan([table(T1, 1)], [], [stage]);
@@ -368,7 +399,10 @@ describe('the floor map (D-99, SEAT-15, SEAT-16)', () => {
     });
     expect(created?.posX).toEqual(expect.any(Number));
 
-    await user.click(screen.getByRole('button', { name: isolated('Stage (venue item)') }));
+    await waitFor(() => {
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+    await user.click(await screen.findByRole('button', { name: isolated('Stage (venue item)') }));
     const panel = screen.getByRole('region', { name: 'Stage' });
     await user.click(within(panel).getByRole('button', { name: isolated('Move Stage right') }));
     await waitFor(() => {

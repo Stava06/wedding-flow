@@ -29,8 +29,10 @@ function schoolFriends(store: FakeSeating) {
 }
 
 async function axe(page: Page) {
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
-  return results.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => `${n.target.join(' ')}: ${n.failureSummary ?? ''}`) }));
+  // React Aria's live announcer (third-party, outside the app's markup) keeps a `role="img"` node
+  // that points at a closed dialog's title for up to 7 s after an announcement; it isn't ours.
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).exclude('[data-live-announcer]').analyze();
+  return results.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => `${n.target.join(' ')}: ${n.html} ${n.failureSummary ?? ''}`) }));
 }
 
 const mapNode = (page: Page, name: string) => page.getByRole('region', { name: 'Floor map' }).getByRole('button', { name: isolated(name) });
@@ -75,6 +77,7 @@ test('venue setup: the suggestion, the inventory wizard and removing empty table
   await expect(page.getByText(/1 round table of 12/)).toBeVisible();
   expect([...store.tables.values()].map((table) => table.number).sort()).toEqual([1, 3]);
 
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
   expect(await axe(page)).toEqual([]);
 
   // Back on the seating page the tables carry their numbers.
@@ -156,6 +159,7 @@ test('the floor map: drag, arrow keys, venue items and renumbering (D-98, D-99)'
   await dialog.getByRole('button', { name: 'Save item' }).click();
   await expect(mapNode(page, 'Cocktails (venue item)')).toBeVisible();
 
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await axe(page)).toEqual([]);
 
   // Renumber by position: Table 2 is now to the right of Table 1 and below it, so 1 stays first.
@@ -191,6 +195,7 @@ test('the map is not mirrored in Hebrew and renumbers right to left', async ({ p
   await expect.poll(() => store.tables.get(right)?.number).toBe(1);
   expect(store.tables.get(left)?.number).toBe(2);
   expect(bff.calls('POST', `${API}/tables/renumber`)[0]?.body).toEqual({ readingDirection: 'RTL' });
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
   expect(await axe(page)).toEqual([]);
 });
 
@@ -241,4 +246,19 @@ test('axe: venue setup in Hebrew, and the group-table and table dialogs', async 
   await page.getByRole('menuitem').first().click();
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(await axe(page)).toEqual([]);
+});
+
+test('quick move-button presses all stick against the versioned fake (no stale-version)', async ({ page, bff }) => {
+  const store = seating(bff);
+  const id = store.addTable(null, 10);
+  await page.goto(`${SEATING}?view=map`);
+  await mapNode(page, 'Table 1, 0 of 10 seats taken').click();
+  const right = page.getByRole('button', { name: isolated('Move Table 1 right') });
+  await right.click();
+  await right.click();
+  await right.click();
+  await expect.poll(() => store.tables.get(id)?.posX).toBe(60);
+  expect(store.tables.get(id)?.version).toBe(3);
+  await expect(page.getByText(/changed by someone else/)).toHaveCount(0);
+  expect(bff.calls('PATCH', `${API}/tables/${id}`).map((call) => (call.body as { version: number }).version)).toEqual([0, 1, 2]);
 });

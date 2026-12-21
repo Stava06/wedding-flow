@@ -366,32 +366,56 @@ export function SeatingPage() {
 
   /**
    * Saves a moved table or venue item on the floor map (D-99): optimistic, then the versioned
-   * PATCH; `stale-version` (someone changed it meanwhile) snaps it back with an explanation.
+   * PATCH; `stale-version` (someone changed it meanwhile) snaps it back with an explanation. Saves
+   * of one node run one after another, and each reads the node's version from the cache when it
+   * starts, where the previous save's response has put it, so quick moves never collide with
+   * themselves.
    */
+  const [positionSaves] = useState(() => new Map<string, Promise<void>>());
   const savePosition = useCallback(
-    async (patch: (plan: SeatingPlan) => SeatingPlan, save: () => Promise<unknown>, name: string) => {
-      const current = queryClient.getQueryData<SeatingPlan>(planKey);
-      if (current === undefined) return;
-      await queryClient.cancelQueries({ queryKey: planKey });
-      queryClient.setQueryData(planKey, patch(current));
+    (
+      key: string,
+      patch: (plan: SeatingPlan) => SeatingPlan,
+      save: (plan: SeatingPlan) => Promise<(plan: SeatingPlan) => SeatingPlan>,
+      name: string,
+    ): Promise<void> => {
+      // Optimistic at once (a queued move must already count for the next one), saved in turn.
+      const before = queryClient.getQueryData<SeatingPlan>(planKey);
+      if (before === undefined) return Promise.resolve();
+      void queryClient.cancelQueries({ queryKey: planKey });
+      queryClient.setQueryData(planKey, patch(before));
       setRejection(undefined);
       setInFlight((count) => count + 1);
-      try {
-        await save();
-      } catch (error) {
-        queryClient.setQueryData(planKey, current);
-        if (error instanceof ApiProblemError && (error.code === 'STALE_VERSION' || error.code === 'NOT_FOUND')) {
-          setRejection(t('seating.map.moveRejected', { item: name }));
-        } else {
-          onActionError(error);
+      const run = async () => {
+        try {
+          const current = queryClient.getQueryData<SeatingPlan>(planKey) ?? before;
+          const saved = await save(current);
+          const latest = queryClient.getQueryData<SeatingPlan>(planKey);
+          if (latest !== undefined) queryClient.setQueryData(planKey, saved(latest));
+        } catch (error) {
+          // Snap back: the refetch below brings the server's position.
+          if (error instanceof ApiProblemError && (error.code === 'STALE_VERSION' || error.code === 'NOT_FOUND')) {
+            setRejection(t('seating.map.moveRejected', { item: name }));
+          } else {
+            onActionError(error);
+          }
+        } finally {
+          setInFlight((count) => count - 1);
+          void refetchSeating();
         }
-      } finally {
-        setInFlight((count) => count - 1);
-        void refetchSeating();
-      }
+      };
+      const next = (positionSaves.get(key) ?? Promise.resolve()).then(run);
+      positionSaves.set(key, next);
+      void next.finally(() => {
+        if (positionSaves.get(key) === next) positionSaves.delete(key);
+      });
+      return next;
     },
-    [queryClient, planKey, t, onActionError, refetchSeating],
+    [positionSaves, queryClient, planKey, t, onActionError, refetchSeating],
   );
+
+  /** One "Add venue item" at a time: a double activation must not create two items. */
+  const [addingItem, setAddingItem] = useState(false);
 
   const tables = useMemo(() => sortTables(plan.data?.tables ?? [], locale), [plan.data?.tables, locale]);
   const value = useMemo<SeatingContextValue | undefined>(
@@ -410,17 +434,37 @@ export function SeatingPage() {
         : {
             moveTable: (table, position) =>
               savePosition(
+                `table:${table.id}`,
                 (current) => ({ ...current, tables: current.tables.map((candidate) => (candidate.id === table.id ? { ...candidate, ...position } : candidate)) }),
-                () => updateTable(wedding.id, table.id, { version: table.version, ...position }),
+                async (current) => {
+                  const version = current.tables.find((candidate) => candidate.id === table.id)?.version ?? table.version;
+                  const saved = await updateTable(wedding.id, table.id, { version, ...position });
+                  return (latest) => ({
+                    ...latest,
+                    tables: latest.tables.map((candidate) =>
+                      candidate.id === saved.id ? { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY } : candidate,
+                    ),
+                  });
+                },
                 labels.label(table),
               ),
             moveItem: (item, position) =>
               savePosition(
+                `item:${item.id}`,
                 (current) => ({ ...current, venueItems: current.venueItems.map((candidate) => (candidate.id === item.id ? { ...candidate, ...position } : candidate)) }),
-                () => updateVenueItem(wedding.id, item.id, { version: item.version, ...position }),
+                async (current) => {
+                  const version = current.venueItems.find((candidate) => candidate.id === item.id)?.version ?? item.version;
+                  const saved = await updateVenueItem(wedding.id, item.id, { version, ...position });
+                  return (latest) => ({
+                    ...latest,
+                    venueItems: latest.venueItems.map((candidate) => (candidate.id === saved.id ? saved : candidate)),
+                  });
+                },
                 item.label ?? t(`seating.venue.kind.${item.kind}`),
               ),
             addItem: (kind, position) => {
+              if (addingItem) return;
+              setAddingItem(true);
               createVenueItem(wedding.id, { kind, ...position })
                 .then((created) => {
                   announce(t('seating.venue.added', { item: t(`seating.venue.kind.${created.kind}`) }));
@@ -432,7 +476,10 @@ export function SeatingPage() {
                     onActionError(error);
                   }
                 })
-                .finally(() => void refetchSeating());
+                .finally(() => {
+                  setAddingItem(false);
+                  void refetchSeating();
+                });
             },
             editItem: (item) => {
               setDialog({ kind: 'venueEdit', item });
@@ -446,7 +493,7 @@ export function SeatingPage() {
             pause,
             canAddItem: (venueItems?.length ?? 0) < VENUE_ITEMS_MAX,
           },
-    [canEdit, savePosition, wedding.id, labels, t, announce, onActionError, refetchSeating, pause, venueItems],
+    [canEdit, savePosition, wedding.id, labels, t, announce, onActionError, refetchSeating, pause, venueItems, addingItem],
   );
 
   if (plan.isError && plan.data === undefined) {
