@@ -43,7 +43,8 @@ class GuestSeatingService implements GuestSeating {
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<SeatRequirement> lockSeatRequirement(WeddingId wedding, GuestId guest) {
         return sql.lockSeatRequirement(wedding.value(), guest.value())                          // L4 FOR SHARE
-                .map(r -> new SeatRequirement(guest, HouseholdId.of(r.household()), r.needsSeat()));
+                .map(r -> new SeatRequirement(guest, HouseholdId.of(r.household()), r.needsSeat(),
+                        r.infant()));
     }
 
     @Override
@@ -80,6 +81,21 @@ class GuestSeatingService implements GuestSeating {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<HouseholdId, List<FamilyMember>> families(WeddingId wedding, Collection<HouseholdId> households) {
+        Map<HouseholdId, List<FamilyMember>> out = new LinkedHashMap<>();
+        sql.families(wedding.value(), households.stream().map(HouseholdId::value).distinct().toList())
+                .forEach(r -> {
+                    List<FamilyMember> members = out.computeIfAbsent(HouseholdId.of(r.household()),
+                            h -> new ArrayList<>());
+                    if (r.guest() != null) {
+                        members.add(new FamilyMember(GuestId.of(r.guest()), r.infant()));
+                    }
+                });
+        return out;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Optional<TaggedGuests> taggedGuests(WeddingId wedding, UUID tag) {
         return sql.tagName(wedding.value(), tag).map(name -> {
             Map<GuestId, HouseholdId> guests = new LinkedHashMap<>();
@@ -95,7 +111,8 @@ class GuestSeatingService implements GuestSeating {
         Map<GuestId, SeatRequirement> out = new LinkedHashMap<>();
         sql.lockSeatRequirements(wedding.value(), ids.stream().map(GuestId::value).distinct().toList())   // L4 asc
                 .forEach(r -> out.put(GuestId.of(r.guest()),
-                        new SeatRequirement(GuestId.of(r.guest()), HouseholdId.of(r.household()), r.needsSeat())));
+                        new SeatRequirement(GuestId.of(r.guest()), HouseholdId.of(r.household()), r.needsSeat(),
+                                r.infant())));
         return out;
     }
 

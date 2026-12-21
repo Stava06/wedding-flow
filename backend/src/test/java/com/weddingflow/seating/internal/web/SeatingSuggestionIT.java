@@ -153,6 +153,42 @@ class SeatingSuggestionIT extends AbstractPostgresIT {
         assertThat(api.get(alice, path + "/suggestions/" + created.id()).problem()).isEqualTo("not-found");
     }
 
+    /** D-111 (PRD SEAT-24): an applied draft never seats an infant away from its family. */
+    @Test
+    void anAppliedDraftNeverSeatsAnInfantAwayFromItsFamily() throws Exception {
+        UUID t1 = table(6);
+        UUID t2 = table(6);
+        Response created = api.postJson(alice, "/api/v1/weddings/" + wedding + "/households", Map.of(
+                "displayName", "Cohen family", "guests", List.of(Map.of("firstName", "Dana"),
+                        Map.of("firstName", "Baby", "ageGroup", "INFANT"))));
+        Map<String, UUID> cohens = new HashMap<>();
+        created.body().get("members").forEach(m -> cohens.put(m.get("firstName").asString(),
+                UUID.fromString(m.get("id").asString())));
+        UUID dana = cohens.get("Dana");
+        UUID baby = cohens.get("Baby");
+        attendance.answer(dana, com.weddingflow.seating.internal.app.RsvpStatus.DECLINED);
+        attendance.answer(baby, com.weddingflow.seating.internal.app.RsvpStatus.ATTENDING);
+        List<UUID> levis = household("Levi family", 2, null);
+        attendance.attending(levis);
+        assign(levis.getFirst(), t2);
+        // The AI seats everyone still unseated at Table 1: the Cohens' infant would sit alone.
+        advisor.respond(request -> everyoneAt(request, "T1"));
+
+        UUID id = api.postJson(alice, path + "/suggestions", Map.of("mode", "FILL_EMPTY")).id();
+        assertThat(await(id).get("status").asString()).isEqualTo("READY");
+        Response applied = api.postJson(alice, path + "/suggestions/" + id + "/apply", Map.of());
+        assertThat(applied.status()).as(applied.body().toString()).isEqualTo(200);
+        assertThat(applied.body().get("skipped")).anySatisfy(s -> {
+            assertThat(s.get("guestId").asString()).isEqualTo(baby.toString());
+            assertThat(s.get("reason").asString()).isEqualTo("RULE_CONFLICT");
+        });
+        assertThat(count("SELECT count(*) FROM seating.seat_assignment WHERE wedding_id = ? AND guest_id = ?",
+                wedding, baby)).isZero();
+        assertThat(count("SELECT count(*) FROM seating.seat_assignment WHERE wedding_id = ? AND guest_id = ?",
+                wedding, levis.get(1))).as("the others are seated as drafted").isEqualTo(1);
+        assertThat(t1).isNotNull();
+    }
+
     @Test
     void startOverReplacesSeatsButKeepsNeedsAttentionOnes() throws Exception {
         UUID t1 = table(4);

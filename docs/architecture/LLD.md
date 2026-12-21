@@ -409,6 +409,7 @@ record PlusOneInput(Optional<GuestId> existingId, String firstName, Optional<Str
 | `SeatingPlan` | Aggregate root | One per wedding (DB unique); created lazily on the first table; `default_table_capacity ∈ [1,30]` (V13, D-95); its row is the L5a lock for numbering and caps (CONC §4a–§4c) |
 | `SeatingTable` | Aggregate root (JPA, `@Version` for name/number/shape/position) | `capacity ∈ [1,30]` (DB); capacity ≥ seat-taking assignments (SEAT-8, L6 protocol); `number` unique per plan (DB, D-98); `name` NULL = automatic (D-97); at most one `couple_table` per plan (DB) |
 | `VenueItem` | Aggregate root (JPA, `@Version`), V13 | `kind ∈ {DANCE_FLOOR, STAGE, BAR, ENTRANCE}`, size and position ranges (DB); ≤ 30 per plan (service, under L5a) (D-99) |
+| `FamilySeating` | Pure domain functions (D-111) | an infant sits only where a non-infant member of its household sits; infants-only households are exempt; the infants who leave a table with its last family member. Used through `FamilyRule` by assign, move, unassign and group tables (CONC §2a) |
 | `TableNames`, `GroupPacking`, `TableOrdering` | Pure domain functions (seating v2) | automatic names "Cohen & Levi", "School friends 2", "Cohen, Levi +2", fallback "Table N" (D-97); first-fit-decreasing packing that never splits a household (D-96); renumber order top-to-bottom then reading direction (D-98) |
 | `SeatAssignment` | Entity (`JdbcClient`) | One per guest per plan (DB unique, SEAT-4); same wedding as table and guest (composite FKs, SEAT-6); Σ `takes_seat` ≤ capacity (L6 protocol, SEAT-5); `takes_seat = guest.needs_seat` (D-19, `GuestSeatRequirementChanged`); `needs_attention = seated ∧ declined` after the consumer has run (D-15) |
 
@@ -949,6 +950,9 @@ sequenceDiagram
         S->>S: ConcurrentMoveDetected: the transaction re-runs (LLD §7.2; 3 attempts, then 503)
     end
     S->>DB: [L6] SELECT seating_table FOR NO KEY UPDATE
+    opt the guest is an infant (D-111)
+        S->>DB: seats of the household's non-infant members; none at t gives 409 infant-without-family
+    end
     S->>DB: count takes_seat at t, reject if needs_seat and count + 1 > capacity (409 capacity-exceeded)
     S->>DB: [L7] INSERT seat_assignment (takes_seat = needs_seat)
     alt 23505 on (plan_id, guest_id)

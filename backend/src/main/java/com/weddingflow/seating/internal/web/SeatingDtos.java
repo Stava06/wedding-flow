@@ -169,11 +169,15 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Group members without an attending answer")
             int skippedNotAttending,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Group members who already had a seat")
-            int skippedAlreadySeated) {
+            int skippedAlreadySeated,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Infants left out because no one from their household is seated with them (D-111)")
+            int skippedInfantsWithoutFamily) {
 
         static GroupTablesResponse of(GroupResult result) {
             return new GroupTablesResponse(result.tables().stream().map(SeatingTableResponse::of).toList(),
-                    result.seatedGuestIds(), result.skippedNotAttending(), result.skippedAlreadySeated());
+                    result.seatedGuestIds(), result.skippedNotAttending(), result.skippedAlreadySeated(),
+                    result.skippedInfantsWithoutFamily());
         }
     }
 

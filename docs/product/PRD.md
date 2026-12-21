@@ -243,6 +243,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | SEAT-21 | **One job at a time.** Generation runs in the background (pending → running → ready or failed, polled); one per wedding at a time, at most 10 a day; a failure says why in plain words; drafts can be discarded | M |
 | SEAT-22 | **Apply.** Applying writes the draft in one transaction under SEAT-4…7 and the seating lock order. If the plan changed since the draft, "Fill empty seats" applies what still holds and lists the rest; "Start over" is refused and offers to suggest again (D-103) | M |
 | SEAT-23 | **Fix warnings (D-103, designed; a follow-up PR).** A third mode for a plan with warnings (tables over capacity after late attendees, D-107; needs-attention seats): the smallest set of moves (whole households or groups, plus-ones with their bringer, adding seats up to 30, empty tables), each with a one-line reason, as a draft the couple applies | S |
+| SEAT-24 | **An infant sits with their family (D-111).** An infant is seated only at a table where a non-infant member of its household sits; seating it elsewhere is refused with the reason. When the household's last non-infant member at a table moves or is unseated, the household's infants there move or are unseated with them (all or nothing, within the destination's capacity). A household of only infants is exempt; tables made from a group leave out infants whose family isn't seated with them | M |
 
 ### 5.8 Notifications (NTF)
 | ID | Requirement | P |

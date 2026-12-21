@@ -52,6 +52,13 @@ public final class SeatingProblems {
                 Map.of("guestId", guest));
     }
 
+    /** D-111: no non-infant member of the infant's household is seated at the table. */
+    public static DomainProblem infantWithoutFamily(UUID guest, UUID household, UUID table) {
+        return new DomainProblem(ProblemType.INFANT_WITHOUT_FAMILY,
+                "An infant can only be seated at a table where someone from their household is seated.",
+                Map.of("guestId", guest, "householdId", household, "tableId", table));
+    }
+
     /** D-98: another table of the plan has this number. */
     static DomainProblem numberTaken(int number) {
         return new DomainProblem(ProblemType.TABLE_NUMBER_TAKEN, "Another table has this number.",
