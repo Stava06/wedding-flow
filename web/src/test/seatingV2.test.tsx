@@ -220,8 +220,11 @@ describe('a table from a group (D-96)', () => {
     renderApp(PAGE);
     await user.click(await screen.findByRole('button', { name: isolated('New table for The Levi family') }));
     const dialog = await screen.findByRole('dialog');
+    const reads = callsTo(`GET ${BASE}/seating`);
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
     expect(await within(dialog).findByText(isolated('Someone just seated a guest of The Levi family. Try again.'))).toBeInTheDocument();
+    // One refetch before the retry; a retry rejected the same way doesn't fetch the plan again.
+    expect(callsTo(`GET ${BASE}/seating`)).toBe(reads + 1);
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
     expect(await within(dialog).findByText(isolated('Nobody in The Levi family is attending and unseated.'))).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
@@ -376,6 +379,39 @@ describe('the floor map (D-99, SEAT-15, SEAT-16)', () => {
       expect(version).toBe(6);
     });
     expect(screen.queryByText(/changed by someone else/)).toBeNull();
+  });
+
+  it('refetches only once no node has a position save queued (a refetch must not undo another node\'s move)', async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1), table(T2, 2, { posX: 400 })]);
+    const replies: (() => void)[] = [];
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T1}`, async ({ init }) => {
+      const body = bodyOf(init);
+      await new Promise<void>((resolve) => replies.push(resolve));
+      return json(table(T1, 1, { posX: Number(body.posX), version: 4 }));
+    });
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T2}`, ({ init }) => json(table(T2, 2, { posX: Number(bodyOf(init).posX), version: 4 })));
+    renderApp(`${PAGE}?view=map`);
+    const map = await screen.findByRole('region', { name: 'Floor map' });
+    const [one, two] = within(map).getAllByRole('button');
+    await user.click(one as HTMLElement);
+    await user.click(screen.getByRole('button', { name: isolated('Move Table 1 right') }));
+    await waitFor(() => {
+      expect(replies).toHaveLength(1);
+    });
+    const reads = callsTo(`GET ${BASE}/seating`);
+    await user.click(two as HTMLElement);
+    await user.click(screen.getByRole('button', { name: isolated('Move Table 2 right') }));
+    await waitFor(() => {
+      expect(callsTo(`PATCH ${BASE}/seating/tables/${T2}`)).toBe(1);
+    });
+    // Table 2's save is done, but Table 1's is still on the wire: no refetch yet.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(callsTo(`GET ${BASE}/seating`)).toBe(reads);
+    replies.shift()?.();
+    await waitFor(() => {
+      expect(callsTo(`GET ${BASE}/seating`)).toBe(reads + 1);
+    });
   });
 
   it('keeps queued moves when an earlier save returns (a click after it builds on the newest position)', async () => {

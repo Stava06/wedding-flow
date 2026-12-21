@@ -115,6 +115,12 @@ Readiness includes the database (`readinessState,db`): when the database can't b
 it starts. Liveness is `livenessState` only, so a database outage never gets the app restarted.
 Flyway, when it runs in the app, finishes before the context is ready, so readiness implies it.
 `ReadinessProbeIT` pins this. Caddy proxies only the application port and never `/actuator`.
+Two consequences to keep in mind when choosing probe timeouts and periods for a deploy (PR #73
+review): the `db` check borrows a connection from the application's Hikari pool, so a database that
+doesn't answer holds a probe for up to Hikari's `connectionTimeout` (30 s by default) before it
+reports `DOWN`, and a pool that is merely exhausted under load also reads as not ready. Neither
+matters at the demo's scale (A-03); if it does, give the probe a short timeout or move the health
+check to a small pool of its own.
 
 Email: the `local` profile sends through Mailpit's SMTP port (`spring.mail.host: localhost`,
 `spring.mail.port: 1025`; D-69). The email worker polls every 5 s and is also woken after each

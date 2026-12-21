@@ -96,7 +96,15 @@ export function plusOneLimits(page: RsvpPage): PlusOneLimits {
   return { total: page.plusOneAllowance + [...own.values()].reduce((sum, value) => sum + value, 0), pool: page.plusOneAllowance, own };
 }
 
-/** How many more guests each bringer may add (`null` = the pool), in the order a new guest takes them. */
+/**
+ * How many more guests each bringer may add (`null` = the pool), in the order a new guest takes them.
+ *
+ * On the household link, a saved guest whose bringer isn't in `limits.own` (their allowance is now
+ * 0, or they are no longer an adult) counts against no bucket here, only toward `total`, which
+ * `validate` checks too. The form can't go over the overall limit, and the server's check under L3
+ * stays the real guard: this corner can only show another `TOO_MANY_PLUS_ONES` outcome than the
+ * server would (PR #98 review).
+ */
 export function roomLeft(limits: PlusOneLimits, plusOnes: readonly PlusOneDraft[]): { bringer: string | null; room: number }[] {
   const used = (bringer: string | null) => plusOnes.filter((plusOne) => (limits.own.size === 0 ? true : plusOne.broughtByGuestId === bringer)).length;
   if (limits.own.size === 0) return [{ bringer: null, room: Math.max(0, limits.pool - used(null)) }];

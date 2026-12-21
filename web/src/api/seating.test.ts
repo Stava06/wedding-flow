@@ -255,7 +255,18 @@ describe('rotation on the floor map (D-108)', () => {
     expect(uprightLabelBox(size, 90)).toEqual({ width: 120, height: 270 });
     expect(uprightLabelBox(size, 180)).toEqual({ width: 270, height: 120 });
     const diagonal = uprightLabelBox(size, 45);
-    expect(diagonal.width).toBeCloseTo(120 * Math.SQRT2);
-    expect(diagonal.height).toBeCloseTo(120 * Math.SQRT2);
+    expect(diagonal.width).toBeCloseTo(120 / Math.SQRT2);
+    expect(diagonal.height).toBeCloseTo(120 / Math.SQRT2);
+    // Every corner of the box, turned into the shape's frame, lies inside the shape (PR #94 review).
+    for (const angle of [15, 30, 45, 60, 75, 120, 200, 345]) {
+      for (const shape of [size, { width: 100, height: 100 }, { width: 400, height: 60 }]) {
+        const box = uprightLabelBox(shape, angle);
+        const c = Math.abs(Math.cos((angle * Math.PI) / 180));
+        const s = Math.abs(Math.sin((angle * Math.PI) / 180));
+        expect(box.width * c + box.height * s).toBeLessThanOrEqual(shape.width + 1e-6);
+        expect(box.width * s + box.height * c).toBeLessThanOrEqual(shape.height + 1e-6);
+        expect(box.width).toBeGreaterThan(0);
+      }
+    }
   });
 });

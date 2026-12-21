@@ -150,6 +150,21 @@ describe('the RSVP draft', () => {
       expect(validate({ ...answered, plusOnes: [named(null), named(null)] }, plusOneLimits(page()))).toEqual({ '/plusOnes': 'TOO_MANY_PLUS_ONES' });
     });
 
+    it('counts a saved guest whose bringer has no allowance only toward the total', () => {
+      // Dan's allowance is 0, so he isn't in `own`; his saved guest (from before) takes no bucket.
+      const limits = plusOneLimits(page());
+      const dans = { ...newPlusOne(DAN), existingId: 'saved', firstName: 'Gil' };
+      expect(roomLeft(limits, [dans])).toEqual([
+        { bringer: RUTH, room: 2 },
+        { bringer: null, room: 1 },
+      ]);
+      const draft = draftFromPage(page());
+      const answered = { ...draft, members: draft.members.map((member) => ({ ...member, attending: false })) };
+      const named = (bringer: string | null) => ({ ...newPlusOne(bringer), firstName: 'Noa' });
+      expect(validate({ ...answered, plusOnes: [dans, named(RUTH), named(RUTH)] }, limits)).toEqual({});
+      expect(validate({ ...answered, plusOnes: [dans, named(RUTH), named(RUTH), named(null)] }, limits)).toEqual({ '/plusOnes': 'TOO_MANY_PLUS_ONES' });
+    });
+
     it('sends the bringer of a new guest only', () => {
       const draft = { ...draftFromPage(page()), plusOnes: [{ ...newPlusOne(RUTH), firstName: 'Gil' }] };
       expect(toSubmission(draft, 3).plusOnes).toEqual([{ firstName: 'Gil', ageGroup: 'ADULT', attending: true, broughtByGuestId: RUTH }]);

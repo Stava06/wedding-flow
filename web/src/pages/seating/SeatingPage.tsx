@@ -504,8 +504,10 @@ export function SeatingPage() {
           if (left > 0) queuedSaves.set(key, left);
           else queuedSaves.delete(key);
           setInFlight((count) => count - 1);
-          // A refetch now would bring back the server's older position under the queued moves.
-          if (left === 0) void refetchSeating();
+          // Refetch only once no position save is queued for any node: a refetch that reads the
+          // database before another node's queued save commits would put that node back on the map
+          // and leave its older version in the cache for the next move (PR #78 review).
+          if (queuedSaves.size === 0) void refetchSeating();
         }
       };
       const next = (positionSaves.get(key) ?? Promise.resolve()).then(run);

@@ -14,6 +14,7 @@ import {
   revokeInvitationLink,
   revokePersonalInvitationLink,
 } from '../../api/generated/endpoints/invitation/invitation';
+import { getGetGuestQueryOptions } from '../../api/generated/endpoints/guest/guest';
 import type { SendInvitationsResponse, SkippedInvitationReason } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { isTerminalCommitProblem } from '../../api/imports';
@@ -27,6 +28,8 @@ import {
   INVITATION_POLL_MS,
   isPersonId,
   linkUnreadable,
+  personGuestId,
+  personName,
   personalTarget,
   preflight,
   sameIds,
@@ -222,17 +225,24 @@ function NameList({ names, total = names.length, pending = false }: { names: str
 function SkippedNames({ ids, names }: { ids: string[]; names: Map<string, string> }) {
   const { wedding } = useCurrentWedding();
   const shownIds = ids.slice(0, NAMES_SHOWN);
-  // A person (D-106) has no invitation of its own to load: unnamed, they only count.
-  const missing = shownIds.filter((id) => !names.has(id) && !isPersonId(id));
-  const loaded = useQueries({
-    // The poll interval, not forever: a household renamed in this session shows its new name.
-    queries: missing.map((id) => getGetInvitationQueryOptions(wedding.id, id, { query: { staleTime: INVITATION_POLL_MS, retry: false } })),
-  });
-  const pending = loaded.some((query) => query.isPending);
+  // Names the caller doesn't hold (a resumed send after a reload): a household's from its invitation,
+  // a person's (D-106) from their guest record.
+  const missing = shownIds.filter((id) => !names.has(id));
+  const households = missing.filter((id) => !isPersonId(id));
+  const people = missing.filter(isPersonId);
+  // The poll interval, not forever: a household renamed in this session shows its new name.
+  const options = { query: { staleTime: INVITATION_POLL_MS, retry: false } };
+  const loadedHouseholds = useQueries({ queries: households.map((id) => getGetInvitationQueryOptions(wedding.id, id, options)) });
+  const loadedPeople = useQueries({ queries: people.map((id) => getGetGuestQueryOptions(wedding.id, personGuestId(id), options)) });
+  const pending = [...loadedHouseholds, ...loadedPeople].some((query) => query.isPending);
   const found = new Map(names);
-  missing.forEach((id, index) => {
-    const name = loaded[index]?.data?.householdName;
+  households.forEach((id, index) => {
+    const name = loadedHouseholds[index]?.data?.householdName;
     if (name !== undefined) found.set(id, name);
+  });
+  people.forEach((id, index) => {
+    const guest = loadedPeople[index]?.data;
+    if (guest !== undefined) found.set(id, personName(guest));
   });
   return <NameList names={shownIds.flatMap((id) => (found.has(id) ? [found.get(id) ?? ''] : []))} total={ids.length} pending={pending} />;
 }
