@@ -91,12 +91,15 @@ async function openPreferences(user: ReturnType<typeof userEvent.setup>) {
   return step;
 }
 
-/** Picks an option in one of the subject or place comboboxes. */
-async function pick(user: ReturnType<typeof userEvent.setup>, scope: HTMLElement, label: RegExp, option: string) {
-  const box = within(scope).getByRole('combobox', { name: label });
+/** Picks an option in one blank of a rule or table-choice dialog: search, then the option in its group. */
+async function pick(user: ReturnType<typeof userEvent.setup>, scope: HTMLElement, label: string, option: string) {
+  const blank = within(scope).getByRole('group', { name: label });
+  const box = within(blank).getByRole('searchbox');
   await user.clear(box);
   await user.type(box, option.slice(0, 3));
-  await user.click(await screen.findByRole('option', { name: isolated(option) }));
+  await user.click(within(blank).getByRole('option', { name: isolated(option) }));
+  // The pick becomes a chip with "Change", which takes focus.
+  expect(within(scope).getByRole('group', { name: label })).toHaveTextContent(isolated(option));
 }
 
 describe('the toolbar entry (owner: "I dont see any option for AI assistent yet")', () => {
@@ -154,8 +157,20 @@ describe('preferences (D-104)', () => {
     await openPreferences(user);
     await user.click(await screen.findByRole('button', { name: 'Add rule' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a rule' });
-    await pick(user, dialog, /^Keep/, 'The Levi family (household)');
-    await pick(user, dialog, /^And/, 'Avi Cohen (guest)');
+    // A sentence filled in from the top: together or apart, who, with whom (one each).
+    expect(within(dialog).getByRole('radio', { name: 'Keep together' })).toBeChecked();
+    expect(within(dialog).getByText('For example, a couple, or best friends.')).toBeInTheDocument();
+    const who = within(dialog).getByRole('group', { name: 'Who' });
+    const list = within(who).getByRole('listbox');
+    expect(within(list).getByText('Households (2)')).toBeInTheDocument();
+    expect(within(list).getByText('Guests (3)')).toBeInTheDocument();
+    expect(within(list).queryByText(/\(guest\)|\(household\)/)).toBeNull();
+    await user.type(within(who).getByRole('searchbox'), 'levi');
+    expect(within(list).getByText('Households (1)')).toBeInTheDocument();
+    expect(within(list).getByText('Guests (2)')).toBeInTheDocument();
+    await user.click(within(list).getByRole('option', { name: isolated('The Levi family') }));
+    expect(within(dialog).getByRole('button', { name: isolated('Change The Levi family') })).toHaveFocus();
+    await pick(user, dialog, 'With whom', 'Avi Cohen');
     expect(within(dialog).getByText(isolated('Keep The Levi family and Avi Cohen together'))).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Add rule' }));
     await waitFor(() => {
@@ -170,20 +185,28 @@ describe('preferences (D-104)', () => {
     expect(callsTo(`DELETE ${BASE}/seating/rules/${RULE}`)).toBe(1);
   });
 
-  it('explains an existing rule and the same subject twice, without a request for the latter', async () => {
+  it('asks for both blanks, never offers the same subject twice, changes a pick, and explains an existing rule', async () => {
     const user = userEvent.setup();
     api.routes.set(`POST ${BASE}/seating/rules`, () => problem(409, 'SEATING_RULE_EXISTS'));
     renderApp(PAGE);
     await openPreferences(user);
     await user.click(await screen.findByRole('button', { name: 'Add rule' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a rule' });
-    await user.click(within(dialog).getByRole('radio', { name: 'Apart' }));
-    await pick(user, dialog, /^Keep/, 'Ruth Levi (guest)');
-    await pick(user, dialog, /^And/, 'Ruth Levi (guest)');
+    // Nothing picked: each blank says so, and nothing is sent.
     await user.click(within(dialog).getByRole('button', { name: 'Add rule' }));
-    expect(await within(dialog).findByText('Pick two different guests or groups.')).toBeInTheDocument();
+    expect(within(within(dialog).getByRole('group', { name: 'Who' })).getByText('Choose one from the list.')).toBeInTheDocument();
     expect(callsTo(`POST ${BASE}/seating/rules`)).toBe(0);
-    await pick(user, dialog, /^And/, 'Dan Levi (guest)');
+    await user.click(within(dialog).getByRole('radio', { name: 'Keep apart' }));
+    await pick(user, dialog, 'Who', 'Ruth Levi');
+    // The second blank (now "Away from whom") doesn't offer the guest picked in the first.
+    const second = within(dialog).getByRole('group', { name: 'Away from whom' });
+    expect(within(second).queryByRole('option', { name: isolated('Ruth Levi') })).toBeNull();
+    await pick(user, dialog, 'Away from whom', 'Dan Levi');
+    expect(within(dialog).getByText(isolated('Keep Ruth Levi and Dan Levi apart'))).toBeInTheDocument();
+    // "Change" empties the blank again and puts focus in its search field.
+    await user.click(within(dialog).getByRole('button', { name: isolated('Change Dan Levi') }));
+    expect(within(within(dialog).getByRole('group', { name: 'Away from whom' })).getByRole('searchbox')).toHaveFocus();
+    await pick(user, dialog, 'Away from whom', 'Dan Levi');
     await user.click(within(dialog).getByRole('button', { name: 'Add rule' }));
     expect(await within(dialog).findByText('These two already have a rule.')).toBeInTheDocument();
   });
@@ -213,8 +236,10 @@ describe('preferences (D-104)', () => {
     expect(await screen.findByText('Its guest or group was deleted, so this does nothing.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add table choice' }));
     const dialog = await screen.findByRole('dialog', { name: 'Choose where someone sits' });
-    await pick(user, dialog, /^Seat/, 'Ruth Levi (guest)');
-    await pick(user, dialog, /^At a table/, 'Table 1');
+    await pick(user, dialog, 'Who', 'Ruth Levi');
+    const where = within(dialog).getByRole('group', { name: 'Where' });
+    expect(within(where).getByText('Tables (2)')).toBeInTheDocument();
+    await pick(user, dialog, 'Where', 'Table 1');
     expect(within(dialog).getByText(isolated('Seat Ruth Levi at Table 1'))).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
     await waitFor(() => {

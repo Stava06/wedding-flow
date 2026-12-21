@@ -36,10 +36,12 @@ async function axe(page: Page, include?: string) {
   return results.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => `${n.target.join(' ')}: ${n.html} ${n.failureSummary ?? ''}`) }));
 }
 
-async function pick(page: Page, label: RegExp, option: string) {
-  const box = page.getByRole('dialog').getByRole('combobox', { name: label });
-  await box.fill(option.slice(0, 4));
-  await page.getByRole('option', { name: isolated(option) }).click();
+/** Picks an option in one blank of the rule or table-choice dialog: search, then the option. */
+async function pick(page: Page, label: string, option: string) {
+  const blank = page.getByRole('dialog').getByRole('group', { name: label, exact: true });
+  await blank.getByRole('searchbox').fill(option.slice(0, 4));
+  await blank.getByRole('option', { name: isolated(option) }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: isolated(`Change ${option}`) })).toBeFocused();
 }
 
 test('open the assistant, add a rule, create a draft, review and apply it', async ({ page, bff }) => {
@@ -58,8 +60,9 @@ test('open the assistant, add a rule, create a draft, review and apply it', asyn
   await page.getByRole('button', { name: 'Add or edit' }).click();
   await expect(page.getByText(/sent to our AI provider, as written/)).toBeVisible();
   await page.getByRole('button', { name: 'Add rule' }).click();
-  await pick(page, /^Keep/, 'The Levi family (household)');
-  await pick(page, /^And/, 'Tamar Cohen (guest)');
+  await expect(page.getByRole('dialog').getByRole('radio', { name: 'Keep together' })).toBeChecked();
+  await pick(page, 'Who', 'The Levi family');
+  await pick(page, 'With whom', 'Tamar Cohen');
   await expect(page.getByRole('dialog').getByText(isolated('Keep The Levi family and Tamar Cohen together'))).toBeVisible();
   expect(await axe(page)).toEqual([]);
   await page.getByRole('dialog').getByRole('button', { name: 'Add rule' }).click();
@@ -174,6 +177,43 @@ test('works at 390 px: create, review and apply a draft', async ({ page, bff }) 
   await expect(page.getByRole('heading', { name: /Seating applied/ })).toBeVisible();
 });
 
+test('the rule dialog at 390 px: its list scrolls inside the dialog, and a rule is added from it', async ({ page, bff }) => {
+  const store = seating(bff);
+  hall(store);
+  for (let index = 0; index < 30; index += 1) store.addGuest(`Guest${String(index)}`, 'Many', `House ${String(index)}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${SEATING}/suggest`);
+  await page.getByRole('button', { name: 'Add or edit' }).click();
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  const dialog = page.getByRole('dialog');
+  const list = dialog.getByRole('group', { name: 'Who', exact: true }).getByRole('listbox');
+  await expect(list).toBeVisible();
+  const [box, frame] = await Promise.all([list.boundingBox(), dialog.boundingBox()]);
+  expect(box !== null && frame !== null).toBe(true);
+  if (box !== null && frame !== null) {
+    expect(box.x).toBeGreaterThanOrEqual(frame.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
+    expect(box.height).toBeLessThanOrEqual(240);
+  }
+  // It scrolls by itself: more options than fit.
+  expect(await list.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+  await expect(list.getByText(/^Guests \(36\)$/)).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+  // The keyboard: type, Tab into the list, the arrow keys, Enter.
+  const search = dialog.getByRole('group', { name: 'Who', exact: true }).getByRole('searchbox');
+  await search.fill('Guest7');
+  await page.keyboard.press('Tab');
+  await expect(list.getByRole('option', { name: isolated('Guest7 Many') })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('button', { name: isolated('Change Guest7 Many') })).toBeFocused();
+  await dialog.getByText('Keep apart', { exact: true }).click();
+  await expect(dialog.getByRole('radio', { name: 'Keep apart' })).toBeChecked();
+  await pick(page, 'Away from whom', 'Ruth Levi');
+  await expect(dialog.getByText(isolated('Keep Guest7 Many and Ruth Levi apart'))).toBeVisible();
+  await dialog.getByRole('button', { name: 'Add rule' }).click();
+  await expect(page.getByText(isolated('Keep Guest7 Many and Ruth Levi apart'))).toBeVisible();
+});
+
 test('the entry stays visible but disabled when the server has no AI key; the page says how to turn it on', async ({ page, bff }) => {
   const store = seating(bff);
   hall(store);
@@ -204,6 +244,11 @@ test('axe in Hebrew: the assistant, the rule dialog, a draft and the result', as
   await page.getByRole('button', { name: 'הוספה או עריכה' }).click();
   await page.getByRole('button', { name: 'הוספת כלל' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+  const who = page.getByRole('dialog').getByRole('group', { name: 'מי', exact: true });
+  await who.getByRole('searchbox').fill('Ruth');
+  await who.getByRole('option', { name: isolated('Ruth Levi') }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: isolated('שינוי Ruth Levi') })).toBeFocused();
   expect(await axe(page)).toEqual([]);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'סגירה' }).click();

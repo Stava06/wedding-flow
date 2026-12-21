@@ -80,7 +80,7 @@ export interface SubjectChoice {
 /**
  * The rule and pin pickers' choices (UX.md §6.10a): the plan's guests (attending, seated, or
  * waiting for an answer in an attending household, D-100), their households, and the wedding's
- * tags, each sorted by name. One combobox lists all three; the type is shown next to the name.
+ * tags, each sorted by name. The picker groups them under a heading per type (SubjectPicker).
  */
 export function subjectChoices(
   plan: SeatingPlan,

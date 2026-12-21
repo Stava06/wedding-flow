@@ -124,6 +124,7 @@ const SAMPLE_VALUES = {
   household: 'The Levi family',
   answer: 'Attending, Fish',
   mark: 'New',
+  label: 'Who',
   meal: 'Fish',
   couple: 'Dana & Alex',
   when: 'Jun 5, 2027, 2:02 PM',
