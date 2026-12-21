@@ -100,24 +100,27 @@ class MemberInviteController {
             ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     AcceptMemberInviteResponse acceptMemberInvite(@RequestBody AcceptMemberInviteRequest request,
                                                   HttpServletRequest http) {
-        // U2 (API.md §A8): while the user's or the address's failure bucket is empty, every attempt
-        // gets 429, so the generic invalid-invite (D-26) can't be used as an oracle.
-        String userKey = "user:" + currentUser.current().id().value();
-        String ipKey = "ip:" + ClientAddress.key(http.getRemoteAddr());
-        Decision byUser = limits.peek(RateLimit.U2, userKey);
-        Decision byIp = limits.peek(RateLimit.U2, ipKey);
-        if (!byUser.allowed() || !byIp.allowed()) {
-            throw new RateLimitExceeded(Math.max(byUser.retryAfterSeconds(), byIp.retryAfterSeconds()));
+        // U2 (API.md §A8): every attempt reserves one token from the user's and the address's
+        // failure buckets at once (all or nothing), so concurrent attempts can't overrun the budget;
+        // only an invalid-invite keeps it, anything else gives it back. While either bucket is empty
+        // every attempt gets 429, so the generic invalid-invite (D-26) can't be used as an oracle.
+        List<String> keys = List.of("user:" + currentUser.current().id().value(),
+                "ip:" + ClientAddress.key(http.getRemoteAddr()));
+        Decision reserved = limits.tryConsumeAll(RateLimit.U2, keys);
+        if (!reserved.allowed()) {
+            throw new RateLimitExceeded(reserved.retryAfterSeconds());
         }
+        boolean failed = false;
         try {
             MemberInviteService.Accepted accepted = invites.accept(request.token() == null ? "" : request.token());
             return new AcceptMemberInviteResponse(accepted.weddingId(), accepted.role());
-        } catch (DomainProblem failure) {
-            if (failure.type() == ProblemType.INVALID_INVITE) {
-                limits.tryConsume(RateLimit.U2, userKey);
-                limits.tryConsume(RateLimit.U2, ipKey);
+        } catch (DomainProblem problem) {
+            failed = problem.type() == ProblemType.INVALID_INVITE;
+            throw problem;
+        } finally {
+            if (!failed) {
+                keys.forEach(key -> limits.refund(RateLimit.U2, key));
             }
-            throw failure;
         }
     }
 }

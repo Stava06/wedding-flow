@@ -3,6 +3,12 @@ package com.weddingflow.platform.ratelimit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
 
@@ -112,5 +118,66 @@ class TokenBucketsTest {
         assertThat(buckets.peek("127.0.0.1").allowed()).isFalse();
         buckets.forget("127.0.0.1");
         assertThat(buckets.tryConsume("127.0.0.1").allowed()).isTrue();
+    }
+
+    @Test
+    void tryConsumeAllTakesFromEveryKeyOrFromNone() {
+        TokenBuckets buckets = new TokenBuckets("U2", 2, Duration.ofMinutes(6), clock);
+        buckets.tryConsume("ip:a");
+        buckets.tryConsume("ip:a");
+        TokenBuckets.Decision refused = buckets.tryConsumeAll(List.of("user:1", "ip:a"));
+        assertThat(refused.allowed()).isFalse();
+        assertThat(refused.retryAfterSeconds()).isBetween(1L, 360L);
+        assertThat(buckets.size()).as("the user's bucket wasn't created or charged").isEqualTo(1);
+
+        assertThat(buckets.tryConsumeAll(List.of("user:1", "ip:b")).allowed()).isTrue();
+        assertThat(buckets.tryConsumeAll(List.of("user:1", "ip:c")).allowed()).isTrue();
+        assertThat(buckets.tryConsumeAll(List.of("user:1", "ip:d")).allowed()).as("user empty").isFalse();
+        assertThat(buckets.peek("ip:d").allowed()).isTrue();
+    }
+
+    @Test
+    void aRefundGivesOneTokenBackButNeverAboveCapacity() {
+        TokenBuckets buckets = new TokenBuckets("U2", 2, Duration.ofMinutes(6), clock);
+        buckets.tryConsumeAll(List.of("k"));
+        buckets.tryConsumeAll(List.of("k"));
+        assertThat(buckets.peek("k").allowed()).isFalse();
+        buckets.refund("k");
+        assertThat(buckets.tryConsume("k").allowed()).isTrue();
+        buckets.refund("k");
+        buckets.refund("k");
+        buckets.refund("k");
+        assertThat(buckets.tryConsume("k").allowed()).isTrue();
+        assertThat(buckets.tryConsume("k").allowed()).isTrue();
+        assertThat(buckets.tryConsume("k").allowed()).as("capped at capacity").isFalse();
+        buckets.refund("unknown");
+        assertThat(buckets.size()).as("a refund creates nothing").isEqualTo(1);
+    }
+
+    /** Concurrent reservations never take more than the buckets hold (the old peek-then-charge could). */
+    @Test
+    void concurrentReservationsNeverExceedTheBudget() throws Exception {
+        TokenBuckets buckets = new TokenBuckets("U2", 10, Duration.ofMinutes(6), clock);
+        int threads = 64;
+        CyclicBarrier start = new CyclicBarrier(threads);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return buckets.tryConsumeAll(List.of("user:1", "ip:a")).allowed();
+                }));
+            }
+            int allowed = 0;
+            for (Future<Boolean> result : results) {
+                allowed += result.get() ? 1 : 0;
+            }
+            assertThat(allowed).isEqualTo(10);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(buckets.peek("user:1").allowed()).isFalse();
+        assertThat(buckets.peek("ip:a").allowed()).isFalse();
     }
 }
