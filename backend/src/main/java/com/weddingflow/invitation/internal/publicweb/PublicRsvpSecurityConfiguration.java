@@ -11,6 +11,7 @@ import org.springframework.security.web.context.RequestAttributeSecurityContextR
 import org.springframework.security.web.savedrequest.NullRequestCache;
 
 import com.weddingflow.invitation.internal.app.RsvpService;
+import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.web.ApiSecurityHeaders;
 import com.weddingflow.platform.web.ProblemResponseWriter;
 
@@ -26,7 +27,7 @@ class PublicRsvpSecurityConfiguration {
 
     @Bean
     @Order(1)
-    SecurityFilterChain publicRsvpChain(HttpSecurity http, RsvpService rsvp, PublicRateLimits limits,
+    SecurityFilterChain publicRsvpChain(HttpSecurity http, RsvpService rsvp, RateLimiter limits,
                                         ProblemResponseWriter problems) throws Exception {
         InvalidInvitationEntryPoint invalidInvitation = new InvalidInvitationEntryPoint(problems);
         RequestAttributeSecurityContextRepository contexts = new RequestAttributeSecurityContextRepository();

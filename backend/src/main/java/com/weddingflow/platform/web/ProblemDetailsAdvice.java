@@ -35,6 +35,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import tools.jackson.core.JacksonException;
 
+import com.weddingflow.platform.ratelimit.RateLimitExceeded;
 import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.SqlStates;
 import com.weddingflow.shared.DomainProblem;
@@ -70,6 +71,15 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
     ResponseEntity<Object> domainProblem(DomainProblem problem, HttpServletRequest request) {
         return respond(problems.of(problem.type(), problem.safeDetail(), request.getRequestURI(),
                 problem.extensions()), HttpHeaders.EMPTY);
+    }
+
+    /** API.md §A8: 429 {@code rate-limited} with {@code Retry-After} in seconds. */
+    @ExceptionHandler(RateLimitExceeded.class)
+    ResponseEntity<Object> rateLimited(RateLimitExceeded problem, HttpServletRequest request) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.RETRY_AFTER, String.valueOf(problem.retryAfterSeconds()));
+        return respond(problems.of(problem.type(), problem.safeDetail(), request.getRequestURI(),
+                problem.extensions()), headers);
     }
 
     /** Spring Security handles these in its filters; never turn them into a 500 here. */

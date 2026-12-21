@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import com.weddingflow.platform.ratelimit.RateLimitExceeded;
 import com.weddingflow.shared.ProblemType;
 
 /**
@@ -33,6 +34,13 @@ public class ProblemResponseWriter {
     public void write(HttpServletRequest request, HttpServletResponse response, ProblemType type, String detail)
             throws IOException {
         write(request, response, type, detail, Map.of());
+    }
+
+    /** API.md §A8: 429 {@code rate-limited} with {@code Retry-After}, for filters. */
+    public void writeRateLimited(HttpServletRequest request, HttpServletResponse response, long retryAfterSeconds)
+            throws IOException {
+        response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(Math.max(1, retryAfterSeconds)));
+        write(request, response, ProblemType.RATE_LIMITED, RateLimitExceeded.DETAIL);
     }
 
     public void write(HttpServletRequest request, HttpServletResponse response, ProblemType type, String detail,
