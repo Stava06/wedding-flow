@@ -38,6 +38,9 @@ import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.seating.internal.ai.SeatingAdvisor;
 import com.weddingflow.seating.internal.ai.SeatingAiProperties;
 import com.weddingflow.seating.internal.domain.FamilySeating;
+import com.weddingflow.seating.internal.domain.SeatingTable;
+import com.weddingflow.seating.internal.domain.TableFields;
+import com.weddingflow.seating.internal.domain.TableNames;
 import com.weddingflow.seating.internal.domain.suggest.SeatingChecker;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
 import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
@@ -46,6 +49,7 @@ import com.weddingflow.seating.internal.persistence.SeatingSql;
 import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.PlanRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
+import com.weddingflow.seating.internal.persistence.SeatingTableRepository;
 import com.weddingflow.seating.internal.persistence.SuggestionSql;
 import com.weddingflow.seating.internal.persistence.SuggestionSql.Status;
 import com.weddingflow.seating.internal.persistence.SuggestionSql.SuggestionRow;
@@ -93,11 +97,14 @@ public class SeatingSuggestionService {
     private final Clock clock;
     private final Duration staleAfter;
     private final FamilyRule family;
+    private final TableNaming naming;
+    private final SeatingTableRepository tableRepository;
 
     SeatingSuggestionService(WeddingAccess access, SuggestionSql suggestions, SeatingSql sql, GuestSeating guests,
                              SeatingAttendance attendance, SeatingAdvisor advisor, SuggestionRunner runner,
                              RateLimiter limits, AuditLog audit, JsonMapper json, Clock clock,
-                             SeatingAiProperties properties, FamilyRule family) {
+                             SeatingAiProperties properties, FamilyRule family, TableNaming naming,
+                             SeatingTableRepository tableRepository) {
         this.access = access;
         this.suggestions = suggestions;
         this.sql = sql;
@@ -111,20 +118,42 @@ public class SeatingSuggestionService {
         this.clock = clock;
         this.staleAfter = properties.staleAfter();
         this.family = family;
+        this.naming = naming;
+        this.tableRepository = tableRepository;
     }
 
-    /** A suggestion as the API shows it; {@code draft} is set for READY and APPLIED. */
+    /**
+     * A suggestion as the API shows it; {@code draft} is set for READY and APPLIED.
+     *
+     * @param tableNumbers     every table's number: the plan's, then the draft's added ones (D-115)
+     * @param addedTableNames  the added tables' automatic names (D-97), from the draft's guests there
+     */
     public record SuggestionView(SuggestionRow row, Status status, String errorCode, Optional<SuggestionDraft> draft,
                                  Map<UUID, Integer> tableNumbers, Map<UUID, UUID> currentTables,
-                                 boolean planChanged) {
+                                 boolean planChanged, Map<UUID, TableNames.Name> addedTableNames) {
+
+        public SuggestionView(SuggestionRow row, Status status, String errorCode, Optional<SuggestionDraft> draft,
+                              Map<UUID, Integer> tableNumbers, Map<UUID, UUID> currentTables, boolean planChanged) {
+            this(row, status, errorCode, draft, tableNumbers, currentTables, planChanged, Map.of());
+        }
     }
 
     public record SuggestionList(boolean available, List<SuggestionView> items) {
     }
 
-    /** @param skipped draft guests not seated, and why; @param unseated START_OVER: seats removed and not given back */
+    /**
+     * @param skipped         draft guests not seated, and why
+     * @param unseated        START_OVER: seats removed and not given back
+     * @param addedTables     D-115: the tables created (the draft's ids) with the numbers they got
+     * @param removedTables   D-115: the tables deleted, as they were (for an undo)
+     * @param capacityChanges D-115: the capacities raised, from what they were
+     */
     public record ApplyResult(UUID suggestionId, int seated, int unseated, List<SeatingChecker.Unplaced> skipped,
-                              boolean planChanged) {
+                              boolean planChanged, List<AddedTableResult> addedTables, List<TableRow> removedTables,
+                              List<SuggestionDraft.CapacityChange> capacityChanges) {
+    }
+
+    public record AddedTableResult(UUID tableId, int number, int capacity) {
     }
 
     public boolean available() {
@@ -217,12 +246,34 @@ public class SeatingSuggestionService {
         SuggestionDraft draft = json.readValue(row.result(), SuggestionDraft.class);
         List<TableRow> tables = sql.tables(wedding.value());
         List<AssignmentRow> seats = sql.assignments(wedding.value());
-        Map<UUID, Integer> numbers = tables.stream().collect(Collectors.toMap(TableRow::id, TableRow::number));
+        Map<UUID, Integer> numbers = new LinkedHashMap<>();
+        tables.forEach(t -> numbers.put(t.id(), t.number()));
+        draft.addedTables().forEach(t -> numbers.putIfAbsent(t.id(), t.number()));
         Map<UUID, UUID> current = new LinkedHashMap<>();
         seats.forEach(s -> current.put(s.guestId(), s.tableId()));
         boolean changed = row.status() == Status.READY
                 && !SuggestionModels.revision(tables, seats).equals(row.baseRevision());
-        return new SuggestionView(row, row.status(), row.errorCode(), Optional.of(draft), numbers, current, changed);
+        return new SuggestionView(row, row.status(), row.errorCode(), Optional.of(draft), numbers, current, changed,
+                addedNames(wedding, draft));
+    }
+
+    /** D-115, D-97: the added tables' automatic names from the draft's guests at them (computed, never stored). */
+    private Map<UUID, TableNames.Name> addedNames(WeddingId wedding, SuggestionDraft draft) {
+        if (draft.addedTables().isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Integer> numbers = new LinkedHashMap<>();
+        List<TableRow> rows = draft.addedTables().stream().map(t -> {
+            numbers.put(t.id(), t.number());
+            return new TableRow(t.id(), t.number(), null, t.capacity(), t.shape(), t.posX(), t.posY(), 0, false,
+                    null, null, 0, 0);
+        }).toList();
+        List<AssignmentRow> seats = draft.assignments().stream().filter(a -> numbers.containsKey(a.tableId()))
+                .map(a -> new AssignmentRow(a.guestId(), a.tableId(), numbers.get(a.tableId()), true, false, null,
+                        null))
+                .toList();
+        return naming.names(wedding, rows, seats,
+                guests.seatingGuests(wedding, seats.stream().map(a -> GuestId.of(a.guestId())).toList()));
     }
 
     /** A crashed run never finishes: past {@code stale-after} it reads as FAILED / TIMED_OUT (and the next create marks it). */
@@ -302,11 +353,39 @@ public class SeatingSuggestionService {
         fixedGuests.removeAll(details.keySet());
         Map<GuestId, SeatingGuest> all = new LinkedHashMap<>(details);
         all.putAll(guests.seatingGuests(wedding, fixedGuests));
+        List<SeatingModel.Table> slots = slotsFor(draft, tables);
         SeatingModel model = SuggestionModels.build(tables, sql.venueItems(wedding.value()), all, movable, fixed,
-                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()));
-        SeatingChecker.Outcome outcome = withFamilies(wedding, SeatingChecker.validate(model, proposed), fixed, all);
+                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots);
+        Map<UUID, Integer> capacities = new LinkedHashMap<>();
+        draft.capacityChanges().forEach(c -> capacities.put(c.tableId(), c.to()));
+        SeatingChecker.Proposal proposal = new SeatingChecker.Proposal(proposed,
+                slots.stream().map(SeatingModel.Table::id).toList(), capacities, new LinkedHashSet<>(draft.removedTableIds()));
+        SeatingChecker.Outcome outcome = withFamilies(wedding, model, SeatingChecker.validate(model, proposal), fixed,
+                all);
 
         suggestions.deleteAssignments(wedding.value(), unseat);                                    // L7
+        // D-115: the table changes, under the L6 locks of every table taken above (CONCURRENCY §4d).
+        List<TableRow> removedTables = tables.stream().filter(t -> outcome.removed().contains(t.id())).toList();
+        if (suggestions.deleteEmptyTables(wedding.value(), outcome.removed()) != removedTables.size()) {
+            throw new IllegalStateException("a table to remove wasn't empty under its lock");
+        }
+        List<AddedTableResult> added = new ArrayList<>();
+        List<SeatingTable> created = new ArrayList<>();
+        for (SeatingModel.Table slot : outcome.added()) {
+            int capacity = outcome.capacityOf(model, slot.id());
+            created.add(SeatingTable.create(slot.id(), wedding.value(), plan.id(), slot.number(),
+                    new TableFields(null, capacity, slot.shape(), slot.x(), slot.y(), false, 0), now));
+            added.add(new AddedTableResult(slot.id(), slot.number(), capacity));
+        }
+        tableRepository.saveAllAndFlush(created);                                                  // new L6 rows
+        List<SuggestionDraft.CapacityChange> raised = new ArrayList<>();
+        for (SeatingChecker.CapacityChange c : outcome.raised()) {
+            raised.add(new SuggestionDraft.CapacityChange(c.table(), c.from(), c.to(), c.reason()));
+            if (model.table(c.table()) != null
+                    && suggestions.raiseCapacity(wedding.value(), c.table(), c.from(), c.to(), now) == 0) {
+                throw new IllegalStateException("a capacity changed under its lock");
+            }
+        }
         for (Map.Entry<UUID, UUID> seat : outcome.placed().entrySet()) {
             try {
                 sql.insertAssignment(Ids.newId(), wedding.value(), plan.id(), seat.getValue(), seat.getKey(),   // L7
@@ -315,7 +394,10 @@ public class SeatingSuggestionService {
                 throw SeatingProblems.alreadySeated(seat.getKey());   // SEAT-4 backstop; can't happen under L6
             }
         }
-        family.flagInfantsAt(wedding, tables.stream().map(TableRow::id).toList());                 // D-111 flag, L6 held
+        List<UUID> touched = new ArrayList<>(tables.stream().map(TableRow::id)
+                .filter(t -> !outcome.removed().contains(t)).toList());
+        created.forEach(t -> touched.add(t.id()));
+        family.flagInfantsAt(wedding, touched);                                                    // D-111 flag, L6 held
         if (suggestions.markApplied(wedding.value(), id, ctx.userId().value(), now) == 0) {
             throw notReady(row.status());
         }
@@ -323,8 +405,32 @@ public class SeatingSuggestionService {
         audit.record(new AuditEntry(Optional.of(wedding), new Actor.User(ctx.userId()),
                 AuditAction.SEATING_SUGGESTION_APPLIED, Optional.of(new TargetRef("SEATING_SUGGESTION", id)),
                 new AuditDetails(Map.of("planId", plan.id()), Map.of("seated", outcome.placed().size(),
-                        "skipped", outcome.unplaced().size(), "unseated", unseated))));
-        return new ApplyResult(id, outcome.placed().size(), unseated, outcome.unplaced(), changed);
+                        "skipped", outcome.unplaced().size(), "unseated", unseated,
+                        "tablesAdded", added.size(), "tablesRemoved", removedTables.size(),
+                        "capacitiesRaised", raised.size()))));
+        return new ApplyResult(id, outcome.placed().size(), unseated, outcome.unplaced(), changed, added,
+                removedTables, raised);
+    }
+
+    /**
+     * D-115: the draft's added tables as the slots apply may open, under L5a: each keeps its number
+     * unless a table took it meanwhile (then the smallest free one), and no more of them than the
+     * venue's table limit leaves room for now ({@link TableService#MAX_TABLES}); the rest are left
+     * out, so their guests are skipped ({@code TABLE_GONE}).
+     */
+    private static List<SeatingModel.Table> slotsFor(SuggestionDraft draft, List<TableRow> tables) {
+        int room = Math.max(0, TableService.MAX_TABLES - tables.size());
+        Set<Integer> used = new HashSet<>(tables.stream().map(TableRow::number).toList());
+        List<SeatingModel.Table> out = new ArrayList<>();
+        for (SuggestionDraft.AddedTable t : draft.addedTables()) {
+            if (out.size() >= room) {
+                break;
+            }
+            int number = used.contains(t.number()) ? TableNumbers.free(used, 1).getFirst() : t.number();
+            used.add(number);
+            out.add(new SeatingModel.Table(t.id(), number, t.capacity(), t.shape(), t.posX(), t.posY(), false));
+        }
+        return out;
     }
 
     /**
@@ -332,9 +438,10 @@ public class SeatingSuggestionService {
      * may still be placed where no non-infant member of its household sits (its family not
      * attending, or a household too big for one table). Such infants are left out with
      * {@code RULE_CONFLICT}, judged against the seats after the apply (the fixed ones plus the
-     * placed ones). Runs under L6 on every table.
+     * placed ones); the outcome's table changes are settled again without them (D-115). Runs under
+     * L6 on every table.
      */
-    private SeatingChecker.Outcome withFamilies(WeddingId wedding, SeatingChecker.Outcome outcome,
+    private SeatingChecker.Outcome withFamilies(WeddingId wedding, SeatingModel model, SeatingChecker.Outcome outcome,
                                                 List<AssignmentRow> fixed, Map<GuestId, SeatingGuest> details) {
         Map<GuestId, UUID> after = new LinkedHashMap<>();
         fixed.forEach(a -> after.put(GuestId.of(a.guestId()), a.tableId()));
@@ -348,8 +455,7 @@ public class SeatingSuggestionService {
             return outcome;
         }
         Map<HouseholdId, List<FamilyMember>> families = family.families(wedding, households);
-        Map<UUID, UUID> placed = new LinkedHashMap<>(outcome.placed());
-        List<SeatingChecker.Unplaced> unplaced = new ArrayList<>(outcome.unplaced());
+        Map<UUID, UnplacedReason> dropped = new LinkedHashMap<>();
         for (Map.Entry<UUID, UUID> seat : outcome.placed().entrySet()) {
             SeatingGuest d = details.get(GuestId.of(seat.getKey()));
             if (d == null || d.ageGroup() != AgeGroup.INFANT) {
@@ -357,11 +463,10 @@ public class SeatingSuggestionService {
             }
             List<FamilyMember> members = families.getOrDefault(d.householdId(), List.of());
             if (!FamilySeating.infantMaySitAt(members, after, seat.getValue())) {
-                placed.remove(seat.getKey());
-                unplaced.add(new SeatingChecker.Unplaced(seat.getKey(), UnplacedReason.RULE_CONFLICT));
+                dropped.put(seat.getKey(), UnplacedReason.RULE_CONFLICT);
             }
         }
-        return new SeatingChecker.Outcome(placed, unplaced);
+        return outcome.without(model, dropped);
     }
 
     private static void requireReady(SuggestionRow row) {

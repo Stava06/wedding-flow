@@ -36,7 +36,22 @@ final class ReplyJson {
             for (JsonNode n : array(root, "tableNotes", usage)) {
                 notes.add(new AdvisorReply.TableNote(field(n, "table"), field(n, "why")));
             }
-            return new AdvisorReply(assignments, unplaced, notes, field(root, "summary"), usage);
+            List<String> newTables = new ArrayList<>();
+            for (JsonNode n : optionalArray(root, "newTables", usage)) {
+                newTables.add(n.isString() ? n.asString() : null);
+            }
+            List<String> removeTables = new ArrayList<>();
+            for (JsonNode n : optionalArray(root, "removeTables", usage)) {
+                removeTables.add(n.isString() ? n.asString() : null);
+            }
+            List<AdvisorReply.CapacityChange> capacities = new ArrayList<>();
+            for (JsonNode c : optionalArray(root, "capacityChanges", usage)) {
+                JsonNode value = c == null ? null : c.get("capacity");
+                capacities.add(new AdvisorReply.CapacityChange(field(c, "table"),
+                        value != null && value.canConvertToInt() && value.isIntegralNumber() ? value.asInt() : null));
+            }
+            return new AdvisorReply(assignments, unplaced, notes, field(root, "summary"), newTables, removeTables,
+                    capacities, usage);
         } catch (JacksonException e) {
             throw new AdvisorException(AdvisorFailure.AI_INVALID_OUTPUT, usage);
         }
@@ -45,6 +60,21 @@ final class ReplyJson {
     private static JsonNode array(JsonNode root, String name, AdvisorReply.Usage usage) {
         JsonNode node = root.get(name);
         if (node == null || !node.isArray()) {
+            throw new AdvisorException(AdvisorFailure.AI_INVALID_OUTPUT, usage);
+        }
+        return node;
+    }
+
+    /**
+     * D-115's arrays: a reply that leaves one out (a model that ignored the newer schema fields)
+     * proposes no such change; one that isn't an array is invalid.
+     */
+    private static JsonNode optionalArray(JsonNode root, String name, AdvisorReply.Usage usage) {
+        JsonNode node = root.get(name);
+        if (node == null || node.isNull()) {
+            return tools.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+        }
+        if (!node.isArray()) {
             throw new AdvisorException(AdvisorFailure.AI_INVALID_OUTPUT, usage);
         }
         return node;

@@ -41,8 +41,10 @@ import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
  *     [-Dweddingflow.local-llm.think=true] [-Dweddingflow.local-llm.runs=2] \
  *     [-Dweddingflow.local-llm.base-url=http://localhost:11434] [-Dweddingflow.local-llm.model=qwen3:8b] \
  *     [-Dweddingflow.local-llm.max-tokens=8192] [-Dweddingflow.local-llm.num-ctx=16384] \
- *     [-Dweddingflow.local-llm.timeout-minutes=8]
+ *     [-Dweddingflow.local-llm.timeout-minutes=8] [-Dweddingflow.local-llm.tables=5]
  * </pre>
+ * With {@code tables} below 8 the 62 guests don't fit, and the suggestion may add tables (D-115):
+ * six slots of 10 below the existing tables, which the AI sees as N1….
  * It prints the latency, whether the reply was the schema's JSON first time, and what the checker
  * had to repair; it asserts only that the checked outcome keeps every hard rule.
  */
@@ -113,7 +115,8 @@ class OllamaLocalRunTest {
         List<Table> tables = new ArrayList<>();
         int[][] positions = {{600, 100}, {100, 100}, {1100, 100}, {100, 500}, {1100, 500}, {100, 900}, {600, 900},
                 {1100, 900}};
-        for (int i = 0; i < positions.length; i++) {
+        int tableCount = Math.min(positions.length, Integer.getInteger("weddingflow.local-llm.tables", 8));
+        for (int i = 0; i < tableCount; i++) {
             tables.add(new Table(UUID.randomUUID(), i + 1, 10, TableShape.ROUND, positions[i][0], positions[i][1],
                     i == 0));
         }
@@ -133,7 +136,14 @@ class OllamaLocalRunTest {
         List<Pin> pins = List.of(
                 new Pin(new Subject(SubjectType.TAG, grandparents), tables.get(1).id(), null),
                 new Pin(new Subject(SubjectType.TAG, school), null, danceFloor.id()));
-        SeatingModel model = new SeatingModel(guests, tables, List.of(danceFloor), fixed, movable, rules, pins);
+        List<Table> slots = new ArrayList<>();
+        if (tableCount < positions.length) {
+            for (int i = 0; i < 6; i++) {
+                slots.add(new Table(UUID.randomUUID(), tableCount + 1 + i, 10, TableShape.ROUND, 100 + 500 * (i % 3),
+                        1300 + 400 * (i / 3), false));
+            }
+        }
+        SeatingModel model = new SeatingModel(guests, tables, List.of(danceFloor), fixed, movable, rules, pins, slots);
         return new Synthetic(model, "Seat the work colleagues together and the army friends together. "
                 + "Keep the groom's family close to the couple's table.");
     }
@@ -168,7 +178,7 @@ class OllamaLocalRunTest {
             double seconds = (System.nanoTime() - start) / 1e9;
             SuggestionPrompt.Mapped mapped = prompt.map(reply);
             List<String> rawViolations = SeatingChecker.violations(model, mapped.proposed());
-            SeatingChecker.Outcome outcome = SeatingChecker.repair(model, mapped.proposed());
+            SeatingChecker.Outcome outcome = SeatingChecker.repair(model, mapped.proposal());
             int changed = 0;
             for (Map.Entry<UUID, UUID> e : mapped.proposed().entrySet()) {
                 if (!e.getValue().equals(outcome.placed().get(e.getKey()))) {
@@ -185,9 +195,13 @@ class OllamaLocalRunTest {
                     mapped.droppedAliases(), rawViolations.size(), changed + added, changed, added,
                     outcome.placed().size(), outcome.unplaced().size(), mapped.tableNotes().size(),
                     mapped.summary().length());
+            System.out.printf("LOCAL-LLM   tables: proposed new=%s remove=%d capacities=%s -> added=%d removed=%d "
+                            + "raised=%s%n", mapped.newTables().size(), mapped.removals().size(),
+                    mapped.capacities().values(), outcome.added().size(), outcome.removed().size(),
+                    outcome.raised().stream().map(c -> c.from() + "->" + c.to() + " " + c.reason()).toList());
             rawViolations.stream().limit(10).forEach(v -> System.out.println("LOCAL-LLM   raw violation: "
                     + v.replaceAll("[0-9a-f]{8}-[0-9a-f-]{27}", "<id>")));
-            assertThat(SeatingChecker.violations(model, outcome.placed())).isEmpty();
+            assertThat(SeatingChecker.violations(model, outcome)).isEmpty();
         }
     }
 }

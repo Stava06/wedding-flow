@@ -112,9 +112,9 @@ export class FakeSeatingAi {
   }
 
   private view(stored: Stored): SeatingSuggestion {
-    const { id, status, mode, errorCode, summary, assignments, unplaced, tableNotes, repaired, createdAt, finishedAt, appliedAt } = stored;
+    const { id, status, mode, errorCode, summary, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, createdAt, finishedAt, appliedAt } = stored;
     const planChanged = status === 'READY' && stored.fingerprint !== this.fingerprint();
-    return { id, status, mode, errorCode, summary, planChanged, assignments, unplaced, tableNotes, repaired, createdAt, finishedAt, appliedAt };
+    return { id, status, mode, errorCode, summary, planChanged, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, createdAt, finishedAt, appliedAt };
   }
 
   handle(context: SeatingRequestContext): Reply | undefined {
@@ -207,6 +207,9 @@ export class FakeSeatingAi {
         unplaced: [],
         tableNotes: [],
         repaired: 0,
+        addedTables: [],
+        removedTableIds: [],
+        capacityChanges: [],
         createdAt: NOW,
         finishedAt: null,
         appliedAt: null,
@@ -266,7 +269,7 @@ export class FakeSeatingAi {
         seated += 1;
       }
       Object.assign(stored, { status: 'APPLIED', appliedAt: NOW });
-      return { status: 200, body: { suggestionId: stored.id, seated, unseated: Math.max(0, unseated - seated), skipped, planChanged: changed } };
+      return { status: 200, body: { suggestionId: stored.id, seated, unseated: Math.max(0, unseated - seated), skipped, planChanged: changed, addedTables: [], removedTables: [], capacityChanges: [] } };
     }
     return undefined;
   }

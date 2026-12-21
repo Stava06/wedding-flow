@@ -60,6 +60,9 @@ function suggestion(overrides: Partial<SeatingSuggestion> = {}): SeatingSuggesti
     unplaced: [],
     tableNotes: [{ tableId: T1, tableNumber: 1, note: 'A family table.' }],
     repaired: 1,
+    addedTables: [],
+    removedTableIds: [],
+    capacityChanges: [],
     createdAt: new Date().toISOString(),
     finishedAt: new Date().toISOString(),
     appliedAt: null,
@@ -289,7 +292,7 @@ describe('suggest, review and apply (D-103)', () => {
         }),
       );
     });
-    api.routes.set(`POST ${BASE}/seating/suggestions/${S1}/apply`, () => json({ suggestionId: S1, seated: 1, unseated: 0, skipped: [{ guestId: DAN, reason: 'NO_ROOM' }], planChanged: true }));
+    api.routes.set(`POST ${BASE}/seating/suggestions/${S1}/apply`, () => json({ suggestionId: S1, seated: 1, unseated: 0, skipped: [{ guestId: DAN, reason: 'NO_ROOM' }], planChanged: true, addedTables: [], removedTables: [], capacityChanges: [] }));
     const { router } = renderApp(PAGE);
     expect(await screen.findByRole('radio', { name: 'Fill empty seats' })).toBeChecked();
     expect(screen.getByRole('heading', { name: /Create a draft/ }).closest('li')).toHaveAttribute('aria-current', 'step');

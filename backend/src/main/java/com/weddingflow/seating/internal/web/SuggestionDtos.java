@@ -1,7 +1,9 @@
 package com.weddingflow.seating.internal.web;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -16,7 +18,10 @@ import com.weddingflow.seating.internal.app.SeatingSuggestionService.ApplyResult
 import com.weddingflow.seating.internal.app.SeatingSuggestionService.SuggestionList;
 import com.weddingflow.seating.internal.app.SeatingSuggestionService.SuggestionView;
 import com.weddingflow.seating.internal.app.SuggestionDraft;
+import com.weddingflow.seating.internal.domain.TableNames;
+import com.weddingflow.seating.internal.domain.TableShape;
 import com.weddingflow.seating.internal.domain.VenueItemKind;
+import com.weddingflow.seating.internal.domain.suggest.SeatingChecker.RaiseReason;
 import com.weddingflow.seating.internal.domain.suggest.RuleKind;
 import com.weddingflow.seating.internal.domain.suggest.SubjectType;
 import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
@@ -163,6 +168,38 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, maxLength = 300) String note) {
     }
 
+    @Schema(name = "SeatingSuggestionAddedTable",
+            description = "D-115: a table the draft adds, at the plan's default size unless raised (then also in "
+                    + "capacityChanges); automatically named. Its tableId becomes the real table's id on apply")
+    record AddedTableResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The number it gets on apply, unless "
+                    + "another table took it meanwhile") int number,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Automatic (D-97), from the draft's guests")
+            String name,
+            @Schema(requiredMode = RequiredMode.REQUIRED, allowableValues = {"GROUPS", "NUMBER"}) String nameSource,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<String> nameGroups,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30",
+                    description = "Seats after any raise") int capacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED) TableShape shape,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int posX,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int posY) {
+    }
+
+    @Schema(name = "SeatingSuggestionCapacityChange",
+            description = "D-115: a raised capacity, never lowered, at most 30, only as many seats as the draft uses")
+    record CapacityChangeResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "A plan table or an added one") UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"},
+                    description = "Null when the table was deleted since") Integer tableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int from,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int to,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "FRIENDS_TABLE: a table from a tag, or households that share a tag; "
+                            + "HOUSEHOLD_TOGETHER: keeps a whole household with another household")
+            RaiseReason reason) {
+    }
+
     @Schema(name = "SeatingSuggestion",
             description = "PENDING → RUNNING → READY | FAILED; READY → APPLIED. The draft fields are set for READY "
                     + "and APPLIED only; poll getSeatingSuggestion every 2–3 s while PENDING or RUNNING.")
@@ -183,6 +220,14 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "Guests the rule checker removed from the AI's proposal or seated itself")
             int repaired,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-115: tables the draft adds; assignments may point at them")
+            List<AddedTableResponse> addedTables,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-115: empty tables the draft removes (never named, pinned or the couple's)")
+            List<UUID> removedTableIds,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-115: capacities the draft raises")
+            List<CapacityChangeResponse> capacityChanges,
             @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant finishedAt,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant appliedAt) {
@@ -198,8 +243,25 @@ final class SuggestionDtos {
             List<TableNoteResponse> notes = draft == null ? List.of() : draft.tableNotes().stream()
                     .map(n -> new TableNoteResponse(n.tableId(), v.tableNumbers().get(n.tableId()), n.note()))
                     .toList();
+            Map<UUID, Integer> raisedTo = new HashMap<>();
+            if (draft != null) {
+                draft.capacityChanges().forEach(c -> raisedTo.put(c.tableId(), c.to()));
+            }
+            List<AddedTableResponse> added = draft == null ? List.of() : draft.addedTables().stream()
+                    .map(t -> {
+                        TableNames.Name name = v.addedTableNames().getOrDefault(t.id(),
+                                new TableNames.Name("Table " + t.number(), TableNames.Source.NUMBER, List.of()));
+                        return new AddedTableResponse(t.id(), t.number(), name.display(), name.source().name(),
+                                name.groups(), raisedTo.getOrDefault(t.id(), t.capacity()), t.shape(), t.posX(),
+                                t.posY());
+                    }).toList();
+            List<CapacityChangeResponse> raised = draft == null ? List.of() : draft.capacityChanges().stream()
+                    .map(c -> new CapacityChangeResponse(c.tableId(), v.tableNumbers().get(c.tableId()), c.from(),
+                            c.to(), c.reason()))
+                    .toList();
             return new SeatingSuggestionResponse(v.row().id(), v.status().name(), v.row().mode(), v.errorCode(),
                     v.row().summary(), v.planChanged(), seats, unplaced, notes, draft == null ? 0 : draft.repaired(),
+                    added, draft == null ? List.of() : draft.removedTableIds(), raised,
                     v.row().createdAt(), v.row().finishedAt(), v.row().appliedAt());
         }
     }
@@ -236,6 +298,34 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) UnplacedReason reason) {
     }
 
+    @Schema(name = "AppliedSeatingSuggestionTable", description = "D-115: a table the apply created")
+    record AppliedAddedTableResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The draft's tableId") UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int number,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int capacity) {
+    }
+
+    @Schema(name = "AppliedSeatingSuggestionRemovedTable",
+            description = "D-115: a table the apply deleted, as it was (enough to create it again)")
+    record RemovedTableResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int number,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int capacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED) TableShape shape,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int posX,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int posY,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int rotation,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) UUID groupTagId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}) Integer groupIndex) {
+    }
+
+    @Schema(name = "AppliedSeatingSuggestionCapacityChange")
+    record AppliedCapacityChangeResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int from,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int to) {
+    }
+
     @Schema(name = "AppliedSeatingSuggestion")
     record AppliedSuggestionResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID suggestionId,
@@ -245,12 +335,24 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "Draft seats that no longer hold under the current plan, and why")
             List<SkippedResponse> skipped,
-            @Schema(requiredMode = RequiredMode.REQUIRED) boolean planChanged) {
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean planChanged,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-115: tables created")
+            List<AppliedAddedTableResponse> addedTables,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-115: tables deleted")
+            List<RemovedTableResponse> removedTables,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-115: capacities raised")
+            List<AppliedCapacityChangeResponse> capacityChanges) {
 
         static AppliedSuggestionResponse of(ApplyResult r) {
             return new AppliedSuggestionResponse(r.suggestionId(), r.seated(), r.unseated(),
                     r.skipped().stream().map(s -> new SkippedResponse(s.guest(), s.reason())).toList(),
-                    r.planChanged());
+                    r.planChanged(),
+                    r.addedTables().stream().map(t -> new AppliedAddedTableResponse(t.tableId(), t.number(),
+                            t.capacity())).toList(),
+                    r.removedTables().stream().map(t -> new RemovedTableResponse(t.id(), t.number(), t.capacity(),
+                            t.shape(), t.posX(), t.posY(), t.rotation(), t.groupTagId(), t.groupIndex())).toList(),
+                    r.capacityChanges().stream().map(c -> new AppliedCapacityChangeResponse(c.tableId(), c.from(),
+                            c.to())).toList());
         }
     }
 }

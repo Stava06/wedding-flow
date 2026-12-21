@@ -257,8 +257,9 @@ class SeatingSuggestionIT extends AbstractPostgresIT {
 
     @Test
     void failuresAreReportedWithAClosedCode() throws Exception {
+        // D-115: with nobody to seat there is nothing to do, tables or not (a suggestion may add tables).
         UUID noTables = api.postJson(alice, path + "/suggestions", Map.of("mode", "FILL_EMPTY")).id();
-        assertThat(await(noTables).get("errorCode").asString()).isEqualTo("NO_TABLES");
+        assertThat(await(noTables).get("errorCode").asString()).isEqualTo("NOTHING_TO_SEAT");
 
         table(4);
         UUID nobody = api.postJson(alice, path + "/suggestions", Map.of("mode", "FILL_EMPTY")).id();

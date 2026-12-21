@@ -32,6 +32,11 @@ public final class Proximity {
         return tables.stream().filter(t -> distanceSquared(area, t) == best).map(Table::id).collect(Collectors.toSet());
     }
 
+    /** Whether the table is within {@link #NEAR_DISTANCE} of the area. */
+    static boolean within(Area area, Table table) {
+        return distanceSquared(area, table) <= NEAR_DISTANCE * NEAR_DISTANCE;
+    }
+
     /** Squared distance from the table's position to the nearest point of the area's rectangle. */
     static long distanceSquared(Area area, Table table) {
         long dx = Math.max(0, Math.max((long) area.x() - table.x(), (long) table.x() - (area.x() + (long) area.width())));

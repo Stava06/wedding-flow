@@ -8493,8 +8493,23 @@ components:
     AppliedSeatingSuggestion:
       type: object
       properties:
+        addedTables:
+          type: array
+          description: "D-115: tables created"
+          items:
+            $ref: "#/components/schemas/AppliedSeatingSuggestionTable"
+        capacityChanges:
+          type: array
+          description: "D-115: capacities raised"
+          items:
+            $ref: "#/components/schemas/AppliedSeatingSuggestionCapacityChange"
         planChanged:
           type: boolean
+        removedTables:
+          type: array
+          description: "D-115: tables deleted"
+          items:
+            $ref: "#/components/schemas/AppliedSeatingSuggestionRemovedTable"
         seated:
           type: integer
           format: int32
@@ -8513,11 +8528,96 @@ components:
           format: int32
           description: "START_OVER: seats removed and not given back"
       required:
+      - addedTables
+      - capacityChanges
       - planChanged
+      - removedTables
       - seated
       - skipped
       - suggestionId
       - unseated
+    AppliedSeatingSuggestionCapacityChange:
+      type: object
+      properties:
+        from:
+          type: integer
+          format: int32
+        tableId:
+          type: string
+          format: uuid
+        to:
+          type: integer
+          format: int32
+      required:
+      - from
+      - tableId
+      - to
+    AppliedSeatingSuggestionRemovedTable:
+      type: object
+      description: "D-115: a table the apply deleted, as it was (enough to create\
+        \ it again)"
+      properties:
+        capacity:
+          type: integer
+          format: int32
+        groupIndex:
+          type:
+          - integer
+          - "null"
+          format: int32
+        groupTagId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        number:
+          type: integer
+          format: int32
+        posX:
+          type: integer
+          format: int32
+        posY:
+          type: integer
+          format: int32
+        rotation:
+          type: integer
+          format: int32
+        shape:
+          type: string
+          enum:
+          - ROUND
+          - RECT
+      required:
+      - capacity
+      - groupIndex
+      - groupTagId
+      - id
+      - number
+      - posX
+      - posY
+      - rotation
+      - shape
+    AppliedSeatingSuggestionTable:
+      type: object
+      description: "D-115: a table the apply created"
+      properties:
+        capacity:
+          type: integer
+          format: int32
+        number:
+          type: integer
+          format: int32
+        tableId:
+          type: string
+          format: uuid
+          description: The draft's tableId
+      required:
+      - capacity
+      - number
+      - tableId
     AssignSeatRequest:
       type: object
       properties:
@@ -11443,6 +11543,11 @@ components:
         fields are set for READY and APPLIED only; poll getSeatingSuggestion every
         2–3 s while PENDING or RUNNING.
       properties:
+        addedTables:
+          type: array
+          description: "D-115: tables the draft adds; assignments may point at them"
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionAddedTable"
         appliedAt:
           type:
           - string
@@ -11452,6 +11557,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SeatingSuggestionSeat"
+        capacityChanges:
+          type: array
+          description: "D-115: capacities the draft raises"
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionCapacityChange"
         createdAt:
           type: string
           format: date-time
@@ -11476,6 +11586,13 @@ components:
         planChanged:
           type: boolean
           description: "READY only: tables or seats changed since the draft was made"
+        removedTableIds:
+          type: array
+          description: "D-115: empty tables the draft removes (never named, pinned\
+            \ or the couple's)"
+          items:
+            type: string
+            format: uuid
         repaired:
           type: integer
           format: int32
@@ -11503,19 +11620,109 @@ components:
           items:
             $ref: "#/components/schemas/SeatingSuggestionUnplaced"
       required:
+      - addedTables
       - appliedAt
       - assignments
+      - capacityChanges
       - createdAt
       - errorCode
       - finishedAt
       - id
       - mode
       - planChanged
+      - removedTableIds
       - repaired
       - status
       - summary
       - tableNotes
       - unplaced
+    SeatingSuggestionAddedTable:
+      type: object
+      description: "D-115: a table the draft adds, at the plan's default size unless\
+        \ raised (then also in capacityChanges); automatically named. Its tableId\
+        \ becomes the real table's id on apply"
+      properties:
+        capacity:
+          type: integer
+          format: int32
+          description: Seats after any raise
+          maximum: 30
+          minimum: 1
+        name:
+          type: string
+          description: "Automatic (D-97), from the draft's guests"
+        nameGroups:
+          type: array
+          items:
+            type: string
+        nameSource:
+          type: string
+          enum:
+          - GROUPS
+          - NUMBER
+        number:
+          type: integer
+          format: int32
+          description: "The number it gets on apply, unless another table took it\
+            \ meanwhile"
+        posX:
+          type: integer
+          format: int32
+        posY:
+          type: integer
+          format: int32
+        shape:
+          type: string
+          enum:
+          - ROUND
+          - RECT
+        tableId:
+          type: string
+          format: uuid
+      required:
+      - capacity
+      - name
+      - nameGroups
+      - nameSource
+      - number
+      - posX
+      - posY
+      - shape
+      - tableId
+    SeatingSuggestionCapacityChange:
+      type: object
+      description: "D-115: a raised capacity, never lowered, at most 30, only as many\
+        \ seats as the draft uses"
+      properties:
+        from:
+          type: integer
+          format: int32
+        reason:
+          type: string
+          description: "FRIENDS_TABLE: a table from a tag, or households that share\
+            \ a tag; HOUSEHOLD_TOGETHER: keeps a whole household with another household"
+          enum:
+          - FRIENDS_TABLE
+          - HOUSEHOLD_TOGETHER
+        tableId:
+          type: string
+          format: uuid
+          description: A plan table or an added one
+        tableNumber:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: Null when the table was deleted since
+        to:
+          type: integer
+          format: int32
+      required:
+      - from
+      - reason
+      - tableId
+      - tableNumber
+      - to
     SeatingSuggestionList:
       type: object
       properties:

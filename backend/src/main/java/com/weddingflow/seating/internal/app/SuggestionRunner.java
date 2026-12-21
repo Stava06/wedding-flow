@@ -159,7 +159,7 @@ public class SuggestionRunner implements DisposableBean {
             return;
         }
         SuggestionPrompt.Mapped mapped = prepared.prompt().map(reply);
-        SeatingChecker.Outcome outcome = SeatingChecker.repair(prepared.model(), mapped.proposed());
+        SeatingChecker.Outcome outcome = SeatingChecker.repair(prepared.model(), mapped.proposal());
         SuggestionDraft draft = draft(mapped, outcome);
         String result = json.writeValueAsString(draft);
         Integer updated = inWedding(wedding, () -> suggestions.markReady(wedding.value(), suggestion, result,
@@ -167,7 +167,8 @@ public class SuggestionRunner implements DisposableBean {
                 tokens(reply.usage().outputTokens()), clock.instant(), staleCutoff(clock.instant())));
         logUsage(suggestion, reply.usage(), "placed=" + outcome.placed().size() + " unplaced="
                 + outcome.unplaced().size() + " repaired=" + draft.repaired() + " droppedAliases="
-                + mapped.droppedAliases());
+                + mapped.droppedAliases() + " tablesAdded=" + outcome.added().size() + " tablesRemoved="
+                + outcome.removed().size() + " capacitiesRaised=" + outcome.raised().size());
         if (updated == null || updated == 0) {
             log.info("seating suggestion {} was discarded or timed out while running; result dropped", suggestion);
         }
@@ -203,18 +204,38 @@ public class SuggestionRunner implements DisposableBean {
             }
         }
         seats.stream().filter(s -> !movable.containsKey(s.guestId())).forEach(fixed::add);
-        if (tables.isEmpty()) {
-            return new Prepared(null, null, "NO_TABLES");
-        }
         if (movable.isEmpty()) {
             return new Prepared(null, null, "NOTHING_TO_SEAT");
         }
-        SeatingModel model = SuggestionModels.build(tables, sql.venueItems(wedding.value()), details, movable, fixed,
-                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()));
+        List<SeatingSql.VenueItemRow> items = sql.venueItems(wedding.value());
+        List<SeatingModel.Table> slots = SuggestionModels.slots(tables, items, slotCount(movable, details,
+                defaultCapacity(wedding)), defaultCapacity(wedding));
+        if (tables.isEmpty() && slots.isEmpty()) {
+            return new Prepared(null, null, "NO_TABLES");                // the venue's table limit leaves no room
+        }
+        SeatingModel model = SuggestionModels.build(tables, items, details, movable, fixed,
+                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots);
         Map<java.util.UUID, String> tagNames = guests.tagNames(wedding, SuggestionModels.tagIds(model));
         SuggestionPrompt prompt = SuggestionPrompt.build(model, row.mode(), tagNames,
                 suggestions.instructions(wedding.value()).orElse(null), json);
         return new Prepared(model, prompt, null);
+    }
+
+    private int defaultCapacity(WeddingId wedding) {
+        return sql.plan(wedding.value()).map(SeatingSql.PlanRow::defaultTableCapacity)
+                .orElse(SeatingPlanService.DEFAULT_TABLE_CAPACITY);
+    }
+
+    /**
+     * D-115: how many tables the suggestion may add at most (before the venue's limit): one per
+     * household to seat, plus the tables the seats would fill. Enough for any packing the checker
+     * can make (every unit fits one table of the default size, or is a single guest).
+     */
+    private static int slotCount(Map<UUID, Boolean> movable, Map<GuestId, SeatingGuest> details, int capacity) {
+        long households = movable.keySet().stream().map(g -> details.get(GuestId.of(g)))
+                .filter(java.util.Objects::nonNull).map(SeatingGuest::householdId).distinct().count();
+        long seats = movable.values().stream().filter(Boolean::booleanValue).count();
+        return (int) Math.min(Integer.MAX_VALUE, households + (seats + capacity - 1) / Math.max(1, capacity));
     }
 
     private static SuggestionDraft draft(SuggestionPrompt.Mapped mapped, SeatingChecker.Outcome outcome) {
@@ -238,7 +259,13 @@ public class SuggestionRunner implements DisposableBean {
                 repaired++;
             }
         }
-        return new SuggestionDraft(seats, unplaced, notes, mapped.droppedAliases(), repaired);
+        List<SuggestionDraft.AddedTable> added = outcome.added().stream()
+                .map(t -> new SuggestionDraft.AddedTable(t.id(), t.number(), t.capacity(), t.shape(), t.x(), t.y()))
+                .toList();
+        List<SuggestionDraft.CapacityChange> raised = outcome.raised().stream()
+                .map(c -> new SuggestionDraft.CapacityChange(c.table(), c.from(), c.to(), c.reason())).toList();
+        return new SuggestionDraft(seats, unplaced, notes, mapped.droppedAliases(), repaired, added,
+                outcome.removed(), raised);
     }
 
     private void finishFailed(WeddingId wedding, UUID suggestion, String code, AdvisorReply.Usage usage) {
