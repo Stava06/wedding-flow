@@ -38,3 +38,59 @@ describe('tokens.css', () => {
     expect(themedNames(explicit ?? new Map<string, string>())).toEqual(light);
   });
 });
+
+/** WCAG 2.2 relative luminance of a `#rrggbb` color. */
+function luminance(hex: string): number {
+  const channels = [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16) / 255);
+  const [r = 0, g = 0, b = 0] = channels.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (high + 0.05) / (low + 0.05);
+}
+
+const BACKGROUNDS = ['bg-app', 'bg-canvas', 'bg-surface', 'bg-sunken', 'bg-selected'];
+const STATUS = ['success', 'warning', 'danger', 'info'];
+
+/** DESIGN_TOKENS §1.3: every pair a screen uses, with its WCAG threshold (text 4.5, non-text 3). */
+type Pair = readonly [foreground: string, background: string, needed: number];
+const PAIRS: Pair[] = [
+  ...BACKGROUNDS.flatMap((bg): Pair[] => [
+    ['text-primary', bg, 4.5],
+    ['text-secondary', bg, 4.5],
+    ['text-accent', bg, 4.5],
+    // Every background a control can sit on is paired with the control boundary and the focus ring.
+    ['border-strong', bg, 3],
+    ['focus-ring', bg, 3],
+  ]),
+  ['text-on-accent', 'action-primary', 4.5],
+  ['text-on-accent', 'action-primary-hover', 4.5],
+  ['text-on-danger', 'action-danger', 4.5],
+  ['readonly-banner-text', 'readonly-banner-bg', 4.5],
+  ['text-primary', 'readonly-banner-bg', 4.5],
+  ...STATUS.flatMap((status): Pair[] => [
+    [`status-${status}-text`, 'bg-app', 4.5],
+    [`status-${status}-text`, 'bg-canvas', 4.5],
+    [`status-${status}-text`, 'bg-surface', 4.5],
+    [`status-${status}-text`, `status-${status}-subtle`, 4.5],
+    ['text-primary', `status-${status}-subtle`, 4.5],
+    ['border-strong', `status-${status}-subtle`, 3],
+  ]),
+  ['action-primary', 'bg-selected', 3],
+  ['status-warning-text', 'bg-sunken', 3],
+];
+
+describe('contrast (WCAG 2.2 AA, DESIGN_TOKENS §1.3)', () => {
+  const themes = { light: lightBlock(tokens), dark: darkBlocks(tokens)[0] ?? new Map<string, string>() };
+  for (const [theme, block] of Object.entries(themes)) {
+    it.each(PAIRS)(`${theme}: %s on %s reaches %d:1`, (foreground, background, needed) => {
+      const fg = block.get(`--wf-color-${foreground}`);
+      const bg = block.get(`--wf-color-${background}`);
+      expect(fg, foreground).toMatch(/^#[0-9a-f]{6}$/);
+      expect(bg, background).toMatch(/^#[0-9a-f]{6}$/);
+      expect(contrast(fg ?? '', bg ?? '')).toBeGreaterThanOrEqual(needed);
+    });
+  }
+});
