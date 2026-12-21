@@ -17,7 +17,7 @@ import {
 import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingTable, VenueItem } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
-import { applyPlacement, GRID_STEP, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
+import { applyPlacement, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
 import { primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -91,27 +91,6 @@ class RemoteChangeTracker {
     if (after !== undefined && tableSignature(after) === tableSignature(old)) return undefined;
     return { before: old, after };
   }
-}
-
-/**
- * The canvas grid cell of each table, from `posX`/`posY` (GRID_STEP apart). A table whose cell is
- * already taken, or that lies off the grid, is placed by the browser in the next free cell.
- */
-function canvasCells(tables: readonly SeatingTable[]): Map<string, { gridColumnStart: number; gridRowStart: number } | undefined> {
-  const taken = new Set<string>();
-  const cells = new Map<string, { gridColumnStart: number; gridRowStart: number } | undefined>();
-  for (const table of tables) {
-    const column = Math.round(table.posX / GRID_STEP) + 1;
-    const row = Math.round(table.posY / GRID_STEP) + 1;
-    const cell = `${String(column)},${String(row)}`;
-    if (column < 1 || row < 1 || taken.has(cell)) {
-      cells.set(table.id, undefined);
-    } else {
-      taken.add(cell);
-      cells.set(table.id, { gridColumnStart: column, gridRowStart: row });
-    }
-  }
-  return cells;
 }
 
 function useMediaQuery(query: string): boolean {
@@ -214,14 +193,14 @@ function groupResultText(t: ReturnType<typeof useI18n>['t'], labels: TableLabels
  * unseated by drag and drop, or by the chip's menu (keyboard and single pointer, 2.5.7). Placements
  * are optimistic; every rejection is explained inline, announced and the plan refetched. Polls every
  * 10 s, paused while a drag, a menu or a dialog is open, or a map move is unsaved; a poll that changed
- * the focused table is announced. Three views (`?view=canvas|list|map`): the canvas places the table
- * cards roughly by position (1024 px and wider, the default there); the list stacks them by number
+ * the focused table is announced. Three views (`?view=canvas|list|map`): the canvas shows the table
+ * cards in number order, wrapped to the width (1024 px and wider, the default there; D-109); the list stacks them by number
  * (the only view below 1024 px); the floor map (D-99) draws the hall with the venue items, and
  * editors move tables and items there. Tables are labelled by number everywhere (D-98). VIEWERs (and
  * read-only weddings, and screens under 768 px) see the plan without edit controls.
  */
 export function SeatingPage() {
-  const { t, locale, direction } = useI18n();
+  const { t, locale } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
   const queryClient = useQueryClient();
   const announce = useAnnounce();
@@ -490,6 +469,9 @@ export function SeatingPage() {
             editTable: (table) => {
               setDialog({ kind: 'edit', table });
             },
+            deleteTable: (table) => {
+              setDialog({ kind: 'delete', table });
+            },
             pause,
             canAddItem: (venueItems?.length ?? 0) < VENUE_ITEMS_MAX,
           },
@@ -519,8 +501,6 @@ export function SeatingPage() {
   const capacity = tables.reduce((sum, table) => sum + table.capacity, 0);
   // The plan also lists household members who haven't answered (D-100); they don't wait for a seat yet.
   const seatTakers = value.plan.guests.filter((guest) => (guest.rsvpStatus !== 'NO_ANSWER' || guest.tableId !== null) && takesSeat(guest)).length;
-  const cells = canvasCells(tables);
-  const canvasColumns = Math.max(1, ...[...cells.values()].map((cell) => cell?.gridColumnStart ?? 1));
   const base = `/weddings/${wedding.id}/seating`;
   const refetchTables = async () => {
     await refetchSeating();
@@ -663,20 +643,16 @@ export function SeatingPage() {
                   )}
                 </div>
               ) : view === 'canvas' ? (
-                // The canvas keeps the tables' physical positions, not mirrored in RTL (ACCESSIBILITY_AND_I18N
-                // §3.3); each card's content still follows the locale. DOM (focus) order stays by number.
-                // Focusable, because it scrolls sideways when the room is wider than the screen.
+                // The canvas is a board of table cards in number order that wraps to the width (D-109); the
+                // physical layout lives on the floor map (D-99). It follows the reading direction like the list.
                 <div
                   role="region"
                   aria-label={t('seating.view.canvasLabel')}
-                  tabIndex={0}
-                  dir="ltr"
                   data-view="canvas"
-                  className="grid gap-3 overflow-x-auto pb-1"
-                  style={{ gridTemplateColumns: `repeat(${String(canvasColumns)}, minmax(14rem, 1fr))` }}
+                  className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] items-start gap-3"
                 >
                   {tables.map((table) => (
-                    <div key={table.id} dir={direction} style={cells.get(table.id)} className="min-w-0">
+                    <div key={table.id} className="min-w-0">
                       <TableCard table={table} openDialog={setDialog} />
                     </div>
                   ))}
