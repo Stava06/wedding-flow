@@ -42,7 +42,7 @@ CREATE UNIQUE INDEX uq_relation_type_name ON guest.relation_type (wedding_id, lo
 --   relation_type_id  an owner-defined relation type of the same wedding (composite FK). At most
 --                     one of relation and relation_type_id is set; the guest's effective category
 --                     is coalesce(relation, relation_type.category). Deleting a type first turns
---                     its guests into the type's built-in category (GuestSql.deleteRelationType);
+--                     its guests into the type's built-in category (GuestRelationSql.deleteRelationType);
 --                     the FK's SET NULL (relation_type_id) is only the backstop for a race.
 --   closeness         IMMEDIATE / EXTENDED / ACQUAINTANCE; NULL = not set.
 -- ---------------------------------------------------------------------------------------------

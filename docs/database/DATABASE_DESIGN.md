@@ -267,6 +267,10 @@ Indexes: `UNIQUE (wedding_id, id)` (FK target and every scoped lookup); `(weddin
 | `phone` | text | yes | | E.164 check |
 | `notes` | text | yes | | `≤ 2000` |
 | `origin` | text | no | `'MANUAL'` | `IN ('MANUAL','IMPORT','PLUS_ONE')` (RSVP-4) |
+| `side` | text | yes | | `IN ('BRIDE','GROOM','BOTH')`; NULL = not set (**D-116**, V19) |
+| `relation` | text | yes | | `IN ('FAMILY','FRIENDS','WORK','OTHER')` (D-116) |
+| `relation_type_id` | uuid | yes | | FK→`relation_type(wedding_id, id)` `ON DELETE SET NULL (relation_type_id)`; `CHECK (relation IS NULL OR relation_type_id IS NULL)` (`ck_guest_relation_one`) (D-116) |
+| `closeness` | text | yes | | `IN ('IMMEDIATE','EXTENDED','ACQUAINTANCE')` (D-116) |
 | `name_key` | text | no | | normalized full name (GST-6), computed by the app |
 | `email_key`, `phone_key` | text | yes | | normalized email / digits-only phone (GST-6) |
 | `anonymized_at` | timestamptz | yes | | PRV-2/3 |
@@ -297,6 +301,23 @@ Indexes: `UNIQUE (wedding_id, id)` (FK target and every scoped lookup); `(weddin
 | `created_at` | timestamptz | |
 
 PK `(wedding_id, guest_id, tag_id)`; index `(wedding_id, tag_id)` for the tag filter and tag deletion. Cascades are intra-module and safe because nothing outside `guest` references these rows.
+
+- **D-116 (V19):** a guest's effective relation is `coalesce(relation, relation_type.category)`; the list's relation filter and the seating read use it. Partial index `(wedding_id, relation_type_id) WHERE relation_type_id IS NOT NULL` serves the type filter and a type's deletion. Side, relation and closeness aren't personal data on their own and stay on erasure (PRV-3); links go.
+
+#### `guest.relation_type` (GST-11, D-116, V19)
+`id` PK, `wedding_id` XFK→`wedding.wedding(id)`, `name text 1..50`, `category text IN ('FAMILY','FRIENDS','WORK','OTHER')` (the built-in relation the seating helpers treat its guests as), `version`, `created_at`, `updated_at`; `UNIQUE (wedding_id, id)`; unique index `uq_relation_type_name (wedding_id, lower(name))` → 409 `name-taken`. At most 50 per wedding and never named like a built-in code (both checked in Java under L1). Deleting a type first turns its guests' relation into the type's category (row locks on those guests, ascending id, version bump), then deletes it; the FK's `SET NULL` is only the backstop.
+
+#### `guest.guest_link` (GST-12, D-116, V19)
+| Column | Type | Null | Key / check |
+|---|---|---|---|
+| `id` | uuid | no | PK; U(`wedding_id`,`id`) |
+| `wedding_id` | uuid | no | XFK→`wedding.wedding(id)` |
+| `guest_a_id`, `guest_b_id` | uuid | no | FK→`guest(wedding_id, id)` `ON DELETE CASCADE` each; `CHECK (guest_a_id < guest_b_id)` (`ck_guest_link_order`: symmetric, stored once, no self-link) |
+| `label` | text | yes | `≤ 50`; couple-authored, never sent to the AI |
+| `version` | bigint | no | |
+| `created_at`, `updated_at` | timestamptz | no | |
+
+`UNIQUE (wedding_id, guest_a_id, guest_b_id)` (`uq_guest_link_pair` → 409 `conflict` `LINK_EXISTS`) also serves the links of a guest as `a`; index `(wedding_id, guest_b_id)` the links as `b`. At most 2,000 per wedding (Java, under L1). Pure link rows that nothing outside `guest` references, so the cascades are intra-module; an erasure (PRV-3) and the retention anonymization delete them explicitly.
 
 #### `guest.import_batch` (GST-5, GST-6, US-03, HLD §13.8)
 | Column | Type | Null | Default | Key / check |
