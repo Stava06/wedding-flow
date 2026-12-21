@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SeatingGuest, SeatingPlan, SeatingTable } from './generated/model';
 import { ApiProblemError } from './http/problem';
-import { applyPlacement, fits, gridCell, inventoryGroups, nextGridSpot, normalizeSearch, nudge, packedTableCount, placementRejection, snap, sortTables, tableFootprint, tableSizeStep, takesSeat, GRID_STEP } from './seating';
+import { applyPlacement, familyAt, fits, gridCell, infantsFollowing, inventoryGroups, nextGridSpot, normalizeSearch, nudge, packedTableCount, placementRejection, snap, sortTables, tableFootprint, tableSizeStep, takesSeat, GRID_STEP } from './seating';
 
 const guest = (guestId: string, overrides: Partial<SeatingGuest> = {}): SeatingGuest => ({
   guestId,
@@ -15,6 +15,8 @@ const guest = (guestId: string, overrides: Partial<SeatingGuest> = {}): SeatingG
   tableId: null,
   tableNumber: null,
   tags: [],
+  broughtByGuestId: null,
+  broughtByName: null,
   ...overrides,
 });
 const table = (id: string, overrides: Partial<SeatingTable> = {}): SeatingTable => ({
@@ -67,6 +69,44 @@ describe('seating helpers', () => {
     expect(moved.guests[0]?.tableId).toBe('t2');
     expect(applyPlacement(moved, 'a', null).tables.map((t) => t.seatsTaken)).toEqual([0, 0]);
     expect(applyPlacement(plan, 'i', 't1').tables[0]?.seatsTaken).toBe(0);
+  });
+
+  it('keeps an infant with their family (D-111): a seated infant counts no seat, and follows the last parent', () => {
+    const t1 = table('t1', { capacity: 10, seatsTaken: 1, assignments: [
+      { guestId: 'dana', tableId: 't1', tableNumber: 1, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null },
+      { guestId: 'baby', tableId: 't1', tableNumber: 1, takesSeat: false, needsAttention: false, attentionReason: null, attentionSince: null },
+    ] });
+    const plan: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, planVersion: 0, venueItems: [], tables: [t1, table('t2', { capacity: 10 })], guests: [
+      guest('dana', { tableId: 't1', tableNumber: 1 }),
+      guest('baby', { ageGroup: 'INFANT', needsSeat: false, tableId: 't1', tableNumber: 1 }),
+      guest('solo', { householdId: 'twins', ageGroup: 'INFANT', needsSeat: false }),
+    ] };
+    const [, baby, solo] = plan.guests;
+    if (baby === undefined || solo === undefined) throw new Error('seed');
+    expect(familyAt(plan, baby, 't1')).toBe(true);
+    expect(familyAt(plan, baby, 't2')).toBe(false);
+    expect(familyAt(plan, solo, 't2'), 'an infants-only household is exempt').toBe(true);
+    expect(infantsFollowing(plan, 'dana', 't1').map((g) => g.guestId)).toEqual(['baby']);
+    expect(infantsFollowing(plan, 'baby', 't1')).toEqual([]);
+
+    const moved = applyPlacement(plan, 'dana', 't2');
+    expect(moved.guests.find((g) => g.guestId === 'baby')?.tableId).toBe('t2');
+    expect(moved.tables.map((t) => t.seatsTaken)).toEqual([0, 1]);
+    expect(moved.tables[1]?.assignments.map((a) => a.guestId)).toEqual(['dana', 'baby']);
+    const unseated = applyPlacement(plan, 'dana', null);
+    expect(unseated.guests.find((g) => g.guestId === 'baby')?.tableId).toBeNull();
+    expect(unseated.tables[0]?.assignments).toEqual([]);
+  });
+
+  it('explains infant-without-family with the household and the table (D-111)', () => {
+    const tables = (id: string) => (id === 't4' ? 'Table 4' : undefined);
+    const households = (id: string) => (id === 'h1' ? 'The Cohens' : undefined);
+    const error = conflict('INFANT_WITHOUT_FAMILY', { guestId: 'g', householdId: 'h1', tableId: 't4' });
+    expect(placementRejection(error, 'Dana', tables, false, households)).toEqual({
+      key: 'seating.error.infantWithoutFamily',
+      values: { guest: 'Dana', household: 'The Cohens', table: 'Table 4' },
+    });
+    expect(placementRejection(error, 'Dana', tables)?.key).toBe('seating.error.infantWithoutFamilyUnknown');
   });
 
   it('explains the seating 409s; a move whose guest is gone reads as a changed seat', () => {

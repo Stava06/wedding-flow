@@ -73,17 +73,17 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 |---|---|---|---|
 | P1 public per IP | all `/api/v1/public/**` | 60 / 1 per s | Coarse flood control for the RSVP page (a family behind one NAT fits comfortably) |
 | P2 failed lookups per IP | malformed, unknown, revoked or expired token (every cause of `invalid-invitation`) | **10 / 1 per min** (so 10 per 10 min sustained) | US-04, RSVP-7 (HLD §9.2 proposal). A 256-bit token makes guessing hopeless anyway; this bounds enumeration noise and log volume. Charged for **all** generic-404 causes, so the bucket doesn't distinguish them. While empty, every further **failed** lookup from that IP gets 429 instead of the 404 (US-04: "further requests get 429"); a **valid** link from that IP is still served, so guests behind one carrier-grade NAT address aren't locked out by somebody else's stale links (as built, pre-deploy hardening PR; was "every request" until then) |
-| P3 per token | `GET`/`PUT /public/rsvp` | **30 / 1 per 2 s** (30/min) | HLD §9.2 proposal. Stops a leaked link from being hammered |
+| P3 per token | `GET`/`PUT /public/rsvp` (household or personal link, D-106: each personal link is its own key) | **30 / 1 per 2 s** (30/min) | HLD §9.2 proposal. Stops a leaked link from being hammered |
 | P4 per token, writes | `PUT /public/rsvp` | 10 / 1 per 30 s | A household needs a few saves, not a stream |
 | L1 login start per IP | `/oauth2/authorization/**` | 20 / 1 per 6 s | Each hit writes a pre-auth session row (ADR-004 risks) |
 | L2 callback per IP | `/login/oauth2/code/**` | 20 / 1 per 6 s | Same |
 | U1 per user | all authenticated `/api/v1/**` | 600 / 10 per s | Protects the DB from a runaway client; far above polling needs (A-11). The read-only `…/search` POSTs (§A3) use U1 only, like the `GET` lists: they are reads, so no write bucket applies (the SPA debounces search-as-you-type) |
 | U2 invite acceptance failures | `acceptMemberInvite` failures, per user **and** per IP | 10 / 1 per 6 min | Generic `invalid-invite` (D-26) must not become an oracle |
 | W1 member invites per wedding | `createMemberInvite` | 20 / day (1 per 72 min) | The platform must not become a spam relay (THREAT_MODEL TM-A5) |
-| W2 sends per wedding | `sendInvitations` | 30 requests / h (1 per 2 min) | Provider quota (Resend 100/day, ADR-006) is the real cap; this stops click storms |
+| W2 sends per wedding | `sendInvitations` (household and personal sends alike, D-106) | 30 requests / h (1 per 2 min) | Provider quota (Resend 100/day, ADR-006) is the real cap; this stops click storms |
 | W3 uploads per user | `createImport` | 20 / h (1 per 3 min) | CPU-heavy parse (≤ 5 s per file) |
 | W4 export per user | `exportGuests` | 20 / h (1 per 3 min) | Bulk PII; also audited |
-| W5 reveal per user | `revealInvitationLink` | 300 / h (1 per 12 s) | "Copy link" for every household of a 180-household wedding in one sitting |
+| W5 reveal per user | `revealInvitationLink`, `revealPersonalInvitationLink` (one shared bucket, D-106) | 300 / h (1 per 12 s) | "Copy link" for every household of a 180-household wedding in one sitting |
 | W6 AI suggestions per wedding | `createSeatingSuggestion` | 10 / day (1 per 144 min) | Each run is a paid Claude call (D-101; THREAT_MODEL TM-D6). Charged after the access check, the feature check and the one-running check; refunded when a concurrent create wins the one-active index |
 
 **Status (slice 7.2, owner answer 2026-12-17, "Defer, track it (Recommended)"):** *(Superseded: enforced since the pre-deploy hardening PR, see "As built" below.)* no limiter exists yet, so W1 and U2 are not in slice 7.2; like L1/L2 they must be in place and tested **before any public deployment** (Phase 10). Until then `invalid-invite` stays generic for every cause (D-26), so it is no oracle, and invite tokens are 256-bit.
@@ -101,7 +101,7 @@ Framework behaviour was checked against official sources on 2026-12-16; citation
 - **U2:** `acceptMemberInvite`: each attempt **reserves** one token from the user's and the address's buckets at once (`tryConsumeAll`, all or nothing under one lock), so concurrent attempts can't overrun the budget (the first version peeked and charged afterwards, which let a parallel burst through). Either bucket empty → 429, even for a valid token, so `invalid-invite` stays no oracle (D-26). Only an `invalid-invite` keeps the token; a success or any other outcome refunds it.
 - **W1–W5:** in the service, after the access check (an outsider can't drain a wedding's bucket) and after the cheap validation, before any work: W1 per wedding before the invite is written; W2 per wedding inside the idempotent execution, so a replay of a stored response is free (the SPA's same-key retries, §A7); W3 per user after the 1 MB check, before the parse; W4 per user before the rows are read or audited; W5 per user before the decryption. A transient-error retry (LLD §7.2) of the same request can take a second token; accepted (rare, and at most 3).
 - **W6** (AI seating suggestion, D-101): per wedding in `SeatingSuggestionService.create`, after the access check, the feature check (`ai-suggestions-unavailable`) and the one-running check (`suggestion-in-progress`); refunded when the insert loses the one-active index to a concurrent create. Tested in `SeatingSuggestionIT` (10 then 429).
-- **Keys:** IP = `ClientAddress.key` (IPv4, or the IPv6 /64), user = `app_user.id`, wedding = `wedding.id`; P3/P4 = invitation id and token generation. No token or email is ever a key.
+- **Keys:** IP = `ClientAddress.key` (IPv4, or the IPv6 /64), user = `app_user.id`, wedding = `wedding.id`; P3/P4 = invitation id (or personal invitation id, D-106) and token generation. No token or email is ever a key.
 - **Key map:** per limit, ≤ 100k keys in access order; a key untouched for capacity × refill (when it is full again, so dropping it changes nothing) expires, and at the bound the least recently used key is evicted. The PR #60 behaviour (clearing the whole map when the idle sweep didn't get it under the bound, which reset every client's limits at once) is gone.
 - **Public body cap:** 32 KB on the bytes received, not only on `Content-Length`: a chunked body, or one with no length, is read up to 32 KB + 1 into memory before the token lookup; more → 413 `payload-too-large`.
 
@@ -362,6 +362,8 @@ type MoveGuestsRequest = { targetHouseholdId: UUID;
 ```
 Validation (DBD §4.3): household `displayName` 1–200, `notes` ≤ 2,000, `plusOneAllowance` 0–10; guest `firstName` 1–100, `lastName` ≤ 100, `notes` ≤ 2,000; `needsSeat` must be `true` for `ADULT`/`CHILD` (D-19; omitted → `true`, infants → `false`); tag `name` 1–50; `addTagIds ∩ removeTagIds = ∅`. Erased/anonymized guests and households are read-only except deletion (PATCH → 409 `code = ANONYMIZED`, type `conflict`).
 
+**D-106, plus-ones per person (V15):** `Guest`, `HouseholdMemberDetail` and `GuestListItem` gain `plusOneAllowance: number` (0–10), `broughtByGuestId: UUID | null` and `broughtByName: string | null` (the bringer's full name, for "Dana +1"); `SeatingGuest` gains `broughtByGuestId` and `broughtByName`. `createGuest`, `createHousehold` (`guests[]`) and `updateGuest` accept `plusOneAllowance`; above 0 only for an `ADULT` who isn't a `PLUS_ONE` (`ADULTS_ONLY`), else `OUT_OF_RANGE`. `updateGuest` lowering it below the plus-ones the guest already brought → 409 `conflict` (`code = ALLOWANCE_BELOW_PLUS_ONES`); a change takes the household's L3 first, like `updateHousehold`. The household's `plusOneAllowance` is now the **pool** for plus-ones nobody brought (existing plus-ones keep counting there), so its `ALLOWANCE_BELOW_PLUS_ONES` counts only unattributed plus-ones. `brought_by_guest_id` is set when the plus-one is named and never changes, except: `deleteGuest`/`bulkDeleteGuests` of the bringer make their plus-ones ordinary guests (origin `MANUAL`, bringer cleared, as D-38); `moveGuests` of a bringer moves their plus-ones along (re-checked under L3; they keep the attribution); a plus-one moved alone becomes `MANUAL` (D-38); erasing the bringer keeps the attribution (`broughtByName` then shows whatever the erasure left of the name). The export gains `guest_plus_one_allowance` and `brought_by` (export-only on import).
+
 ### B5. CSV import and export (GST-5/6/7, US-03)
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
@@ -403,6 +405,10 @@ type ImportResult = { householdsCreated: number; guestsCreated: number; tagsCrea
 | `revealInvitationLink` | `POST …/invitations/{invitationId}/link` | E · W | 200 `InvitationLink`, `no-store` | 409 `invitation-revoked`; 409 `wedding-not-planning`; 429 (W5) | POST so it's never prefetched or cached; decrypt in memory; audit `LINK_REVEALED` in the same (read-write) tx (HLD §9.1) | INV-5 |
 | `regenerateInvitationLink` | `POST …/invitations/{invitationId}/regenerate` | E · W | 200 `Invitation` | 409 `wedding-not-planning`; 409 `conflict` (`code = ANONYMIZED`: the link was removed for good by erasure, deletion, a move out or retention, D-77/D-80/D-83, PRV-2) | One `UPDATE` (new hash/ciphertext, `token_generation + 1`, clears `revoked_at`); cancels queued email, `SENDING → NOT_SENT` (LLD §3.4); waits for an in-flight RSVP on L2 (CONC §16). Audit `LINK_REGENERATED`. Reveal separately | INV-6 |
 | `revokeInvitationLink` | `POST …/invitations/{invitationId}/revoke` | E · W | 200 `Invitation` (also when already revoked) | — | Token columns nulled, `revoked_at` set; same cancellation; audit `LINK_REVOKED` | INV-6 |
+| `setPersonalLinks` | `PUT …/invitations/{invitationId}/personal-links`, body `{ enabled: boolean }` | E · W | 200 `Invitation` | 409 `wedding-not-planning` (turning it on); 400 `REQUIRED` | D-106. L2 on the household's invitation. On: eligible adults can get personal links (issued lazily). Off: every personal link of the household is deleted at once and its queued email cancelled; answers stay. Audit `PERSONAL_LINKS_ENABLED` / `PERSONAL_LINKS_DISABLED` | INV-10, INV-11 |
+| `revealPersonalInvitationLink` | `POST …/invitations/{invitationId}/personal/{guestId}/link` | E · W | 200 `InvitationLink`, `no-store` | 409 `invitation-revoked`; 409 `wedding-not-planning`; 409 `conflict` (`PERSONAL_LINKS_OFF`, `NOT_ELIGIBLE`); 429 (W5, shared with `revealInvitationLink`) | As `revealInvitationLink`. The person's first link is issued here (L2 held). Audit `LINK_REVEALED` (target `PERSONAL_INVITATION`) | INV-12 |
+| `regeneratePersonalInvitationLink` | `POST …/invitations/{invitationId}/personal/{guestId}/regenerate` | E · W | 200 `PersonalInvitation` | 409 `wedding-not-planning`; 409 `conflict` (`ANONYMIZED`, `PERSONAL_LINKS_OFF`, `NOT_ELIGIBLE`) | As `regenerateInvitationLink`, on the person's row (issues the first link when never issued). Audit `LINK_REGENERATED` | INV-12 |
+| `revokePersonalInvitationLink` | `POST …/invitations/{invitationId}/personal/{guestId}/revoke` | E · W | 200 `PersonalInvitation` (also when never issued or already revoked) | — | As `revokeInvitationLink`; no eligibility needed. Audit `LINK_REVOKED` | INV-12 |
 
 ```ts
 type InvitationDisplayState = 'NOT_SENT' | 'SENDING' | 'SENT' | 'FAILED' | 'OPENED' | 'RESPONDED' | 'REVOKED';
@@ -421,6 +427,16 @@ type RsvpSubmissionView = { id: UUID; submittedAt: Instant; tokenGeneration: num
 // D-57, D-67 (G-1): for a VIEWER caller, entries with field = 'dietaryNotes' are left out of `changes`
 ```
 No contact email or PII appears in `Invitation` beyond the household name; the token never appears except in `InvitationLink`. INV-9 reminders (should-have) will be `POST …/invitations/remind` with the same shape and `Idempotency-Key` rules as `sendInvitations`.
+
+**D-106, personal links (V16):** `Invitation` gains `personalLinks: boolean` and `personalInvitations: PersonalInvitation[]` (empty while the switch is off; one entry per eligible member, i.e. an un-erased `ADULT` who isn't a `PLUS_ONE`, whether or not their link was issued yet). `sendInvitations` takes `invitationIds` **and/or** `guestIds` (together 1..500; at least one non-empty): each `guestIds` entry sends that person's personal link to **their own** email address, issuing it when never issued; the response gains `queuedGuests: UUID[]`, and each `skipped` entry gains `guestId` (`null` for a household entry) and the reason `NOT_ELIGIBLE` (switch off, or the person isn't eligible). The idempotency fingerprint is unchanged when `guestIds` is empty, so old keys keep replaying. The personal email is enqueued as `inv:{personalInvitationId}:{requestId}` with `contentRef` = the personal invitation id (the queue needs no change). `RsvpSubmissionView` gains `personalGuestId: UUID | null` (whose personal link saved it), and `changes` may carry the field `broughtByGuestId`.
+
+```ts
+type PersonalInvitation = { id: UUID | null /* null until first issued */; guestId: UUID; firstName: string; lastName: string | null;
+  hasEmail: boolean; plusOneAllowance: number; displayState: InvitationDisplayState; deliveryStatus: 'NOT_SENT' | 'SENDING' | 'SENT' | 'FAILED';
+  lastSentAt: Instant | null; lastFailureCode: string | null; firstOpenedAt: Instant | null; lastRespondedAt: Instant | null;
+  revokedAt: Instant | null; tokenGeneration: number /* 0 until issued */; anonymized: boolean; attending: boolean | null };
+```
+D-44 is unchanged: the household counts as responded once any of its links (household or personal) saved, because a personal save also stamps the household invitation's `last_responded_at` (CONCURRENCY §5a). The dashboard queries didn't change.
 
 **Pre-deploy work (D-86, bulk send):** `sendInvitations` skips an invitation that is `FAILED` with `lastFailureCode = LINK_UNREADABLE` and reports it with the additive skip reason `LINK_UNREADABLE` (checked after `REVOKED`, before `NO_CONTACT_EMAIL`): another email would be cancelled the same way. `regenerateInvitationLink` moves such an invitation to `NOT_SENT` and clears `lastFailureCode`, so the new link can be sent; other `FAILED` invitations keep their state.
 
@@ -465,6 +481,15 @@ Validation: `mealOptionId` and `dietaryNotes` only when `attending` (DB CHECKs),
 - `PUT` validation codes: `REQUIRED`, `DUPLICATE_VALUE`, `ONLY_WHEN_ATTENDING`, `TOO_LONG` (notes > 500), `INVALID_CHARACTERS`, `MEAL_NOT_ACTIVE`, `TOO_MANY_PLUS_ONES`; `stale-rsvp` carries `currentRsvpVersion`, `rsvp-closed` carries `deadline`. A deferred FK failing at commit on the public path is `stale-rsvp`.
 - The `RSVP_CONFIRMATION` summary (D-18) lists each member's answer and meal; it has no link and no dietary notes. It is written in the wedding's language (A-09) and, from slice 7.9, carries the couple's `contactEmail` as `Reply-To` when set (D-85).
 
+**D-106, personal links (V16):** the token header is the same (`Authorization: Invitation <token>`); the definer lookup tries the household token, then `invitation.resolve_personal_invitation_token`. Every invalid cause stays byte-identical. The P3/P4 key is the personal invitation id and generation. On a personal link:
+- `RsvpPage.scope` is `PERSONAL` (`HOUSEHOLD` on a household link); `householdName` is the person's full name; `members` holds **only the person and the plus-ones they brought**, nothing about the rest of the family (PQ-106, decided by the owner: "Only themselves (Recommended)"); `plusOneAllowance` is the person's own allowance minus their erased plus-ones. Each member carries `plusOneAllowance` and `broughtByGuestId`.
+- `answers` must list exactly the person; a new plus-one is attributed to the person (`broughtByGuestId`, if sent, must be the person). Their plus-ones count against their own allowance (`TOO_MANY_PLUS_ONES`).
+- `rsvpVersion` is the personal link's own version. The save locks the **household invitation** first (L2), then checks the personal version (CONCURRENCY §5a).
+- The `RSVP_CONFIRMATION` email goes to the person's own email address (none → not sent), lists only them and their plus-ones, and coalesces per personal link.
+- `first_opened_at` is set on the link that was used.
+
+On the household link, `plusOnes[].broughtByGuestId` (optional, new plus-ones only) attributes a plus-one to a member, within that member's own allowance; unattributed plus-ones use the household's pool (`plusOneAllowance`, now the pool). A plus-one's bringer can't change (`UNKNOWN_VALUE`). The per-submission plus-one cap is 100.
+
 ### B8. Dashboard (DSH-1…4, DSH-6)
 
 | operationId | Method and path | Role · intent | Success | Tx / notes | Req |
@@ -495,7 +520,7 @@ type Dashboard = {
 - The figures come from one `REPEATABLE READ`, read-only snapshot, so they agree with each other (LLD §3.8). There is no cache (§A13 `no-store`, DSH-6): the SPA polls every 15 s (UX §6.4).
 - Problems: 401, 404 (not a member, unknown wedding), 503, 500. Every role and every status may read it. Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4). Its response shape is **deferred** with DSH-5 (UX gap G-6, §B10).
 
-### B9. Seating (SEAT-1…9, SEAT-11…17, SEAT-24…26, D-15, D-19, D-29, D-95…D-99, D-110)
+### B9. Seating (SEAT-1…9, SEAT-11…17, SEAT-25…27, D-15, D-19, D-29, D-95…D-99, D-110)
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
@@ -514,12 +539,12 @@ type Dashboard = {
 | `createVenueItem` | `POST …/seating/venue-items` | E · W | 201 `VenueItem` | 400 `LIMIT_REACHED` (> 30) | D-99. Plan created if needed; L5a for the cap. Width and height default per kind | SEAT-16 |
 | `updateVenueItem` | `PATCH …/seating/venue-items/{itemId}` (merge patch) | E · W | 200 `VenueItem` | 409 `stale-version` | Move, resize, relabel (`"label": null` clears it); `@Version` only | SEAT-15, SEAT-16 |
 | `deleteVenueItem` | `DELETE …/seating/venue-items/{itemId}` | E · W | 204 | — | | SEAT-16 |
-| `assignSeat` | `POST …/seating/assignments` | E · W | 201 `Assignment` | 409 `guest-not-attending` (SEAT-7); 409 `capacity-exceeded` (SEAT-5); 409 `guest-already-seated` (SEAT-4) | L2 `FOR SHARE` → L4 `FOR SHARE` → L6 → count → L7 insert (CONC §2, LLD §6.5). No version. A guest that moved household between the unlocked read and L4 re-runs the transaction (`ConcurrentMoveDetected`, LLD §7.2; after 3 attempts 503 `temporarily-unavailable`), *as built in slice 7.8* | SEAT-3…6, US-06 |
-| `moveSeat` | `PUT …/seating/assignments/{guestId}` | E · W | 200 `Assignment` | 409 `seat-changed` (`fromTableId` no longer true); 409 `capacity-exceeded`; 409 `guest-not-attending` | As assign, L6 on the destination only, conditional update `WHERE table_id = :from` (CONC §4) | SEAT-3, SEAT-5, US-06 |
-| `unassignSeat` | `DELETE …/seating/assignments/{guestId}[?fromTableId]` | E · W | 204 (also when not seated) | 409 `seat-changed` (seated at another table than `fromTableId`) | L7 delete; resolves a D-15 flag (there is no "dismiss", LLD §3.5). With `fromTableId` (D-110, used by undo) only the seat at that table is removed, so a partner's move isn't undone | SEAT-3, SEAT-7, SEAT-26 |
-| `resetSeating` | `POST …/seating/reset` | E · W | 200 `SeatingResetResult` | — | D-110: unseat everyone; `deleteTables: true` also deletes every table (venue items stay). L5a → L6 on every table, asc id (CONC §4e). Returns the removed seats and table definitions for undo. No plan → zeros, and no plan is created | SEAT-24 |
-| `resetSeatingByTag` | `POST …/seating/reset-by-tag` | E · W | 200 `SeatingResetResult` | 404 (tag not in this wedding) | D-110: unseat the guests with the tag; tables stay. L5a → one delete (CONC §4e) | SEAT-25 |
-| `restoreSeating` | `POST …/seating/restore` | E · W | 200 `RestoreSeatingResult` | 400 `LIMIT_REACHED` (> 150 tables) | D-110, the undo of a reset or a deleted table: re-creates `tables` (new ids, mapped in `tableIds`) and seats `assignments` in one transaction, L2 → L4 → L5a → L6 → L7 (CONC §4e). Seats that can't be restored are listed in `skipped`, not failed; a taken number gets the smallest free one (`renumbered`) | SEAT-26 |
+| `assignSeat` | `POST …/seating/assignments` | E · W | 201 `Assignment` | 409 `guest-not-attending` (SEAT-7); 409 `capacity-exceeded` (SEAT-5); 409 `guest-already-seated` (SEAT-4); 409 `infant-without-family` (an infant at a table where no non-infant member of its household sits, D-111) | L2 `FOR SHARE` → L4 `FOR SHARE` → L6 → count → L7 insert (CONC §2, LLD §6.5). No version. A guest that moved household between the unlocked read and L4 re-runs the transaction (`ConcurrentMoveDetected`, LLD §7.2; after 3 attempts 503 `temporarily-unavailable`), *as built in slice 7.8* | SEAT-3…6, US-06 |
+| `moveSeat` | `PUT …/seating/assignments/{guestId}` | E · W | 200 `Assignment` | 409 `seat-changed` (`fromTableId` no longer true); 409 `capacity-exceeded` (also when the infants who follow don't fit); 409 `guest-not-attending`; 409 `infant-without-family` (D-111) | As assign, with L4 on the household's infants too and L6 on the source and the destination (ascending), conditional update `WHERE table_id = :from`. When the mover is the household's last non-infant member at the source, the household's infants there move along in the same transaction (D-111, CONC §2a, §4) | SEAT-3, SEAT-5, US-06 |
+| `unassignSeat` | `DELETE …/seating/assignments/{guestId}[?fromTableId]` | E · W | 204 (also when not seated) | 409 `seat-changed` (seated at another table than `fromTableId`) | L7 delete; resolves a D-15 flag (there is no "dismiss", LLD §3.5). The household's last non-infant member at a table takes the household's infants there along (L6 on the table first; D-111, CONC §2a)  With `fromTableId` (D-110, used by undo) only the seat at that table is removed, so a partner's move isn't undone | SEAT-3, SEAT-7, SEAT-27 |
+| `resetSeating` | `POST …/seating/reset` | E · W | 200 `SeatingResetResult` | — | D-110: unseat everyone; `deleteTables: true` also deletes every table (venue items stay). L5a → L6 on every table, asc id (CONC §4e). Returns the removed seats and table definitions for undo. No plan → zeros, and no plan is created | SEAT-25 |
+| `resetSeatingByTag` | `POST …/seating/reset-by-tag` | E · W | 200 `SeatingResetResult` | 404 (tag not in this wedding) | D-110: unseat the guests with the tag, and the household infants that leaves without family at their table (D-111); tables stay. L5a → L6 on every table, asc id → one delete (CONC §4e) | SEAT-26 |
+| `restoreSeating` | `POST …/seating/restore` | E · W | 200 `RestoreSeatingResult` | 400 `LIMIT_REACHED` (> 150 tables) | D-110, the undo of a reset or a deleted table: re-creates `tables` (new ids, mapped in `tableIds`) and seats `assignments` in one transaction, L2 → L4 → L5a → L6 → L7 (CONC §4e). Seats that can't be restored are listed in `skipped`, not failed (an infant whose family isn't at the table: `INFANT_WITHOUT_FAMILY`, D-111; the family is seated first); a taken number gets the smallest free one (`renumbered`) | SEAT-27 |
 
 ```ts
 type SeatingPlan = { planId: UUID | null; defaultTableCapacity: number /* 10 before the plan exists */;
@@ -557,7 +582,8 @@ type DeleteEmptyTablesRequest = { tableIds: UUID[] };
 type CreateTablesFromHouseholdsRequest = { householdIds: UUID[]; capacity?: number; shape?: 'ROUND' | 'RECT' };
 type CreateTablesFromTagRequest = { tagId: UUID; capacity?: number; shape?: 'ROUND' | 'RECT' };
 type GroupTablesResult = { tables: SeatingTable[]; seatedGuestIds: UUID[]; skippedNotAttending: number;
-                           skippedAlreadySeated: number };
+                           skippedAlreadySeated: number;
+                           skippedInfantsWithoutFamily: number /* D-111 */ };
 type RenumberTablesRequest = { readingDirection?: 'LTR' | 'RTL'; rowTolerance?: number /* default 100 */ };
 type TableNumberList = { tables: { id: UUID; number: number; version: number }[] };
 type ResetSeatingRequest = { deleteTables?: boolean /* default false */ };
@@ -572,7 +598,7 @@ type RestoreSeatingRequest = { tables?: TableDefinition[] /* ≤ 150, distinct i
                                assignments?: SeatRef[] /* ≤ 3,000, one per guest; tableId existing or a tables[].id */ };
 type RestoreSeatingResult = { tables: SeatingTable[]; tableIds: { ref: UUID; id: UUID }[]; seatedGuestIds: UUID[];
                               skipped: { guestId: UUID; reason: 'GUEST_GONE' | 'NOT_ATTENDING' | 'SEATED_ELSEWHERE'
-                                         | 'TABLE_GONE' | 'TABLE_FULL' }[];
+                                         | 'TABLE_GONE' | 'TABLE_FULL' | 'INFANT_WITHOUT_FAMILY' }[];
                               renumbered: { ref: UUID; requested: number; number: number }[];
                               coupleTableDropped: boolean };
 type VenueItemKind = 'DANCE_FLOOR' | 'STAGE' | 'BAR' | 'ENTRANCE';
@@ -589,7 +615,7 @@ Validation (DBD §4.5): `name` 1–50 when given (names may repeat since D-97; V
 **Seating v2 (D-95…D-99, V13).**
 - **Numbers are visible everywhere (D-98).** Every response that returns a table carries `number`, and every seat reference carries it next to the table id: `Assignment.tableNumber`, `SeatingGuest.tableNumber`, `AttentionItem.tableNumber` and the guest list's `GuestListItem.tableNumber` (the `SEATING` facet badge's ref, §B4), so the SPA never needs an extra lookup. The guest-list export's `table` column is "Table <number> · <name>" (§B5).
 - **Automatic names (D-97)** are computed on every read from the seated guests' households, and from the tag a table was created from (`group_tag_id`, with its index when the group was split): one group "Cohen", two "Cohen & Levi", more "Cohen, Levi +2"; an empty table without a group is "Table <number>" with `nameSource: 'NUMBER'`, which the SPA localizes. Nothing is written when guests move, so moves take no extra lock and no table's version changes. `nameGroups` lets the SPA re-join the labels in the user's language.
-- **Group seating (D-96)** seats only guests who are attending and not seated yet; the others are counted in `skippedNotAttending`/`skippedAlreadySeated`. Packing is first-fit decreasing by seats needed; a household larger than the table size but ≤ 30 gets a table of its own sized to it. A concurrent `assignSeat` of one of the guests that commits first makes the whole request fail with `guest-already-seated` (all or nothing); a retry leaves that guest out.
+- **Group seating (D-96)** seats only guests who are attending and not seated yet; the others are counted in `skippedNotAttending`/`skippedAlreadySeated`. An infant is seated only with a non-infant member of its household who is seated with it (D-111); the others are counted in `skippedInfantsWithoutFamily`. Packing is first-fit decreasing by seats needed; a household larger than the table size but ≤ 30 gets a table of its own sized to it. A concurrent `assignSeat` of one of the guests that commits first makes the whole request fail with `guest-already-seated` (all or nothing); a retry leaves that guest out.
 - **Action endpoints answer 200** (`createTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `renumberTables`) like the other `POST …/<action>` operations (`moveGuests`, `bulkTagGuests`): they return a result for several resources, so there is no single `Location`.
 
 ### B9a. AI seating suggestion (SEAT-18…23, D-101…D-104)

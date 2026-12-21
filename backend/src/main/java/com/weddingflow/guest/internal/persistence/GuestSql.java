@@ -237,15 +237,64 @@ public class GuestSql {
                 .list();
     }
 
+    /** The household pool's plus-ones (D-106: those not brought by a member). */
     public int countPlusOnes(UUID wedding, UUID household) {
         return jdbc.sql("""
                 SELECT count(*) FROM guest.guest
                  WHERE wedding_id = :wedding AND household_id = :household AND origin = 'PLUS_ONE'
+                   AND brought_by_guest_id IS NULL
                 """)
                 .param("wedding", wedding)
                 .param("household", household)
                 .query(Integer.class)
                 .single();
+    }
+
+    /** D-106: the plus-ones this member brought (any state, erased ones included: they keep their slot). */
+    public int countPlusOnesOf(UUID wedding, UUID bringer) {
+        return jdbc.sql("""
+                SELECT count(*) FROM guest.guest
+                 WHERE wedding_id = :wedding AND brought_by_guest_id = :bringer
+                """)
+                .param("wedding", wedding)
+                .param("bringer", bringer)
+                .query(Integer.class)
+                .single();
+    }
+
+    /**
+     * D-106: the plus-ones brought by any of the given members, with their household (unlocked;
+     * a move re-reads them under L3, CONCURRENCY §7).
+     */
+    public Map<UUID, UUID> plusOnesOf(UUID wedding, Collection<UUID> bringers) {
+        Map<UUID, UUID> out = new LinkedHashMap<>();
+        jdbc.sql("""
+                SELECT id, household_id FROM guest.guest
+                 WHERE wedding_id = :wedding AND brought_by_guest_id = ANY (:bringers) ORDER BY id
+                """)
+                .param("wedding", wedding)
+                .param("bringers", ids(bringers))
+                .query(rs -> {
+                    out.put(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class));
+                });
+        return out;
+    }
+
+    /**
+     * D-106 (as D-38): before a bringer is deleted, the plus-ones it brought and that aren't deleted
+     * with it stay in the household as {@code MANUAL} guests, no longer anybody's plus-one. The
+     * caller holds the household's L3 (no plus-one can be added) and the bringers' L4.
+     */
+    public int detachPlusOnes(UUID wedding, Collection<UUID> bringers, Instant now) {
+        return jdbc.sql("""
+                UPDATE guest.guest
+                   SET origin = 'MANUAL', brought_by_guest_id = NULL, version = version + 1, updated_at = :now
+                 WHERE wedding_id = :wedding AND brought_by_guest_id = ANY (:bringers) AND id <> ALL (:bringers)
+                """)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("bringers", ids(bringers))
+                .update();
     }
 
     public int countMembers(UUID wedding, UUID household) {
@@ -303,10 +352,15 @@ public class GuestSql {
 
     // ---- guests ---------------------------------------------------------------------------------
 
+    /**
+     * {@code plusOneAllowance}, {@code broughtByGuestId} and {@code broughtByName} (the bringer's
+     * full name, "Dana Levi" for "Dana Levi +1") are D-106's; the name is {@code null} without a
+     * bringer.
+     */
     public record GuestRow(UUID id, UUID householdId, String householdName, String firstName, String lastName,
                            AgeGroup ageGroup, boolean needsSeat, String email, String phone, String notes,
                            GuestOrigin origin, boolean anonymized, long version, Instant createdAt,
-                           Instant updatedAt) {
+                           Instant updatedAt, int plusOneAllowance, UUID broughtByGuestId, String broughtByName) {
     }
 
     public enum GuestSort {
@@ -323,11 +377,13 @@ public class GuestSql {
     private static final String GUEST_COLUMNS = """
             SELECT g.id, g.household_id, h.display_name AS household_name, g.first_name, g.last_name, g.age_group,
                    g.needs_seat, g.email, g.phone, g.notes, g.origin, g.anonymized_at, g.version, g.created_at,
-                   g.updated_at
+                   g.updated_at, g.plus_one_allowance, g.brought_by_guest_id,
+                   CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END AS brought_by_name
             """;
     private static final String GUEST_FROM = """
               FROM guest.guest g
               JOIN guest.household h ON h.wedding_id = g.wedding_id AND h.id = g.household_id
+              LEFT JOIN guest.guest b ON b.wedding_id = g.wedding_id AND b.id = g.brought_by_guest_id
              WHERE g.wedding_id = :wedding
             """;
     private static final String GUEST_FILTER = """
@@ -402,6 +458,17 @@ public class GuestSql {
                         + " ORDER BY lower(g.last_name) ASC NULLS LAST, lower(g.first_name) ASC, g.id ASC")
                 .param("wedding", wedding)
                 .param("household", household)
+                .query((rs, row) -> guestRow(rs))
+                .list();
+    }
+
+    /** D-106: the members of several households, by household, last name, first name, id. */
+    public List<GuestRow> membersOf(UUID wedding, Collection<UUID> households) {
+        return jdbc.sql(GUEST_COLUMNS + GUEST_FROM
+                        + " AND g.household_id = ANY (:households)"
+                        + " ORDER BY g.household_id, lower(g.last_name) ASC NULLS LAST, lower(g.first_name) ASC, g.id ASC")
+                .param("wedding", wedding)
+                .param("households", ids(households))
                 .query((rs, row) -> guestRow(rs))
                 .list();
     }
@@ -565,12 +632,20 @@ public class GuestSql {
                 .list();
     }
 
-    /** GST-8, D-38: the guests join {@code target}; a moved plus-one becomes {@code MANUAL}. */
+    /**
+     * GST-8, D-38: the guests join {@code target}; a moved plus-one becomes {@code MANUAL}, unless
+     * its bringer moves in the same statement (D-106: a bringer's plus-ones move with it and stay
+     * its plus-ones; the caller adds them to {@code guests}). One statement, so the bringer FK
+     * ({@code fk_guest_brought_by}, checked at its end) holds.
+     */
     public int moveGuests(UUID wedding, Collection<UUID> guests, UUID target, Instant now) {
         return jdbc.sql("""
                 UPDATE guest.guest
                    SET household_id = :target,
-                       origin = CASE WHEN origin = 'PLUS_ONE' THEN 'MANUAL' ELSE origin END,
+                       origin = CASE WHEN origin = 'PLUS_ONE' AND (brought_by_guest_id IS NULL
+                                                                OR brought_by_guest_id <> ALL (:ids))
+                                     THEN 'MANUAL' ELSE origin END,
+                       brought_by_guest_id = CASE WHEN brought_by_guest_id = ANY (:ids) THEN brought_by_guest_id END,
                        version = version + 1, updated_at = :now
                  WHERE wedding_id = :wedding AND id = ANY (:ids)
                 """)
@@ -813,7 +888,7 @@ public class GuestSql {
     public record ExportRow(UUID guestId, UUID householdId, String household, String firstName, String lastName,
                             AgeGroup ageGroup, boolean needsSeat, String email, String phone, List<String> tags,
                             String householdEmail, String householdPhone, int plusOneAllowance, String notes,
-                            GuestOrigin origin) {
+                            GuestOrigin origin, int guestPlusOneAllowance, String broughtByName) {
     }
 
     public List<ExportRow> exportRows(UUID wedding) {
@@ -824,9 +899,12 @@ public class GuestSql {
                                JOIN guest.tag t ON t.wedding_id = gt.wedding_id AND t.id = gt.tag_id
                               WHERE gt.wedding_id = g.wedding_id AND gt.guest_id = g.id
                               ORDER BY lower(t.name), t.id) AS tags,
-                       h.contact_email, h.contact_phone, h.plus_one_allowance, g.notes, g.origin
+                       h.contact_email, h.contact_phone, h.plus_one_allowance, g.notes, g.origin,
+                       g.plus_one_allowance AS guest_plus_one_allowance,
+                       CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END AS brought_by_name
                   FROM guest.guest g
                   JOIN guest.household h ON h.wedding_id = g.wedding_id AND h.id = g.household_id
+                  LEFT JOIN guest.guest b ON b.wedding_id = g.wedding_id AND b.id = g.brought_by_guest_id
                  WHERE g.wedding_id = :wedding
                  ORDER BY lower(h.display_name), h.id, lower(g.last_name) NULLS LAST, lower(g.first_name), g.id
                 """)
@@ -835,7 +913,7 @@ public class GuestSql {
                         rs.getString(3), rs.getString(4), rs.getString(5), AgeGroup.valueOf(rs.getString(6)),
                         rs.getBoolean(7), rs.getString(8), rs.getString(9), strings(rs.getArray(10)),
                         rs.getString(11), rs.getString(12), rs.getInt(13), rs.getString(14),
-                        GuestOrigin.valueOf(rs.getString(15))))
+                        GuestOrigin.valueOf(rs.getString(15)), rs.getInt(16), rs.getString(17)))
                 .list();
     }
 
@@ -854,7 +932,8 @@ public class GuestSql {
                 AgeGroup.valueOf(rs.getString("age_group")), rs.getBoolean("needs_seat"), rs.getString("email"),
                 rs.getString("phone"), rs.getString("notes"), GuestOrigin.valueOf(rs.getString("origin")),
                 rs.getObject("anonymized_at") != null, rs.getLong("version"), instant(rs, "created_at"),
-                instant(rs, "updated_at"));
+                instant(rs, "updated_at"), rs.getInt("plus_one_allowance"), rs.getObject("brought_by_guest_id", UUID.class),
+                rs.getString("brought_by_name"));
     }
 
     private static List<String> strings(Array array) throws SQLException {

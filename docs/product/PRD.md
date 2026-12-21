@@ -164,7 +164,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | ID | Requirement | P |
 |---|---|---|
 | GST-1 | Create, read, update and delete households: display name, contact email, contact phone (optional, E.164), number of allowed extra guests (0–10), notes | M |
-| GST-2 | Create, read, update and delete guests within a household: first and last name, age group (`ADULT`/`CHILD`/`INFANT`), `needs_seat` (always true for adults and children; default false for infants), email and phone (optional), tags, notes | M |
+| GST-2 | Create, read, update and delete guests within a household: first and last name, age group (`ADULT`/`CHILD`/`INFANT`), `needs_seat` (always true for adults and children; default false for infants), email and phone (optional), tags, notes. **D-106:** an adult who isn't a plus-one may have an own plus-one allowance (0–10, "Dana +1"); each plus-one records who brought them, shown as "Dana +1" in the guest list, RSVP history, export and seating | M |
 | GST-3 | A guest list page with server-side pagination, search by name, and filters by RSVP status, tag and seated/unseated | M |
 | GST-4 | Tags per wedding (create, rename, delete), assignable to many guests | M |
 | GST-5 | CSV import: upload, then a preview with errors per row and duplicate warnings, then commit or cancel. All-or-nothing commit. At most 2,000 rows or 1 MB per file. Defensive parsing (encoding, injection) | M |
@@ -185,6 +185,10 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | INV-7 | Tokens expire automatically once the wedding is `COMPLETED`, `CANCELLED` or `ARCHIVED` | M |
 | INV-8 | Basic invitation template: wedding details plus an optional message from the couple. No visual designer | M |
 | INV-9 | Reminder email to households that haven't answered (manual trigger) | S |
+| INV-10 | D-106: a per-household switch "each adult answers separately" (off by default; nothing changes while it's off). While it's on, every adult of the household who isn't a plus-one can get a personal link | M |
+| INV-11 | D-106: personal links follow the household link's rules: hashed at rest, copy link (owners and editors, audited), revoke and regenerate, expiry with the wedding (INV-7), "link needs regenerating" (D-86). Switching off stops every personal link of the household at once | M |
+| INV-12 | D-106: send personal links by email to each adult's own address (copy link when they have none), alone or in the bulk send with households; the send preflight counts them | M |
+| INV-13 | D-106: the household counts as responded (D-44) once any of its links, household or personal, saved an answer | M |
 
 ### 5.5 Public RSVP (RSVP)
 | ID | Requirement | P |
@@ -199,6 +203,9 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | RSVP-8 | The token is never logged and never sent in a Referer header (`Referrer-Policy: no-referrer`). No third-party scripts on the page | M |
 | RSVP-9 | Every submission is recorded in RSVP history: who answered, when, and what changed | M |
 | RSVP-10 | The page is available in English and Hebrew (chosen per wedding, with a guest-side toggle) | M |
+| RSVP-11 | D-106: a personal link answers only for its person and the plus-ones they bring, within the person's own allowance. The page shows only them: no other member's name or answer | M |
+| RSVP-12 | D-106: the household link still answers for everyone, including plus-ones brought by a member. Concurrent saves through the household link and a personal link never silently overwrite each other (RSVP-6) | M |
+| RSVP-13 | D-106: the RSVP history records which personal link saved an answer; the confirmation email after a personal answer goes to that person's own address | M |
 
 ### 5.6 Dashboard (DSH)
 | ID | Requirement | P |
@@ -236,9 +243,10 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | SEAT-21 | **One job at a time.** Generation runs in the background (pending → running → ready or failed, polled); one per wedding at a time, at most 10 a day; a failure says why in plain words; drafts can be discarded | M |
 | SEAT-22 | **Apply.** Applying writes the draft in one transaction under SEAT-4…7 and the seating lock order. If the plan changed since the draft, "Fill empty seats" applies what still holds and lists the rest; "Start over" is refused and offers to suggest again (D-103) | M |
 | SEAT-23 | **Fix warnings (D-103, designed; a follow-up PR).** A third mode for a plan with warnings (tables over capacity after late attendees, D-107; needs-attention seats): the smallest set of moves (whole households or groups, plus-ones with their bringer, adding seats up to 30, empty tables), each with a one-line reason, as a draft the couple applies | S |
-| SEAT-24 | **Reset all (D-110).** "Reset all…" unseats every guest, and on request also deletes every table; tables keep their names, numbers and positions when they stay, and venue items always stay. The dialog states the counts, and the reset can be undone (SEAT-26) | M |
-| SEAT-25 | **Reset by tag (D-110).** "Reset by tag…" unseats only the guests with the chosen tag; tables stay, even when they end up empty. The dialog lists only tags held by seated guests, with the count; undoable (SEAT-26) | M |
-| SEAT-26 | **Undo and redo this session (D-110).** Back and Forward buttons and Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z and Ctrl+Y undo and redo every seating step since the page was opened: seat, unseat or move a guest, move a table or venue item, add, edit or delete a table, tables from a group, and both resets. "Undo this session's changes…" undoes them all after a confirmation with the count. The history is lost on reload and isn't shared between devices. A step whose table or guest someone else changed meanwhile stops with a message instead of overwriting their change | M |
+| SEAT-24 | **An infant sits with their family (D-111).** An infant is seated only at a table where a non-infant member of its household sits; seating it elsewhere is refused with the reason. When the household's last non-infant member at a table moves or is unseated, the household's infants there move or are unseated with them (all or nothing, within the destination's capacity). A household of only infants is exempt; tables made from a group leave out infants whose family isn't seated with them | M |
+| SEAT-25 | **Reset all (D-110).** "Reset all…" unseats every guest, and on request also deletes every table; tables keep their names, numbers and positions when they stay, and venue items always stay. The dialog states the counts, and the reset can be undone (SEAT-27) | M |
+| SEAT-26 | **Reset by tag (D-110).** "Reset by tag…" unseats only the guests with the chosen tag; tables stay, even when they end up empty. The dialog lists only tags held by seated guests, with the count; undoable (SEAT-27) | M |
+| SEAT-27 | **Undo and redo this session (D-110).** Back and Forward buttons and Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z and Ctrl+Y undo and redo every seating step since the page was opened: seat, unseat or move a guest, move a table or venue item, add, edit or delete a table, tables from a group, and both resets. "Undo this session's changes…" undoes them all after a confirmation with the count. The history is lost on reload and isn't shared between devices. A step whose table or guest someone else changed meanwhile stops with a message instead of overwriting their change | M |
 
 ### 5.8 Notifications (NTF)
 | ID | Requirement | P |
@@ -284,7 +292,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 ## 7. MVP scope
 
 ### In scope
-IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), SEAT-18…22 (the AI seating suggestion, added by the owner on 2026-12-21, D-101…D-104), SEAT-24…26 (seating resets and undo, added by the owner on 2026-12-21, D-110), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
+IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8 and INV-10…13, RSVP-1…13 (INV-10…13 and RSVP-11…13 added by the owner on 2026-12-21, D-106), DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), SEAT-18…22 (the AI seating suggestion, added by the owner on 2026-12-21, D-101…D-104), SEAT-24 (an infant sits with their family, D-111), SEAT-25…27 (seating resets and undo, added by the owner on 2026-12-21, D-110), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
 
 ### "Should" items, in the MVP if time allows
 WED-6, GST-8, INV-9, DSH-5, SEAT-10, SEAT-23 (designed, a follow-up PR), NTF-3, PRV-4.

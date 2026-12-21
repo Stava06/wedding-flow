@@ -134,6 +134,8 @@ flowchart LR
 | TM-I15 | A `VIEWER` reads guests' dietary notes (health or religion, §8.2) | Withheld on the server by role: notes not even selected for a `VIEWER`; `dietaryNotes: null` + `dietaryNotesRedacted: true` on every answer, so existence isn't revealed; `dietaryNotes` entries filtered out of the RSVP history in SQL (`jsonb_path_query_array`, never selected); a notes-only edit shows a `VIEWER` an empty diff, indistinguishable from a no-op save because every `PUT` records a submission (CONC §5 step 7); export `EDITOR`+ | D-57, D-67, D-42, API.md §B10; AT-18 |
 | TM-I16 | Guest personal data sent to the AI provider (Anthropic as a sub-processor, §8.1) | Data minimization (D-102): per-request aliases (G1, H1, T1…, never real UUIDs), household groupings, tag names, age groups, takes-a-seat, table numbers/capacities/shapes/positions, venue items, rules, pins and the couple's instructions only. Never names, emails, phones, notes, dietary notes, meal choices or RSVP data. The instructions box tells couples not to enter personal details. The request's `toString` is redacted; logs carry the suggestion id, token counts and outcome only | D-102, SEAT-19; `SuggestionPromptTest`, `SeatingSuggestionIT` (the prompt holds no name, email, note or id) |
 
+| TM-I16 | D-106: a personal RSVP link, forwarded or leaked, exposes the family; or the holder reads relatives' answers | A personal page shows only its person and the plus-ones they brought: no other member's name or answer (PQ-106: "Only themselves (Recommended)"); same token handling as the household link (256-bit, hashed + sealed, fragment only, never logged, generic 404 for every invalid cause, P1–P4 per link); revoke/regenerate per person; the switch off kills every personal link of the household at once; links die with INV-7, the guest's erasure or deletion, a move to a household without the switch, and retention. The confirmation email goes only to the person's own address. Residual: a holder can still add plus-ones within their own allowance, as the household link can | RSVP-2, INV-10…13, API.md §B7, CONCURRENCY §5a; `PersonalLinkIT` |
+
 ### Denial of service
 | ID | Threat | Mitigation | Trace |
 |---|---|---|---|
@@ -195,9 +197,10 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | **Invitations** | | | | | | |
 | `listInvitations`, `searchInvitations`, `getInvitation`, `listRsvpSubmissions` | ✓ | ✓ | ✓ᵈ | 404 | 401 | 401 |
 | `sendInvitations`, `revealInvitationLink`, `regenerateInvitationLink`, `revokeInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
+| D-106 personal links: `setPersonalLinks`, `revealPersonalInvitationLink`, `regeneratePersonalInvitationLink`, `revokePersonalInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | **Public RSVP** (session ignored) | | | | | | |
-| `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household; 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
-| `submitPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household; 409 `rsvp-closed` after the deadline; 404ᵍ when not `PLANNING` | 404ᵍ |
+| `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
+| `submitPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 409 `rsvp-closed` after the deadline; 404ᵍ when not `PLANNING` | 404ᵍ |
 | **Dashboard and seating** | | | | | | |
 | `getDashboard`, `getSeatingPlan`, `listSeatingAttention`, `getTableSuggestion` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
 | `createTable`, `updateTable`, `deleteTable`, `assignSeat`, `moveSeat`, `unassignSeat` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |

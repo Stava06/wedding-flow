@@ -3,6 +3,7 @@ package com.weddingflow.seating.internal.app;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -15,12 +16,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.GuestSeating.FamilyMember;
 import com.weddingflow.guest.GuestSeating.SeatRequirement;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
 import com.weddingflow.guest.GuestSeating.TaggedGuests;
 import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.seating.internal.app.SeatingPlanService.TableView;
+import com.weddingflow.seating.internal.domain.FamilySeating;
 import com.weddingflow.seating.internal.domain.SeatingTable;
 import com.weddingflow.seating.internal.domain.TableFields;
 import com.weddingflow.seating.internal.persistence.SeatingSql;
@@ -39,7 +42,7 @@ import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.wedding.WeddingAccess;
 
 /**
- * Seating resets and their undo (D-110, SEAT-24…SEAT-26; CONCURRENCY §4e). Each operation is one
+ * Seating resets and their undo (D-110, SEAT-25…SEAT-27; CONCURRENCY §4e). Each operation is one
  * transaction in the D-29 lock order, and each returns exactly what it changed, so the SPA's
  * per-page history can undo it:
  * <ul>
@@ -48,12 +51,15 @@ import com.weddingflow.wedding.WeddingAccess;
  *       L7 delete. Holding every table's L6 waits for an assignment in flight, so after the reset
  *       nobody is seated (or no table is left), not "almost nobody". Venue items are never touched.</li>
  *   <li>{@link #resetByTag}: the tag's guests from the guest module's public API (never its
- *       tables), L5a, then the L7 delete of their seats. It only lowers counts, so no L6
- *       (CONCURRENCY §2 rule). Tables stay, even if empty.</li>
+ *       tables), L5a → L6 on every table, ascending id ({@code FOR NO KEY UPDATE}), then the L7
+ *       delete of their seats and of the household infants they would leave alone (D-111,
+ *       {@link FamilySeating#leftAlone}). The L6 locks make that answer stable: seating an infant
+ *       or moving a family member holds the same locks (CONCURRENCY §2a). Tables stay, even if empty.</li>
  *   <li>{@link #restore}: L2 asc → L4 asc → L5a → L6 on the existing target tables, ascending id
  *       → new tables → L7 inserts, as group seating does (CONCURRENCY §4a). Guests who are gone,
- *       seated elsewhere, no longer attending, or whose table is gone or full are skipped and
- *       reported, never failed.</li>
+ *       seated elsewhere, no longer attending, or whose table is gone or full, and infants whose
+ *       family isn't at the table (D-111; the family is seated first), are skipped and reported,
+ *       never failed.</li>
  * </ul>
  * None of them publishes an event, so the D-35 end-of-transaction rule has nothing to defer.
  */
@@ -69,16 +75,18 @@ public class SeatingResetService {
     private final SeatingSql sql;
     private final SeatingTableRepository tables;
     private final TableService tableService;
+    private final FamilyRule family;
     private final Clock clock;
 
     SeatingResetService(WeddingAccess access, GuestSeating guests, SeatingAttendance attendance, SeatingSql sql,
-                        SeatingTableRepository tables, TableService tableService, Clock clock) {
+                        SeatingTableRepository tables, TableService tableService, FamilyRule family, Clock clock) {
         this.access = access;
         this.guests = guests;
         this.attendance = attendance;
         this.sql = sql;
         this.tables = tables;
         this.tableService = tableService;
+        this.family = family;
         this.clock = clock;
     }
 
@@ -128,8 +136,16 @@ public class SeatingResetService {
             return ResetResult.nothing();
         }
         sql.lockPlan(wedding.value(), Ids.newId(), clock.instant());                                // L5a
+        sql.lockAllTables(wedding.value());                                                         // L6 asc
+        Set<GuestId> leaving = new LinkedHashSet<>(tagged.guests().keySet());
+        Map<HouseholdId, List<FamilyMember>> families = family.families(wedding,
+                new HashSet<>(tagged.guests().values()));
+        for (List<FamilyMember> members : families.values()) {                                      // D-111
+            leaving.addAll(FamilySeating.leftAlone(members, family.seatsOf(wedding, members),
+                    tagged.guests().keySet()));
+        }
         return new ResetResult(sql.deleteAssignmentsOf(wedding.value(),                             // L7
-                tagged.guests().keySet().stream().map(GuestId::value).toList()), List.of());
+                leaving.stream().map(GuestId::value).toList()), List.of());
     }
 
     /**
@@ -153,7 +169,9 @@ public class SeatingResetService {
         /** The table was deleted meanwhile. */
         TABLE_GONE,
         /** The table has no free seat left (SEAT-5). */
-        TABLE_FULL
+        TABLE_FULL,
+        /** An infant whose household's non-infant members don't sit at the table (D-111). */
+        INFANT_WITHOUT_FAMILY
     }
 
     public record Skipped(UUID guestId, SkipReason reason) {
@@ -251,14 +269,24 @@ public class SeatingResetService {
             seatsTaken.put(t.id(), sql.seatsTaken(wedding.value(), t.id()));                         // under L6
         });
 
+        // D-111: the infants' households, whose seats at the (L6-locked) targets decide where an infant may sit.
+        Set<HouseholdId> infantHouseholds = new HashSet<>();
+        locked.values().stream().filter(SeatRequirement::infant).forEach(r -> infantHouseholds.add(r.household()));
+        Map<HouseholdId, List<FamilyMember>> families = infantHouseholds.isEmpty() ? Map.of()
+                : family.families(wedding, infantHouseholds);
+        Set<UUID> seatOwners = new HashSet<>();
+        locked.keySet().forEach(g -> seatOwners.add(g.value()));
+        families.values().forEach(members -> members.forEach(m -> seatOwners.add(m.guest().value())));
         Map<UUID, UUID> seatedAt = new HashMap<>();
-        if (!locked.isEmpty()) {
-            sql.assignmentsOf(wedding.value(), locked.keySet().stream().map(GuestId::value).toList())
+        if (!seatOwners.isEmpty()) {
+            sql.assignmentsOf(wedding.value(), List.copyOf(seatOwners))
                     .forEach(a -> seatedAt.put(a.guestId(), a.tableId()));
         }
         List<UUID> seatedNow = new ArrayList<>();
         List<Skipped> skipped = new ArrayList<>();
-        for (RestoreSeat seat : seats) {
+        List<RestoreSeat> ordered = new ArrayList<>(seats);
+        ordered.sort(Comparator.comparing(s -> isInfant(locked.get(GuestId.of(s.guestId())))));
+        for (RestoreSeat seat : ordered) {
             SeatRequirement guest = locked.get(GuestId.of(seat.guestId()));
             UUID table = idOf.get(seat.tableId());
             SkipReason reason = null;
@@ -276,6 +304,8 @@ public class SeatingResetService {
                 reason = SkipReason.TABLE_GONE;
             } else if (guest.needsSeat() && seatsTaken.get(table) + 1 > capacityOf.get(table)) {
                 reason = SkipReason.TABLE_FULL;
+            } else if (guest.infant() && !infantMaySitAt(families.get(guest.household()), seatedAt, table)) {
+                reason = SkipReason.INFANT_WITHOUT_FAMILY;
             }
             if (reason != null) {
                 skipped.add(new Skipped(seat.guestId(), reason));
@@ -294,6 +324,20 @@ public class SeatingResetService {
         }
         return new RestoreResult(tableService.views(wedding, created.stream().map(SeatingTable::id).toList()),
                 createdIds, seatedNow, skipped, renumbered, coupleDropped);
+    }
+
+    private static boolean isInfant(SeatRequirement guest) {
+        return guest != null && guest.infant();
+    }
+
+    /** {@link FamilySeating#infantMaySitAt} over the seats as this restore has them so far. */
+    private static boolean infantMaySitAt(List<FamilyMember> household, Map<UUID, UUID> seatedAt, UUID table) {
+        if (household == null) {
+            return true;                                    // the household is gone: nothing to keep it with
+        }
+        Map<GuestId, UUID> seatOf = new HashMap<>();
+        seatedAt.forEach((guest, at) -> seatOf.put(GuestId.of(guest), at));
+        return FamilySeating.infantMaySitAt(household, seatOf, table);
     }
 
     /** The re-created tables' group tags that still exist in this wedding; another wedding's id never matches. */

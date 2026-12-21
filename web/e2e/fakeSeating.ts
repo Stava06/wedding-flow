@@ -103,6 +103,8 @@ export class FakeSeating {
       tableId: null,
       tableNumber: null,
       tags: [],
+      broughtByGuestId: null,
+      broughtByName: null,
       ...overrides,
     });
     return guestId;
@@ -137,6 +139,20 @@ export class FakeSeating {
     if (guest !== undefined) {
       this.guests.set(guestId, { ...guest, tableId, tableNumber: tableId === null ? null : (this.tables.get(tableId)?.number ?? null) });
     }
+  }
+
+  /** D-111: the household has someone an infant can sit with. */
+  private hasFamily(householdId: string): boolean {
+    return [...this.guests.values()].some((guest) => guest.householdId === householdId && guest.ageGroup !== 'INFANT');
+  }
+
+  /** D-111: the household's infants who leave the guest's table with them (the last non-infant there). */
+  private followers(guestId: string): SeatingGuest[] {
+    const guest = this.guests.get(guestId);
+    if (guest === undefined || guest.tableId === null || guest.ageGroup === 'INFANT') return [];
+    const household = [...this.guests.values()].filter((other) => other.householdId === guest.householdId && other.tableId === guest.tableId);
+    if (household.some((other) => other.guestId !== guestId && other.ageGroup !== 'INFANT')) return [];
+    return household.filter((other) => other.ageGroup === 'INFANT');
   }
 
   private takes(guest: SeatingGuest): boolean {
@@ -241,7 +257,14 @@ export class FakeSeating {
 
   /** D-96: the group's attending, unseated guests at new tables, first-fit decreasing by household. */
   private groupTables(members: SeatingGuest[], capacity: number, shape: 'ROUND' | 'RECT', seed: StoredTable['seed']): Reply {
-    const attending = members.filter((guest) => guest.rsvpStatus === 'ATTENDING' && guest.tableId === null);
+    const eligible = members.filter((guest) => guest.rsvpStatus === 'ATTENDING' && guest.tableId === null);
+    // D-111: an infant only goes with a non-infant member of its household who is seated with it.
+    const lonely = (guest: SeatingGuest) =>
+      guest.ageGroup === 'INFANT' &&
+      this.hasFamily(guest.householdId) &&
+      !eligible.some((other) => other.householdId === guest.householdId && other.ageGroup !== 'INFANT');
+    const attending = eligible.filter((guest) => !lonely(guest));
+    const skippedInfantsWithoutFamily = eligible.length - attending.length;
     const skippedNotAttending = members.filter((guest) => guest.rsvpStatus !== 'ATTENDING').length;
     const skippedAlreadySeated = members.filter((guest) => guest.rsvpStatus === 'ATTENDING' && guest.tableId !== null).length;
     if (attending.length === 0) return problem(409, 'NO_GUESTS_TO_SEAT', { notAttending: skippedNotAttending, alreadySeated: skippedAlreadySeated });
@@ -274,6 +297,7 @@ export class FakeSeating {
         seatedGuestIds: attending.map((guest) => guest.guestId),
         skippedNotAttending,
         skippedAlreadySeated,
+        skippedInfantsWithoutFamily,
       },
     };
   }
@@ -315,7 +339,10 @@ export class FakeSeating {
     }
     const seatedGuestIds: string[] = [];
     const skipped: RestoreSeatingResult['skipped'] = [];
-    for (const seat of request.assignments ?? []) {
+    // D-111: the family first, so an infant finds its household at the table.
+    const infant = (id: string) => this.guests.get(id)?.ageGroup === 'INFANT';
+    const seats = [...(request.assignments ?? [])].sort((a, b) => Number(infant(a.guestId)) - Number(infant(b.guestId)));
+    for (const seat of seats) {
       const guest = this.guests.get(seat.guestId);
       const tableId = ids.get(seat.tableId) ?? (this.tables.has(seat.tableId) ? seat.tableId : undefined);
       const table = tableId === undefined ? undefined : this.tables.get(tableId);
@@ -325,6 +352,9 @@ export class FakeSeating {
       else if (guest.tableId !== null && guest.tableId !== tableId) reason = 'SEATED_ELSEWHERE';
       else if (table === undefined) reason = 'TABLE_GONE';
       else if (guest.tableId === null && this.takes(guest) && this.seatsTaken(table.id) + 1 > table.capacity) reason = 'TABLE_FULL';
+      else if (guest.ageGroup === 'INFANT' && this.hasFamily(guest.householdId) && ![...this.guests.values()].some((other) => other.householdId === guest.householdId && other.ageGroup !== 'INFANT' && other.tableId === table.id)) {
+        reason = 'INFANT_WITHOUT_FAMILY';
+      }
       if (reason !== undefined) {
         skipped.push({ guestId: seat.guestId, reason });
         continue;
@@ -372,9 +402,17 @@ export class FakeSeating {
       const tagged = [...this.guests.values()].filter((guest) => guest.tags.some((tag) => tag.id === tagId));
       if (tagged.length === 0) return problem(404, 'NOT_FOUND');
       const unseated = tagged.filter((guest) => guest.tableId !== null).map((guest) => ({ guestId: guest.guestId, tableId: guest.tableId ?? '' }));
+      // D-111: an infant whose family leaves its table with this reset leaves with them.
+      const emptied = new Set(unseated.map((seat) => `${this.guests.get(seat.guestId)?.householdId ?? ''}|${seat.tableId}`));
       for (const seat of unseated) {
         this.seat(seat.guestId, null);
         this.flagged.delete(seat.guestId);
+      }
+      for (const guest of [...this.guests.values()]) {
+        if (guest.ageGroup !== 'INFANT' || guest.tableId === null || !emptied.has(`${guest.householdId}|${guest.tableId}`)) continue;
+        if ([...this.guests.values()].some((other) => other.householdId === guest.householdId && other.ageGroup !== 'INFANT' && other.tableId === guest.tableId)) continue;
+        unseated.push({ guestId: guest.guestId, tableId: guest.tableId });
+        this.seat(guest.guestId, null);
       }
       return this.resetResult(unseated, []);
     }
@@ -545,8 +583,10 @@ export class FakeSeating {
         const from = context.query.get('fromTableId');
         const at = this.guests.get(guestId)?.tableId ?? null;
         if (from !== null && at !== null && at !== from) return problem(409, 'SEAT_CHANGED', { guestId });
+        const followers = this.followers(guestId);
         this.seat(guestId, null);
         this.flagged.delete(guestId);
+        for (const follower of followers) this.seat(follower.guestId, null);
         return { status: 204 };
       }
       if (method === 'PUT') {
@@ -566,11 +606,17 @@ export class FakeSeating {
     if (from === null && guest.tableId !== null) return problem(409, 'GUEST_ALREADY_SEATED', { guestId });
     if (from !== null && guest.tableId !== from) return problem(409, 'SEAT_CHANGED', { guestId });
     if (guest.rsvpStatus !== 'ATTENDING') return problem(409, 'GUEST_NOT_ATTENDING', { guestId });
+    if (guest.ageGroup === 'INFANT' && this.hasFamily(guest.householdId) && ![...this.guests.values()].some((other) => other.householdId === guest.householdId && other.ageGroup !== 'INFANT' && other.tableId === tableId)) {
+      return problem(409, 'INFANT_WITHOUT_FAMILY', { guestId, householdId: guest.householdId, tableId });
+    }
+    const followers = this.followers(guestId);
     const taken = this.seatsTaken(table.id);
-    if (this.takes(guest) && taken + 1 > table.capacity) {
+    const seats = [guest, ...followers].filter((candidate) => this.takes(candidate)).length;
+    if (seats > 0 && taken + seats > table.capacity) {
       return problem(409, 'CAPACITY_EXCEEDED', { tableId: table.id, capacity: table.capacity, seatsTaken: taken });
     }
     this.seat(guestId, tableId);
+    for (const follower of followers) this.seat(follower.guestId, tableId);
     return { status, body: { guestId, tableId, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: false, attentionReason: null, attentionSince: null } };
   }
 }

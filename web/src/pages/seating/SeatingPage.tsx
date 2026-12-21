@@ -22,7 +22,7 @@ import {
 import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingResetResult, SeatingTable, TagRef, VenueItem } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
-import { applyPlacement, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
+import { applyPlacement, infantsFollowing, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
 import { primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -40,6 +40,7 @@ import {
   editTableCommand,
   groupTablesCommand,
   type HistoryApi,
+  isFamilyConflict,
   moveItemCommand,
   moveTableCommand,
   runReset as runHistoryReset,
@@ -231,6 +232,7 @@ function groupResultText(t: ReturnType<typeof useI18n>['t'], labels: TableLabels
   const parts = [t('seating.group.result', { count: result.tables.length, tableList: tables, seated: result.seatedGuestIds.length })];
   if (result.skippedNotAttending > 0) parts.push(t('seating.group.skippedNotAttending', { count: result.skippedNotAttending }));
   if (result.skippedAlreadySeated > 0) parts.push(t('seating.group.skippedSeated', { count: result.skippedAlreadySeated }));
+  if (result.skippedInfantsWithoutFamily > 0) parts.push(t('seating.group.skippedInfants', { count: result.skippedInfantsWithoutFamily }));
   return parts.join(' ');
 }
 
@@ -333,6 +335,9 @@ export function SeatingPage() {
         const found = current.tables.find((table) => table.id === id);
         return found === undefined ? undefined : labels.label(found);
       };
+      const householdName = (id: string) => current.guests.find((candidate) => candidate.householdId === id)?.householdName;
+      // D-111: the household's infants who leave the table with this guest (moved along or unseated).
+      const followers = infantsFollowing(current, guestId, from).map((follower) => personName(follower));
       await queryClient.cancelQueries({ queryKey: planKey });
       const optimistic = applyPlacement(current, guestId, tableId);
       queryClient.setQueryData(planKey, optimistic);
@@ -346,14 +351,25 @@ export function SeatingPage() {
           const found = id === null ? undefined : current.tables.find((table) => table.id === id);
           return found === undefined ? null : { id: found.id, label: labels.label(found) };
         };
-        const command = seatCommand(guestId, name, ref(from), ref(tableId));
+        // D-111: the server unseated the infants with the guest; recorded first, so the undo seats the guest
+        // back before them (a move needs nothing: the server moves them along both ways).
+        const unseated = tableId === null ? infantsFollowing(current, guestId, from) : [];
+        const own = seatCommand(guestId, name, ref(from), ref(tableId));
+        const command =
+          unseated.length === 0
+            ? own
+            : compositeCommand(own.label, [...unseated.map((infant) => seatCommand(infant.guestId, personName(infant), ref(from), null)), own]);
         if (collect === undefined) history.record(command);
         else collect.push(command);
         if (!quiet) {
           const table = optimistic.tables.find((candidate) => candidate.id === (tableId ?? from));
           if (table !== undefined) {
             const values = { guest: name, table: labels.label(table), taken: table.seatsTaken, capacity: table.capacity };
-            announce(tableId === null ? t('seating.unseatedResult', values) : t('seating.assigned', values));
+            const along =
+              followers.length === 0
+                ? ''
+                : ` ${t(tableId === null ? 'seating.unseatedAlong' : 'seating.movedAlong', { names: new Intl.ListFormat(locale, { type: 'conjunction' }).format(followers), count: followers.length })}`;
+            announce((tableId === null ? t('seating.unseatedResult', values) : t('seating.assigned', values)) + along);
           }
         }
         return true;
@@ -361,7 +377,7 @@ export function SeatingPage() {
         // Snap back (UX.md §10.5): the refetch below replaces the optimistic plan.
         queryClient.setQueryData(planKey, current);
         // A move whose guest is no longer seated (404, or 409 `seat-changed`): the seat changed meanwhile.
-        const reason = placementRejection(error, name, tableName, from !== null && tableId !== null);
+        const reason = placementRejection(error, name, tableName, from !== null && tableId !== null, householdName);
         if (reason !== undefined) setRejection(t(reason.key, reason.values));
         else onActionError(error);
         return false;
@@ -370,7 +386,7 @@ export function SeatingPage() {
         void refetchSeating();
       }
     },
-    [queryClient, planKey, personName, labels, wedding.id, announce, t, onActionError, refetchSeating, history],
+    [queryClient, planKey, personName, labels, wedding.id, announce, t, locale, onActionError, refetchSeating, history],
   );
 
   const place = useCallback(
@@ -384,8 +400,12 @@ export function SeatingPage() {
     (guestIds: readonly string[], tableId: string) => {
       void (async () => {
         let seated = 0;
+        // D-111: the family first, so each infant finds someone from the household at the table.
+        const plan = queryClient.getQueryData<SeatingPlan>(planKey);
+        const infant = (id: string) => plan?.guests.find((guest) => guest.guestId === id)?.ageGroup === 'INFANT';
+        const ordered = [...guestIds.filter((id) => !infant(id)), ...guestIds.filter((id) => infant(id))];
         const steps: SeatingCommand[] = [];
-        for (const guestId of guestIds) {
+        for (const guestId of ordered) {
           if (!(await placeOne(guestId, tableId, true, steps))) break;
           seated += 1;
         }
@@ -560,7 +580,9 @@ export function SeatingPage() {
           announce(parts.join(' '));
           if (result.outcome.skipped > 0) setGroupResult(parts.join(' '));
         } else if (result.status === 'conflict') {
-          setRejection(t(direction === 'undo' ? 'seating.history.conflictUndo' : 'seating.history.conflictRedo', { step: describe(result.command.label) }));
+          const family = isFamilyConflict(result.error);
+          const key = direction === 'undo' ? (family ? 'seating.history.infantUndo' : 'seating.history.conflictUndo') : family ? 'seating.history.infantRedo' : 'seating.history.conflictRedo';
+          setRejection(t(key, { step: describe(result.command.label) }));
         }
       } catch (error) {
         onActionError(error);
@@ -952,7 +974,8 @@ export function SeatingPage() {
                 const result = await history.undoAll();
                 const skipped = result.skipped > 0 ? ` ${t('seating.history.skipped', { count: result.skipped })}` : '';
                 if (result.conflict !== undefined) {
-                  return { stopped: t('seating.reset.sessionStopped', { count: result.undone, step: describe(result.conflict.label) }) + skipped };
+                  const key = isFamilyConflict(result.error) ? 'seating.reset.sessionStoppedFamily' : 'seating.reset.sessionStopped';
+                  return { stopped: t(key, { count: result.undone, step: describe(result.conflict.label) }) + skipped };
                 }
                 return t('seating.reset.sessionDone', { count: result.undone }) + skipped;
               });

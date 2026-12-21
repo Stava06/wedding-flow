@@ -66,7 +66,19 @@ public interface GuestSeating {
     /** Every live guest who takes a seat (D-19), unlocked: the table suggestion's head count (D-95). */
     Set<GuestId> seatTakingGuestIds(WeddingId wedding);
 
-    record SeatRequirement(GuestId guest, HouseholdId household, boolean needsSeat) {
+    /**
+     * D-111 (an infant sits with its family): the live members of the listed households with
+     * whether each is an infant, unlocked, by household. Every listed household of the wedding gets
+     * an entry, possibly empty; one that isn't the wedding's is absent.
+     */
+    Map<HouseholdId, List<FamilyMember>> families(WeddingId wedding, Collection<HouseholdId> households);
+
+    /** @param infant the guest's age group is {@link AgeGroup#INFANT} (D-111), read with {@code needsSeat} */
+    record SeatRequirement(GuestId guest, HouseholdId household, boolean needsSeat, boolean infant) {
+    }
+
+    /** A household member for the D-111 rule: an infant, or a family member an infant can sit with. */
+    record FamilyMember(GuestId guest, boolean infant) {
     }
 
     record TaggedGuests(String tagName, Map<GuestId, HouseholdId> guests) {
@@ -76,13 +88,23 @@ public interface GuestSeating {
         }
     }
 
-    /** A guest as the seating canvas shows them (API.md §B9 {@code SeatingGuest}). PII: never logged. */
+    /**
+     * A guest as the seating canvas shows them (API.md §B9 {@code SeatingGuest}). PII: never logged.
+     * {@code broughtBy} and {@code broughtByName}: D-106, a plus-one's bringer ("Dana Levi +1").
+     */
     record SeatingGuest(GuestId id, String firstName, Optional<String> lastName, HouseholdId householdId,
-                        String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags) {
+                        String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags,
+                        Optional<GuestId> broughtBy, Optional<String> broughtByName) {
 
         public SeatingGuest {
             Objects.requireNonNull(id, "id");
             tags = List.copyOf(tags);
+        }
+
+        public SeatingGuest(GuestId id, String firstName, Optional<String> lastName, HouseholdId householdId,
+                            String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags) {
+            this(id, firstName, lastName, householdId, householdName, ageGroup, needsSeat, tags, Optional.empty(),
+                    Optional.empty());
         }
 
         @Override

@@ -17,10 +17,24 @@ import com.weddingflow.wedding.PublicWeddingDetails;
  */
 public record RsvpPage(PublicWeddingDetails wedding, boolean closed, Optional<LocalDate> deadline,
                        String householdName, int plusOneAllowance, long rsvpVersion, List<Member> members,
-                       List<MealOption> mealOptions, Optional<Boolean> confirmationEmailSent) {
+                       List<MealOption> mealOptions, Optional<Boolean> confirmationEmailSent, Scope scope) {
 
+    /**
+     * D-106: {@code HOUSEHOLD} = the household's link (everyone); {@code PERSONAL} = one adult's own
+     * link: {@code members} are that person and the plus-ones they brought, {@code householdName}
+     * is the person's own name (the household's name may name other members), and
+     * {@code plusOneAllowance} and {@code rsvpVersion} are the person's.
+     */
+    public enum Scope { HOUSEHOLD, PERSONAL }
+
+    /**
+     * {@code plusOneAllowance}: D-106, how many plus-ones this member may bring (still free slots
+     * counting erased ones as used); {@code broughtByGuestId}: a plus-one's bringer, empty for the
+     * household pool's plus-ones and for everyone else.
+     */
     public record Member(UUID guestId, String firstName, Optional<String> lastName, AgeGroup ageGroup,
-                         GuestOrigin origin, Optional<Answer> answer) {
+                         GuestOrigin origin, Optional<Answer> answer, int plusOneAllowance,
+                         Optional<UUID> broughtByGuestId) {
     }
 
     public record Answer(boolean attending, Optional<UUID> mealOptionId, Optional<String> dietaryNotes) {
@@ -31,6 +45,6 @@ public record RsvpPage(PublicWeddingDetails wedding, boolean closed, Optional<Lo
 
     RsvpPage withConfirmation(boolean sent) {
         return new RsvpPage(wedding, closed, deadline, householdName, plusOneAllowance, rsvpVersion, members,
-                mealOptions, Optional.of(sent));
+                mealOptions, Optional.of(sent), scope);
     }
 }

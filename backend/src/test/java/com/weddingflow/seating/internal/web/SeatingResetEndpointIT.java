@@ -31,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 
 import com.weddingflow.seating.internal.app.RsvpStatus;
 import com.weddingflow.seating.internal.app.ScriptedAttendance;
@@ -41,7 +42,7 @@ import com.weddingflow.support.WeddingApi.Response;
 import com.weddingflow.support.WeddingApi.User;
 
 /**
- * Seating resets and their undo (D-110, SEAT-24…SEAT-26; API.md §B9; CONCURRENCY §4e): reset all
+ * Seating resets and their undo (D-110, SEAT-25…SEAT-27; API.md §B9; CONCURRENCY §4e): reset all
  * (unseat, or unseat and delete the tables), reset by tag, the restore that undoes them, the
  * conditional unassign, roles, tenancy and the locks.
  */
@@ -307,6 +308,53 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
     }
 
     @Test
+    void resetByTagTakesTheInfantsItLeavesAloneAndARestoreKeepsInfantsWithTheirFamily() throws Exception {
+        UUID tag = api.postJson(alice, "/api/v1/weddings/" + wedding + "/tags", Map.of("name", "Work")).id();
+        UUID t1 = table(Map.of("capacity", 8)).id();
+        UUID t2 = table(Map.of("capacity", 8)).id();
+        Map<String, UUID> cohens = household("The Cohens", Map.of("firstName", "Dana"), Map.of("firstName", "Avi"),
+                Map.of("firstName", "Baby", "ageGroup", "INFANT", "needsSeat", false),
+                Map.of("firstName", "Tiny", "ageGroup", "INFANT", "needsSeat", true));
+        UUID dana = cohens.get("Dana");
+        UUID avi = cohens.get("Avi");
+        UUID baby = cohens.get("Baby");
+        UUID tiny = cohens.get("Tiny");
+        tag(tag, List.of(dana));
+        assign(dana, t1);
+        assign(baby, t1);
+        assign(avi, t2);
+        assign(tiny, t2);
+
+        // D-111: Dana was the family at t1, so Baby leaves with her; Tiny stays with Avi at t2.
+        Response reset = api.postJson(alice, path + "/reset-by-tag", Map.of("tagId", tag));
+        assertThat(reset.status()).isEqualTo(200);
+        assertThat(seats(reset.body())).containsOnly(Map.entry(dana, t1), Map.entry(baby, t1));
+        assertThat(seatOf(tiny)).isEqualTo(t2);
+
+        // The undo, infant listed first: the family is seated first, so both come back.
+        ArrayNode babyFirst = json.createArrayNode();
+        babyFirst.addPOJO(Map.of("guestId", baby, "tableId", t1));
+        babyFirst.addPOJO(Map.of("guestId", dana, "tableId", t1));
+        Response restored = restore(json.createArrayNode(), babyFirst);
+        assertThat(restored.status()).isEqualTo(200);
+        assertThat(restored.body().get("skipped")).isEmpty();
+        assertThat(seatOf(baby)).isEqualTo(t1);
+        assertThat(seatOf(dana)).isEqualTo(t1);
+
+        // Without the family at the table, an infant isn't restored there; seated family elsewhere counts.
+        assertThat(api.delete(alice, path + "/assignments/" + baby).status()).isEqualTo(204);
+        assertThat(api.delete(alice, path + "/assignments/" + tiny).status()).isEqualTo(204);
+        ArrayNode alone = json.createArrayNode();
+        alone.addPOJO(Map.of("guestId", baby, "tableId", t2));
+        alone.addPOJO(Map.of("guestId", tiny, "tableId", t1));
+        assertThat(api.delete(alice, path + "/assignments/" + dana).status()).isEqualTo(204);
+        Response lone = restore(json.createArrayNode(), alone);
+        assertThat(skipped(lone.body())).containsOnly(Map.entry(tiny, "INFANT_WITHOUT_FAMILY"));
+        assertThat(seatOf(baby)).as("Avi sits at t2").isEqualTo(t2);
+        assertThat(seatOf(tiny)).isNull();
+    }
+
+    @Test
     void anotherWeddingsTagIsNotFoundAndNothingIsUnseated() throws Exception {
         UUID t1 = table(Map.of("capacity", 8)).id();
         List<UUID> guests = guests("Cohen", 1);
@@ -501,6 +549,18 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
         List<UUID> ids = new ArrayList<>();
         created.body().get("members").forEach(m -> ids.add(UUID.fromString(m.get("id").asString())));
         attendance.attending(ids);
+        return ids;
+    }
+
+    @SafeVarargs
+    private Map<String, UUID> household(String name, Map<String, Object>... members) throws Exception {
+        Response created = api.postJson(alice, "/api/v1/weddings/" + wedding + "/households",
+                Map.of("displayName", name, "guests", List.of(members)));
+        assertThat(created.status()).isEqualTo(201);
+        Map<String, UUID> ids = new HashMap<>();
+        created.body().get("members").forEach(m -> ids.put(m.get("firstName").asString(),
+                UUID.fromString(m.get("id").asString())));
+        attendance.attending(ids.values());
         return ids;
     }
 

@@ -32,7 +32,8 @@ final class PublicRsvpDtos {
             boolean closed,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "date") LocalDate deadline,
             @Schema(requiredMode = RequiredMode.REQUIRED) String householdName,
-            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Plus-ones the form may name (RSVP-4)")
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Plus-ones the form may name without a "
+                    + "bringer: the household's pool (RSVP-4); on a PERSONAL page the person's own (D-106)")
             int plusOneAllowance,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Send it back with the submission (RSVP-6)")
             long rsvpVersion,
@@ -41,7 +42,12 @@ final class PublicRsvpDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"boolean", "null"},
                     description = "null on GET; on PUT, true iff this save queued (or merged into) the summary email "
                             + "(G-7, D-18)")
-            Boolean confirmationEmailSent) {
+            Boolean confirmationEmailSent,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-106: HOUSEHOLD = the household's link (every member); PERSONAL = one adult's own "
+                            + "link: members are that person and the plus-ones they bring, householdName is the "
+                            + "person's own name, plusOneAllowance and rsvpVersion are the person's")
+            RsvpPage.Scope scope) {
 
         static RsvpPageResponse of(RsvpPage page) {
             PublicWeddingDetails w = page.wedding();
@@ -54,10 +60,11 @@ final class PublicRsvpDtos {
                     page.rsvpVersion(),
                     page.members().stream().map(m -> new RsvpMember(m.guestId(), m.firstName(), m.lastName().orElse(null),
                             m.ageGroup(), m.origin(), m.answer().map(a -> new RsvpAnswer(a.attending(),
-                                    a.mealOptionId().orElse(null), a.dietaryNotes().orElse(null))).orElse(null)))
+                                    a.mealOptionId().orElse(null), a.dietaryNotes().orElse(null))).orElse(null),
+                            m.plusOneAllowance(), m.broughtByGuestId().orElse(null)))
                             .toList(),
                     page.mealOptions().stream().map(o -> new RsvpMealOption(o.id(), o.name())).toList(),
-                    page.confirmationEmailSent().orElse(null));
+                    page.confirmationEmailSent().orElse(null), page.scope());
         }
     }
 
@@ -85,7 +92,12 @@ final class PublicRsvpDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "PLUS_ONE members are answered through plusOnes") GuestOrigin origin,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"object", "null"},
-                    description = "null = not answered yet") RsvpAnswer answer) {
+                    description = "null = not answered yet") RsvpAnswer answer,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-106: plus-ones this member may still name (0 for plus-ones)") int plusOneAllowance,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-106: a plus-one's bringer (\"Dana +1\"); null for the household's own "
+                            + "plus-ones and everyone else") UUID broughtByGuestId) {
     }
 
     @Schema(name = "RsvpAnswer")
@@ -105,7 +117,8 @@ final class PublicRsvpDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "The page's rsvpVersion (RSVP-6)")
             Long rsvpVersion,
             @Schema(requiredMode = RequiredMode.REQUIRED,
-                    description = "Each member except PLUS_ONE members exactly once") List<AnswerRequest> answers,
+                    description = "Each member except PLUS_ONE members exactly once (on a PERSONAL page: the person "
+                            + "only)") List<AnswerRequest> answers,
             @Schema(description = "The full desired set of plus-ones: existing ones left out are removed (RSVP-4)")
             List<PlusOneRequest> plusOnes) {
 
@@ -116,7 +129,7 @@ final class PublicRsvpDtos {
                                     a.dietaryNotes())).toList(),
                     plusOnes == null ? null : plusOnes.stream().map(p -> p == null ? null
                             : new RsvpSubmission.PlusOneInput(p.existingId(), p.firstName(), p.lastName(), p.ageGroup(),
-                                    p.attending(), p.mealOptionId(), p.dietaryNotes())).toList());
+                                    p.attending(), p.mealOptionId(), p.dietaryNotes(), p.broughtByGuestId())).toList());
         }
     }
 
@@ -141,7 +154,10 @@ final class PublicRsvpDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) AgeGroup ageGroup,
             @Schema(requiredMode = RequiredMode.REQUIRED) Boolean attending,
             @Schema(description = "Only when attending; an active option") UUID mealOptionId,
-            @Schema(maxLength = 500, description = "Only when attending") String dietaryNotes) {
+            @Schema(maxLength = 500, description = "Only when attending") String dietaryNotes,
+            @Schema(format = "uuid", description = "D-106: the member who brings a new plus-one (within their own "
+                    + "plusOneAllowance); absent = the household's pool, or on a personal link the link's own person. "
+                    + "For an existing plus-one only its current bringer") UUID broughtByGuestId) {
 
         @Override
         public String toString() {

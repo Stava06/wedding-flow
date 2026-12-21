@@ -126,11 +126,17 @@ const CONFLICTS = new Set([
   'TABLE_NOT_EMPTY',
   'TABLE_NUMBER_TAKEN',
   'COUPLE_TABLE_EXISTS',
+  'INFANT_WITHOUT_FAMILY',
   'NOT_FOUND',
 ]);
 
 export function isConflict(error: unknown): boolean {
   return error instanceof ApiProblemError && CONFLICTS.has(error.code);
+}
+
+/** D-111: the step would seat a baby at a table where nobody from its household sits. */
+export function isFamilyConflict(error: unknown): boolean {
+  return error instanceof ApiProblemError && error.code === 'INFANT_WITHOUT_FAMILY';
 }
 
 export type StepResult =
@@ -219,14 +225,14 @@ export class SeatingHistory {
   /**
    * "Undo this session's changes": undoes every step, newest first, and stops at the first
    * conflict or failure. Returns how many steps were undone, the seats that couldn't be put back,
-   * and the conflict if there was one.
+   * and the conflict (with its error) if there was one.
    */
-  async undoAll(): Promise<{ undone: number; skipped: number; conflict?: SeatingCommand }> {
+  async undoAll(): Promise<{ undone: number; skipped: number; conflict?: SeatingCommand; error?: unknown }> {
     let undone = 0;
     let skipped = 0;
     while (this.undoStack.length > 0) {
       const result = await this.undo();
-      if (result.status === 'conflict') return { undone, skipped, conflict: result.command };
+      if (result.status === 'conflict') return { undone, skipped, conflict: result.command, error: result.error };
       if (result.status === 'done') {
         undone += 1;
         skipped += result.outcome.skipped;

@@ -146,6 +146,26 @@ public class SeatingSql {
                 .optional();
     }
 
+    /**
+     * L6 {@code FOR NO KEY UPDATE} on several tables in ascending id order (D-29): a move locks its
+     * source as well as its destination, so it serializes with an infant being seated at the
+     * source (D-111, CONCURRENCY §4). Tables that are gone are absent.
+     */
+    public Map<UUID, LockedTable> lockTables(UUID wedding, Collection<UUID> tables) {
+        Map<UUID, LockedTable> locked = new LinkedHashMap<>();
+        jdbc.sql("""
+                SELECT id, plan_id, capacity FROM seating.seating_table
+                 WHERE wedding_id = :wedding AND id = ANY (:tables) ORDER BY id FOR NO KEY UPDATE
+                """)
+                .param("wedding", wedding)
+                .param("tables", ids(tables))
+                .query((rs, row) -> new LockedTable(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getInt(3)))
+                .list()
+                .forEach(t -> locked.put(t.id(), t));
+        return locked;
+    }
+
     /** The seat-taking guests at a table (SEAT-5, D-19): flagged ones too (D-15). Meaningful under L6. */
     public int seatsTaken(UUID wedding, UUID table) {
         return jdbc.sql("""
@@ -245,28 +265,6 @@ public class SeatingSql {
                 .param("wedding", wedding)
                 .param("tables", ids(tables))
                 .update();
-    }
-
-    /**
-     * L6 {@code FOR NO KEY UPDATE} on the listed tables, ascending id (the restore, D-110,
-     * CONCURRENCY §4e), with their capacity. Missing tables are absent.
-     */
-    public Map<UUID, LockedTable> lockTables(UUID wedding, Collection<UUID> tables) {
-        Map<UUID, LockedTable> locked = new LinkedHashMap<>();
-        if (tables.isEmpty()) {
-            return locked;
-        }
-        jdbc.sql("""
-                SELECT id, plan_id, capacity FROM seating.seating_table
-                 WHERE wedding_id = :wedding AND id = ANY (:tables) ORDER BY id FOR NO KEY UPDATE
-                """)
-                .param("wedding", wedding)
-                .param("tables", ids(tables))
-                .query((rs, row) -> new LockedTable(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        rs.getInt(3)))
-                .list()
-                .forEach(t -> locked.put(t.id(), t));
-        return locked;
     }
 
     /** L6 {@code FOR UPDATE} on every table of the wedding, ascending id (the reset that deletes tables, D-110). */
@@ -646,6 +644,21 @@ public class SeatingSql {
                 .param("takesSeat", takesSeat)
                 .param("assignedBy", assignedBy)
                 .param("now", utc(now))
+                .update();
+    }
+
+    /** D-111: the listed guests' seats at one table (an infant unseated with the last family member there). */
+    public int deleteAssignmentsAt(UUID wedding, UUID table, Collection<UUID> guests) {
+        if (guests.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("""
+                DELETE FROM seating.seat_assignment
+                 WHERE wedding_id = :wedding AND table_id = :table AND guest_id = ANY (:guests)
+                """)
+                .param("wedding", wedding)
+                .param("table", table)
+                .param("guests", ids(guests))
                 .update();
     }
 

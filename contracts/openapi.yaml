@@ -3287,12 +3287,15 @@ paths:
         \ its email's outcome moves it to SENT or FAILED. Revoked invitations, invitations\
         \ FAILED with LINK_UNREADABLE (they need a regenerate, D-86), households without\
         \ a contact email and invitations already SENDING are skipped and reported,\
-        \ not errors. Idempotency-Key is required (D-33): a retry with the same key\
-        \ and body replays the first response without sending again; the same key\
-        \ with another body → 422. Keys expire after 24 h; a key reused after that\
-        \ is a new request, which re-sends SENT and FAILED invitations. At most 30\
-        \ requests an hour per wedding (API.md §A8 W2; a replay is free) → 429 with\
-        \ Retry-After."
+        \ not errors. D-106: guestIds sends personal links to the persons' own email\
+        \ addresses (issued now when never issued); a person whose household has personal\
+        \ links off, or who isn't an un-erased adult who isn't a plus-one, is skipped\
+        \ as NOT_ELIGIBLE. Idempotency-Key is required (D-33): a retry with the same\
+        \ key and body replays the first response without sending again; the same\
+        \ key with another body → 422. Keys expire after 24 h; a key reused after\
+        \ that is a new request, which re-sends SENT and FAILED invitations. At most\
+        \ 30 requests an hour per wedding (API.md §A8 W2; a replay is free) → 429\
+        \ with Retry-After."
       operationId: sendInvitations
       parameters:
       - in: header
@@ -3389,7 +3392,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: "Temporarily unavailable, try again"
-      summary: Queue invitation emails for the selected households
+      summary: Queue invitation emails for the selected households and personal links
       tags:
       - invitation
       x-problem-types:
@@ -3561,6 +3564,408 @@ paths:
       - wedding-archived
       - wedding-not-planning
       - invitation-revoked
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/invitations/{invitationId}/personal-links:
+    put:
+      description: "D-106. On: every adult of the household who isn't a plus-one can\
+        \ get a personal link that answers only for them and their own plus-ones (copy,\
+        \ send or regenerate issues it). Off: every personal link of the household\
+        \ stops working at once and its queued email is cancelled; answers stay. The\
+        \ household link always answers for everyone. Turning it on needs a wedding\
+        \ in planning. Audited (PERSONAL_LINKS_ENABLED / PERSONAL_LINKS_DISABLED)."
+      operationId: setPersonalLinks
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: invitationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetPersonalLinksRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invitation"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Wedding is no longer in planning; Request
+            conflicts with current state
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Switch "each adult answers separately" on or off
+      tags:
+      - invitation
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - wedding-not-planning
+      - conflict
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/invitations/{invitationId}/personal/{guestId}/link:
+    post:
+      description: "EDITOR or OWNER, as revealInvitationLink: issued now when never\
+        \ issued, decrypted on demand, no-store, audited (LINK_REVEALED), at most\
+        \ 300 an hour per user (W5). Personal links off → 409 conflict (code PERSONAL_LINKS_OFF);\
+        \ a child, an infant, a plus-one or an erased member → 409 conflict (code\
+        \ NOT_ELIGIBLE)."
+      operationId: revealPersonalInvitationLink
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: invitationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: guestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationLink"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Wedding is no longer in planning; Link
+            was revoked; Request conflicts with current state
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Copy one adult's personal link (D-106)
+      tags:
+      - invitation
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - wedding-not-planning
+      - invitation-revoked
+      - conflict
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/invitations/{invitationId}/personal/{guestId}/regenerate:
+    post:
+      description: "As regenerateInvitationLink: the previous link stops at once (INV-6),\
+        \ a queued email is cancelled, audited (LINK_REGENERATED); issues the first\
+        \ link when never issued. Removed for good → 409 conflict (code ANONYMIZED);\
+        \ personal links off or not eligible → 409 conflict (PERSONAL_LINKS_OFF, NOT_ELIGIBLE)."
+      operationId: regeneratePersonalInvitationLink
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: invitationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: guestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalInvitation"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Wedding is no longer in planning; Request
+            conflicts with current state
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Replace one adult's personal link with a new one (D-106)
+      tags:
+      - invitation
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - wedding-not-planning
+      - conflict
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/invitations/{invitationId}/personal/{guestId}/revoke:
+    post:
+      description: "As revokeInvitationLink: the link stops at once (INV-6), a queued\
+        \ email is cancelled, audited (LINK_REVOKED). Also 200 when never issued or\
+        \ already revoked."
+      operationId: revokePersonalInvitationLink
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: invitationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: guestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalInvitation"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Revoke one adult's personal link (D-106)
+      tags:
+      - invitation
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
       - rate-limited
       - temporarily-unavailable
       - internal-error
@@ -4882,7 +5287,8 @@ paths:
   /api/v1/weddings/{weddingId}/seating/assignments:
     post:
       description: Guarded by the table's capacity (SEAT-5) and one seat per guest
-        (SEAT-4).
+        (SEAT-4). An infant only joins a table where someone from their household
+        sits (D-111).
       operationId: assignSeat
       parameters:
       - in: path
@@ -4941,7 +5347,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only; Guest is not attending; Table is full;
-            Guest is already seated
+            Guest is already seated; An infant sits with their family
         "415":
           content:
             application/problem+json:
@@ -4987,13 +5393,16 @@ paths:
       - guest-not-attending
       - capacity-exceeded
       - guest-already-seated
+      - infant-without-family
       - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/seating/assignments/{guestId}:
     delete:
       description: "With fromTableId (an undo, D-110), only a seat at that table is\
-        \ removed: a guest seated at another table meanwhile → 409 seat-changed."
+        \ removed: a guest seated at another table meanwhile → 409 seat-changed. When\
+        \ the guest is the household's last non-infant member at the table, the household's\
+        \ infants there are unseated too (D-111)."
       operationId: unassignSeat
       parameters:
       - in: path
@@ -5081,7 +5490,11 @@ paths:
       - temporarily-unavailable
       - internal-error
     put:
-      description: "fromTableId must still hold the guest, else 409 seat-changed."
+      description: "fromTableId must still hold the guest, else 409 seat-changed.\
+        \ An infant only moves to a table where someone from their household sits;\
+        \ when the household's last non-infant member at a table moves, the household's\
+        \ infants there move along, and the destination must have room for all of\
+        \ them (D-111)."
       operationId: moveSeat
       parameters:
       - in: path
@@ -5139,7 +5552,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only; Seat was changed by someone else; Table
-            is full; Guest is not attending
+            is full; Guest is not attending; An infant sits with their family
         "415":
           content:
             application/problem+json:
@@ -5185,6 +5598,7 @@ paths:
       - seat-changed
       - capacity-exceeded
       - guest-not-attending
+      - infant-without-family
       - rate-limited
       - temporarily-unavailable
       - internal-error
@@ -5711,8 +6125,10 @@ paths:
       - internal-error
   /api/v1/weddings/{weddingId}/seating/reset-by-tag:
     post:
-      description: "Tables stay, even when one ends up empty. One transaction: L5a\
-        \ → L7."
+      description: "Tables stay, even when one ends up empty. A household's infants\
+        \ left at a table without a non-infant member of their household are unseated\
+        \ too (D-111) and listed in unseated. One transaction: L5a → L6 on every table,\
+        \ ascending id → L7."
       operationId: resetSeatingByTag
       parameters:
       - in: path
@@ -5813,9 +6229,10 @@ paths:
     post:
       description: "One transaction: L2 asc → L4 asc → L5a → L6 on the existing target\
         \ tables, ascending id → new tables → L7. Seats that can't be restored (guest\
-        \ gone, seated elsewhere, not attending, table gone or full) are skipped and\
-        \ listed, never failed. A taken number gets the smallest free one; a second\
-        \ couple's table loses its flag."
+        \ gone, seated elsewhere, not attending, table gone or full, an infant whose\
+        \ family isn't at the table, D-111) are skipped and listed, never failed;\
+        \ the family is seated before its infants. A taken number gets the smallest\
+        \ free one; a second couple's table loses its flag."
       operationId: restoreSeating
       parameters:
       - in: path
@@ -8293,6 +8710,14 @@ components:
           - string
           - "null"
           pattern: "^\\+[1-9][0-9]{1,14}$"
+        plusOneAllowance:
+          type: integer
+          format: int32
+          default: 0
+          description: "D-106: plus-ones this person may bring; above 0 only for an\
+            \ adult"
+          maximum: 10
+          minimum: 0
         tagIds:
           type: array
           items:
@@ -8848,6 +9273,11 @@ components:
           type: integer
           format: int32
           description: Group members who already had a seat
+        skippedInfantsWithoutFamily:
+          type: integer
+          format: int32
+          description: Infants left out because no one from their household is seated
+            with them (D-111)
         skippedNotAttending:
           type: integer
           format: int32
@@ -8860,6 +9290,7 @@ components:
       required:
       - seatedGuestIds
       - skippedAlreadySeated
+      - skippedInfantsWithoutFamily
       - skippedNotAttending
       - tables
     Guest:
@@ -8873,6 +9304,18 @@ components:
           - INFANT
         anonymized:
           type: boolean
+        broughtByGuestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-106: the member who brought this plus-one; null for anyone\
+            \ else and for a plus-one of the household's pool"
+        broughtByName:
+          type:
+          - string
+          - "null"
+          description: "D-106: the bringer's full name, shown as \"<name> +1\""
         createdAt:
           type: string
           format: date-time
@@ -8908,6 +9351,10 @@ components:
           type:
           - string
           - "null"
+        plusOneAllowance:
+          type: integer
+          format: int32
+          description: "D-106: plus-ones this person may bring"
         tags:
           type: array
           items:
@@ -8921,6 +9368,8 @@ components:
       required:
       - ageGroup
       - anonymized
+      - broughtByGuestId
+      - broughtByName
       - createdAt
       - email
       - firstName
@@ -8931,6 +9380,7 @@ components:
       - notes
       - origin
       - phone
+      - plusOneAllowance
       - tags
       - updatedAt
       - version
@@ -8945,6 +9395,18 @@ components:
           - INFANT
         anonymized:
           type: boolean
+        broughtByGuestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-106: the member who brought this plus-one; null for anyone\
+            \ else and for a plus-one of the household's pool"
+        broughtByName:
+          type:
+          - string
+          - "null"
+          description: "D-106: the bringer's full name, shown as \"<name> +1\""
         createdAt:
           type: string
           format: date-time
@@ -8983,6 +9445,10 @@ components:
           type:
           - string
           - "null"
+        plusOneAllowance:
+          type: integer
+          format: int32
+          description: "D-106: plus-ones this person may bring"
         rsvpStatus:
           type: string
           enum:
@@ -9024,6 +9490,8 @@ components:
       required:
       - ageGroup
       - anonymized
+      - broughtByGuestId
+      - broughtByName
       - createdAt
       - email
       - firstName
@@ -9035,6 +9503,7 @@ components:
       - needsSeat
       - origin
       - phone
+      - plusOneAllowance
       - rsvpStatus
       - seating
       - tableId
@@ -9185,6 +9654,18 @@ components:
           - INFANT
         anonymized:
           type: boolean
+        broughtByGuestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-106: the member who brought this plus-one; null for anyone\
+            \ else and for a plus-one of the household's pool"
+        broughtByName:
+          type:
+          - string
+          - "null"
+          description: "D-106: the bringer's full name, shown as \"<name> +1\""
         createdAt:
           type: string
           format: date-time
@@ -9220,6 +9701,10 @@ components:
           type:
           - string
           - "null"
+        plusOneAllowance:
+          type: integer
+          format: int32
+          description: "D-106: plus-ones this person may bring"
         rsvp:
           type:
           - object
@@ -9239,6 +9724,8 @@ components:
       required:
       - ageGroup
       - anonymized
+      - broughtByGuestId
+      - broughtByName
       - createdAt
       - email
       - firstName
@@ -9249,6 +9736,7 @@ components:
       - notes
       - origin
       - phone
+      - plusOneAllowance
       - rsvp
       - tags
       - updatedAt
@@ -9517,6 +10005,16 @@ components:
           format: int32
           description: "Household members now, erased (anonymized) members excluded\
             \ (G-5, D-84)"
+        personalInvitations:
+          type: array
+          description: "D-106: while personalLinks is on, one entry per member who\
+            \ may have a personal link (an un-erased adult who isn't a plus-one);\
+            \ else empty"
+          items:
+            $ref: "#/components/schemas/PersonalInvitation"
+        personalLinks:
+          type: boolean
+          description: "D-106: \"each adult answers separately\" is on for this household"
         revokedAt:
           type:
           - string
@@ -9539,6 +10037,8 @@ components:
       - lastRespondedAt
       - lastSentAt
       - memberCount
+      - personalInvitations
+      - personalLinks
       - revokedAt
       - tokenGeneration
     InvitationLink:
@@ -9874,6 +10374,14 @@ components:
           - string
           - "null"
           pattern: "^\\+[1-9][0-9]{1,14}$"
+        plusOneAllowance:
+          type: integer
+          format: int32
+          default: 0
+          description: "D-106: plus-ones this person may bring; above 0 only for an\
+            \ adult"
+          maximum: 10
+          minimum: 0
         tagIds:
           type: array
           items:
@@ -10000,6 +10508,103 @@ components:
       required:
       - firstName
       - lastName
+    PersonalInvitation:
+      type: object
+      description: "D-106: one adult's own link. No email address, no token"
+      properties:
+        anonymized:
+          type: boolean
+          description: "Removed for good (erasure, anonymization): can't be regenerated"
+        attending:
+          type:
+          - boolean
+          - "null"
+          description: The person's current answer; null = none yet
+        deliveryStatus:
+          type: string
+          enum:
+          - NOT_SENT
+          - SENDING
+          - SENT
+          - FAILED
+        displayState:
+          type: string
+          description: REVOKED > RESPONDED > OPENED > deliveryStatus (INV-3)
+          enum:
+          - NOT_SENT
+          - SENDING
+          - SENT
+          - FAILED
+          - OPENED
+          - RESPONDED
+          - REVOKED
+        firstName:
+          type: string
+        firstOpenedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        guestId:
+          type: string
+          format: uuid
+        hasEmail:
+          type: boolean
+          description: The person has an email address
+        id:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "null until the link is first issued (by copy link, send or\
+            \ regenerate)"
+        lastFailureCode:
+          type:
+          - string
+          - "null"
+        lastName:
+          type:
+          - string
+          - "null"
+        lastRespondedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        lastSentAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        plusOneAllowance:
+          type: integer
+          format: int32
+        revokedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        tokenGeneration:
+          type: integer
+          format: int32
+          description: 0 while never issued
+      required:
+      - anonymized
+      - attending
+      - deliveryStatus
+      - displayState
+      - firstName
+      - firstOpenedAt
+      - guestId
+      - hasEmail
+      - id
+      - lastFailureCode
+      - lastName
+      - lastRespondedAt
+      - lastSentAt
+      - plusOneAllowance
+      - revokedAt
+      - tokenGeneration
     Problem:
       type: object
       description: RFC 9457 Problem Details; catalog in docs/api/PROBLEM_TYPES.md
@@ -10210,6 +10815,13 @@ components:
           - "null"
           $ref: "#/components/schemas/RsvpAnswer"
           description: null = not answered yet
+        broughtByGuestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-106: a plus-one's bringer (\"Dana +1\"); null for the household's\
+            \ own plus-ones and everyone else"
         firstName:
           type: string
         guestId:
@@ -10226,13 +10838,19 @@ components:
           - MANUAL
           - IMPORT
           - PLUS_ONE
+        plusOneAllowance:
+          type: integer
+          format: int32
+          description: "D-106: plus-ones this member may still name (0 for plus-ones)"
       required:
       - ageGroup
       - answer
+      - broughtByGuestId
       - firstName
       - guestId
       - lastName
       - origin
+      - plusOneAllowance
     RsvpPage:
       type: object
       properties:
@@ -10264,11 +10882,21 @@ components:
         plusOneAllowance:
           type: integer
           format: int32
-          description: Plus-ones the form may name (RSVP-4)
+          description: "Plus-ones the form may name without a bringer: the household's\
+            \ pool (RSVP-4); on a PERSONAL page the person's own (D-106)"
         rsvpVersion:
           type: integer
           format: int64
           description: Send it back with the submission (RSVP-6)
+        scope:
+          type: string
+          description: "D-106: HOUSEHOLD = the household's link (every member); PERSONAL\
+            \ = one adult's own link: members are that person and the plus-ones they\
+            \ bring, householdName is the person's own name, plusOneAllowance and\
+            \ rsvpVersion are the person's"
+          enum:
+          - HOUSEHOLD
+          - PERSONAL
         wedding:
           $ref: "#/components/schemas/RsvpWedding"
       required:
@@ -10280,6 +10908,7 @@ components:
       - members
       - plusOneAllowance
       - rsvpVersion
+      - scope
       - wedding
     RsvpPlusOneInput:
       type: object
@@ -10292,6 +10921,13 @@ components:
           - INFANT
         attending:
           type: boolean
+        broughtByGuestId:
+          type: string
+          format: uuid
+          description: "D-106: the member who brings a new plus-one (within their\
+            \ own plusOneAllowance); absent = the household's pool, or on a personal\
+            \ link the link's own person. For an existing plus-one only its current\
+            \ bringer"
         dietaryNotes:
           type: string
           description: Only when attending
@@ -10320,7 +10956,8 @@ components:
       properties:
         answers:
           type: array
-          description: Each member except PLUS_ONE members exactly once
+          description: "Each member except PLUS_ONE members exactly once (on a PERSONAL\
+            \ page: the person only)"
           items:
             $ref: "#/components/schemas/RsvpAnswerInput"
         plusOnes:
@@ -10341,8 +10978,8 @@ components:
       properties:
         field:
           type: string
-          description: "attending, mealOptionId, dietaryNotes, firstName, lastName\
-            \ or ageGroup"
+          description: "attending, mealOptionId, dietaryNotes, firstName, lastName,\
+            \ ageGroup or broughtByGuestId (D-106: a plus-one's bringer)"
         from:
           type:
           - string
@@ -10374,6 +11011,13 @@ components:
         id:
           type: string
           format: uuid
+        personalGuestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-106: the person whose personal link answered; null = the\
+            \ household link"
         submittedAt:
           type: string
           format: date-time
@@ -10384,6 +11028,7 @@ components:
       required:
       - changes
       - id
+      - personalGuestId
       - submittedAt
       - tokenGeneration
     RsvpWedding:
@@ -10469,6 +11114,17 @@ components:
           - ADULT
           - CHILD
           - INFANT
+        broughtByGuestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-106: the member who brought this plus-one, else null"
+        broughtByName:
+          type:
+          - string
+          - "null"
+          description: "D-106: the bringer's full name, shown as \"<name> +1\""
         firstName:
           type: string
         guestId:
@@ -10508,6 +11164,8 @@ components:
             $ref: "#/components/schemas/TagRef"
       required:
       - ageGroup
+      - broughtByGuestId
+      - broughtByName
       - firstName
       - guestId
       - householdId
@@ -11055,19 +11713,31 @@ components:
     SendInvitationsRequest:
       type: object
       properties:
-        invitationIds:
+        guestIds:
           type: array
-          description: 1–500 distinct ids
+          description: "D-106: personal links, by the person's guest id; distinct"
           items:
             type: string
             format: uuid
-      required:
-      - invitationIds
+        invitationIds:
+          type: array
+          description: Household invitations; distinct. Required unless guestIds has
+            an item; 1–500 ids in all
+          items:
+            type: string
+            format: uuid
     SendInvitationsResponse:
       type: object
       properties:
         queued:
           type: array
+          description: Household invitations queued
+          items:
+            type: string
+            format: uuid
+        queuedGuests:
+          type: array
+          description: "D-106: guests whose personal link was queued"
           items:
             type: string
             format: uuid
@@ -11080,14 +11750,31 @@ components:
             $ref: "#/components/schemas/SkippedInvitation"
       required:
       - queued
+      - queuedGuests
       - requestId
       - skipped
+    SetPersonalLinksRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: "D-106: \"each adult answers separately\" on or off"
+      required:
+      - enabled
     SkippedInvitation:
       type: object
       properties:
+        guestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-106: the person of a skipped personal link; null for a household\
+            \ link"
         invitationId:
           type: string
           format: uuid
+          description: "The household invitation (for a personal link: its household's)"
         reason:
           type: string
           enum:
@@ -11095,7 +11782,9 @@ components:
           - LINK_UNREADABLE
           - NO_CONTACT_EMAIL
           - ALREADY_SENDING
+          - NOT_ELIGIBLE
       required:
+      - guestId
       - invitationId
       - reason
     SkippedSeat:
@@ -11112,6 +11801,7 @@ components:
           - NOT_ATTENDING
           - TABLE_GONE
           - TABLE_FULL
+          - INFANT_WITHOUT_FAMILY
       required:
       - guestId
       - reason
@@ -11326,6 +12016,13 @@ components:
           - string
           - "null"
           pattern: "^\\+[1-9][0-9]{1,14}$"
+        plusOneAllowance:
+          type: integer
+          format: int32
+          description: "D-106: plus-ones this person may bring; above 0 only for an\
+            \ adult; not below the plus-ones they already named (409 conflict ALLOWANCE_BELOW_PLUS_ONES)"
+          maximum: 10
+          minimum: 0
         tagIds:
           type: array
           description: Replaces the guest's tags

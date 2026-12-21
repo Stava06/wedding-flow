@@ -291,7 +291,7 @@ describe('SeatingHistory', () => {
     const [a, b] = [server.guest(), server.guest()];
     await server.assign(a, t1);
     await server.assign(b, t1);
-    history.record(groupTablesCommand({ tables: [server.view(t1)], seatedGuestIds: [a, b], skippedNotAttending: 0, skippedAlreadySeated: 0 }, 'Cohen', 'tag1'));
+    history.record(groupTablesCommand({ tables: [server.view(t1)], seatedGuestIds: [a, b], skippedNotAttending: 0, skippedAlreadySeated: 0, skippedInfantsWithoutFamily: 0 }, 'Cohen', 'tag1'));
     await history.undo();
     expect(server.tables.size).toBe(0);
     expect(server.seats.size).toBe(0);

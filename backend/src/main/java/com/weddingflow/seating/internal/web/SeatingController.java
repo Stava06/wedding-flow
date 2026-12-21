@@ -87,7 +87,7 @@ import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.WeddingId;
 
-/** Seating (API.md §B9; SEAT-1…9, SEAT-11…17, SEAT-24…26, D-15, D-19, D-29, D-95…D-99, D-110). */
+/** Seating (API.md §B9; SEAT-1…9, SEAT-11…17, SEAT-25…27, D-15, D-19, D-29, D-95…D-99, D-110). */
 @RestController
 @RequestMapping("/api/v1/weddings/{weddingId}/seating")
 @Tag(name = "seating")
@@ -411,11 +411,12 @@ class SeatingController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)   // documents 201; the ResponseEntity adds Location
     @Operation(operationId = "assignSeat", summary = "Seat an attending guest at a table",
-            description = "Guarded by the table's capacity (SEAT-5) and one seat per guest (SEAT-4).")
+            description = "Guarded by the table's capacity (SEAT-5) and one seat per guest (SEAT-4). An infant "
+                    + "only joins a table where someone from their household sits (D-111).")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
             ProblemType.GUEST_NOT_ATTENDING, ProblemType.CAPACITY_EXCEEDED, ProblemType.GUEST_ALREADY_SEATED,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.INFANT_WITHOUT_FAMILY, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     ResponseEntity<AssignmentResponse> assignSeat(@PathVariable UUID weddingId,
                                                   @RequestBody AssignSeatRequest request) {
         UUID guest = required(request.guestId(), "/guestId");
@@ -428,11 +429,14 @@ class SeatingController {
     @PutMapping(path = "/assignments/{guestId}", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(operationId = "moveSeat", summary = "Move a seated guest to another table",
-            description = "fromTableId must still hold the guest, else 409 seat-changed.")
+            description = "fromTableId must still hold the guest, else 409 seat-changed. An infant only "
+                    + "moves to a table where someone from their household sits; when the household's last "
+                    + "non-infant member at a table moves, the household's infants there move along, and the "
+                    + "destination must have room for all of them (D-111).")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
             ProblemType.SEAT_CHANGED, ProblemType.CAPACITY_EXCEEDED, ProblemType.GUEST_NOT_ATTENDING,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.INFANT_WITHOUT_FAMILY, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     AssignmentResponse moveSeat(@PathVariable UUID weddingId, @PathVariable UUID guestId,
                                 @RequestBody MoveSeatRequest request) {
         FieldErrors errors = new FieldErrors();
@@ -454,7 +458,8 @@ class SeatingController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(operationId = "unassignSeat", summary = "Unseat a guest (also when not seated); resolves a D-15 flag",
             description = "With fromTableId (an undo, D-110), only a seat at that table is removed: a guest seated "
-                    + "at another table meanwhile → 409 seat-changed.")
+                    + "at another table meanwhile → 409 seat-changed. When the guest is the household's last "
+                    + "non-infant member at the table, the household's infants there are unseated too (D-111).")
     @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
             ProblemType.WEDDING_ARCHIVED, ProblemType.SEAT_CHANGED, ProblemType.TEMPORARILY_UNAVAILABLE,
             ProblemType.INTERNAL_ERROR})
@@ -480,7 +485,9 @@ class SeatingController {
     @PostMapping(path = "/reset-by-tag", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(operationId = "resetSeatingByTag", summary = "Unseat every guest with the tag (D-110)",
-            description = "Tables stay, even when one ends up empty. One transaction: L5a → L7.")
+            description = "Tables stay, even when one ends up empty. A household's infants left at a table without "
+                    + "a non-infant member of their household are unseated too (D-111) and listed in unseated. One "
+                    + "transaction: L5a → L6 on every table, ascending id → L7.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
             ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
@@ -494,8 +501,9 @@ class SeatingController {
     @Operation(operationId = "restoreSeating", summary = "Re-create tables and seats in one step (the undo, D-110)",
             description = "One transaction: L2 asc → L4 asc → L5a → L6 on the existing target tables, ascending id "
                     + "→ new tables → L7. Seats that can't be restored (guest gone, seated elsewhere, not attending, "
-                    + "table gone or full) are skipped and listed, never failed. A taken number gets the smallest "
-                    + "free one; a second couple's table loses its flag.")
+                    + "table gone or full, an infant whose family isn't at the table, D-111) are skipped and "
+                    + "listed, never failed; the family is seated before its infants. A taken number gets the "
+                    + "smallest free one; a second couple's table loses its flag.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
             ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})

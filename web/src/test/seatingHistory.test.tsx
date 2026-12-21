@@ -38,7 +38,7 @@ function table(id: string, number: number, seated: string[] = []): SeatingTable 
 
 function guest(guestId: string, firstName: string, tableId: string | null, extra: Partial<SeatingGuest> = {}): SeatingGuest {
   const number = tableId === T1 ? 1 : tableId === T2 ? 2 : null;
-  return { guestId, firstName, lastName: 'Levi', householdId: `h-${guestId}`, householdName: 'The Levis', ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId, tableNumber: number, tags: [], ...extra };
+  return { guestId, firstName, lastName: 'Levi', householdId: `h-${guestId}`, householdName: 'The Levis', ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId, tableNumber: number, tags: [], broughtByGuestId: null, broughtByName: null, ...extra };
 }
 
 /** Ruth and Dan, seated where `seats` says. Dan has the tag "Work". */
@@ -274,6 +274,61 @@ describe('the Reset menu (D-110)', () => {
     await waitFor(() => {
       expect(screen.getAllByText('2 changes undone.').length).toBeGreaterThan(0);
     });
+  });
+});
+
+describe('an infant sits with their family (D-111)', () => {
+  const NOA = '0190a1b2-0000-7000-8000-0000000000b3';
+  /** Dan and his baby Noa share a household; both sit where `at` says. */
+  const family = (at: string | null): SeatingPlan => {
+    const base = plan({ ruth: null, dan: at });
+    const noa = guest(NOA, 'Noa', at, { householdId: `h-${DAN}`, ageGroup: 'INFANT', needsSeat: false });
+    return {
+      ...base,
+      guests: [...base.guests, noa],
+      tables: base.tables.map((t) => (t.id === at ? { ...t, assignments: [...t.assignments, { ...t.assignments[0], guestId: NOA, takesSeat: false }] } : t)),
+    } as SeatingPlan;
+  };
+
+  async function unseatDan(user: ReturnType<typeof userEvent.setup>) {
+    api.routes.set(`DELETE ${BASE}/seating/assignments/${DAN}`, () => {
+      current = family(null);
+      return new Response(null, { status: 204 });
+    });
+    await user.click(await screen.findByRole('button', { name: isolated('Dan Levi') }));
+    await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Unseat' }));
+    await screen.findByRole('button', { name: isolated('Back (undo: unseat Dan Levi)') });
+  }
+
+  it('undoing an unseat seats the parent back first, then the infant who left with them', async () => {
+    current = family(T1);
+    const user = userEvent.setup();
+    renderApp(PAGE);
+    await unseatDan(user);
+    const order: string[] = [];
+    api.routes.set(`POST ${BASE}/seating/assignments`, ({ init }) => {
+      const { guestId, tableId } = bodyOf(init) as { guestId: string; tableId: string };
+      order.push(guestId === DAN ? 'Dan' : 'Noa');
+      return assignment(guestId, tableId);
+    });
+    await user.click(screen.getByRole('button', { name: isolated('Back (undo: unseat Dan Levi)') }));
+    await waitFor(() => {
+      expect(order).toEqual(['Dan', 'Noa']);
+    });
+  });
+
+  it('explains an undo refused because the baby would sit without their family', async () => {
+    current = family(T1);
+    const user = userEvent.setup();
+    renderApp(PAGE);
+    await unseatDan(user);
+    api.routes.set(`POST ${BASE}/seating/assignments`, () => problem(409, 'INFANT_WITHOUT_FAMILY', { guestId: NOA, householdId: `h-${DAN}`, tableId: T1 }));
+    await user.click(screen.getByRole('button', { name: isolated('Back (undo: unseat Dan Levi)') }));
+    const message = await screen.findByText(
+      isolated('Couldn\'t undo “unseat Dan Levi”: a baby sits only at a table where someone from their household sits, and nobody from the household is there now. That step was removed from the history and the plan was reloaded.'),
+    );
+    expect(message.closest('[role="alert"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Back (nothing to undo)' })).toBeDisabled();
   });
 });
 
