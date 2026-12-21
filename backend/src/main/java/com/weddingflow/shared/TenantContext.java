@@ -21,7 +21,16 @@ public interface TenantContext {
     /** {@code WeddingAccess}, public token resolution, async listeners. */
     void bindWedding(WeddingId wedding);
 
-    /** Jobs: bind, run (the work opens its own transaction), restore the previous value. */
+    /**
+     * Binds {@code wedding}, runs {@code work} and restores the previous value. Outside a
+     * transaction (jobs) the work opens its own transaction. Inside an open transaction (async
+     * listeners) the setting is switched at once and switched back after the work (LLD §8.2).
+     *
+     * <p><strong>Inside a transaction, return ids or DTOs from {@code work}, never managed JPA
+     * entities.</strong> After the restore, the rest of the transaction runs under the previous
+     * wedding, so a lazy association loaded later would query under that context and, with
+     * row-level security, silently see 0 rows of {@code wedding}.
+     */
     <T> T callAs(WeddingId wedding, Supplier<T> work);
 
     /**
