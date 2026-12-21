@@ -86,21 +86,35 @@ compile to anything.
 
 | Token | Tailwind |
 |---|---|
-| `color.bg.canvas/surface/sunken/selected` | `bg-canvas`, `bg-surface`, `bg-sunken`, `bg-selected` |
+| `color.bg.app/canvas/surface/sunken/selected` | `bg-app` (the page), `bg-canvas` (cards, inputs, overlays), `bg-surface`, `bg-sunken`, `bg-selected` |
 | `color.text.primary/secondary/accent` | `text-fg`, `text-fg-muted`, `text-fg-accent` |
 | `color.text.on-accent/on-danger` | `text-on-accent`, `text-on-danger` |
 | `color.action.primary/primary-hover/danger` | `bg-accent`, `bg-accent-hover`, `bg-danger` |
 | `color.status.*.text` / `.subtle` | `text-success-fg` … / `bg-success-subtle` … |
-| `color.border.subtle/strong`, `color.focus.ring` | `border-line-subtle`, `border-line-strong`, `outline-focus` |
+| `color.border.subtle/default/strong`, `color.focus.ring`, `color.backdrop` | `border-line-subtle`, `border-line` (buttons, chips), `border-line-strong` (inputs, control boundaries), `outline-focus`, `bg-backdrop` |
 | `color.readonly.banner.text/bg` | `text-readonly-fg`, `bg-readonly-bg` |
 | `space.0…16` | `p-4`, `gap-2`, `ms-3`, … (only the token steps) |
 | `size.target.min/comfortable`, `size.control.md`, `size.sidebar`, topbar | `min-h-target-min`, `min-h-target`, `size-control`, `w-sidebar`, `h-topbar` |
-| `size.content.max/narrow` | `max-w-content`, `max-w-narrow` |
+| `size.content.max/narrow`, `size.measure` | `max-w-content`, `max-w-narrow`, `max-w-measure` (68ch prose) |
+| `font.family.sans/display/mono`, `font.tracking.tight` | `font-sans` (Rubik, the default), `font-display` (Frank Ruhl Libre: page titles), `font-mono`, `tracking-tight` |
 | `font.size.xs…3xl` | `text-xs` … `text-3xl` (with their line heights) |
 | `radius.*`, `elevation.1…3` | `rounded-sm/md/lg/full`, `shadow-1/2/3` |
 | `z.*` | `z-(--wf-z-nav)` etc. |
+| `motion.easing.*` | `ease-out`, `ease-in-out`, `ease-drawer` (durations: `duration-(--wf-motion-duration-popover)` etc.) |
 | `bp.sm/md/lg/xl` (600/768/1024/1440 px) | `sm:`, `md:`, `lg:`, `xl:` |
 
+- **Fonts (D-117):** Rubik and Frank Ruhl Libre are self-hosted woff2 files in `src/styles/fonts/`
+  (SIL OFL 1.1, licences next to them), declared in `src/styles/fonts.css` and split by script with
+  `unicode-range`; no npm package and no third-party origin (`font-src 'self'`).
+- **Shared styles:** use `components/buttons.ts` (primary, secondary, ghost, icon, row, segmented)
+  and `components/surfaces.ts` (overlay, modal, popover, menu item, card, panel, badge, chip, tabs)
+  instead of new class strings, plus `EmptyState` and `Skeleton`. `Page` takes an optional
+  `description` and `actions` for the page header.
+- **Motion (D-117, `src/styles/motion.css`):** only `transform` and `opacity` animate. React Aria
+  overlays (menus, popovers, combobox lists, modals) animate through their `data-entering` /
+  `data-exiting` attributes, so a page needs no code for it; press feedback is the `wf-press` class
+  (already in the button styles). Reduced motion keeps the fades and drops the movement. The E2E
+  fixtures set `<html data-motion="off">`, which zeroes every duration.
 - **Themes (D-56):** light, dark, or follow the OS. The choice is stored in `localStorage`
   (`wf.theme`) and applied as `data-theme` on `<html>` by `main.tsx` before React renders. The dark
   values appear twice in `tokens.css` (explicit choice and OS preference); a test fails if they drift.
