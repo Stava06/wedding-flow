@@ -103,7 +103,18 @@ export function TextInput({
 }
 
 /** Long text with a "123 / 2,000" counter, spoken politely only at 80 %, 100 % and when over (§2.2). */
-export function TextAreaInput({ id, label, value, onChange, error, help, required, maxLength, readOnly = false }: CommonProps) {
+export function TextAreaInput({
+  id,
+  label,
+  value,
+  onChange,
+  error,
+  help,
+  required,
+  maxLength,
+  readOnly = false,
+  placeholder,
+}: CommonProps & { placeholder?: string }) {
   const { t } = useI18n();
   const announce = useAnnounce();
   const lastBand = useRef(0);
@@ -132,7 +143,7 @@ export function TextAreaInput({ id, label, value, onChange, error, help, require
       className="flex flex-col gap-1"
     >
       <FieldLabel label={label} required={required} />
-      <TextArea dir="auto" rows={5} className={`${inputClass} py-2`} />
+      <TextArea dir="auto" rows={5} className={`${inputClass} py-2`} {...(placeholder === undefined ? {} : { placeholder })} />
       <div className="flex flex-wrap justify-between gap-2">
         {help !== undefined && (
           <Text slot="description" className={helpClass}>
