@@ -81,7 +81,7 @@ public class SeatingPlanService {
                             Optional<Integer> tableNumber) {
     }
 
-    public record AttentionView(AssignmentRow assignment, SeatingGuest guest, int tableNumber, String tableName) {
+    public record AttentionView(AssignmentRow assignment, SeatingGuest guest, int tableNumber, TableNames.Name tableName) {
     }
 
     /**
@@ -143,7 +143,7 @@ public class SeatingPlanService {
         return flagged.stream()
                 .filter(a -> details.containsKey(GuestId.of(a.guestId())) && tables.containsKey(a.tableId()))
                 .map(a -> new AttentionView(a, details.get(GuestId.of(a.guestId())),
-                        a.tableNumber(), names.get(a.tableId()).display()))
+                        a.tableNumber(), names.get(a.tableId())))
                 .sorted(Comparator.comparing((AttentionView v) -> v.assignment().attentionSince())
                         .thenComparing(v -> v.assignment().guestId()))
                 .toList();

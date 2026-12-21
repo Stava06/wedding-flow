@@ -358,13 +358,20 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) PersonName guestName,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "The table's effective name (D-97)")
             String tableName,
-            @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-98") int tableNumber) {
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-98") int tableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "How tableName was made (D-97), as on SeatingTable, so the SPA can show it in "
+                            + "the user's language") TableNames.Source tableNameSource,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "GROUPS: the group names tableName joins, as on SeatingTable")
+            List<String> tableNameGroups) {
 
         static AttentionItemResponse of(AttentionView view) {
             AssignmentRow a = view.assignment();
             return new AttentionItemResponse(a.guestId(), a.tableId(), AttentionReason.valueOf(a.attentionReason()),
                     a.attentionSince(), new PersonName(view.guest().firstName(),
-                            view.guest().lastName().orElse(null)), view.tableName(), view.tableNumber());
+                            view.guest().lastName().orElse(null)), view.tableName().display(), view.tableNumber(),
+                    view.tableName().source(), view.tableName().groups());
         }
     }
 

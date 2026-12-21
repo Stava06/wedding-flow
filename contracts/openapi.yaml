@@ -8510,6 +8510,11 @@ components:
           description: "D-115: tables deleted"
           items:
             $ref: "#/components/schemas/AppliedSeatingSuggestionRemovedTable"
+        seatChanges:
+          type: array
+          description: "Every seat the apply changed, for an undo (D-110)"
+          items:
+            $ref: "#/components/schemas/AppliedSeatingSuggestionSeatChange"
         seated:
           type: integer
           format: int32
@@ -8532,6 +8537,7 @@ components:
       - capacityChanges
       - planChanged
       - removedTables
+      - seatChanges
       - seated
       - skipped
       - suggestionId
@@ -8548,10 +8554,18 @@ components:
         to:
           type: integer
           format: int32
+        version:
+          type:
+          - integer
+          - "null"
+          format: int64
+          description: The table's version after the raise (an undo sends it); null
+            for a table the apply created
       required:
       - from
       - tableId
       - to
+      - version
     AppliedSeatingSuggestionRemovedTable:
       type: object
       description: "D-115: a table the apply deleted, as it was (enough to create\
@@ -8600,9 +8614,32 @@ components:
       - posY
       - rotation
       - shape
+    AppliedSeatingSuggestionSeatChange:
+      type: object
+      description: "A seat the apply changed, for an undo (D-110): seated (fromTableId\
+        \ null), moved, or unseated (toTableId null)"
+      properties:
+        fromTableId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        guestId:
+          type: string
+          format: uuid
+        toTableId:
+          type:
+          - string
+          - "null"
+          format: uuid
+      required:
+      - fromTableId
+      - guestId
+      - toTableId
     AppliedSeatingSuggestionTable:
       type: object
-      description: "D-115: a table the apply created"
+      description: "D-115: a table the apply created (automatically named), where\
+        \ it was placed"
       properties:
         capacity:
           type: integer
@@ -8610,6 +8647,19 @@ components:
         number:
           type: integer
           format: int32
+        posX:
+          type: integer
+          format: int32
+          description: "The draft's position, or the next free cell if a table or\
+            \ venue item covers it now"
+        posY:
+          type: integer
+          format: int32
+        shape:
+          type: string
+          enum:
+          - ROUND
+          - RECT
         tableId:
           type: string
           format: uuid
@@ -8617,6 +8667,9 @@ components:
       required:
       - capacity
       - number
+      - posX
+      - posY
+      - shape
       - tableId
     AssignSeatRequest:
       type: object
@@ -8693,6 +8746,19 @@ components:
         tableName:
           type: string
           description: The table's effective name (D-97)
+        tableNameGroups:
+          type: array
+          description: "GROUPS: the group names tableName joins, as on SeatingTable"
+          items:
+            type: string
+        tableNameSource:
+          type: string
+          description: "How tableName was made (D-97), as on SeatingTable, so the\
+            \ SPA can show it in the user's language"
+          enum:
+          - CUSTOM
+          - GROUPS
+          - NUMBER
         tableNumber:
           type: integer
           format: int32
@@ -8704,6 +8770,8 @@ components:
       - since
       - tableId
       - tableName
+      - tableNameGroups
+      - tableNameSource
       - tableNumber
     BulkDeleteGuestsRequest:
       type: object
@@ -9599,7 +9667,8 @@ components:
           type:
           - string
           - "null"
-          description: The table's effective name (D-97)
+          description: The table's effective name (D-97); null when it is named by
+            its number only (the SPA shows "Table <number>" in the user's language)
         tableNumber:
           type:
           - integer

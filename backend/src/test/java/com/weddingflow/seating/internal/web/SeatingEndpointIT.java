@@ -301,6 +301,9 @@ class SeatingEndpointIT extends AbstractPostgresIT {
         assertThat(items.get(0).get("guestId").asString()).isEqualTo(g.get(0).toString());
         assertThat(items.get(0).get("reason").asString()).isEqualTo("DECLINED");
         assertThat(items.get(0).get("tableName").asString()).isEqualTo("Family");
+        assertThat(items.get(0).get("tableNameSource").asString()).as("#78: the SPA localizes by source")
+                .isEqualTo("CUSTOM");
+        assertThat(items.get(0).get("tableNameGroups")).isEmpty();
         assertThat(items.get(0).get("guestName").get("firstName").asString()).isEqualTo("Guest0");
         JsonNode seat = api.get(viewer, path).body().get("tables").get(0).get("assignments").get(0);
         assertThat(seat.get("needsAttention").asBoolean()).isTrue();

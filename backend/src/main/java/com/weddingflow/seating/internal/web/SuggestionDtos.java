@@ -9,6 +9,7 @@ import java.util.UUID;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 
+import com.weddingflow.seating.internal.ai.SuggestionPrompt;
 import com.weddingflow.seating.internal.app.SeatingPreferencesService.PinView;
 import com.weddingflow.seating.internal.app.SeatingPreferencesService.PreferencesView;
 import com.weddingflow.seating.internal.app.SeatingPreferencesService.RuleView;
@@ -239,9 +240,11 @@ final class SuggestionDtos {
                             v.currentTables().get(s.guestId())))
                     .toList();
             List<UnplacedResponse> unplaced = draft == null ? List.of() : draft.unplaced().stream()
-                    .map(u -> new UnplacedResponse(u.guestId(), u.reason(), u.note())).toList();
+                    .map(u -> new UnplacedResponse(u.guestId(), u.reason(),
+                            v.text().apply(u.note(), SuggestionPrompt.NOTE_MAX))).toList();
             List<TableNoteResponse> notes = draft == null ? List.of() : draft.tableNotes().stream()
-                    .map(n -> new TableNoteResponse(n.tableId(), v.tableNumbers().get(n.tableId()), n.note()))
+                    .map(n -> new TableNoteResponse(n.tableId(), v.tableNumbers().get(n.tableId()),
+                            v.text().apply(n.note(), SuggestionPrompt.NOTE_MAX)))
                     .toList();
             Map<UUID, Integer> raisedTo = new HashMap<>();
             if (draft != null) {
@@ -260,7 +263,7 @@ final class SuggestionDtos {
                             c.to(), c.reason()))
                     .toList();
             return new SeatingSuggestionResponse(v.row().id(), v.status().name(), v.row().mode(), v.errorCode(),
-                    v.row().summary(), v.planChanged(), seats, unplaced, notes, draft == null ? 0 : draft.repaired(),
+                    v.text().apply(v.row().summary(), SuggestionPrompt.SUMMARY_MAX), v.planChanged(), seats, unplaced, notes, draft == null ? 0 : draft.repaired(),
                     added, draft == null ? List.of() : draft.removedTableIds(), raised,
                     v.row().createdAt(), v.row().finishedAt(), v.row().appliedAt());
         }
@@ -298,11 +301,26 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) UnplacedReason reason) {
     }
 
-    @Schema(name = "AppliedSeatingSuggestionTable", description = "D-115: a table the apply created")
+    @Schema(name = "AppliedSeatingSuggestionTable",
+            description = "D-115: a table the apply created (automatically named), where it was placed")
     record AppliedAddedTableResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "The draft's tableId") UUID tableId,
             @Schema(requiredMode = RequiredMode.REQUIRED) int number,
-            @Schema(requiredMode = RequiredMode.REQUIRED) int capacity) {
+            @Schema(requiredMode = RequiredMode.REQUIRED) int capacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED) TableShape shape,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The draft's position, or the next free cell if a table or venue item covers it "
+                            + "now") int posX,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int posY) {
+    }
+
+    @Schema(name = "AppliedSeatingSuggestionSeatChange",
+            description = "A seat the apply changed, for an undo (D-110): seated (fromTableId null), moved, or "
+                    + "unseated (toTableId null)")
+    record SeatChangeResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) UUID fromTableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) UUID toTableId) {
     }
 
     @Schema(name = "AppliedSeatingSuggestionRemovedTable",
@@ -323,7 +341,10 @@ final class SuggestionDtos {
     record AppliedCapacityChangeResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
             @Schema(requiredMode = RequiredMode.REQUIRED) int from,
-            @Schema(requiredMode = RequiredMode.REQUIRED) int to) {
+            @Schema(requiredMode = RequiredMode.REQUIRED) int to,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, format = "int64",
+                    description = "The table's version after the raise (an undo sends it); null for a table the "
+                            + "apply created") Long version) {
     }
 
     @Schema(name = "AppliedSeatingSuggestion")
@@ -341,18 +362,23 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-115: tables deleted")
             List<RemovedTableResponse> removedTables,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-115: capacities raised")
-            List<AppliedCapacityChangeResponse> capacityChanges) {
+            List<AppliedCapacityChangeResponse> capacityChanges,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Every seat the apply changed, for an undo (D-110)")
+            List<SeatChangeResponse> seatChanges) {
 
         static AppliedSuggestionResponse of(ApplyResult r) {
             return new AppliedSuggestionResponse(r.suggestionId(), r.seated(), r.unseated(),
                     r.skipped().stream().map(s -> new SkippedResponse(s.guest(), s.reason())).toList(),
                     r.planChanged(),
                     r.addedTables().stream().map(t -> new AppliedAddedTableResponse(t.tableId(), t.number(),
-                            t.capacity())).toList(),
+                            t.capacity(), t.shape(), t.posX(), t.posY())).toList(),
                     r.removedTables().stream().map(t -> new RemovedTableResponse(t.id(), t.number(), t.capacity(),
                             t.shape(), t.posX(), t.posY(), t.rotation(), t.groupTagId(), t.groupIndex())).toList(),
                     r.capacityChanges().stream().map(c -> new AppliedCapacityChangeResponse(c.tableId(), c.from(),
-                            c.to())).toList());
+                            c.to(), c.version().orElse(null))).toList(),
+                    r.seatChanges().stream().map(c -> new SeatChangeResponse(c.guestId(), c.fromTableId(),
+                            c.toTableId())).toList());
         }
     }
 }

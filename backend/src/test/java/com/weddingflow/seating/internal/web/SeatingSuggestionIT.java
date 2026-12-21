@@ -220,6 +220,74 @@ class SeatingSuggestionIT extends AbstractPostgresIT {
         }
     }
 
+    /**
+     * D-111 with "Start over": an infant flagged INFANT_WITHOUT_FAMILY is no longer held in place;
+     * the draft moves it to its family's table and the flag clears on apply.
+     */
+    @Test
+    void startOverMovesALoneInfantToItsFamilysTable() throws Exception {
+        UUID t1 = table(4);
+        UUID t2 = table(4);
+        List<UUID> family = household("Cohen", 2, null);
+        attendance.attending(family);
+        UUID parent = family.get(0);
+        UUID baby = family.get(1);
+        assign(parent, t1);
+        assign(baby, t2);
+        long version = api.get(alice, "/api/v1/weddings/" + wedding + "/guests/" + baby).body().get("version").asLong();
+        assertThat(api.patchJson(alice, "/api/v1/weddings/" + wedding + "/guests/" + baby,
+                Map.of("ageGroup", "INFANT", "version", version)).status()).isEqualTo(200);
+        assertThat(api.get(alice, path + "/attention").body().get(0).get("reason").asString())
+                .isEqualTo("INFANT_WITHOUT_FAMILY");
+
+        UUID id = api.postJson(alice, path + "/suggestions", Map.of("mode", "START_OVER")).id();
+        JsonNode ready = await(id);
+        assertThat(ready.get("status").asString()).as(ready.toString()).isEqualTo("READY");
+        Map<UUID, UUID> draft = seats(ready.get("assignments"));
+        assertThat(draft).containsKey(baby);
+        assertThat(draft.get(baby)).isEqualTo(draft.get(parent));
+
+        Response applied = api.postJson(alice, path + "/suggestions/" + id + "/apply", Map.of());
+        assertThat(applied.status()).as(applied.body().toString()).isEqualTo(200);
+        assertThat(applied.body().get("skipped")).isEmpty();
+        assertThat(count("SELECT count(*) FROM seating.seat_assignment WHERE guest_id = ? AND table_id = ?", baby,
+                draft.get(parent))).isEqualTo(1);
+        assertThat(api.get(alice, path + "/attention").body()).as("the flag cleared").isEmpty();
+    }
+
+    /**
+     * Owner, 2026-12-22 ("the notes are unreadable"): the AI's notes and summary come back with the
+     * guests' and households' names and the tables' numbers, resolved for the couple only; the
+     * stored draft and the AI request hold no names (D-102).
+     */
+    @Test
+    void theNotesNameTheGuestsHouseholdsAndTablesForTheCoupleOnly() throws Exception {
+        UUID t1 = table(6);
+        table(6);
+        List<UUID> levis = household("Levi family", 2, null);
+        attendance.attending(levis);
+        advisor.respond(request -> {
+            AdvisorReply plan = everyoneAt(request, "T1");
+            String guest = plan.assignments().getFirst().guest();
+            return new AdvisorReply(plan.assignments(), List.of(),
+                    List.of(new AdvisorReply.TableNote("T1", guest + " sits with H1 at T1; G999 is unknown.")),
+                    "From T1 to T2.", AdvisorReply.Usage.NONE);
+        });
+
+        UUID id = api.postJson(alice, path + "/suggestions", Map.of("mode", "FILL_EMPTY")).id();
+        JsonNode ready = await(id);
+
+        String note = ready.get("tableNotes").get(0).get("note").asString();
+        assertThat(note).matches("Guest[01] Surname[01] sits with Levi family at Table 1; a guest is unknown\\.");
+        assertThat(ready.get("summary").asString()).isEqualTo("From Table 1 to Table 2.");
+        String stored = WeddingApi.rows("SELECT result::text AS r, summary FROM seating.seating_suggestion WHERE id = ?",
+                id).getFirst().toString();
+        assertThat(stored).doesNotContain("Levi", "Guest0", "Guest1", "Surname");
+        String sent = advisor.requests().getFirst().userContent();
+        assertThat(sent).doesNotContain("Levi", "Guest0");
+        assertThat(t1).isNotNull();
+    }
+
     @Test
     void startOverIsRefusedOnceThePlanChangedWhileFillEmptyAppliesWhatStillHolds() throws Exception {
         UUID t1 = table(4);
@@ -304,6 +372,52 @@ class SeatingSuggestionIT extends AbstractPostgresIT {
             assertThat(third.status()).as(third.body().toString()).isEqualTo(202);
             assertThat(await(third.id()).get("status").asString()).isEqualTo("READY");
         } finally {
+            advisor.open();
+        }
+    }
+
+    /**
+     * #84 review: a run that waits for one of the two global permits must not start the AI call
+     * when the call could no longer end before stale-after (its paid answer would be dropped).
+     */
+    @Test
+    void aRunThatWaitedTooLongForAPermitTimesOutWithoutCallingTheAi() throws Exception {
+        advisor.maxCallTime(Duration.ofMinutes(4));
+        advisor.hold();
+        User owner = alice;
+        UUID mine = wedding;
+        try {
+            for (int i = 0; i < 2; i++) {                                // max-concurrent: 2, both held
+                alice = api.signIn("permit-holder-" + i);
+                wedding = api.createWedding(alice).id();
+                path = "/api/v1/weddings/" + wedding + "/seating";
+                table(4);
+                attendance.attending(household("Holder " + i, 2, null));
+                assertThat(api.postJson(alice, path + "/suggestions", Map.of("mode", "FILL_EMPTY")).status())
+                        .isEqualTo(202);
+            }
+            for (int i = 0; i < 200 && advisor.requests().size() < 2; i++) {
+                Thread.sleep(25);
+            }
+            assertThat(advisor.requests()).hasSize(2);
+            alice = owner;
+            wedding = mine;
+            path = "/api/v1/weddings/" + wedding + "/seating";
+            table(4);
+            attendance.attending(household("Queued", 2, null));
+            UUID queued = api.postJson(alice, path + "/suggestions", Map.of("mode", "FILL_EMPTY")).id();
+
+            clock.advance(Duration.ofMinutes(7));                        // 7 min waited > 10 - 4: no time left
+            advisor.open();
+
+            JsonNode result = await(queued);
+            assertThat(result.get("status").asString()).isEqualTo("FAILED");
+            assertThat(result.get("errorCode").asString()).isEqualTo("TIMED_OUT");
+            assertThat(advisor.requests()).as("no paid call for a run that can't finish in time").hasSize(2);
+        } finally {
+            alice = owner;
+            wedding = mine;
+            path = "/api/v1/weddings/" + wedding + "/seating";
             advisor.open();
         }
     }
