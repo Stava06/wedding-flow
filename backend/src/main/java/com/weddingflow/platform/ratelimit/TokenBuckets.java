@@ -88,8 +88,14 @@ public final class TokenBuckets {
      * Takes one token from every key's bucket, or from none: all-or-nothing under the limit's one
      * lock, so concurrent callers can never take more than the buckets hold (U2's user and address
      * buckets). Refused → the longest wait among the empty buckets.
+     *
+     * @param keys distinct keys: a repeated key would pass the availability check with one token
+     *     and then be charged only once (PR #75 review)
      */
     public Decision tryConsumeAll(List<String> keys) {
+        if (keys.stream().distinct().count() != keys.size()) {
+            throw new IllegalArgumentException("duplicate keys for " + name);
+        }
         long now = clock.millis();
         synchronized (this) {
             expire(now);
@@ -127,6 +133,7 @@ public final class TokenBuckets {
     public void refund(String key) {
         long now = clock.millis();
         synchronized (this) {
+            expire(now);
             Bucket bucket = buckets.get(Objects.requireNonNull(key, "key"));
             if (bucket != null) {
                 bucket.refund(now);

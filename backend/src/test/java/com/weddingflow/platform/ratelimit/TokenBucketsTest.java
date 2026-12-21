@@ -1,6 +1,7 @@
 package com.weddingflow.platform.ratelimit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -137,6 +138,13 @@ class TokenBucketsTest {
     }
 
     @Test
+    void tryConsumeAllRefusesRepeatedKeys() {
+        TokenBuckets buckets = new TokenBuckets("U2", 2, Duration.ofMinutes(6), clock);
+        assertThatIllegalArgumentException().isThrownBy(() -> buckets.tryConsumeAll(List.of("k", "k")));
+        assertThat(buckets.size()).as("nothing charged").isZero();
+    }
+
+    @Test
     void aRefundGivesOneTokenBackButNeverAboveCapacity() {
         TokenBuckets buckets = new TokenBuckets("U2", 2, Duration.ofMinutes(6), clock);
         buckets.tryConsumeAll(List.of("k"));
@@ -152,6 +160,10 @@ class TokenBucketsTest {
         assertThat(buckets.tryConsume("k").allowed()).as("capped at capacity").isFalse();
         buckets.refund("unknown");
         assertThat(buckets.size()).as("a refund creates nothing").isEqualTo(1);
+
+        clock.advance(Duration.ofMinutes(12));
+        buckets.refund("other");
+        assertThat(buckets.size()).as("a refund also drops expired keys").isZero();
     }
 
     /** Concurrent reservations never take more than the buckets hold (the old peek-then-charge could). */
