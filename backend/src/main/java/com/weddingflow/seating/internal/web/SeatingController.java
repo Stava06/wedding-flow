@@ -1,11 +1,16 @@
 package com.weddingflow.seating.internal.web;
 
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -20,6 +25,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -29,10 +35,33 @@ import com.weddingflow.platform.web.MergePatch;
 import com.weddingflow.platform.web.MergePatchReader;
 import com.weddingflow.platform.web.ProblemTypes;
 import com.weddingflow.seating.internal.app.AssignmentService;
+import com.weddingflow.seating.internal.app.GroupSeatingService;
 import com.weddingflow.seating.internal.app.SeatingPlanService;
 import com.weddingflow.seating.internal.app.TableService;
+import com.weddingflow.seating.internal.app.TableSuggestionService;
+import com.weddingflow.seating.internal.app.VenueItemService;
 import com.weddingflow.seating.internal.domain.TableFields;
+import com.weddingflow.seating.internal.domain.TableOrdering;
+import com.weddingflow.seating.internal.domain.TableOrdering.ReadingDirection;
 import com.weddingflow.seating.internal.domain.TableShape;
+import com.weddingflow.seating.internal.domain.VenueItemFields;
+import com.weddingflow.seating.internal.domain.VenueItemKind;
+import com.weddingflow.seating.internal.web.SeatingDtos.CreateTablesFromHouseholdsRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.CreateTablesFromTagRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.CreateTablesRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.CreateVenueItemRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.DeleteEmptyTablesRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.GroupTablesResponse;
+import com.weddingflow.seating.internal.web.SeatingDtos.InventoryRowRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.RenumberTablesRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.SeatingPlanSettingsResponse;
+import com.weddingflow.seating.internal.web.SeatingDtos.SeatingTableListResponse;
+import com.weddingflow.seating.internal.web.SeatingDtos.TableNumberListResponse;
+import com.weddingflow.seating.internal.web.SeatingDtos.TableNumberResponse;
+import com.weddingflow.seating.internal.web.SeatingDtos.TableSuggestionResponse;
+import com.weddingflow.seating.internal.web.SeatingDtos.UpdateSeatingPlanRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.UpdateVenueItemRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.VenueItemResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.AssignSeatRequest;
 import com.weddingflow.seating.internal.web.SeatingDtos.AssignmentResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.AttentionItemResponse;
@@ -44,25 +73,36 @@ import com.weddingflow.seating.internal.web.SeatingDtos.UpdateTableRequest;
 import com.weddingflow.shared.FieldErrorCode;
 import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.WeddingId;
 
-/** Seating (API.md §B9; SEAT-1…9, D-15, D-19, D-29). */
+/** Seating (API.md §B9; SEAT-1…9, SEAT-11…17, D-15, D-19, D-29, D-95…D-99). */
 @RestController
 @RequestMapping("/api/v1/weddings/{weddingId}/seating")
 @Tag(name = "seating")
 class SeatingController {
 
+    private static final int MAX_INVENTORY_ROWS = 10;
+    private static final int MAX_GROUP_HOUSEHOLDS = 100;
+
     private final SeatingPlanService plans;
     private final TableService tables;
     private final AssignmentService assignments;
+    private final GroupSeatingService groups;
+    private final TableSuggestionService suggestions;
+    private final VenueItemService venueItems;
     private final MergePatchReader patches;
 
     SeatingController(SeatingPlanService plans, TableService tables, AssignmentService assignments,
+                      GroupSeatingService groups, TableSuggestionService suggestions, VenueItemService venueItems,
                       MergePatchReader patches) {
         this.plans = plans;
         this.tables = tables;
         this.assignments = assignments;
+        this.groups = groups;
+        this.suggestions = suggestions;
+        this.venueItems = venueItems;
         this.patches = patches;
     }
 
@@ -88,16 +128,26 @@ class SeatingController {
     @PostMapping(path = "/tables", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)   // documents 201; the ResponseEntity adds Location
-    @Operation(operationId = "createTable", summary = "Add a table (the plan is created with the first one)")
+    @Operation(operationId = "createTable", summary = "Add a table (the plan is created with the first one)",
+            description = "Without a name the table is named automatically (D-97); without a number it gets the "
+                    + "smallest free one (D-98).")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
-            ProblemType.NAME_TAKEN, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.TABLE_NUMBER_TAKEN, ProblemType.COUPLE_TABLE_EXISTS, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
     ResponseEntity<SeatingTableResponse> createTable(@PathVariable UUID weddingId,
                                                      @RequestBody CreateTableRequest request) {
+        if (request.number() != null) {
+            FieldErrors errors = new FieldErrors();
+            TableFields.checkNumber(request.number(), "/number", errors);
+            errors.throwIfAny();
+        }
         TableFields fields = TableFields.of(request.name(), request.capacity(),
                 request.shape() == null ? TableShape.ROUND : request.shape(),
-                request.posX() == null ? 0 : request.posX(), request.posY() == null ? 0 : request.posY());
-        SeatingTableResponse created = SeatingTableResponse.of(tables.create(WeddingId.of(weddingId), fields));
+                request.posX() == null ? 0 : request.posX(), request.posY() == null ? 0 : request.posY(),
+                Boolean.TRUE.equals(request.coupleTable()));
+        SeatingTableResponse created = SeatingTableResponse.of(tables.create(WeddingId.of(weddingId), fields,
+                request.number()));
         return ResponseEntity.created(location(weddingId, "tables", created.id())).body(created);
     }
 
@@ -105,26 +155,37 @@ class SeatingController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(operationId = "updateTable", summary = "Edit a table (JSON Merge Patch)",
             description = "A capacity below the seat-taking guests at the table → 409 capacity-below-assigned "
-                    + "(SEAT-8).",
+                    + "(SEAT-8). \"name\": null resets the name to automatic (D-97).",
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
                     mediaType = MergePatchReader.MEDIA_TYPE,
                     schema = @Schema(implementation = UpdateTableRequest.class))))
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.STALE_VERSION,
-            ProblemType.WEDDING_ARCHIVED, ProblemType.CAPACITY_BELOW_ASSIGNED, ProblemType.NAME_TAKEN,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.WEDDING_ARCHIVED, ProblemType.CAPACITY_BELOW_ASSIGNED, ProblemType.TABLE_NUMBER_TAKEN,
+            ProblemType.COUPLE_TABLE_EXISTS, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     SeatingTableResponse updateTable(@PathVariable UUID weddingId, @PathVariable UUID tableId,
                                      @RequestBody JsonNode body) {
         MergePatch<UpdateTableRequest> patch = patches.read(body, UpdateTableRequest.class);
         UpdateTableRequest p = patch.body();
+        if (patch.has("number") || patch.has("coupleTable")) {
+            FieldErrors errors = new FieldErrors();
+            if (patch.has("number")) {
+                TableFields.checkNumber(p.number(), "/number", errors);
+            }
+            if (patch.has("coupleTable") && p.coupleTable() == null) {
+                errors.add("/coupleTable", FieldErrorCode.REQUIRED);
+            }
+            errors.throwIfAny();
+        }
         UnaryOperator<TableFields> apply = current -> TableFields.of(
                 patch.has("name") ? p.name() : current.name(),
                 patch.has("capacity") ? p.capacity() : Integer.valueOf(current.capacity()),
                 patch.has("shape") ? p.shape() : current.shape(),
                 patch.has("posX") ? p.posX() : Integer.valueOf(current.posX()),
-                patch.has("posY") ? p.posY() : Integer.valueOf(current.posY()));
+                patch.has("posY") ? p.posY() : Integer.valueOf(current.posY()),
+                patch.has("coupleTable") ? p.coupleTable() : current.coupleTable());
         return SeatingTableResponse.of(tables.update(WeddingId.of(weddingId), tableId, patch.has("capacity"), apply,
-                p.version()));
+                patch.has("number") ? p.number() : null, p.version()));
     }
 
     @DeleteMapping("/tables/{tableId}")
@@ -134,6 +195,204 @@ class SeatingController {
             ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     void deleteTable(@PathVariable UUID weddingId, @PathVariable UUID tableId) {
         tables.delete(WeddingId.of(weddingId), tableId);
+    }
+
+    @PatchMapping(consumes = MergePatchReader.MEDIA_TYPE, produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "updateSeatingPlan", summary = "Edit the plan's settings: the default table size (D-95)",
+            description = "Creates the plan if needed (its version is then 0).",
+            requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
+                    mediaType = MergePatchReader.MEDIA_TYPE,
+                    schema = @Schema(implementation = UpdateSeatingPlanRequest.class))))
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.STALE_VERSION,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    SeatingPlanSettingsResponse updateSeatingPlan(@PathVariable UUID weddingId, @RequestBody JsonNode body) {
+        MergePatch<UpdateSeatingPlanRequest> patch = patches.read(body, UpdateSeatingPlanRequest.class);
+        UpdateSeatingPlanRequest p = patch.body();
+        if (patch.has("defaultTableCapacity")) {
+            FieldErrors errors = new FieldErrors();
+            TableFields.checkCapacity(p.defaultTableCapacity(), "/defaultTableCapacity", errors);
+            errors.throwIfAny();
+        }
+        return SeatingPlanSettingsResponse.of(plans.updateSettings(WeddingId.of(weddingId),
+                patch.has("defaultTableCapacity") ? p.defaultTableCapacity() : null, p.version()));
+    }
+
+    @GetMapping(path = "/suggestion", produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "getTableSuggestion", summary = "How many tables the guests need (D-95)",
+            description = "Seat-taking guests attending plus those who haven't answered, divided by the table "
+                    + "size (default: the plan's), next to the seats the plan already has.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.NOT_FOUND,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    TableSuggestionResponse getTableSuggestion(@PathVariable UUID weddingId,
+                                               @Parameter(schema = @Schema(minimum = "1", maximum = "30"))
+                                               @RequestParam(required = false) Integer tableCapacity) {
+        if (tableCapacity != null) {
+            FieldErrors errors = new FieldErrors();
+            TableFields.checkCapacity(tableCapacity, "#/query/tableCapacity", errors);
+            errors.throwIfAny();
+        }
+        return TableSuggestionResponse.of(suggestions.suggest(WeddingId.of(weddingId), tableCapacity));
+    }
+
+    @PostMapping(path = "/tables/bulk-create", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "createTables", summary = "The table inventory: add count × capacity × shape rows (D-95)",
+            description = "All or nothing. The tables are named automatically, numbered with the smallest free "
+                    + "numbers and laid out below the existing ones. At most 150 tables per plan.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    SeatingTableListResponse createTables(@PathVariable UUID weddingId, @RequestBody CreateTablesRequest request) {
+        FieldErrors errors = new FieldErrors();
+        List<InventoryRowRequest> rows = request.rows() == null ? List.of() : request.rows();
+        if (request.rows() == null) {
+            errors.add("/rows", FieldErrorCode.REQUIRED);
+        } else if (rows.isEmpty()) {
+            errors.add("/rows", FieldErrorCode.TOO_FEW_ITEMS);
+        } else if (rows.size() > MAX_INVENTORY_ROWS) {
+            errors.add("/rows", FieldErrorCode.TOO_MANY_ITEMS);
+        }
+        List<TableService.InventoryRow> inventory = new ArrayList<>();
+        for (int i = 0; i < rows.size() && rows.size() <= MAX_INVENTORY_ROWS; i++) {
+            InventoryRowRequest row = rows.get(i);
+            if (row == null) {
+                errors.add("/rows/" + i, FieldErrorCode.REQUIRED);
+                continue;
+            }
+            if (row.count() == null) {
+                errors.add("/rows/" + i + "/count", FieldErrorCode.REQUIRED);
+            } else if (row.count() < 1 || row.count() > TableService.MAX_TABLES) {
+                errors.add("/rows/" + i + "/count", FieldErrorCode.OUT_OF_RANGE);
+            }
+            TableFields.checkCapacity(row.capacity(), "/rows/" + i + "/capacity", errors);
+            if (row.count() != null && row.capacity() != null) {
+                inventory.add(new TableService.InventoryRow(row.count(), row.capacity(),
+                        row.shape() == null ? TableShape.ROUND : row.shape()));
+            }
+        }
+        errors.throwIfAny();
+        return SeatingTableListResponse.of(tables.createBatch(WeddingId.of(weddingId), inventory));
+    }
+
+    @PostMapping(path = "/tables/bulk-delete", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(operationId = "deleteEmptyTables", summary = "Remove empty tables from the inventory (D-95)",
+            description = "All or nothing: if any listed table has a guest, nothing is deleted (409 table-not-empty "
+                    + "with their ids). deleteTable is the way to delete a table with guests.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.TABLE_NOT_EMPTY, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    void deleteEmptyTables(@PathVariable UUID weddingId, @RequestBody DeleteEmptyTablesRequest request) {
+        tables.deleteEmpty(WeddingId.of(weddingId), distinctIds(request.tableIds(), "/tableIds",
+                TableService.MAX_TABLES));
+    }
+
+    @PostMapping(path = "/tables/from-households", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "createTablesFromHouseholds",
+            summary = "Seat the households' attending guests at new tables (D-96)",
+            description = "One transaction. Split over several tables when they don't fit one, never splitting a "
+                    + "household; automatic names follow the households (D-97).")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.NO_GUESTS_TO_SEAT, ProblemType.HOUSEHOLD_TOO_LARGE, ProblemType.GUEST_ALREADY_SEATED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    GroupTablesResponse createTablesFromHouseholds(@PathVariable UUID weddingId,
+                                                   @RequestBody CreateTablesFromHouseholdsRequest request) {
+        Set<UUID> households = distinctIds(request.householdIds(), "/householdIds", MAX_GROUP_HOUSEHOLDS);
+        checkGroupCapacity(request.capacity());
+        return GroupTablesResponse.of(groups.fromHouseholds(WeddingId.of(weddingId),
+                households.stream().map(HouseholdId::of).collect(Collectors.toCollection(LinkedHashSet::new)),
+                request.capacity(), request.shape() == null ? TableShape.ROUND : request.shape()));
+    }
+
+    @PostMapping(path = "/tables/from-tag", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "createTablesFromTag",
+            summary = "Seat the tag's attending guests at new tables named after the tag (D-96)",
+            description = "One transaction. Split into \"<tag> 1\", \"<tag> 2\"… when they don't fit one table, "
+                    + "never splitting a household.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.NO_GUESTS_TO_SEAT, ProblemType.HOUSEHOLD_TOO_LARGE, ProblemType.GUEST_ALREADY_SEATED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    GroupTablesResponse createTablesFromTag(@PathVariable UUID weddingId,
+                                            @RequestBody CreateTablesFromTagRequest request) {
+        UUID tag = required(request.tagId(), "/tagId");
+        checkGroupCapacity(request.capacity());
+        return GroupTablesResponse.of(groups.fromTag(WeddingId.of(weddingId), tag, request.capacity(),
+                request.shape() == null ? TableShape.ROUND : request.shape()));
+    }
+
+    @PostMapping(path = "/tables/renumber", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "renumberTables", summary = "Number the tables 1…n by position on the map (D-98)",
+            description = "Top to bottom, then in the reading direction within a row. Bumps the version of every "
+                    + "table whose number changes.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    TableNumberListResponse renumberTables(@PathVariable UUID weddingId, @RequestBody RenumberTablesRequest request) {
+        int tolerance = request.rowTolerance() == null ? TableOrdering.DEFAULT_ROW_TOLERANCE : request.rowTolerance();
+        if (tolerance < 0 || tolerance > TableOrdering.MAX_ROW_TOLERANCE) {
+            throw FieldErrors.single("/rowTolerance", FieldErrorCode.OUT_OF_RANGE, "Out of range.");
+        }
+        return new TableNumberListResponse(tables.renumber(WeddingId.of(weddingId),
+                        request.readingDirection() == null ? ReadingDirection.LTR : request.readingDirection(),
+                        tolerance)
+                .stream().map(TableNumberResponse::of).toList());
+    }
+
+    @PostMapping(path = "/venue-items", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)   // documents 201; the ResponseEntity adds Location
+    @Operation(operationId = "createVenueItem", summary = "Place a venue item on the floor map (D-99)",
+            description = "At most 30 per plan. The plan is created if needed.")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    ResponseEntity<VenueItemResponse> createVenueItem(@PathVariable UUID weddingId,
+                                                      @RequestBody CreateVenueItemRequest request) {
+        VenueItemKind kind = request.kind();
+        VenueItemFields fields = VenueItemFields.of(kind, request.label(),
+                request.posX() == null ? 0 : request.posX(), request.posY() == null ? 0 : request.posY(),
+                request.width() != null ? request.width() : kind == null ? null : kind.defaultWidth(),
+                request.height() != null ? request.height() : kind == null ? null : kind.defaultHeight());
+        VenueItemResponse created = VenueItemResponse.of(venueItems.create(WeddingId.of(weddingId), fields));
+        return ResponseEntity.created(location(weddingId, "venue-items", created.id())).body(created);
+    }
+
+    @PatchMapping(path = "/venue-items/{itemId}", consumes = MergePatchReader.MEDIA_TYPE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "updateVenueItem", summary = "Move, resize or relabel a venue item (JSON Merge Patch)",
+            requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
+                    mediaType = MergePatchReader.MEDIA_TYPE,
+                    schema = @Schema(implementation = UpdateVenueItemRequest.class))))
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.STALE_VERSION,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    VenueItemResponse updateVenueItem(@PathVariable UUID weddingId, @PathVariable UUID itemId,
+                                      @RequestBody JsonNode body) {
+        MergePatch<UpdateVenueItemRequest> patch = patches.read(body, UpdateVenueItemRequest.class);
+        UpdateVenueItemRequest p = patch.body();
+        UnaryOperator<VenueItemFields> apply = current -> VenueItemFields.of(
+                patch.has("kind") ? p.kind() : current.kind(),
+                patch.has("label") ? p.label() : current.label(),
+                patch.has("posX") ? p.posX() : Integer.valueOf(current.posX()),
+                patch.has("posY") ? p.posY() : Integer.valueOf(current.posY()),
+                patch.has("width") ? p.width() : Integer.valueOf(current.width()),
+                patch.has("height") ? p.height() : Integer.valueOf(current.height()));
+        return VenueItemResponse.of(venueItems.update(WeddingId.of(weddingId), itemId, apply, p.version()));
+    }
+
+    @DeleteMapping("/venue-items/{itemId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(operationId = "deleteVenueItem", summary = "Remove a venue item from the floor map")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    void deleteVenueItem(@PathVariable UUID weddingId, @PathVariable UUID itemId) {
+        venueItems.delete(WeddingId.of(weddingId), itemId);
     }
 
     @PostMapping(path = "/assignments", consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -193,6 +452,37 @@ class SeatingController {
             throw FieldErrors.single(pointer, FieldErrorCode.REQUIRED, "Required.");
         }
         return value;
+    }
+
+    private static void checkGroupCapacity(Integer capacity) {
+        if (capacity != null) {
+            FieldErrors errors = new FieldErrors();
+            TableFields.checkCapacity(capacity, "/capacity", errors);
+            errors.throwIfAny();
+        }
+    }
+
+    /** 1…{@code max} distinct ids, else 400 (REQUIRED, TOO_FEW_ITEMS, TOO_MANY_ITEMS, DUPLICATE_VALUE). */
+    private static Set<UUID> distinctIds(List<UUID> ids, String pointer, int max) {
+        if (ids == null) {
+            throw FieldErrors.single(pointer, FieldErrorCode.REQUIRED, "Required.");
+        }
+        if (ids.isEmpty()) {
+            throw FieldErrors.single(pointer, FieldErrorCode.TOO_FEW_ITEMS, "At least one is required.");
+        }
+        if (ids.size() > max) {
+            throw FieldErrors.single(pointer, FieldErrorCode.TOO_MANY_ITEMS, "At most " + max + ".");
+        }
+        Set<UUID> distinct = new LinkedHashSet<>();
+        for (int i = 0; i < ids.size(); i++) {
+            if (ids.get(i) == null) {
+                throw FieldErrors.single(pointer + "/" + i, FieldErrorCode.REQUIRED, "Required.");
+            }
+            if (!distinct.add(ids.get(i))) {
+                throw FieldErrors.single(pointer, FieldErrorCode.DUPLICATE_VALUE, "Listed twice.");
+            }
+        }
+        return distinct;
     }
 
     /** {@code Location} of a created resource: {@code …/seating/<collection>/{id}}. */

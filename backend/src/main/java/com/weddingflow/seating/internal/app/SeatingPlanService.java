@@ -1,5 +1,6 @@
 package com.weddingflow.seating.internal.app;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -15,47 +16,75 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.guest.GuestSeating;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
+import com.weddingflow.platform.tx.RetryOnTransientDbError;
+import com.weddingflow.seating.internal.domain.TableNames;
 import com.weddingflow.seating.internal.persistence.SeatingSql;
 import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
+import com.weddingflow.seating.internal.persistence.SeatingSql.PlanRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
+import com.weddingflow.seating.internal.persistence.SeatingSql.VenueItemRow;
 import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.Ids;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.wedding.WeddingAccess;
 
 /**
  * The seating canvas reads (API.md §B9 {@code getSeatingPlan}, {@code listSeatingAttention}; SEAT-1,
- * SEAT-7, SEAT-9). One read-only transaction each; the plan is polled every 10–15 s (A-11).
+ * SEAT-7, SEAT-9) and the plan's settings ({@code updateSeatingPlan}, D-95). One read-only
+ * transaction per read; the plan is polled every 10–15 s (A-11). Table names are computed here
+ * (D-97, {@link TableNaming}).
  */
 @Service
 public class SeatingPlanService {
+
+    /** The default table size before the plan exists (V13's column default). */
+    public static final int DEFAULT_TABLE_CAPACITY = 10;
 
     private final WeddingAccess access;
     private final SeatingSql sql;
     private final GuestSeating guests;
     private final SeatingAttendance attendance;
+    private final TableNaming naming;
+    private final Clock clock;
 
-    SeatingPlanService(WeddingAccess access, SeatingSql sql, GuestSeating guests, SeatingAttendance attendance) {
+    SeatingPlanService(WeddingAccess access, SeatingSql sql, GuestSeating guests, SeatingAttendance attendance,
+                       TableNaming naming, Clock clock) {
         this.access = access;
         this.sql = sql;
         this.guests = guests;
         this.attendance = attendance;
+        this.naming = naming;
+        this.clock = clock;
     }
 
-    public record PlanView(Optional<UUID> planId, List<TableView> tables, List<GuestView> guests) {
+    public record PlanSettings(Optional<UUID> planId, int defaultTableCapacity, long version) {
+
+        static PlanSettings of(Optional<PlanRow> plan) {
+            return new PlanSettings(plan.map(PlanRow::id), plan.map(PlanRow::defaultTableCapacity)
+                    .orElse(DEFAULT_TABLE_CAPACITY), plan.map(PlanRow::version).orElse(0L));
+        }
     }
 
-    public record TableView(TableRow table, List<AssignmentRow> assignments) {
+    public record PlanView(PlanSettings settings, List<TableView> tables, List<GuestView> guests,
+                           List<VenueItemRow> venueItems) {
     }
 
-    public record GuestView(SeatingGuest guest, RsvpStatus rsvpStatus, Optional<UUID> tableId) {
+    public record TableView(TableRow table, TableNames.Name name, List<AssignmentRow> assignments) {
     }
 
-    public record AttentionView(AssignmentRow assignment, SeatingGuest guest) {
+    public record GuestView(SeatingGuest guest, RsvpStatus rsvpStatus, Optional<UUID> tableId,
+                            Optional<Integer> tableNumber) {
     }
 
-    /** The tables with their assignments, and every guest that is attending or seated (the others aren't placeable). */
+    public record AttentionView(AssignmentRow assignment, SeatingGuest guest, int tableNumber, String tableName) {
+    }
+
+    /**
+     * The tables (by number) with their assignments and names, every guest that is attending or
+     * seated (the others aren't placeable), the venue items and the plan's settings.
+     */
     @Transactional(readOnly = true)
     public PlanView plan(WeddingId wedding) {
         access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
@@ -63,32 +92,60 @@ public class SeatingPlanService {
         List<AssignmentRow> seats = sql.assignments(wedding.value());
         Map<UUID, List<AssignmentRow>> byTable = seats.stream()
                 .collect(Collectors.groupingBy(AssignmentRow::tableId));
-        Map<UUID, UUID> tableOf = seats.stream()
-                .collect(Collectors.toMap(AssignmentRow::guestId, AssignmentRow::tableId));
+        Map<UUID, AssignmentRow> seatOf = seats.stream()
+                .collect(Collectors.toMap(AssignmentRow::guestId, a -> a));
         Set<GuestId> shown = new LinkedHashSet<>(attendance.attendingGuestIds(wedding));
         seats.forEach(a -> shown.add(GuestId.of(a.guestId())));
         Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding, shown);
         Map<GuestId, RsvpStatus> statuses = attendance.statuses(wedding, details.keySet());
+        Map<UUID, TableNames.Name> names = naming.names(wedding, tables, seats, details);
         List<GuestView> guestViews = new ArrayList<>();
-        details.forEach((id, guest) -> guestViews.add(new GuestView(guest,
-                statuses.getOrDefault(id, RsvpStatus.NO_ANSWER), Optional.ofNullable(tableOf.get(id.value())))));
-        return new PlanView(sql.planId(wedding.value()),
-                tables.stream().map(t -> new TableView(t, byTable.getOrDefault(t.id(), List.of()))).toList(),
-                guestViews);
+        details.forEach((id, guest) -> {
+            Optional<AssignmentRow> seat = Optional.ofNullable(seatOf.get(id.value()));
+            guestViews.add(new GuestView(guest, statuses.getOrDefault(id, RsvpStatus.NO_ANSWER),
+                    seat.map(AssignmentRow::tableId), seat.map(AssignmentRow::tableNumber)));
+        });
+        return new PlanView(PlanSettings.of(sql.plan(wedding.value())),
+                tables.stream().map(t -> new TableView(t, names.get(t.id()), byTable.getOrDefault(t.id(), List.of())))
+                        .toList(),
+                guestViews, sql.venueItems(wedding.value()));
     }
 
-    /** D-15 flags, oldest first, with the guest's name and the table's (G-8). */
+    /** D-15 flags, oldest first, with the guest's name and the table's number and name (G-8). */
     @Transactional(readOnly = true)
     public List<AttentionView> attention(WeddingId wedding) {
         access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
         List<AssignmentRow> flagged = sql.attention(wedding.value());
         Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding,
                 flagged.stream().map(a -> GuestId.of(a.guestId())).toList());
+        Map<UUID, TableRow> tables = sql.tables(wedding.value(),
+                        flagged.stream().map(AssignmentRow::tableId).collect(Collectors.toSet()))
+                .stream().collect(Collectors.toMap(TableRow::id, t -> t));
+        Map<UUID, TableNames.Name> names = naming.names(wedding, tables.values());
         return flagged.stream()
-                .filter(a -> details.containsKey(GuestId.of(a.guestId())))
-                .map(a -> new AttentionView(a, details.get(GuestId.of(a.guestId()))))
+                .filter(a -> details.containsKey(GuestId.of(a.guestId())) && tables.containsKey(a.tableId()))
+                .map(a -> new AttentionView(a, details.get(GuestId.of(a.guestId())),
+                        a.tableNumber(), names.get(a.tableId()).display()))
                 .sorted(Comparator.comparing((AttentionView v) -> v.assignment().attentionSince())
                         .thenComparing(v -> v.assignment().guestId()))
                 .toList();
+    }
+
+    /**
+     * {@code updateSeatingPlan} (D-95): the default table size, versioned (CONCURRENCY §10). The
+     * plan is created first if needed (version 0), so the couple can set it before any table.
+     */
+    @RetryOnTransientDbError
+    @Transactional
+    public PlanSettings updateSettings(WeddingId wedding, Integer defaultTableCapacity, long version) {
+        access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        PlanRow plan = sql.ensurePlanRow(wedding.value(), Ids.newId(), clock.instant());
+        int capacity = defaultTableCapacity == null ? plan.defaultTableCapacity() : defaultTableCapacity;
+        SeatingProblems.requireVersion(version, plan.version());
+        if (capacity != plan.defaultTableCapacity()
+                && sql.updatePlanSettings(wedding.value(), capacity, version, clock.instant()) == 0) {
+            SeatingProblems.requireVersion(version, sql.plan(wedding.value()).orElseThrow().version());   // raced
+        }
+        return PlanSettings.of(sql.plan(wedding.value()));
     }
 }

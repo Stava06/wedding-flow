@@ -92,6 +92,22 @@ class InvitationReadQueries implements InvitationQueries, RsvpQueries {
         return of(rsvp.attending(wedding.value(), guest.value()));             // new statement, fresh snapshot
     }
 
+    /** Not marked read-only: it takes row locks (L2, ascending invitation id). */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Map<GuestId, Attendance> lockAttendanceForSeating(WeddingId wedding, Collection<HouseholdId> households,
+                                                             Collection<GuestId> guests) {
+        rsvp.shareLockInvitations(wedding.value(),                                         // L2 FOR SHARE, asc id
+                households.stream().map(HouseholdId::value).distinct().toList());
+        // An answer exists only under its household's invitation (D-32), so a household without
+        // one simply has no answers: NO_ANSWER, as in the single-guest form.
+        Map<UUID, Boolean> answers = rsvp.attendingOf(wedding.value(),                     // new statement
+                guests.stream().map(GuestId::value).distinct().toList());
+        Map<GuestId, Attendance> result = new HashMap<>();
+        guests.forEach(g -> result.put(g, of(answers.get(g.value()))));
+        return result;
+    }
+
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Set<GuestId> attendingGuestIds(WeddingId wedding) {

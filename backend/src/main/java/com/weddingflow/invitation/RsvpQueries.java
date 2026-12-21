@@ -33,6 +33,15 @@ public interface RsvpQueries {
      */
     Attendance lockAttendanceForSeating(WeddingId wedding, HouseholdId household, GuestId guest);
 
+    /**
+     * The bulk form for seating v2's "create tables from a group" (D-96, CONCURRENCY §4a step 2):
+     * L2 {@code FOR SHARE} on the listed households' invitations in ascending invitation id
+     * (D-29), then the listed guests' answers in a new statement. Every listed guest gets an entry;
+     * a guest whose household has no invitation is {@code NO_ANSWER}.
+     */
+    Map<GuestId, Attendance> lockAttendanceForSeating(WeddingId wedding, Collection<HouseholdId> households,
+                                                      Collection<GuestId> guests);
+
     /** Every guest of the wedding whose current answer is attending, unlocked. */
     Set<GuestId> attendingGuestIds(WeddingId wedding);
 

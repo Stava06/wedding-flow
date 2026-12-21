@@ -1,0 +1,204 @@
+package com.weddingflow.seating.internal.app;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.GuestSeating.SeatRequirement;
+import com.weddingflow.guest.GuestSeating.SeatingGuest;
+import com.weddingflow.guest.GuestSeating.TaggedGuests;
+import com.weddingflow.platform.tx.ConcurrentMoveDetected;
+import com.weddingflow.platform.tx.RetryOnTransientDbError;
+import com.weddingflow.seating.internal.app.SeatingPlanService.TableView;
+import com.weddingflow.seating.internal.domain.GroupPacking;
+import com.weddingflow.seating.internal.domain.GroupPacking.Bin;
+import com.weddingflow.seating.internal.domain.GroupPacking.Household;
+import com.weddingflow.seating.internal.domain.GroupPacking.HouseholdTooLarge;
+import com.weddingflow.seating.internal.domain.SeatingTable;
+import com.weddingflow.seating.internal.domain.TableFields;
+import com.weddingflow.seating.internal.domain.TableShape;
+import com.weddingflow.seating.internal.persistence.SeatingSql;
+import com.weddingflow.seating.internal.persistence.SeatingSql.PlanRow;
+import com.weddingflow.seating.internal.persistence.SeatingTableRepository;
+import com.weddingflow.shared.AccessIntent;
+import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
+import com.weddingflow.shared.Ids;
+import com.weddingflow.shared.WeddingContext;
+import com.weddingflow.shared.WeddingId;
+import com.weddingflow.shared.WeddingRole;
+import com.weddingflow.wedding.WeddingAccess;
+
+/**
+ * "Create tables from a group" (D-96, SEAT-12; CONCURRENCY §4a): the attending, unseated guests
+ * of the selected households, or of everyone with a tag, are seated at new tables of the plan's
+ * default size (or the requested one), split into several tables when they don't fit one, never
+ * splitting a household ({@link GroupPacking}). One transaction, all or nothing.
+ *
+ * <p>Lock order (D-29): the candidates from an unlocked read; L2 {@code FOR SHARE} on their
+ * households' invitations (ascending id) and their answers; L4 {@code FOR SHARE} on the guests
+ * (ascending id), whose households must still be the ones read (else {@link ConcurrentMoveDetected}
+ * re-runs the transaction); L5a on the plan; then "already seated" is read, the tables are inserted
+ * (new L6 rows nobody else can see yet) and the assignments written (L7). Two group seatings of the
+ * same guests serialize on L5a, and the second sees the first's seats. A single {@code assignSeat}
+ * of one of the guests racing it can win the unique index first: the group seating then fails as a
+ * whole with 409 {@code guest-already-seated}, and a retry leaves that guest out.
+ */
+@Service
+public class GroupSeatingService {
+
+    private final WeddingAccess access;
+    private final GuestSeating guests;
+    private final SeatingAttendance attendance;
+    private final SeatingSql sql;
+    private final SeatingTableRepository tables;
+    private final TableService tableService;
+    private final Clock clock;
+
+    GroupSeatingService(WeddingAccess access, GuestSeating guests, SeatingAttendance attendance, SeatingSql sql,
+                        SeatingTableRepository tables, TableService tableService, Clock clock) {
+        this.access = access;
+        this.guests = guests;
+        this.attendance = attendance;
+        this.sql = sql;
+        this.tables = tables;
+        this.tableService = tableService;
+        this.clock = clock;
+    }
+
+    /** @param skippedNotAttending candidates without an attending answer; @param skippedAlreadySeated those seated already */
+    public record GroupResult(List<TableView> tables, List<UUID> seatedGuestIds, int skippedNotAttending,
+                              int skippedAlreadySeated) {
+    }
+
+    /** {@code createTablesFromHouseholds}: named after the households (automatic names, D-97). */
+    @RetryOnTransientDbError
+    @Transactional
+    public GroupResult fromHouseholds(WeddingId wedding, Set<HouseholdId> households, Integer capacity,
+                                      TableShape shape) {
+        WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        Map<HouseholdId, List<GuestId>> members = guests.householdMembers(wedding, households);
+        if (members.size() != households.size()) {
+            throw SeatingProblems.notFound();
+        }
+        Map<GuestId, HouseholdId> candidates = new LinkedHashMap<>();
+        members.forEach((h, gs) -> gs.forEach(g -> candidates.put(g, h)));
+        return seat(ctx, wedding, candidates, capacity, shape, null);
+    }
+
+    /** {@code createTablesFromTag}: named after the tag, "School friends 1", "School friends 2"… when split. */
+    @RetryOnTransientDbError
+    @Transactional
+    public GroupResult fromTag(WeddingId wedding, UUID tag, Integer capacity, TableShape shape) {
+        WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        TaggedGuests tagged = guests.taggedGuests(wedding, tag).orElseThrow(SeatingProblems::notFound);
+        return seat(ctx, wedding, new LinkedHashMap<>(tagged.guests()), capacity, shape, tag);
+    }
+
+    private GroupResult seat(WeddingContext ctx, WeddingId wedding, Map<GuestId, HouseholdId> candidates,
+                             Integer requestedCapacity, TableShape shape, UUID tag) {
+        if (candidates.isEmpty()) {
+            throw SeatingProblems.noGuestsToSeat(0, 0);
+        }
+        Map<GuestId, RsvpStatus> answers = attendance.lockForSeating(wedding,                       // L2 asc
+                new HashSet<>(candidates.values()), candidates.keySet());
+        Map<GuestId, SeatRequirement> locked = guests.lockSeatRequirements(wedding, candidates.keySet()); // L4 asc
+        for (SeatRequirement r : locked.values()) {
+            if (!r.household().equals(candidates.get(r.guest()))) {
+                throw new ConcurrentMoveDetected();       // moved after the unlocked read: its L2 isn't held
+            }
+        }
+        Instant now = clock.instant();
+        PlanRow plan = sql.lockPlan(wedding.value(), Ids.newId(), now);                              // L5a
+        Set<UUID> seated = new HashSet<>(sql.assignmentsOf(wedding.value(),
+                locked.keySet().stream().map(GuestId::value).toList()).stream()
+                .map(SeatingSql.AssignmentRow::guestId).toList());
+        int notAttending = 0;
+        int alreadySeated = 0;
+        List<SeatRequirement> eligible = new ArrayList<>();
+        for (SeatRequirement r : locked.values()) {
+            if (answers.getOrDefault(r.guest(), RsvpStatus.NO_ANSWER) != RsvpStatus.ATTENDING) {
+                notAttending++;
+            } else if (seated.contains(r.guest().value())) {
+                alreadySeated++;
+            } else {
+                eligible.add(r);
+            }
+        }
+        if (eligible.isEmpty()) {
+            throw SeatingProblems.noGuestsToSeat(notAttending, alreadySeated);
+        }
+        int capacity = requestedCapacity != null ? requestedCapacity : plan.defaultTableCapacity();
+        List<Bin> bins;
+        try {
+            bins = GroupPacking.pack(households(wedding, eligible), capacity);
+        } catch (HouseholdTooLarge e) {
+            throw SeatingProblems.householdTooLarge(e.household().id(), e.household().seats());
+        }
+        List<Integer> used = sql.tableNumbers(wedding.value());
+        if (used.size() + bins.size() > TableService.MAX_TABLES) {
+            throw SeatingProblems.limitReached("tables", TableService.MAX_TABLES);
+        }
+        List<Integer> numbers = TableNumbers.free(used, bins.size());
+        Map<GuestId, Boolean> takesSeat = new LinkedHashMap<>();
+        eligible.forEach(r -> takesSeat.put(r.guest(), r.needsSeat()));
+        List<SeatingTable> created = new ArrayList<>();
+        int baseY = sql.tables(wedding.value()).stream().mapToInt(t -> t.posY()).max().stream()
+                .map(y -> y + TableService.GRID_STEP).findFirst().orElse(0);
+        for (int i = 0; i < bins.size(); i++) {
+            Integer index = tag != null && bins.size() > 1 ? i + 1 : null;
+            TableFields fields = new TableFields(null, bins.get(i).capacity(), shape,
+                    (i % TableService.GRID_COLUMNS) * TableService.GRID_STEP,
+                    Math.min(baseY + (i / TableService.GRID_COLUMNS) * TableService.GRID_STEP,
+                            SeatingTable.POSITION_LIMIT), false);
+            created.add(SeatingTable.create(Ids.newId(), wedding.value(), plan.id(), numbers.get(i), fields, tag,
+                    index, now));
+        }
+        tables.saveAllAndFlush(created);                                                             // new L6 rows
+        List<UUID> seatedNow = new ArrayList<>();
+        for (int i = 0; i < bins.size(); i++) {
+            SeatingTable table = created.get(i);
+            for (Household household : bins.get(i).households()) {
+                for (UUID guest : household.guests()) {
+                    try {
+                        sql.insertAssignment(Ids.newId(), wedding.value(), plan.id(), table.id(), guest,     // L7
+                                takesSeat.get(GuestId.of(guest)), ctx.userId().value(), now);
+                    } catch (DuplicateKeyException e) {
+                        throw SeatingProblems.alreadySeated(guest);   // SEAT-4: a concurrent assignSeat won
+                    }
+                    seatedNow.add(guest);
+                }
+            }
+        }
+        return new GroupResult(tableService.views(wedding, created.stream().map(SeatingTable::id).toList()),
+                seatedNow, notAttending, alreadySeated);
+    }
+
+    /** The eligible guests by household, with the household's name (from guest, for the packing's tie-break). */
+    private List<Household> households(WeddingId wedding, Collection<SeatRequirement> eligible) {
+        Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding,
+                eligible.stream().map(SeatRequirement::guest).toList());
+        Map<HouseholdId, List<SeatRequirement>> byHousehold = new LinkedHashMap<>();
+        eligible.forEach(r -> byHousehold.computeIfAbsent(r.household(), h -> new ArrayList<>()).add(r));
+        List<Household> out = new ArrayList<>();
+        byHousehold.forEach((h, members) -> {
+            String name = members.stream().map(m -> details.get(m.guest())).filter(d -> d != null)
+                    .map(SeatingGuest::householdName).findFirst().orElse("");
+            out.add(new Household(h.value(), name, members.stream().map(m -> m.guest().value()).toList(),
+                    (int) members.stream().filter(SeatRequirement::needsSeat).count()));
+        });
+        return out;
+    }
+}

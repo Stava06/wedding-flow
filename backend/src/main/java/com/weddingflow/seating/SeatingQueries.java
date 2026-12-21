@@ -18,7 +18,11 @@ public interface SeatingQueries {
 
     Set<GuestId> seatedGuestIds(WeddingId wedding);
 
-    /** GST-7, the export's {@code table} column: each seated guest's table name, in one statement. */
+    /**
+     * GST-7, the export's {@code table} column: each seated guest's table as the chart labels it,
+     * "&lt;number&gt; · &lt;name&gt;" (D-98; the name is the effective one, D-97), or "Table &lt;number&gt;"
+     * for a table named by its number only.
+     */
     Map<GuestId, String> tableNames(WeddingId wedding);
 
     /**

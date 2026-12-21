@@ -1,6 +1,7 @@
 package com.weddingflow.seating.internal.app;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.guest.GuestFacetProvider;
+import com.weddingflow.seating.internal.domain.TableNames;
 import com.weddingflow.seating.internal.persistence.SeatingSql;
 import com.weddingflow.shared.GuestId;
 import com.weddingflow.shared.WeddingId;
@@ -19,7 +21,7 @@ import com.weddingflow.shared.WeddingId;
 /**
  * The guest list's {@code SEATING} facet (LLD §3.5, GST-3; G-8): {@code SEATED} (seated, not
  * flagged), {@code NEEDS_ATTENTION} (seated and declined, D-15) and {@code UNSEATED} (everyone
- * else). A seated guest's badge refers to the table (id and name).
+ * else). A seated guest's badge refers to the table (id, effective name and number; D-97, D-98).
  */
 @Component
 class SeatingFacetProvider implements GuestFacetProvider {
@@ -29,9 +31,11 @@ class SeatingFacetProvider implements GuestFacetProvider {
     static final String NEEDS_ATTENTION = "NEEDS_ATTENTION";
 
     private final SeatingSql sql;
+    private final TableNaming naming;
 
-    SeatingFacetProvider(SeatingSql sql) {
+    SeatingFacetProvider(SeatingSql sql, TableNaming naming) {
         this.sql = sql;
+        this.naming = naming;
     }
 
     @Override
@@ -54,9 +58,15 @@ class SeatingFacetProvider implements GuestFacetProvider {
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Map<GuestId, FacetBadge> badges(WeddingId wedding, Set<GuestId> pageIds) {
         Map<GuestId, FacetBadge> out = new LinkedHashMap<>();
-        sql.assignmentsOf(wedding.value(), pageIds.stream().map(GuestId::value).toList()).forEach(a ->
-                out.put(GuestId.of(a.guestId()), new FacetBadge(a.needsAttention() ? NEEDS_ATTENTION : SEATED,
-                        Optional.of(a.tableId()), Optional.of(a.tableName()))));
+        List<SeatingSql.AssignmentRow> seats = sql.assignmentsOf(wedding.value(),
+                pageIds.stream().map(GuestId::value).toList());
+        Map<UUID, SeatingSql.TableRow> tables = sql.tables(wedding.value(),
+                        seats.stream().map(SeatingSql.AssignmentRow::tableId).collect(Collectors.toSet()))
+                .stream().collect(Collectors.toMap(SeatingSql.TableRow::id, t -> t));
+        Map<UUID, TableNames.Name> names = naming.names(wedding, tables.values());
+        seats.forEach(a -> out.put(GuestId.of(a.guestId()), new FacetBadge(a.needsAttention() ? NEEDS_ATTENTION : SEATED,
+                Optional.of(a.tableId()), Optional.ofNullable(names.get(a.tableId())).map(TableNames.Name::display),
+                Optional.ofNullable(tables.get(a.tableId())).map(SeatingSql.TableRow::number))));
         return out;
     }
 

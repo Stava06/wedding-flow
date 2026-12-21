@@ -1,9 +1,14 @@
 package com.weddingflow.seating.internal.app;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.weddingflow.seating.internal.domain.SeatingTable;
 import com.weddingflow.shared.DomainProblem;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.ProblemType;
 
 /** The {@code seating} module's domain Problems (PROBLEM_TYPES §2). Details carry ids and counts only, never PII. */
@@ -45,6 +50,39 @@ public final class SeatingProblems {
     static DomainProblem seatChanged(UUID guest) {
         return new DomainProblem(ProblemType.SEAT_CHANGED, "The guest's seat was changed by someone else.",
                 Map.of("guestId", guest));
+    }
+
+    /** D-98: another table of the plan has this number. */
+    static DomainProblem numberTaken(int number) {
+        return new DomainProblem(ProblemType.TABLE_NUMBER_TAKEN, "Another table has this number.",
+                Map.of("number", number));
+    }
+
+    /** {@code deleteEmptyTables}: some listed tables have guests (D-95: removing respects seated guests). */
+    static DomainProblem tablesNotEmpty(Collection<UUID> tables) {
+        return new DomainProblem(ProblemType.TABLE_NOT_EMPTY, "Some of the tables have guests seated.",
+                Map.of("tableIds", List.copyOf(tables)));
+    }
+
+    /** D-96: none of the group's guests is attending and unseated. */
+    static DomainProblem noGuestsToSeat(int notAttending, int alreadySeated) {
+        return new DomainProblem(ProblemType.NO_GUESTS_TO_SEAT,
+                "None of the group's guests is attending and not yet seated.",
+                Map.of("notAttending", notAttending, "alreadySeated", alreadySeated));
+    }
+
+    /** D-96: one household needs more seats than the largest table. */
+    static DomainProblem householdTooLarge(UUID household, int seatsNeeded) {
+        return new DomainProblem(ProblemType.HOUSEHOLD_TOO_LARGE,
+                "A household needs more seats than the largest table has.",
+                Map.of("householdId", household, "seatsNeeded", seatsNeeded, "maxCapacity",
+                        SeatingTable.CAPACITY_MAX));
+    }
+
+    /** SEAT-11, SEAT-16: the plan's caps on tables (150) and venue items (30). */
+    static DomainProblem limitReached(String what, int max) {
+        return FieldErrors.single("", FieldErrorCode.LIMIT_REACHED,
+                "A seating plan has at most " + max + " " + what + ".");
     }
 
     /** CONCURRENCY §10. */

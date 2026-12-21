@@ -43,6 +43,14 @@ public class ScriptedAttendance implements SeatingAttendance {
     }
 
     @Override
+    public Map<GuestId, RsvpStatus> lockForSeating(WeddingId wedding, Collection<HouseholdId> households,
+                                                   Collection<GuestId> guests) {
+        Map<GuestId, RsvpStatus> stored = real.lockForSeating(wedding, households, guests);
+        stored.replaceAll((g, s) -> answers.getOrDefault(g.value(), s));
+        return stored;
+    }
+
+    @Override
     public Map<GuestId, RsvpStatus> statuses(WeddingId wedding, Collection<GuestId> guests) {
         Map<GuestId, RsvpStatus> statuses = real.statuses(wedding, guests);
         statuses.replaceAll((g, stored) -> answers.getOrDefault(g.value(), stored));

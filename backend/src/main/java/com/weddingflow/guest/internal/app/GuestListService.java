@@ -77,7 +77,7 @@ public class GuestListService {
             return new GuestListItemView(row, tags.getOrDefault(row.id(), List.of()),
                     answer.map(FacetBadge::value).orElse(NO_ANSWER), seat.map(FacetBadge::value).orElse(UNSEATED),
                     answer.flatMap(FacetBadge::refId), seat.flatMap(FacetBadge::refId),
-                    seat.flatMap(FacetBadge::refName));
+                    seat.flatMap(FacetBadge::refName), seat.flatMap(FacetBadge::refNumber));
         }).toList();
         return new Page<>(items, query.page().page(), query.page().size(), total);
     }

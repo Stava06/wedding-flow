@@ -35,8 +35,9 @@ import com.weddingflow.support.WeddingApi.User;
 
 /**
  * The seating invariants under concurrent requests against real PostgreSQL (PRD NFR
- * "Concurrency", US-06; CONCURRENCY §2, §3, §4): capacity races, one seat per guest, racing moves,
- * crossing moves and a capacity reduction racing assignments. Every race runs many rounds.
+ * "Concurrency", US-06; CONCURRENCY §2, §3, §4, §4a, §4b): capacity races, one seat per guest,
+ * racing moves, crossing moves, a capacity reduction racing assignments, group seating (D-96)
+ * racing itself and single assignments, and table numbering (D-98) under concurrent creates. Every race runs many rounds.
  */
 @ExtendWith(OutputCaptureExtension.class)
 class SeatingConcurrencyIT extends AbstractPostgresIT {
@@ -208,6 +209,108 @@ class SeatingConcurrencyIT extends AbstractPostgresIT {
             }
         }
         assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
+    // ---- seating v2 (D-96, D-98; CONCURRENCY §4a, §4b) ------------------------------------------
+
+    /** CONC §4a (a): the same tag seated twice at once → one creates the tables, the other finds nobody left. */
+    @Test
+    void theSameTagSeatedTwiceAtOnceSeatsEveryGuestOnce(CapturedOutput output) throws Exception {
+        for (int round = 0; round < ROUNDS; round++) {
+            UUID tag = api.postJson(alice, "/api/v1/weddings/" + wedding + "/tags", Map.of("name", "Tag" + round)).id();
+            List<UUID> members = new ArrayList<>();
+            members.addAll(guests("A" + round, 4));
+            members.addAll(guests("B" + round, 4));
+            members.addAll(guests("C" + round, 3));
+            assertThat(api.postJson(alice, "/api/v1/weddings/" + wedding + "/guests/bulk-tag",
+                    Map.of("guestIds", members, "addTagIds", List.of(tag))).status()).isLessThan(300);
+
+            List<Response> results = together(() -> fromTag(alice, tag), () -> fromTag(bob, tag));
+
+            assertThat(results).extracting(Response::status).containsExactlyInAnyOrder(200, 409);
+            assertThat(results).filteredOn(r -> r.status() == 409).extracting(Response::problem)
+                    .containsExactly("no-guests-to-seat");
+            for (UUID g : members) {
+                assertThat(count("SELECT count(*) FROM seating.seat_assignment WHERE guest_id = ?", g)).isEqualTo(1);
+            }
+            assertNoTableOverfull();
+        }
+        assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
+    /**
+     * CONC §4a (b): a household seated at new tables while its members are assigned one by one to
+     * an existing table → every guest has at most one seat, no table overfills, and the group
+     * seating either wins or fails as a whole (guest-already-seated: nothing of it remains).
+     */
+    @Test
+    void aGroupSeatingRacingSingleAssignmentsKeepsEveryInvariant(CapturedOutput output) throws Exception {
+        for (int round = 0; round < ROUNDS; round++) {
+            UUID existing = table("Existing" + round, 2);
+            List<UUID> household = guests("H" + round, 4);
+            UUID householdId = UUID.fromString(com.weddingflow.support.WeddingApi.rows(
+                    "SELECT household_id::text AS h FROM guest.guest WHERE id = ?", household.getFirst())
+                    .getFirst().get("h"));
+            long tablesBefore = count("SELECT count(*) FROM seating.seating_table WHERE wedding_id = ?", wedding);
+
+            List<Response> results = together(
+                    () -> api.postJson(alice, path + "/tables/from-households",
+                            Map.of("householdIds", List.of(householdId))),
+                    () -> assign(bob, household.get(0), existing),
+                    () -> assign(bob, household.get(1), existing),
+                    () -> assign(alice, household.get(2), existing));
+
+            Response group = results.getFirst();
+            assertThat(group.status()).as(String.valueOf(group.body())).isIn(200, 409);
+            if (group.status() == 409) {
+                assertThat(group.problem()).isIn("guest-already-seated", "no-guests-to-seat");
+                assertThat(count("SELECT count(*) FROM seating.seating_table WHERE wedding_id = ?", wedding))
+                        .isEqualTo(tablesBefore);
+            }
+            for (Response single : results.subList(1, results.size())) {
+                assertThat(single.status()).isIn(201, 409);
+            }
+            for (UUID g : household) {
+                assertThat(count("SELECT count(*) FROM seating.seat_assignment WHERE guest_id = ?", g))
+                        .isLessThanOrEqualTo(1);
+            }
+            assertThat(seated(existing)).isLessThanOrEqualTo(2);
+            assertNoTableOverfull();
+        }
+        assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
+    /** CONC §4b: tables created at once (single and inventory) never share a number. */
+    @Test
+    void tablesCreatedAtOnceGetDistinctNumbers(CapturedOutput output) throws Exception {
+        List<Callable<Response>> calls = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            User user = i % 2 == 0 ? alice : bob;
+            calls.add(() -> api.postJson(user, path + "/tables", Map.of("capacity", 8)));
+        }
+        calls.add(() -> api.postJson(alice, path + "/tables/bulk-create",
+                Map.of("rows", List.of(Map.of("count", 5, "capacity", 10)))));
+        calls.add(() -> api.postJson(bob, path + "/tables/renumber", Map.of()));
+
+        List<Response> results = together(calls);
+
+        assertThat(results).extracting(Response::status).containsOnly(200, 201);
+        assertThat(count("SELECT count(*) FROM seating.seating_table WHERE wedding_id = ?", wedding)).isEqualTo(13);
+        assertThat(count("SELECT count(DISTINCT number) FROM seating.seating_table WHERE wedding_id = ?", wedding))
+                .isEqualTo(13);
+        assertThat(output.getAll()).doesNotContain("40P01", "deadlock detected");
+    }
+
+    private Response fromTag(User user, UUID tag) throws Exception {
+        return api.postJson(user, path + "/tables/from-tag", Map.of("tagId", tag));
+    }
+
+    private void assertNoTableOverfull() throws Exception {
+        assertThat(count("""
+                SELECT count(*) FROM seating.seating_table t
+                 WHERE t.wedding_id = ? AND t.capacity < (SELECT count(*) FILTER (WHERE a.takes_seat)
+                                                            FROM seating.seat_assignment a WHERE a.table_id = t.id)
+                """, wedding)).isZero();
     }
 
     // ---- helpers --------------------------------------------------------------------------------

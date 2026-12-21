@@ -23,6 +23,14 @@ public interface SeatingAttendance {
      */
     RsvpStatus lockForSeating(WeddingId wedding, HouseholdId household, GuestId guest);
 
+    /**
+     * The bulk form (D-96, CONCURRENCY §4a step 2): L2 {@code FOR SHARE} on the listed households'
+     * invitations in ascending id, then the listed guests' answers in a new statement. Requires an
+     * open transaction.
+     */
+    Map<GuestId, RsvpStatus> lockForSeating(WeddingId wedding, Collection<HouseholdId> households,
+                                            Collection<GuestId> guests);
+
     /** The listed guests' answers, unlocked; guests without an answer are {@code NO_ANSWER}. */
     Map<GuestId, RsvpStatus> statuses(WeddingId wedding, Collection<GuestId> guests);
 

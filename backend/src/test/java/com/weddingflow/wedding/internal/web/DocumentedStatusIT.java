@@ -197,6 +197,35 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                         seating + "/assignments/" + seatedGuest).contentType("application/json")
                 .content(api.write(Map.of("tableId", otherTable.id(), "fromTableId", seatingTable.id()))))));
         actual.put("getSeatingPlan", api.get(owner, seating));
+        // Seating v2 (D-95…D-99).
+        actual.put("updateSeatingPlan", api.patchJson(owner, seating,
+                Map.of("defaultTableCapacity", 12, "version", api.get(owner, seating).body().get("planVersion").asLong())));
+        actual.put("getTableSuggestion", api.get(owner, seating + "/suggestion"));
+        Response inventory = api.postJson(owner, seating + "/tables/bulk-create",
+                Map.of("rows", List.of(Map.of("count", 2, "capacity", 10))));
+        actual.put("createTables", inventory);
+        actual.put("deleteEmptyTables", api.postJson(owner, seating + "/tables/bulk-delete",
+                Map.of("tableIds", List.of(inventory.body().get("tables").get(0).get("id").asString()))));
+        Response groupHousehold = api.postJson(owner, path + "/households", Map.of("displayName", "The Bitons",
+                "guests", List.of(Map.of("firstName", "Rina"))));
+        UUID groupGuest = UUID.fromString(groupHousehold.body().get("members").get(0).get("id").asString());
+        attendance.answer(groupGuest, RsvpStatus.ATTENDING);
+        actual.put("createTablesFromHouseholds", api.postJson(owner, seating + "/tables/from-households",
+                Map.of("householdIds", List.of(groupHousehold.id()))));
+        UUID groupTag = api.postJson(owner, path + "/tags", Map.of("name", "Seating tag")).id();
+        Response tagHousehold = api.postJson(owner, path + "/households", Map.of("displayName", "The Ohanas",
+                "guests", List.of(Map.of("firstName", "Lia"))));
+        UUID tagGuest = UUID.fromString(tagHousehold.body().get("members").get(0).get("id").asString());
+        attendance.answer(tagGuest, RsvpStatus.ATTENDING);
+        assertThat(api.postJson(owner, path + "/guests/bulk-tag", Map.of("guestIds", List.of(tagGuest),
+                "addTagIds", List.of(groupTag))).status()).isLessThan(300);
+        actual.put("createTablesFromTag", api.postJson(owner, seating + "/tables/from-tag", Map.of("tagId", groupTag)));
+        actual.put("renumberTables", api.postJson(owner, seating + "/tables/renumber", Map.of()));
+        Response venueItem = api.postJson(owner, seating + "/venue-items", Map.of("kind", "STAGE"));
+        actual.put("createVenueItem", venueItem);
+        actual.put("updateVenueItem", api.patchJson(owner, seating + "/venue-items/" + venueItem.id(),
+                Map.of("posX", 200, "version", 0)));
+        actual.put("deleteVenueItem", api.delete(owner, seating + "/venue-items/" + venueItem.id()));
         actual.put("listSeatingAttention", api.get(owner, seating + "/attention"));
         // Slice 7.7: the dashboard (API.md §B8), while tables, seats and invitations exist.
         actual.put("getDashboard", api.get(owner, path + "/dashboard"));
