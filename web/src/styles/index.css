@@ -134,3 +134,31 @@
     scroll-padding-block-start: var(--wf-size-topbar);
   }
 }
+
+/*
+ * Printing (SEAT-17, UX.md §6.10): the app's chrome is hidden and colours are dropped to black on
+ * white; the seating chart's map goes on a landscape page of its own (a named page, so other
+ * pages keep the printer's orientation).
+ */
+@media print {
+  header,
+  aside,
+  nav,
+  [data-print-hide] {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .seating-print-map {
+    page: seating-map;
+  }
+}
+
+@page seating-map {
+  size: landscape;
+}
