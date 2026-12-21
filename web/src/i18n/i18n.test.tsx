@@ -146,6 +146,7 @@ const SAMPLE_VALUES = {
   short: 34,
   expected: 290,
   awaiting: 50,
+  waiting: 1,
   item: 'Dance floor',
   kind: 'Stage',
   shape: 'Round',

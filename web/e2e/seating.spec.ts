@@ -197,6 +197,29 @@ test('canvas and list views; a change by someone else to the focused table is an
   await expect(canvas).toHaveCount(0);
 });
 
+test('household members waiting for an RSVP are listed greyed and not seated with the household (D-100)', async ({ page, bff }) => {
+  const { seating, table2, ruth, noa, dan } = seed(bff);
+  const maya = seating.addGuest('Maya', 'Levi', 'The Levi family', { rsvpStatus: 'NO_ANSWER' });
+  seating.addGuest('Yael', 'Levi', 'The Levi family', { rsvpStatus: 'DECLINED' });
+  await page.goto(SEATING);
+  const panel = page.getByRole('region', { name: /^Unseated/ });
+  await expect(panel.getByRole('heading', { name: 'Unseated (3)' })).toBeVisible();
+  const levis = panel.getByRole('list', { name: isolated('Unseated in The Levi family') });
+  await expect(levis).toContainText(isolated('Maya Levi · Waiting for RSVP'));
+  await expect(levis.getByRole('button', { name: isolated('Maya Levi'), exact: false })).toHaveCount(0);
+  await expect(levis).not.toContainText('Yael');
+
+  await panel.getByRole('button', { name: isolated('Seat The Levi family together…') }).click();
+  await expect(page.getByText(isolated('Seat The Levi family (3 guests; 1 waiting for RSVP) at…'))).toBeVisible();
+  await page.getByRole('menuitem', { name: /Garden/ }).click();
+  await expect(panel.getByRole('heading', { name: 'Unseated (0)' })).toBeVisible();
+  expect([ruth, noa, dan].map((id) => seating.guests.get(id)?.tableId)).toEqual([table2, table2, table2]);
+  expect(seating.guests.get(maya)?.tableId).toBeNull();
+  // Still listed while waiting, with no seat actions.
+  await expect(levis).toContainText(isolated('Maya Levi · Waiting for RSVP'));
+  await expect(panel.getByRole('button', { name: isolated('Seat The Levi family together…') })).toHaveCount(0);
+});
+
 test('the canvas is not mirrored in Hebrew', async ({ page, bff }) => {
   const { seating, table4 } = seed(bff);
   placeSecond(seating, table4);
@@ -216,6 +239,7 @@ for (const locale of ['en', 'he'] as const) {
     test(`axe and layout, ${locale}, ${theme} theme, with an open guest menu`, async ({ page, bff }) => {
       const { seating, avi } = seed(bff);
       seating.flagged.set(avi, '2027-06-05T09:00:00Z');
+      seating.addGuest('Maya', 'Levi', 'The Levi family', { rsvpStatus: 'NO_ANSWER' });
       await page.addInitScript(
         ([lang, value]) => {
           localStorage.setItem('wf.locale', lang);

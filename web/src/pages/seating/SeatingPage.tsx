@@ -517,7 +517,8 @@ export function SeatingPage() {
   const seatedAttending = attending.filter((guest) => guest.tableId !== null).length;
   const seatsTaken = tables.reduce((sum, table) => sum + table.seatsTaken, 0);
   const capacity = tables.reduce((sum, table) => sum + table.capacity, 0);
-  const seatTakers = value.plan.guests.filter(takesSeat).length;
+  // The plan also lists household members who haven't answered (D-100); they don't wait for a seat yet.
+  const seatTakers = value.plan.guests.filter((guest) => (guest.rsvpStatus !== 'NO_ANSWER' || guest.tableId !== null) && takesSeat(guest)).length;
   const cells = canvasCells(tables);
   const canvasColumns = Math.max(1, ...[...cells.values()].map((cell) => cell?.gridColumnStart ?? 1));
   const base = `/weddings/${wedding.id}/seating`;
