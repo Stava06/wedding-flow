@@ -22,6 +22,7 @@ export const FIELD_LABEL: Record<WeddingField, MessageKey> = {
   currency: 'wedding.field.currency',
   expectedGuestCount: 'wedding.field.expectedGuestCount',
   invitationMessage: 'wedding.field.invitationMessage',
+  contactEmail: 'wedding.field.contactEmail',
 };
 
 /** The guest-page languages, each named in its own language (ACCESSIBILITY_AND_I18N §3.1). */
@@ -113,6 +114,18 @@ export function WeddingFields({
         return <RadioChoice {...common} choices={LOCALE_CHOICES} help={t('wedding.help.locale')} />;
       case 'expectedGuestCount':
         return <TextInput {...common} inputMode="numeric" dir="ltr" />;
+      case 'contactEmail':
+        return (
+          <TextInput
+            {...common}
+            type="email"
+            inputMode="email"
+            dir="ltr"
+            autoComplete="email"
+            {...(maxLength === undefined ? {} : { maxLength })}
+            help={t('wedding.help.contactEmail')}
+          />
+        );
       case 'invitationMessage':
         return (
           <>

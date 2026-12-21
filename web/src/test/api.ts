@@ -49,6 +49,7 @@ export function weddingDetail(overrides: Partial<Wedding> = {}): Wedding {
     expectedGuestCount: 120,
     locale: 'en',
     invitationMessage: null,
+    contactEmail: null,
     status: 'PLANNING',
     completedAt: null,
     archivedAt: null,

@@ -54,7 +54,7 @@ function DetailsReadOnly({ wedding }: { wedding: Wedding }) {
           key={field}
           label={t(FIELD_LABEL[field])}
           value={shown(field)}
-          dir={field === 'timeZone' || field === 'currency' || field === 'startTime' ? 'ltr' : 'auto'}
+          dir={field === 'timeZone' || field === 'currency' || field === 'startTime' || field === 'contactEmail' ? 'ltr' : 'auto'}
         />
       ))}
     </dl>

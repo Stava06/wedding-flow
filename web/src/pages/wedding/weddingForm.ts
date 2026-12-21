@@ -19,6 +19,7 @@ export const WEDDING_FIELDS = [
   'currency',
   'expectedGuestCount',
   'invitationMessage',
+  'contactEmail',
 ] as const;
 
 export type WeddingField = (typeof WEDDING_FIELDS)[number];
@@ -35,7 +36,10 @@ export const STEP_2: readonly WeddingField[] = [
   'currency',
   'expectedGuestCount',
   'invitationMessage',
+  'contactEmail',
 ];
+
+const CONTACT_EMAIL_MAX = 320;
 
 /** The DTO limits of API.md §B3 (DBD §4.2). */
 export const LIMITS: Partial<Record<WeddingField, FieldLimits>> = {
@@ -45,6 +49,7 @@ export const LIMITS: Partial<Record<WeddingField, FieldLimits>> = {
   venueName: { maxLength: 200 },
   venueAddress: { maxLength: 500 },
   invitationMessage: { maxLength: 2000 },
+  contactEmail: { maxLength: CONTACT_EMAIL_MAX },
   expectedGuestCount: { min: 0, max: 5000 },
 };
 
@@ -58,6 +63,7 @@ const NULLABLE: readonly WeddingField[] = [
   'rsvpDeadline',
   'expectedGuestCount',
   'invitationMessage',
+  'contactEmail',
 ];
 
 export function isRequired(field: WeddingField): boolean {
@@ -79,6 +85,7 @@ export function emptyValues(defaults: { timeZone: string; currency: string | und
     currency: defaults.currency ?? '',
     expectedGuestCount: '',
     invitationMessage: '',
+    contactEmail: '',
   };
 }
 
@@ -97,6 +104,7 @@ export function valuesOf(wedding: Wedding): WeddingValues {
     currency: wedding.currency,
     expectedGuestCount: wedding.expectedGuestCount === null ? '' : String(wedding.expectedGuestCount),
     invitationMessage: wedding.invitationMessage ?? '',
+    contactEmail: wedding.contactEmail ?? '',
   };
 }
 
@@ -108,6 +116,18 @@ export function suggestedDisplayName(partner1: string, partner2: string): string
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^\d{2}:\d{2}$/;
 const CURRENCY = /^[A-Z]{3}$/;
+/**
+ * The couple's contact email becomes the Reply-To of guest emails (D-85), so the server accepts
+ * only the HTML Standard's "valid email address" (an ASCII dot-atom local part and a dotted host
+ * name, `ContactEmailAddress`); the same rule here, without a leading, trailing or doubled dot.
+ */
+const LABEL = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?';
+const ATOM = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+";
+const CONTACT_EMAIL = new RegExp(`^${ATOM}(?:\\.${ATOM})*@${LABEL}(?:\\.${LABEL})+$`);
+
+export function isContactEmail(value: string): boolean {
+  return value.length <= CONTACT_EMAIL_MAX && CONTACT_EMAIL.test(value);
+}
 // eslint-disable-next-line no-control-regex -- API.md §A4 rejects C0/C1 controls (except \n where allowed)
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
 // eslint-disable-next-line no-control-regex -- the same, without the \n exemption
@@ -127,7 +147,8 @@ export function validateWedding(values: WeddingValues, { creating, now = new Dat
     const maxLength = LIMITS[field]?.maxLength;
     if (maxLength !== undefined && value.length > maxLength) errors[field] = 'TOO_LONG';
   }
-  const { eventDate, rsvpDeadline, startTime, currency, expectedGuestCount, timeZone } = values;
+  const { eventDate, rsvpDeadline, startTime, currency, expectedGuestCount, timeZone, contactEmail } = values;
+  if (contactEmail.trim() !== '' && !isContactEmail(contactEmail.trim())) errors.contactEmail = 'INVALID_EMAIL';
   if (eventDate !== '' && !DATE.test(eventDate)) errors.eventDate = 'INVALID_FORMAT';
   else if (creating && eventDate !== '' && eventDate < todayIn(timeZone, now)) errors.eventDate = 'DATE_IN_PAST';
   if (rsvpDeadline !== '' && !DATE.test(rsvpDeadline)) errors.rsvpDeadline = 'INVALID_FORMAT';
