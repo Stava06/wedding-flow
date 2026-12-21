@@ -13,7 +13,7 @@ describe('the RSVP draft', () => {
     const draft = draftFromPage(page);
     expect(draft.members).toEqual([{ guestId: RUTH, attending: true, mealOptionId: FISH, dietaryNotes: 'No nuts' }]);
     expect(draft.plusOnes).toEqual([
-      { key: PLUS, existingId: PLUS, firstName: 'Sam', lastName: '', ageGroup: 'CHILD', attending: false, mealOptionId: '', dietaryNotes: '' },
+      { key: PLUS, existingId: PLUS, firstName: 'Sam', lastName: '', ageGroup: 'CHILD', broughtByGuestId: null, attending: false, mealOptionId: '', dietaryNotes: '' },
     ]);
   });
 

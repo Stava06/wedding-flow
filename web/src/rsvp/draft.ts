@@ -28,6 +28,11 @@ export interface PlusOneDraft extends AnswerDraft {
   firstName: string;
   lastName: string;
   ageGroup: AgeGroup;
+  /**
+   * D-106: the member who brings this guest ("Dana +1"), or null for the household's pool. Fixed once
+   * saved; chosen on the household link for a new guest, set by the server on a personal link.
+   */
+  broughtByGuestId: string | null;
 }
 
 export interface RsvpDraft {
@@ -63,15 +68,48 @@ export function draftFromPage(page: RsvpPage): RsvpDraft {
         firstName: member.firstName,
         lastName: member.lastName ?? '',
         ageGroup: ageGroup(member.ageGroup),
+        broughtByGuestId: member.broughtByGuestId,
         ...answerDraft(member.answer),
       })),
   };
 }
 
+/**
+ * D-106 plus-one limits. On a personal link, one allowance: the person's own. On the household link,
+ * the household's pool (`plusOneAllowance`) for guests nobody in particular brings, plus each
+ * member's own allowance for the guests that member brings.
+ */
+export interface PlusOneLimits {
+  /** Every guest the form may hold. */
+  total: number;
+  /** The pool, for guests with no bringer. */
+  pool: number;
+  /** Member guest id → their own allowance (members with one only). Empty on a personal link. */
+  own: Map<string, number>;
+}
+
+export function plusOneLimits(page: RsvpPage): PlusOneLimits {
+  if (page.scope === 'PERSONAL') return { total: page.plusOneAllowance, pool: page.plusOneAllowance, own: new Map() };
+  const own = new Map(
+    page.members.filter((member) => member.origin !== 'PLUS_ONE' && member.plusOneAllowance > 0).map((member) => [member.guestId, member.plusOneAllowance]),
+  );
+  return { total: page.plusOneAllowance + [...own.values()].reduce((sum, value) => sum + value, 0), pool: page.plusOneAllowance, own };
+}
+
+/** How many more guests each bringer may add (`null` = the pool), in the order a new guest takes them. */
+export function roomLeft(limits: PlusOneLimits, plusOnes: readonly PlusOneDraft[]): { bringer: string | null; room: number }[] {
+  const used = (bringer: string | null) => plusOnes.filter((plusOne) => (limits.own.size === 0 ? true : plusOne.broughtByGuestId === bringer)).length;
+  if (limits.own.size === 0) return [{ bringer: null, room: Math.max(0, limits.pool - used(null)) }];
+  return [
+    ...[...limits.own].map(([bringer, allowance]) => ({ bringer, room: Math.max(0, allowance - used(bringer)) })),
+    { bringer: null, room: Math.max(0, limits.pool - used(null)) },
+  ];
+}
+
 let nextKey = 0;
 
 /** A plus-one added in the form. Attending by default: a guest is added to come. */
-export function newPlusOne(): PlusOneDraft {
+export function newPlusOne(broughtByGuestId: string | null = null): PlusOneDraft {
   nextKey += 1;
   return {
     key: `new-${String(nextKey)}`,
@@ -79,6 +117,7 @@ export function newPlusOne(): PlusOneDraft {
     firstName: '',
     lastName: '',
     ageGroup: 'ADULT',
+    broughtByGuestId,
     attending: true,
     mealOptionId: '',
     dietaryNotes: '',
@@ -104,6 +143,8 @@ export function toSubmission(draft: RsvpDraft, rsvpVersion: number): RsvpSubmiss
       const lastName = plusOne.lastName.trim();
       return {
         ...(plusOne.existingId === undefined ? {} : { existingId: plusOne.existingId }),
+        // A new guest names their bringer (D-106); a saved guest's bringer never changes.
+        ...(plusOne.existingId === undefined && plusOne.broughtByGuestId !== null ? { broughtByGuestId: plusOne.broughtByGuestId } : {}),
         firstName: plusOne.firstName.trim(),
         ...(lastName === '' ? {} : { lastName }),
         ageGroup: plusOne.ageGroup,
@@ -119,13 +160,20 @@ function validateAnswer(answer: AnswerDraft, pointer: string, errors: FieldError
   if (answer.attending === true && answer.dietaryNotes.trim().length > NOTES_MAX) errors[`${pointer}/dietaryNotes`] = 'TOO_LONG';
 }
 
-/** Client-side rules first (UX.md §7 rule 1), with the server's codes so the wording is the same. */
-export function validate(draft: RsvpDraft, plusOneAllowance: number): FieldErrors {
+/**
+ * Client-side rules first (UX.md §7 rule 1), with the server's codes so the wording is the same.
+ * `limits`: a number is one shared allowance; `PlusOneLimits` also checks each bringer (D-106).
+ */
+export function validate(draft: RsvpDraft, limits: number | PlusOneLimits): FieldErrors {
   const errors: FieldErrors = {};
+  const checked: PlusOneLimits = typeof limits === 'number' ? { total: limits, pool: limits, own: new Map() } : limits;
   draft.members.forEach((member, index) => {
     validateAnswer(member, `/answers/${String(index)}`, errors);
   });
-  if (draft.plusOnes.length > plusOneAllowance) errors['/plusOnes'] = 'TOO_MANY_PLUS_ONES';
+  // Saved guests already counted against their bringer; only the totals per bringer matter here.
+  if (draft.plusOnes.length > checked.total || roomLeft(checked, []).some(({ bringer, room }) => draft.plusOnes.filter((p) => checked.own.size === 0 || p.broughtByGuestId === bringer).length > room)) {
+    errors['/plusOnes'] = 'TOO_MANY_PLUS_ONES';
+  }
   draft.plusOnes.forEach((plusOne, index) => {
     const pointer = `/plusOnes/${String(index)}`;
     const firstName = plusOne.firstName.trim();
@@ -205,7 +253,7 @@ export function mergeStale(previous: RsvpPage, mine: RsvpDraft, latest: RsvpPage
     return false;
   });
   const matched = fresh - unmatched.length;
-  const room = Math.max(0, latest.plusOneAllowance - draft.plusOnes.length);
+  const room = Math.max(0, plusOneLimits(latest).total - draft.plusOnes.length);
   draft.plusOnes.push(...added.slice(0, room));
   const plusOnesChanged =
     added.length > 0 ||

@@ -2,8 +2,62 @@
 // Idempotency-Key kept per wedding in sessionStorage until a terminal outcome (ids only, never names
 // or links, UX.md §12), the send with its retries, the preflight grouping and the clipboard write.
 import { sendInvitations } from './generated/endpoints/invitation/invitation';
-import type { Invitation, SendInvitationsResponse } from './generated/model';
+import type { Invitation, PersonalInvitation, SendInvitationsResponse } from './generated/model';
 import { isRetryableCommitError } from './imports';
+
+/**
+ * D-106: a person's own link, shaped as an invitation so the send, copy, regenerate and revoke
+ * dialogs serve both. `id` is `guest:<guestId>` (never a real invitation id), so a send's stored ids
+ * can mix households and people; `personal` holds the ids the personal endpoints take.
+ */
+export type LinkTarget = Invitation & { personal?: { invitationId: string; guestId: string } };
+
+const PERSON_PREFIX = 'guest:';
+
+/** The full name of a person on a personal link. */
+export function personName(person: Pick<PersonalInvitation, 'firstName' | 'lastName'>): string {
+  return [person.firstName, person.lastName ?? ''].filter((part) => part !== '').join(' ');
+}
+
+/** A personal link as a `LinkTarget` of its household's invitation. */
+export function personalTarget(household: Pick<Invitation, 'id' | 'householdId'>, person: PersonalInvitation): LinkTarget {
+  return {
+    id: `${PERSON_PREFIX}${person.guestId}`,
+    householdId: household.householdId,
+    householdName: personName(person),
+    hasContactEmail: person.hasEmail,
+    displayState: person.displayState,
+    deliveryStatus: person.deliveryStatus,
+    lastFailureCode: person.lastFailureCode,
+    lastSentAt: person.lastSentAt,
+    firstOpenedAt: person.firstOpenedAt,
+    lastRespondedAt: person.lastRespondedAt,
+    revokedAt: person.revokedAt,
+    tokenGeneration: person.tokenGeneration,
+    anonymized: person.anonymized,
+    memberCount: 1,
+    attendingCount: person.attending === true ? 1 : 0,
+    personalLinks: false,
+    personalInvitations: [],
+    personal: { invitationId: household.id, guestId: person.guestId },
+  };
+}
+
+/** The send body for ids that may mix household invitations and `guest:` people. */
+export function sendBody(ids: readonly string[]): { invitationIds?: string[]; guestIds?: string[] } {
+  const invitationIds = ids.filter((id) => !id.startsWith(PERSON_PREFIX));
+  const guestIds = ids.filter((id) => id.startsWith(PERSON_PREFIX)).map((id) => id.slice(PERSON_PREFIX.length));
+  return { ...(invitationIds.length > 0 ? { invitationIds } : {}), ...(guestIds.length > 0 ? { guestIds } : {}) };
+}
+
+/** The dialog id of a skipped send entry: the person's for a personal link, else the household's. */
+export function skippedId(skip: { invitationId: string; guestId: string | null }): string {
+  return skip.guestId === null ? skip.invitationId : `${PERSON_PREFIX}${skip.guestId}`;
+}
+
+export function isPersonId(id: string): boolean {
+  return id.startsWith(PERSON_PREFIX);
+}
 
 /** Polling interval of the invitations screen (UX.md §4, A-11). */
 export const INVITATION_POLL_MS = 15_000;
@@ -224,7 +278,7 @@ export async function sendWithRetries(
   for (let attempt = 1; attempt <= SEND_ATTEMPTS; attempt++) {
     if (attempt > 1) onAttempt?.(attempt);
     try {
-      return await sendInvitations(weddingId, { invitationIds: [...ids] }, { headers: { 'Idempotency-Key': key } });
+      return await sendInvitations(weddingId, sendBody(ids), { headers: { 'Idempotency-Key': key } });
     } catch (error) {
       lastError = error;
       if (!isRetryableCommitError(error)) break;

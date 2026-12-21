@@ -5,8 +5,16 @@ import { useQueries } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { Link } from 'react-router';
-import { getGetInvitationQueryOptions, regenerateInvitationLink, revealInvitationLink, revokeInvitationLink } from '../../api/generated/endpoints/invitation/invitation';
-import type { Invitation, SendInvitationsResponse, SkippedInvitationReason } from '../../api/generated/model';
+import {
+  getGetInvitationQueryOptions,
+  regenerateInvitationLink,
+  regeneratePersonalInvitationLink,
+  revealInvitationLink,
+  revealPersonalInvitationLink,
+  revokeInvitationLink,
+  revokePersonalInvitationLink,
+} from '../../api/generated/endpoints/invitation/invitation';
+import type { SendInvitationsResponse, SkippedInvitationReason } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { isTerminalCommitProblem } from '../../api/imports';
 import {
@@ -17,13 +25,17 @@ import {
   forgetSend,
   idsToSend,
   INVITATION_POLL_MS,
+  isPersonId,
   linkUnreadable,
+  personalTarget,
   preflight,
   sameIds,
   SEND_ATTEMPTS,
   SEND_MAX,
   sendWithRetries,
+  skippedId,
   UnconfirmedSendError,
+  type LinkTarget,
   type PendingSend,
 } from '../../api/invitations';
 import { actionErrorMessage } from '../../api/problemMessages';
@@ -70,13 +82,13 @@ export function failureMessageKey(code: string | null): MessageKey {
 }
 
 export type InvitationAction =
-  | { kind: 'send'; invitations: Invitation[] }
+  | { kind: 'send'; invitations: LinkTarget[] }
   /** A send left unfinished before a reload (§10.3): re-sent at once with the stored key. */
   | { kind: 'resume'; pending: PendingSend; names: Map<string, string> }
-  | { kind: 'copy'; invitation: Invitation }
-  | { kind: 'regenerate'; invitation: Invitation }
-  | { kind: 'regenerated'; invitation: Invitation }
-  | { kind: 'revoke'; invitation: Invitation };
+  | { kind: 'copy'; invitation: LinkTarget }
+  | { kind: 'regenerate'; invitation: LinkTarget }
+  | { kind: 'regenerated'; invitation: LinkTarget }
+  | { kind: 'revoke'; invitation: LinkTarget };
 
 /**
  * The open action's dialog, and whether one is open (polling pauses meanwhile, UX.md §4).
@@ -210,7 +222,8 @@ function NameList({ names, total = names.length, pending = false }: { names: str
 function SkippedNames({ ids, names }: { ids: string[]; names: Map<string, string> }) {
   const { wedding } = useCurrentWedding();
   const shownIds = ids.slice(0, NAMES_SHOWN);
-  const missing = shownIds.filter((id) => !names.has(id));
+  // A person (D-106) has no invitation of its own to load: unnamed, they only count.
+  const missing = shownIds.filter((id) => !names.has(id) && !isPersonId(id));
   const loaded = useQueries({
     // The poll interval, not forever: a household renamed in this session shows its new name.
     queries: missing.map((id) => getGetInvitationQueryOptions(wedding.id, id, { query: { staleTime: INVITATION_POLL_MS, retry: false } })),
@@ -229,6 +242,7 @@ const SKIP_REASONS: { reason: SkippedInvitationReason; key: MessageKey }[] = [
   { reason: 'NO_CONTACT_EMAIL', key: 'invitations.send.skipped.NO_CONTACT_EMAIL' },
   { reason: 'REVOKED', key: 'invitations.send.skipped.REVOKED' },
   { reason: 'LINK_UNREADABLE', key: 'invitations.send.skipped.LINK_UNREADABLE' },
+  { reason: 'NOT_ELIGIBLE', key: 'invitations.send.skipped.NOT_ELIGIBLE' },
 ];
 
 /**
@@ -244,7 +258,7 @@ function SendDialog({
   onClose,
   onSwitch,
 }: {
-  invitations: Invitation[];
+  invitations: LinkTarget[];
   resume?: { pending: PendingSend; names: Map<string, string> };
   onSent: (() => void) | undefined;
   onSendStart: (() => void) | undefined;
@@ -292,7 +306,7 @@ function SendDialog({
       setUsed(undefined);
       setResult(done);
       setPhase('result');
-      announce(t('invitations.send.queued', { count: done.queued.length }));
+      announce(t('invitations.send.queued', { count: done.queued.length + done.queuedGuests.length }));
       onSent?.();
       void refresh.wedding(wedding.id);
     } catch (failure) {
@@ -345,7 +359,8 @@ function SendDialog({
   }, []);
 
   if (phase === 'result' && result !== undefined) {
-    const skippedBy = (reason: SkippedInvitationReason) => result.skipped.filter((skip) => skip.reason === reason).map((skip) => skip.invitationId);
+    const skippedBy = (reason: SkippedInvitationReason) => result.skipped.filter((skip) => skip.reason === reason).map(skippedId);
+    const queued = result.queued.length + result.queuedGuests.length;
     return (
       <ActionModal
         title={t('invitations.send.resultTitle')}
@@ -356,7 +371,7 @@ function SendDialog({
           </Button>
         }
       >
-        <p>{t('invitations.send.queued', { count: result.queued.length })}</p>
+        <p>{t('invitations.send.queued', { count: queued })}</p>
         {SKIP_REASONS.map(({ reason, key }) => {
           const skipped = skippedBy(reason);
           if (skipped.length === 0) return null;
@@ -367,7 +382,7 @@ function SendDialog({
             </div>
           );
         })}
-        {result.queued.length > 0 && <p className="text-sm text-fg-muted">{t('invitations.send.gradual')}</p>}
+        {queued > 0 && <p className="text-sm text-fg-muted">{t('invitations.send.gradual')}</p>}
       </ActionModal>
     );
   }
@@ -505,7 +520,7 @@ type Reveal = { status: 'loading' } | { status: 'ready'; url: string; copied: bo
  * this dialog's state: never in the query cache (a plain call, not a mutation hook), a toast,
  * storage or a log, and it is gone when the dialog closes.
  */
-function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: Invitation; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
+function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: LinkTarget; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
   const { t } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
   const refresh = useRefresh();
@@ -521,7 +536,10 @@ function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: Invitat
       started.current = true;
       void (async () => {
         try {
-          const link = await revealInvitationLink(wedding.id, invitation.id);
+          const link =
+            invitation.personal === undefined
+              ? await revealInvitationLink(wedding.id, invitation.id)
+              : await revealPersonalInvitationLink(wedding.id, invitation.personal.invitationId, invitation.personal.guestId);
           const copied = await copyToClipboard(link.url);
           if (!alive.current) return;
           setReveal({ status: 'ready', url: link.url, copied });
@@ -530,6 +548,9 @@ function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: Invitat
           if (!alive.current) return;
           if (error instanceof ApiProblemError && error.code === 'INVITATION_REVOKED') {
             setReveal({ status: 'revoked' });
+            void refresh.wedding(wedding.id);
+          } else if (error instanceof ApiProblemError && (error.code === 'PERSONAL_LINKS_OFF' || error.code === 'NOT_ELIGIBLE')) {
+            setReveal({ status: 'failed', message: t('invitations.error.notPersonal') });
             void refresh.wedding(wedding.id);
           } else if (error instanceof ApiProblemError && error.code === 'WEDDING_NOT_PLANNING') {
             setReveal({ status: 'failed', message: t('invitations.error.notPlanning') });
@@ -618,7 +639,7 @@ function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: Invitat
 }
 
 /** Regenerate (INV-6): confirm, then offer "Copy new link" / "Send email". `ANONYMIZED` → no retry. */
-function RegenerateDialog({ invitation, onClose, onSwitch }: { invitation: Invitation; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
+function RegenerateDialog({ invitation, onClose, onSwitch }: { invitation: LinkTarget; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
   const { t } = useI18n();
   const { wedding } = useCurrentWedding();
   const refresh = useRefresh();
@@ -631,11 +652,23 @@ function RegenerateDialog({ invitation, onClose, onSwitch }: { invitation: Invit
     setPending(true);
     setError(undefined);
     try {
-      const updated = await regenerateInvitationLink(wedding.id, invitation.id);
+      const personal = invitation.personal;
+      const updated =
+        personal === undefined
+          ? await regenerateInvitationLink(wedding.id, invitation.id)
+          : personalTarget(
+              { id: personal.invitationId, householdId: invitation.householdId },
+              await regeneratePersonalInvitationLink(wedding.id, personal.invitationId, personal.guestId),
+            );
       void refresh.wedding(wedding.id);
       onSwitch({ kind: 'regenerated', invitation: updated });
     } catch (failure) {
-      if (failure instanceof ApiProblemError && failure.code === 'ANONYMIZED') {
+      if (failure instanceof ApiProblemError && (failure.code === 'PERSONAL_LINKS_OFF' || failure.code === 'NOT_ELIGIBLE')) {
+        // D-106: the switch was turned off, or the person stopped being eligible, meanwhile.
+        setError(t('invitations.error.notPersonal'));
+        setFinal(true);
+        void refresh.wedding(wedding.id);
+      } else if (failure instanceof ApiProblemError && failure.code === 'ANONYMIZED') {
         // The link was removed for good (erasure, deletion, a move out, retention): no retry offered.
         setError(t('invitations.error.anonymized'));
         setFinal(true);
@@ -670,7 +703,7 @@ function RegenerateDialog({ invitation, onClose, onSwitch }: { invitation: Invit
 }
 
 /** After a regenerate: the new link isn't shown until asked for (each reveal is audited). */
-function RegeneratedDialog({ invitation, onClose, onSwitch }: { invitation: Invitation; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
+function RegeneratedDialog({ invitation, onClose, onSwitch }: { invitation: LinkTarget; onClose: () => void; onSwitch: (next: InvitationAction) => void }) {
   const { t } = useI18n();
   const { permissions } = useCurrentWedding();
   const announce = useAnnounce();
@@ -715,8 +748,12 @@ function RegeneratedDialog({ invitation, onClose, onSwitch }: { invitation: Invi
   );
 }
 
-/** Revoke (INV-6): confirm; the household can't answer until a new link is created. */
-function RevokeDialog({ invitation, onClose }: { invitation: Invitation; onClose: () => void }) {
+/**
+ * Revoke (INV-6): confirm; the household can't answer until a new link is created. D-106: the
+ * adults' personal links are separate links and keep working; a personal revoke leaves the
+ * household link alone.
+ */
+function RevokeDialog({ invitation, onClose }: { invitation: LinkTarget; onClose: () => void }) {
   const { t } = useI18n();
   const { wedding } = useCurrentWedding();
   const refresh = useRefresh();
@@ -727,7 +764,8 @@ function RevokeDialog({ invitation, onClose }: { invitation: Invitation; onClose
   const confirm = async () => {
     setPending(true);
     try {
-      await revokeInvitationLink(wedding.id, invitation.id);
+      if (invitation.personal === undefined) await revokeInvitationLink(wedding.id, invitation.id);
+      else await revokePersonalInvitationLink(wedding.id, invitation.personal.invitationId, invitation.personal.guestId);
       toast('success', t('invitations.revoke.done', { name: invitation.householdName }));
       void refresh.wedding(wedding.id);
       onClose();
@@ -750,13 +788,19 @@ function RevokeDialog({ invitation, onClose }: { invitation: Invitation; onClose
       onConfirm={() => void confirm()}
       pending={pending}
     >
-      <p>{t('invitations.revoke.body')}</p>
+      <p>
+        {invitation.personal !== undefined
+          ? t('invitations.revoke.bodyPerson')
+          : invitation.personalLinks
+            ? t('invitations.revoke.bodyWithPersonal')
+            : t('invitations.revoke.body')}
+      </p>
     </ConfirmDialog>
   );
 }
 
 /** The "no email" remedy: a link to the household editor, where the contact email is set. */
-export function AddEmailLink({ invitation }: { invitation: Invitation }) {
+export function AddEmailLink({ invitation }: { invitation: LinkTarget }) {
   const { t } = useI18n();
   const { wedding } = useCurrentWedding();
   return (
@@ -777,7 +821,7 @@ export function useInstantDate() {
  * A FAILED row's reason and remedies (UX.md §6.9; PROBLEM_TYPES §6). D-86: "Failed: link needs
  * regenerating" offers Regenerate right here, unless the link was removed for good (`anonymized`).
  */
-export function FailureNote({ invitation, onRegenerate }: { invitation: Invitation; onRegenerate?: () => void }) {
+export function FailureNote({ invitation, onRegenerate }: { invitation: LinkTarget; onRegenerate?: () => void }) {
   const { t } = useI18n();
   const { permissions } = useCurrentWedding();
   const unreadable = linkUnreadable(invitation);

@@ -17,18 +17,22 @@ import { useUnsavedChanges } from '../../shell/unsavedChanges';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { fieldDomId, GuestFields, GuestReadOnly, useFieldError } from './GuestFields';
+import { ReadOnlyValue, TextInput } from '../../components/fields';
 import {
   describeValues,
-  emptyGuest,
+  emptyMember,
   type Errors,
-  GUEST_FIELDS,
-  GUEST_LIMITS,
-  type GuestField,
-  guestPatch,
-  guestValues,
-  toNewGuest,
-  validateGuest,
+  mayBringGuests,
+  MEMBER_FIELDS,
+  MEMBER_LIMITS,
+  type MemberField,
+  memberPatch,
+  memberValues,
+  toNewMember,
+  validateMember,
+  withMemberAgeGroup,
 } from './guestForms';
+import { ConflictNote } from './versionedForm';
 import { ConflictBanner, useVersionedForm } from './versionedForm';
 
 const FORM = 'guest';
@@ -37,7 +41,9 @@ const FORM = 'guest';
  * The guest side panel of the household editor (UX.md §6.6): create (`createGuest`, the household's
  * last name pre-filled, 3.3.7) or edit (`updateGuest` with `version`, 409 merge §8.1). At the bottom,
  * "Erase personal data…" (PRV-3, EDITOR+ on every status) and "Delete member…". Erased guests are
- * read-only except deletion (`ANONYMIZED`). VIEWERs see the values as text.
+ * read-only except deletion (`ANONYMIZED`). VIEWERs see the values as text. D-106: an adult who
+ * isn't a plus-one has "Guests this person may bring" (0–10), counted apart from the household's
+ * pool; a solo guest's single allowance stays on the details form.
  */
 export function GuestPanel({
   householdId,
@@ -45,6 +51,7 @@ export function GuestPanel({
   guest,
   solo = false,
   tags,
+  broughtCount = 0,
   onClose,
 }: {
   householdId: string;
@@ -57,6 +64,8 @@ export function GuestPanel({
    */
   solo?: boolean;
   tags: readonly Tag[];
+  /** D-106: the plus-ones this person already named (for the "remove them first" error). */
+  broughtCount?: number;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -68,8 +77,8 @@ export function GuestPanel({
   const onActionError = useActionError(wedding.id);
   const fieldError = useFieldError();
   const personName = usePersonName();
-  const form = useVersionedForm(GUEST_FIELDS, guest === undefined ? emptyGuest(defaultLastName) : guestValues(guest), guest?.version ?? 0);
-  const [errors, setErrors] = useState<Errors<GuestField>>({});
+  const form = useVersionedForm(MEMBER_FIELDS, guest === undefined ? emptyMember(defaultLastName) : memberValues(guest), guest?.version ?? 0);
+  const [errors, setErrors] = useState<Errors<MemberField>>({});
   const [summary, setSummary] = useState<SummaryItem[]>([]);
   const [pending, setPending] = useState(false);
   const [confirm, setConfirm] = useState<'delete' | 'erase'>();
@@ -80,18 +89,26 @@ export function GuestPanel({
   const anonymized = guest?.anonymized === true;
   const editable = permissions.canEdit && !anonymized;
   const name = guest === undefined ? '' : personName(guest);
+  // A solo guest's allowance is the household's (details form); shown here only if already set.
+  const ownAllowance = mayBringGuests(form.values.ageGroup, guest?.origin) && (!solo || form.base.plusOneAllowance !== '0');
 
-  useUnsavedChanges(() => (form.dirty ? describeValues(GUEST_FIELDS, form.values, (field) => t(`guest.${field}`)) : undefined));
+  const label = (field: MemberField) => t(`guest.${field}`);
 
-  const label = (field: GuestField) => t(`guest.${field}`);
+  useUnsavedChanges(() => (form.dirty ? describeValues(MEMBER_FIELDS, form.values, label) : undefined));
+  const errorText = (field: MemberField, code: string | undefined) =>
+    code === 'ALLOWANCE_BELOW_PLUS_ONES'
+      ? t('guest.allowanceBelowPlusOnes', { name: form.values.firstName, count: broughtCount })
+      : code === 'ADULTS_ONLY'
+        ? t('guest.adultsOnly')
+        : fieldError(code, MEMBER_LIMITS[field]);
 
-  const showErrors = (next: Errors<GuestField>, other: SummaryItem[] = []) => {
+  const showErrors = (next: Errors<MemberField>, other: SummaryItem[] = []) => {
     setErrors(next);
     const items: SummaryItem[] = [
-      ...GUEST_FIELDS.filter((field) => next[field] !== undefined).map((field) => ({
+      ...MEMBER_FIELDS.filter((field) => next[field] !== undefined).map((field) => ({
         fieldId: fieldDomId(FORM, field),
         label: label(field),
-        message: fieldError(next[field], GUEST_LIMITS[field]) ?? '',
+        message: errorText(field, next[field]) ?? '',
       })),
       ...other,
     ];
@@ -107,7 +124,7 @@ export function GuestPanel({
     if (guest === undefined) return;
     try {
       const theirs = await queryClient.query({ queryKey: getGetGuestQueryKey(wedding.id, guest.id), queryFn: () => getGuest(wedding.id, guest.id), staleTime: 0 });
-      form.merge(guestValues(theirs), theirs.version);
+      form.merge(memberValues(theirs), theirs.version);
     } catch (error) {
       if (error instanceof ApiProblemError && error.status === 404) form.setBanner('deleted');
       else onActionError(error);
@@ -116,7 +133,7 @@ export function GuestPanel({
   };
 
   const save = async () => {
-    const found = validateGuest(form.values);
+    const found = validateMember(form.values, guest?.origin);
     if (Object.keys(found).length > 0) {
       showErrors(found);
       return;
@@ -130,15 +147,15 @@ export function GuestPanel({
     setPending(true);
     try {
       if (guest === undefined) {
-        const created = await createGuest(wedding.id, { ...toNewGuest(form.values), householdId });
+        const created = await createGuest(wedding.id, { ...toNewMember(form.values), householdId });
         toast('success', t('guest.added', { name: personName(created) }));
       } else {
         if (!form.dirty) {
           onClose();
           return;
         }
-        const updated = await updateGuest(wedding.id, guest.id, guestPatch(form.base, form.values, form.version));
-        form.reset(guestValues(updated), updated.version);
+        const updated = await updateGuest(wedding.id, guest.id, memberPatch(form.base, form.values, form.version));
+        form.reset(memberValues(updated), updated.version);
         toast('success', t('guest.saved', { name: personName(updated) }));
       }
       afterWrite();
@@ -148,12 +165,14 @@ export function GuestPanel({
         await onConflict();
       } else if (error instanceof ApiProblemError && error.code === 'CAPACITY_EXCEEDED') {
         showErrors({ needsSeat: 'CAPACITY_EXCEEDED' });
+      } else if (error instanceof ApiProblemError && error.code === 'ALLOWANCE_BELOW_PLUS_ONES') {
+        showErrors({ plusOneAllowance: 'ALLOWANCE_BELOW_PLUS_ONES' });
       } else if (error instanceof ApiProblemError && error.code === 'ANONYMIZED') {
         toast('error', t('guest.anonymizedError'));
         afterWrite();
         onClose();
       } else if (error instanceof ApiProblemError && error.status === 400) {
-        const mapped = mapFieldErrors(error, GUEST_FIELDS);
+        const mapped = mapFieldErrors(error, MEMBER_FIELDS);
         if (mapped.bug) onActionError(error);
         showErrors(mapped.fields, mapped.other.map((item) => ({ fieldId: undefined, label: undefined, message: fieldError(item.code) ?? '' })));
       } else {
@@ -226,11 +245,34 @@ export function GuestPanel({
                 errors={errors}
                 tags={tags}
                 onChange={(next) => {
-                  form.setValues(next);
+                  form.setValues(withMemberAgeGroup({ ...form.values, ...next }));
                 }}
                 conflicts={form.conflicts}
                 onResolve={form.resolve}
               />
+              {ownAllowance && (
+                <>
+                  <TextInput
+                    id={fieldDomId(FORM, 'plusOneAllowance')}
+                    value={form.values.plusOneAllowance}
+                    onChange={(value) => {
+                      form.setField('plusOneAllowance', value);
+                    }}
+                    error={errorText('plusOneAllowance', errors.plusOneAllowance)}
+                    label={t('guest.plusOneAllowance')}
+                    type="number"
+                    inputMode="numeric"
+                    help={t('guest.plusOneAllowanceHelp')}
+                    required
+                  />
+                  <ConflictNote
+                    theirs={form.conflicts.plusOneAllowance}
+                    onResolve={(useTheirs) => {
+                      form.resolve('plusOneAllowance', useTheirs);
+                    }}
+                  />
+                </>
+              )}
               <div className="flex flex-wrap justify-end gap-2">
                 <Button slot="close" isDisabled={pending} className={secondaryButton}>
                   {t('dialog.cancel')}
@@ -243,6 +285,11 @@ export function GuestPanel({
           ) : (
             <>
               {!anonymized && <GuestReadOnly values={form.values} tags={tags} />}
+              {!anonymized && ownAllowance && (
+                <dl>
+                  <ReadOnlyValue label={t('guest.plusOneAllowance')} value={form.values.plusOneAllowance} />
+                </dl>
+              )}
               <div className="flex justify-end">
                 <Button slot="close" className={secondaryButton}>
                   {t('dialog.close')}

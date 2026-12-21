@@ -97,7 +97,14 @@ export function HouseholdFields({
       {conflict('contactEmail')}
       <TextInput {...props('contactPhone')} label={solo ? t('household.soloContactPhone') : t('household.contactPhone')} dir="ltr" help={t('form.phoneHelp')} autoComplete="off" />
       {conflict('contactPhone')}
-      <TextInput {...props('plusOneAllowance')} label={t('household.plusOneAllowance')} type="number" inputMode="numeric" help={t('household.plusOneAllowanceHelp')} required />
+      <TextInput
+        {...props('plusOneAllowance')}
+        label={solo ? t('household.soloPlusOneAllowance') : t('household.plusOneAllowance')}
+        type="number"
+        inputMode="numeric"
+        help={solo ? t('household.soloPlusOneAllowanceHelp') : t('household.plusOneAllowanceHelp')}
+        required
+      />
       {conflict('plusOneAllowance')}
       <TextAreaInput {...props('notes')} label={t('household.notes')} maxLength={NOTES_MAX} />
       {conflict('notes')}
@@ -112,7 +119,7 @@ export function HouseholdReadOnly({ values, solo = false }: { values: HouseholdV
       <ReadOnlyValue label={solo ? t('household.soloDisplayName') : t('household.displayName')} value={values.displayName} />
       <ReadOnlyValue label={solo ? t('household.soloContactEmail') : t('household.contactEmail')} value={values.contactEmail} dir="ltr" />
       <ReadOnlyValue label={solo ? t('household.soloContactPhone') : t('household.contactPhone')} value={values.contactPhone} dir="ltr" />
-      <ReadOnlyValue label={t('household.plusOneAllowance')} value={values.plusOneAllowance} />
+      <ReadOnlyValue label={solo ? t('household.soloPlusOneAllowance') : t('household.plusOneAllowance')} value={values.plusOneAllowance} />
       <ReadOnlyValue label={t('household.notes')} value={values.notes} />
     </dl>
   );

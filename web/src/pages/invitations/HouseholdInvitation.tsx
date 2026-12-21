@@ -1,6 +1,7 @@
 import { Button } from 'react-aria-components';
 import { Link } from 'react-router';
 import { useListInvitations } from '../../api/generated/endpoints/invitation/invitation';
+import { PersonalLinks, type HouseholdOnlyMember } from './PersonalLinks';
 import { FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, type InvitationAction } from './InvitationActions';
 import { canRegenerate, INVITATION_POLL_MS, linkUnreadable } from '../../api/invitations';
 import { weddingPath } from '../../api/weddings';
@@ -12,6 +13,8 @@ import { useCurrentWedding } from '../../shell/WeddingContext';
  * The household editor's invitation section (UX.md §6.6, from `listInvitations?householdId=`): the
  * display state, its timestamps in the wedding's zone, and the actions of §6.9 as buttons. A VIEWER
  * sees text only; an erased household's link is gone for good, so it gets no link actions.
+ * D-106: below it, "each adult answers separately" with the adults' own links (not for a solo guest,
+ * who already answers only for themselves, unless the switch is still on from when they had family).
  */
 export function HouseholdInvitation({
   householdId,
@@ -19,6 +22,7 @@ export function HouseholdInvitation({
   paused,
   open,
   solo = false,
+  householdOnly = [],
 }: {
   householdId: string;
   anonymized: boolean;
@@ -26,6 +30,8 @@ export function HouseholdInvitation({
   open: (action: InvitationAction) => void;
   /** One person (D-112): no "household" wording. */
   solo?: boolean;
+  /** Members who can answer only through the household link (D-106). */
+  householdOnly?: HouseholdOnlyMember[];
 }) {
   const { t } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
@@ -97,6 +103,14 @@ export function HouseholdInvitation({
                 </Button>
               )}
             </div>
+          )}
+          {(!solo || invitation.personalLinks) && (
+            <PersonalLinks
+              invitation={invitation}
+              householdOnly={householdOnly}
+              open={open}
+              canAct={permissions.canManageInvitations && !anonymized && wedding.status !== 'COMPLETED'}
+            />
           )}
         </>
       )}

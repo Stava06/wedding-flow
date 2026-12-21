@@ -5,7 +5,17 @@ import { Link, useSearchParams } from 'react-router';
 import { useDashboard } from '../../api/dashboard';
 import { getListInvitationsQueryKey, listInvitations, searchInvitations } from '../../api/generated/endpoints/invitation/invitation';
 import type { Invitation, ListInvitationsParams } from '../../api/generated/model';
-import { canRegenerate, DISPLAY_STATES, INVITATION_PAGE_SIZE, INVITATION_POLL_MS, linkUnreadable, pendingSend, type PendingSend } from '../../api/invitations';
+import {
+  canRegenerate,
+  DISPLAY_STATES,
+  INVITATION_PAGE_SIZE,
+  INVITATION_POLL_MS,
+  linkUnreadable,
+  pendingSend,
+  personalTarget,
+  type LinkTarget,
+  type PendingSend,
+} from '../../api/invitations';
 import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
 import { linkClass, rowButton, secondaryButton } from '../../components/buttons';
@@ -42,9 +52,10 @@ function paramsFrom(search: URLSearchParams): ListInvitationsParams {
 /**
  * The row's actions (UX.md §6.9): Copy link · Send email (or Add email) · Regenerate · Revoke ·
  * Open household. Send, copy and regenerate need a `PLANNING` wedding (INV-7); revoke a writable
- * one. A VIEWER gets no menu (the household name is the link).
+ * one. A VIEWER gets no menu (the household name is the link). D-106: a person's own link has the
+ * same menu without the history (it is the household's) and with the household's page.
  */
-export function InvitationMenu({ invitation, open }: { invitation: Invitation; open: (action: InvitationAction) => void }) {
+export function InvitationMenu({ invitation, open }: { invitation: LinkTarget; open: (action: InvitationAction) => void }) {
   const { t } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
   if (!permissions.canManageInvitations) return null;
@@ -87,16 +98,18 @@ export function InvitationMenu({ invitation, open }: { invitation: Invitation; o
               {t('invitations.action.regenerateEllipsis')}
             </MenuItem>
           )}
-          {!revoked && (
+          {!revoked && (invitation.personal === undefined || invitation.tokenGeneration > 0) && (
             <MenuItem id="revoke" className={menuItem}>
               {t('invitations.action.revokeEllipsis')}
             </MenuItem>
           )}
-          <MenuItem id="history" href={weddingPath(wedding.id, `invitations/${invitation.id}`)} className={menuItem}>
-            {t('invitations.action.history')}
-          </MenuItem>
+          {invitation.personal === undefined && (
+            <MenuItem id="history" href={weddingPath(wedding.id, `invitations/${invitation.id}`)} className={menuItem}>
+              {t('invitations.action.history')}
+            </MenuItem>
+          )}
           <MenuItem id="household" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItem}>
-            {isSolo(invitation.memberCount) ? t('invitations.action.guest') : t('invitations.action.household')}
+            {invitation.personal === undefined && isSolo(invitation.memberCount) ? t('invitations.action.guest') : t('invitations.action.household')}
           </MenuItem>
         </Menu>
       </Popover>
@@ -116,11 +129,10 @@ export function InvitationsPage() {
   const { wedding, permissions } = useCurrentWedding();
   const [search, setSearch] = useSearchParams();
   const enumLabel = useEnumLabel();
-  const instantDate = useInstantDate();
   const announce = useAnnounce();
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
-  const [selected, setSelected] = useState<Map<string, Invitation>>(new Map());
+  const [selected, setSelected] = useState<Map<string, LinkTarget>>(new Map());
   const [pending, setPending] = useState<{ pending: PendingSend } | { expired: true } | undefined>(() => pendingSend(wedding.id));
   const actions = useInvitationActions({
     onSent: () => {
@@ -201,7 +213,7 @@ export function InvitationsPage() {
     setSearch(next);
   };
 
-  const toggle = (invitation: Invitation, on: boolean) => {
+  const toggle = (invitation: LinkTarget, on: boolean) => {
     setSelected((current) => {
       const next = new Map(current);
       if (on) next.set(invitation.id, invitation);
@@ -212,7 +224,11 @@ export function InvitationsPage() {
 
   const allSelected = items.length > 0 && items.every((invitation) => selected.has(invitation.id));
   // The preflight uses the rows as they are now (a poll may have changed them since the click).
-  const selectedNow = [...selected.keys()].map((id) => items.find((item) => item.id === id) ?? selected.get(id)).filter((item): item is Invitation => item !== undefined);
+  // D-106: the page's rows are the households and, under those with personal links, their people.
+  const rows = new Map<string, LinkTarget>(
+    items.flatMap((item) => [[item.id, item] as const, ...item.personalInvitations.map((person) => { const target = personalTarget(item, person); return [target.id, target] as const; })]),
+  );
+  const selectedNow = [...selected.keys()].map((id) => rows.get(id) ?? selected.get(id)).filter((item): item is LinkTarget => item !== undefined);
   const tooShort = query.trim().length > 0 && query.trim().length < SEARCH_MIN;
 
   return (
@@ -399,69 +415,14 @@ export function InvitationsPage() {
               </thead>
               <tbody>
                 {items.map((invitation) => (
-                  <tr key={invitation.id} className="border-b border-line-subtle align-top">
-                    {canSend && (
-                      <td className="p-2">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-accent"
-                          aria-label={t('guests.select', { name: invitation.householdName })}
-                          checked={selected.has(invitation.id)}
-                          onChange={(event) => {
-                            toggle(invitation, event.target.checked);
-                          }}
-                        />
-                      </td>
-                    )}
-                    <th scope="row" className="p-2 text-start font-medium">
-                      <Link to={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={linkClass}>
-                        <span dir="auto">{invitation.householdName}</span>
-                      </Link>
-                    </th>
-                    <td className="p-2">
-                      <InvitationStateBadge state={invitation.displayState} />
-                      <FailureNote
-                        invitation={invitation}
-                        onRegenerate={() => {
-                          actions.open({ kind: 'regenerate', invitation });
-                        }}
-                      />
-                    </td>
-                    <td className="p-2">
-                      {invitation.hasContactEmail ? (
-                        t('form.yes')
-                      ) : (
-                        <span className="flex flex-col items-start">
-                          {t('invitations.noEmail')}
-                          {permissions.canEdit && invitation.displayState !== 'REVOKED' && <AddEmailLink invitation={invitation} />}
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-2">
-                      {invitation.displayState === 'RESPONDED'
-                        ? t('invitations.attendingOf', { attending: invitation.attendingCount, count: invitation.memberCount })
-                        : t('invitations.members', { count: invitation.memberCount })}
-                    </td>
-                    <td className="p-2">{instantDate(invitation.lastSentAt)}</td>
-                    <td className="p-2">
-                      {instantDate(invitation.lastRespondedAt)}
-                      {invitation.lastRespondedAt !== null && (
-                        // The RSVP history (UX.md §6.9 detail panel); every role may read it.
-                        <Link
-                          to={weddingPath(wedding.id, `invitations/${invitation.id}`)}
-                          aria-label={t('invitations.historyFor', { name: invitation.householdName })}
-                          className={`${linkClass} ms-2 text-sm`}
-                        >
-                          {t('invitations.history')}
-                        </Link>
-                      )}
-                    </td>
-                    {permissions.canManageInvitations && (
-                      <td className="p-2">
-                        <InvitationMenu invitation={invitation} open={actions.open} />
-                      </td>
-                    )}
-                  </tr>
+                  <InvitationRows
+                    key={invitation.id}
+                    invitation={invitation}
+                    canSend={canSend}
+                    selected={selected}
+                    toggle={toggle}
+                    open={actions.open}
+                  />
                 ))}
               </tbody>
             </table>
@@ -482,5 +443,126 @@ export function InvitationsPage() {
 
       {actions.element}
     </Page>
+  );
+}
+
+/**
+ * One household's row and, with "each adult answers separately" on (D-106), a sub-row per adult
+ * with their own link's state, email and menu. People can be selected for a send like households.
+ */
+function InvitationRows({
+  invitation,
+  canSend,
+  selected,
+  toggle,
+  open,
+}: {
+  invitation: Invitation;
+  canSend: boolean;
+  selected: Map<string, LinkTarget>;
+  toggle: (target: LinkTarget, on: boolean) => void;
+  open: (action: InvitationAction) => void;
+}) {
+  const { t } = useI18n();
+  const { wedding, permissions } = useCurrentWedding();
+  const instantDate = useInstantDate();
+  const people = invitation.personalLinks ? invitation.personalInvitations.map((person) => personalTarget(invitation, person)) : [];
+  const select = (target: LinkTarget, label: string) =>
+    canSend && (
+      <td className="p-2">
+        <input
+          type="checkbox"
+          className="size-4 accent-accent"
+          aria-label={label}
+          checked={selected.has(target.id)}
+          onChange={(event) => {
+            toggle(target, event.target.checked);
+          }}
+        />
+      </td>
+    );
+  return (
+    <>
+      <tr className="border-b border-line-subtle align-top">
+        {select(invitation, t('guests.select', { name: invitation.householdName }))}
+        <th scope="row" className="p-2 text-start font-medium">
+          <Link to={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={linkClass}>
+            <span dir="auto">{invitation.householdName}</span>
+          </Link>
+          {invitation.personalLinks && <span className="ms-2 rounded-full bg-surface px-2 text-sm font-normal">{t('invitations.personalChip')}</span>}
+        </th>
+        <td className="p-2">
+          <InvitationStateBadge state={invitation.displayState} />
+          <FailureNote
+            invitation={invitation}
+            onRegenerate={() => {
+              open({ kind: 'regenerate', invitation });
+            }}
+          />
+        </td>
+        <td className="p-2">
+          {invitation.hasContactEmail ? (
+            t('form.yes')
+          ) : (
+            <span className="flex flex-col items-start">
+              {t('invitations.noEmail')}
+              {permissions.canEdit && invitation.displayState !== 'REVOKED' && <AddEmailLink invitation={invitation} />}
+            </span>
+          )}
+        </td>
+        <td className="p-2">
+          {invitation.displayState === 'RESPONDED'
+            ? t('invitations.attendingOf', { attending: invitation.attendingCount, count: invitation.memberCount })
+            : t('invitations.members', { count: invitation.memberCount })}
+        </td>
+        <td className="p-2">{instantDate(invitation.lastSentAt)}</td>
+        <td className="p-2">
+          {instantDate(invitation.lastRespondedAt)}
+          {invitation.lastRespondedAt !== null && (
+            // The RSVP history (UX.md §6.9 detail panel); every role may read it.
+            <Link
+              to={weddingPath(wedding.id, `invitations/${invitation.id}`)}
+              aria-label={t('invitations.historyFor', { name: invitation.householdName })}
+              className={`${linkClass} ms-2 text-sm`}
+            >
+              {t('invitations.history')}
+            </Link>
+          )}
+        </td>
+        {permissions.canManageInvitations && (
+          <td className="p-2">
+            <InvitationMenu invitation={invitation} open={open} />
+          </td>
+        )}
+      </tr>
+      {people.map((person) => (
+        <tr key={person.id} className="border-b border-line-subtle bg-surface/40 align-top">
+          {select(person, t('invitations.selectPerson', { name: person.householdName }))}
+          <th scope="row" className="p-2 ps-6 text-start font-normal">
+            <span aria-hidden="true" className="me-1 text-fg-muted rtl:-scale-x-100 inline-block">↳</span>
+            <span dir="auto">{person.householdName}</span>
+            <span className="sr-only">{t('invitations.personalOf', { household: invitation.householdName })}</span>
+          </th>
+          <td className="p-2">
+            <InvitationStateBadge state={person.displayState} />
+            <FailureNote
+              invitation={person}
+              onRegenerate={() => {
+                open({ kind: 'regenerate', invitation: person });
+              }}
+            />
+          </td>
+          <td className="p-2">{person.hasContactEmail ? t('form.yes') : t('invitations.noEmail')}</td>
+          <td className="p-2 text-sm text-fg-muted">{t('invitations.personalLink')}</td>
+          <td className="p-2">{instantDate(person.lastSentAt)}</td>
+          <td className="p-2">{instantDate(person.lastRespondedAt)}</td>
+          {permissions.canManageInvitations && (
+            <td className="p-2">
+              <InvitationMenu invitation={person} open={open} />
+            </td>
+          )}
+        </tr>
+      ))}
+    </>
   );
 }

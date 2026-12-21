@@ -41,7 +41,7 @@ export function useTableChoice() {
   };
 }
 
-/** The chip's details after the name: age group, "no seat" for infants without one (D-19), the D-15 flag. */
+/** The chip's details after the name: age group, "no seat" for infants without one (D-19), the D-15 flag, the bringer (D-106). */
 function useChipDetails() {
   const { t } = useI18n();
   return (guest: SeatingGuest, needsAttention: boolean): string[] => {
@@ -49,6 +49,8 @@ function useChipDetails() {
     if (guest.ageGroup === 'CHILD') details.push(t('seating.chip.child'));
     if (guest.ageGroup === 'INFANT') details.push(guest.needsSeat ? t('seating.chip.infant') : t('seating.chip.infantNoSeat'));
     if (needsAttention) details.push(t('seating.chip.declined'));
+    // D-106: whose plus-one this is ("Dana Levi +1").
+    if (guest.broughtByName !== null) details.push(t('guests.broughtBy', { name: guest.broughtByName }));
     return details;
   };
 }

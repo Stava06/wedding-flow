@@ -150,6 +150,7 @@ const SAMPLE_VALUES = {
   item: 'Dance floor',
   kind: 'Stage',
   shape: 'Round',
+  bringer: 'Dana Levi',
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */

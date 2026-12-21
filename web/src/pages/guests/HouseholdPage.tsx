@@ -32,7 +32,7 @@ import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { fieldDomId, HouseholdFields, HouseholdReadOnly, useFieldError } from './GuestFields';
 import { GuestPanel } from './GuestPanel';
-import { RsvpBadge, SeatingBadge } from './guestBadges';
+import { BroughtBy, RsvpBadge, SeatingBadge } from './guestBadges';
 import {
   describeValues,
   type Errors,
@@ -88,7 +88,7 @@ function DetailsForm({ household, solo }: { household: HouseholdDetail; solo: bo
   const summaryRef = useRef<HTMLHeadingElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
   const label = (field: HouseholdField) =>
-    solo && field === 'displayName' ? t('household.soloDisplayName') : solo && field === 'contactEmail' ? t('household.soloContactEmail') : solo && field === 'contactPhone' ? t('household.soloContactPhone') : t(`household.${field}`);
+    solo && field === 'displayName' ? t('household.soloDisplayName') : solo && field === 'contactEmail' ? t('household.soloContactEmail') : solo && field === 'contactPhone' ? t('household.soloContactPhone') : solo && field === 'plusOneAllowance' ? t('household.soloPlusOneAllowance') : t(`household.${field}`);
 
   // A partner's save while this form is clean: take it silently (a dirty form merges on 409).
   if (!form.dirty && Object.keys(form.conflicts).length === 0 && form.banner === undefined && household.version !== form.version) {
@@ -333,6 +333,7 @@ export function HouseholdPage() {
                     <tr key={member.id} className="border-b border-line-subtle">
                       <th scope="row" className="p-2 text-start font-medium">
                         <span dir="auto">{name}</span>
+                        <BroughtBy name={member.broughtByName} />
                       </th>
                       <td className="p-2">{enumLabel('ageGroup', member.ageGroup)}</td>
                       <td className="p-2">{member.needsSeat ? t('form.yes') : t('form.no')}</td>
@@ -361,7 +362,16 @@ export function HouseholdPage() {
         )}
       </section>
 
-      <HouseholdInvitation householdId={data.id} anonymized={data.anonymized} paused={paused} open={invitationActions.open} solo={solo} />
+      <HouseholdInvitation
+        householdId={data.id}
+        anonymized={data.anonymized}
+        paused={paused}
+        open={invitationActions.open}
+        solo={solo}
+        householdOnly={data.members
+          .filter((member) => !member.anonymized && (member.ageGroup !== 'ADULT' || member.origin === 'PLUS_ONE'))
+          .map((member) => ({ id: member.id, name: personName(member) }))}
+      />
 
       {permissions.canEdit && (
         <section aria-labelledby="household-more" className="flex flex-col items-start gap-2 border-t border-line-subtle pt-4">
@@ -386,6 +396,7 @@ export function HouseholdPage() {
           guest={panel.guest}
           solo={solo}
           tags={tags.data ?? []}
+          broughtCount={panel.guest === undefined ? 0 : data.members.filter((member) => member.broughtByGuestId === panel.guest?.id).length}
           onClose={() => {
             setPanel(undefined);
           }}

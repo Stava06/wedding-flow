@@ -22,7 +22,7 @@ import { Page } from '../../shell/Page';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { BulkDeleteDialog, BulkMoveDialog, BulkTagDialog } from './BulkDialogs';
-import { RsvpBadge, SeatingBadge } from './guestBadges';
+import { BroughtBy, RsvpBadge, SeatingBadge } from './guestBadges';
 import { isSolo } from './guestForms';
 
 /** The facet filters of UX.md §6.5: query-string names are the API's (enum values and ids only, §12). */
@@ -404,6 +404,7 @@ export function GuestListPage() {
                       )}
                       <th scope="row" className="p-2 text-start font-medium">
                         <span dir="auto">{name}</span>
+                        <BroughtBy name={guest.broughtByName} />
                       </th>
                       <td className="p-2">
                         {isSolo(guest.householdMemberCount) ? (

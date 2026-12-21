@@ -104,7 +104,7 @@ function RsvpHistory({ invitationId, householdId }: { invitationId: string; hous
   const { wedding } = useCurrentWedding();
   const [page, setPage] = useState(0);
   const history = useListRsvpSubmissions(wedding.id, invitationId, { page, size: HISTORY_PAGE_SIZE });
-  const describe = useChangeText(householdId);
+  const { describe, personName } = useChangeText(householdId);
   const items = history.data?.items ?? [];
   const pageCount = Math.max(1, Math.ceil((history.data?.totalItems ?? 0) / HISTORY_PAGE_SIZE));
 
@@ -125,7 +125,7 @@ function RsvpHistory({ invitationId, householdId }: { invitationId: string; hous
         <>
           <ol className="flex flex-col gap-3">
             {items.map((entry) => (
-              <HistoryEntry key={entry.id} entry={entry} describe={describe} />
+              <HistoryEntry key={entry.id} entry={entry} describe={describe} personName={personName} />
             ))}
           </ol>
           {pageCount > 1 && (
@@ -145,7 +145,15 @@ function RsvpHistory({ invitationId, householdId }: { invitationId: string; hous
   );
 }
 
-function HistoryEntry({ entry, describe }: { entry: RsvpSubmissionView; describe: (change: RsvpSubmissionChange) => string }) {
+function HistoryEntry({
+  entry,
+  describe,
+  personName,
+}: {
+  entry: RsvpSubmissionView;
+  describe: (change: RsvpSubmissionChange) => string;
+  personName: (guestId: string) => string;
+}) {
   const { t, locale } = useI18n();
   const { wedding } = useCurrentWedding();
   return (
@@ -153,6 +161,8 @@ function HistoryEntry({ entry, describe }: { entry: RsvpSubmissionView; describe
       <p className="font-medium">
         {t('invitation.history.entry', { when: formatInstantDateTime(locale, entry.submittedAt, wedding.timeZone), generation: entry.tokenGeneration })}
       </p>
+      {/* D-106: saved through one adult's own link rather than the household's. */}
+      {entry.personalGuestId !== null && <p className="text-sm text-fg-muted">{t('invitation.history.viaPersonal', { name: personName(entry.personalGuestId) })}</p>}
       {entry.changes === null ? (
         <p className="text-fg-muted">{t('invitation.history.scrubbed')}</p>
       ) : entry.changes.length === 0 ? (
@@ -168,17 +178,27 @@ function HistoryEntry({ entry, describe }: { entry: RsvpSubmissionView; describe
   );
 }
 
-const FIELDS = ['attending', 'mealOptionId', 'dietaryNotes', 'firstName', 'lastName', 'ageGroup'] as const;
+const FIELDS = ['attending', 'mealOptionId', 'dietaryNotes', 'firstName', 'lastName', 'ageGroup', 'broughtByGuestId'] as const;
 type Field = (typeof FIELDS)[number];
 
-/** One change in words. Names come from the household now; meal names include retired options. */
+/**
+ * One change in words. Names come from the household now; meal names include retired options.
+ * D-106: a plus-one someone brought reads "Gil (Dana's guest)"; a bringer change names the bringer.
+ */
 function useChangeText(householdId: string) {
   const { t } = useI18n();
   const label = useEnumLabel();
   const { wedding } = useCurrentWedding();
   const household = useGetHousehold(wedding.id, householdId, { query: { retry: false } });
   const meals = useListMealOptions(wedding.id, { includeRetired: true }, { query: { retry: false } });
-  const names = new Map((household.data?.members ?? []).filter((member) => !member.anonymized).map((member) => [member.id, [member.firstName, member.lastName ?? ''].join(' ').trim()]));
+  const members = (household.data?.members ?? []).filter((member) => !member.anonymized);
+  const fullNames = new Map(members.map((member) => [member.id, [member.firstName, member.lastName ?? ''].join(' ').trim()]));
+  const names = new Map(
+    members.map((member) => {
+      const name = fullNames.get(member.id) ?? '';
+      return [member.id, member.broughtByName === null ? name : t('invitation.history.guestOf', { name, bringer: member.broughtByName })];
+    }),
+  );
   const mealNames = new Map((meals.data ?? []).map((meal) => [meal.id, meal.name]));
 
   const value = (field: Field, raw: string | null): string => {
@@ -190,12 +210,15 @@ function useChangeText(householdId: string) {
         return mealNames.get(raw) ?? t('invitation.history.unknownMeal');
       case 'ageGroup':
         return label('ageGroup', raw);
+      case 'broughtByGuestId':
+        return fullNames.get(raw) ?? t('invitation.history.formerMember');
       default:
         return raw;
     }
   };
 
-  return (change: RsvpSubmissionChange): string => {
+  const personName = (guestId: string) => fullNames.get(guestId) ?? t('invitation.history.formerMember');
+  const describe = (change: RsvpSubmissionChange): string => {
     const name = names.get(change.guestId) ?? t('invitation.history.formerMember');
     const field = (FIELDS as readonly string[]).includes(change.field) ? (change.field as Field) : undefined;
     if (field === undefined) return t('invitation.history.changeOther', { name });
@@ -204,4 +227,5 @@ function useChangeText(householdId: string) {
     if (field === 'attending') return t('invitation.history.changeAttending', { name, from, to });
     return t('invitation.history.change', { name, field: t(`invitation.history.field.${field}`), from, to });
   };
+  return { describe, personName };
 }

@@ -117,7 +117,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     api.routes.set(`POST ${BASE}/invitations/send`, () => {
       calls += 1;
       if (calls === 1) return problem(503, 'TEMPORARILY_UNAVAILABLE');
-      return json({ requestId: 'r1', queued: [I1], skipped: [{ invitationId: I2, reason: 'ALREADY_SENDING' }] }, 202);
+      return json({ requestId: 'r1', queued: [I1], queuedGuests: [], skipped: [{ invitationId: I2, guestId: null, reason: 'ALREADY_SENDING' }] }, 202);
     });
     renderApp(PAGE_PATH);
 
@@ -156,7 +156,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     api.routes.set(`POST ${BASE}/invitations/send`, () => {
       calls += 1;
       if (calls <= 3) throw new TypeError('Failed to fetch');
-      return json({ requestId: 'r1', queued: [I1], skipped: [] }, 202);
+      return json({ requestId: 'r1', queued: [I1], queuedGuests: [], skipped: [] }, 202);
     });
     renderApp(PAGE_PATH);
     await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Levi family') }));
@@ -176,7 +176,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     const user = userEvent.setup();
     withInvitations([levi()]);
     sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1], createdAt: Date.now() - 60_000 }));
-    api.routes.set(`POST ${BASE}/invitations/send`, () => json({ requestId: 'r1', queued: [I1], skipped: [] }, 202));
+    api.routes.set(`POST ${BASE}/invitations/send`, () => json({ requestId: 'r1', queued: [I1], queuedGuests: [], skipped: [] }, 202));
     renderApp(PAGE_PATH);
     expect(await screen.findByText('Your last send may not have finished.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Check again' }));
@@ -190,7 +190,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     const user = userEvent.setup();
     withInvitations([levi(), cohens()]);
     sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1], createdAt: Date.now() - 60_000 }));
-    api.routes.set(`POST ${BASE}/invitations/send`, () => json({ requestId: 'r1', queued: [I1], skipped: [] }, 202));
+    api.routes.set(`POST ${BASE}/invitations/send`, () => json({ requestId: 'r1', queued: [I1], queuedGuests: [], skipped: [] }, 202));
     renderApp(PAGE_PATH);
     expect(await screen.findByText('Your last send may not have finished.')).toBeInTheDocument();
 
@@ -298,7 +298,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     withInvitations([levi(), cohens()]);
     sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1, I3], createdAt: Date.now() - 60_000 }));
     api.routes.set(`POST ${BASE}/invitations/send`, () =>
-      json({ requestId: 'r1', queued: [], skipped: [{ invitationId: I1, reason: 'ALREADY_SENDING' }, { invitationId: I3, reason: 'NO_CONTACT_EMAIL' }] }, 202),
+      json({ requestId: 'r1', queued: [], queuedGuests: [], skipped: [{ invitationId: I1, guestId: null, reason: 'ALREADY_SENDING' }, { invitationId: I3, guestId: null, reason: 'NO_CONTACT_EMAIL' }] }, 202),
     );
     api.routes.set(`GET ${BASE}/invitations/${I1}`, () => json(levi()));
     api.routes.set(`GET ${BASE}/invitations/${I3}`, () => problem(404, 'NOT_FOUND'));
@@ -321,7 +321,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     withInvitations([cohens()]);
     sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1, I3], createdAt: Date.now() - 60_000 }));
     api.routes.set(`POST ${BASE}/invitations/send`, () =>
-      json({ requestId: 'r1', queued: [], skipped: [{ invitationId: I1, reason: 'NO_CONTACT_EMAIL' }, { invitationId: I3, reason: 'NO_CONTACT_EMAIL' }] }, 202),
+      json({ requestId: 'r1', queued: [], queuedGuests: [], skipped: [{ invitationId: I1, guestId: null, reason: 'NO_CONTACT_EMAIL' }, { invitationId: I3, guestId: null, reason: 'NO_CONTACT_EMAIL' }] }, 202),
     );
     let release: (response: Response) => void = () => undefined;
     api.routes.set(`GET ${BASE}/invitations/${I1}`, () => new Promise<Response>((resolve) => { release = resolve; }));
@@ -368,7 +368,7 @@ describe('invitations list /invitations (UX.md §6.9)', () => {
     const user = userEvent.setup();
     const unreadable = invitation(I2, 'The Cohens', { displayState: 'FAILED', deliveryStatus: 'FAILED', lastFailureCode: 'LINK_UNREADABLE', lastSentAt: '2027-06-03T09:00:00Z' });
     withInvitations([levi(), unreadable]);
-    api.routes.set(`POST ${BASE}/invitations/send`, () => json({ requestId: 'r1', queued: [I1], skipped: [{ invitationId: I2, reason: 'LINK_UNREADABLE' }] }, 202));
+    api.routes.set(`POST ${BASE}/invitations/send`, () => json({ requestId: 'r1', queued: [I1], queuedGuests: [], skipped: [{ invitationId: I2, guestId: null, reason: 'LINK_UNREADABLE' }] }, 202));
     renderApp(PAGE_PATH);
 
     await user.click(await screen.findByRole('checkbox', { name: 'Select all 2 on this page' }));
