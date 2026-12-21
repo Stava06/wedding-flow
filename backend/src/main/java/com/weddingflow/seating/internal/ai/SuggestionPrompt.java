@@ -25,11 +25,12 @@ import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
 
 /**
  * Builds the request the AI sees and maps its reply back (D-102, SEAT-19). The plan goes out as
- * aliases created for this request only: guests G1…, households H1…, tables T1…, tags K1…, venue
- * items V1…. What is sent: household groupings, tag names, age groups, whether a guest takes a
- * seat, who is already seated where, table numbers, capacities, shapes and positions, venue items
- * (kind, label, position, size), the couple's rules and pins in aliases, and their free-text
- * instructions. What is never sent, because the {@link SeatingModel} doesn't even hold it: names,
+ * aliases created for this request only: guests G1…, households H1…, tables T1…, tables the
+ * suggestion may add N1… (D-115), tags K1…, venue items V1…. What is sent: household groupings,
+ * tag names, age groups, whether a guest takes a seat, who is already seated where, table numbers,
+ * capacities, shapes and positions, whether a table may be removed and which tag it was created
+ * from, the new tables' numbers, size and positions, venue items (kind, label, position, size), the
+ * couple's rules and pins in aliases, and their free-text instructions. What is never sent, because the {@link SeatingModel} doesn't even hold it: names,
  * emails, phone numbers, dietary notes, meal choices, RSVP notes and real ids.
  *
  * <p>The reply comes back in aliases: unknown aliases are dropped, and the AI's free text (notes,
@@ -44,7 +45,7 @@ public final class SuggestionPrompt {
     /** Cap on the couple's instructions (V14's CHECK). */
     public static final int INSTRUCTIONS_MAX = 2000;
 
-    private static final Pattern ALIAS = Pattern.compile("\\b([GHTKV])(\\d{1,5})\\b");
+    private static final Pattern ALIAS = Pattern.compile("\\b([GHTKVN])(\\d{1,5})\\b");
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}&&[^\\n]]");
 
     static final String SYSTEM_PROMPT = """
@@ -73,14 +74,25 @@ public final class SuggestionPrompt {
             a table with a guest of b). A subject is a guest, a household or a tag alias.
             - pins: a subject must sit at a given table, or at one of the tables near a venue item \
             (nearTables lists them).
+            - newTables: tables you may add (N1, N2…, each with its number and position), all of \
+            newTableCapacity seats. Empty when the hall has no room for more.
             - instructions: the couple's own words. Follow them where they don't break a hard rule.
 
             Hard rules (a checker enforces them after you; a proposal that breaks one loses those \
             seats, so get them right):
-            1. Only guests from toSeat, each at most once, at a table from tables.
-            2. The guests taking a seat at a table never exceed its freeSeats.
+            1. Only guests from toSeat, each at most once, at a table from tables or newTables.
+            2. The guests taking a seat at a table never exceed its freeSeats (a new table's: \
+            newTableCapacity), unless you raise its capacity under rule 6.
             3. A household sits together at one table, unless it is larger than every table.
             4. Every rule and every pin holds.
+            5. Add a new table only when the guests don't fit the existing tables; use them in \
+            order (N1 first) and list each one you use in newTables. Remove a table (removeTables) \
+            only if it has removable true and your plan seats nobody there.
+            6. Keep every table's capacity, except that you may raise one (never lower it, at most \
+            maxCapacity, and only by the seats it needs) in two cases: a friends table (a table \
+            with fromTag set, or guests from two or more households who share a tag), or to keep a \
+            whole household together at a table with another household. List each raise in \
+            capacityChanges with the new total capacity.
 
             Good seating, in order of importance:
             - Seat as many toSeat guests as the hard rules allow.
@@ -95,7 +107,9 @@ public final class SuggestionPrompt {
             dance floor and stage, unless asked otherwise.
 
             Your answer (JSON matching the schema):
-            - assignments: one entry per guest you seat, {guest, table} in aliases.
+            - assignments: one entry per guest you seat, {guest, table} in aliases (T… or N…).
+            - newTables: the new tables you use, for example ["N1"]; removeTables: the tables you \
+            remove; capacityChanges: {table, capacity} per raised table. Empty lists when none.
             - unplaced: every toSeat guest you don't seat, with a short reason.
             - tableNotes: for each table you use, one short sentence on why these guests sit \
             together.
@@ -114,6 +128,8 @@ public final class SuggestionPrompt {
     private final Map<UUID, String> tagOf = new LinkedHashMap<>();
     private final Map<String, String> tagNames = new HashMap<>();
     private final Map<UUID, String> areaOf = new LinkedHashMap<>();
+    private final Map<String, UUID> slotAliases = new LinkedHashMap<>();
+    private final Map<UUID, String> slotOf = new HashMap<>();
     private final Map<String, String> areaLabels = new HashMap<>();
     private final AdvisorRequest request;
 
@@ -125,6 +141,9 @@ public final class SuggestionPrompt {
                 ? "Seat the toSeat guests; everyone in seated keeps their seat."
                 : "Plan the whole room: seat every toSeat guest; seated lists only seats that must stay.");
         plan.put("tables", tables(model));
+        plan.put("newTables", slots(model));
+        plan.put("newTableCapacity", model.slots().isEmpty() ? 0 : model.slots().getFirst().capacity());
+        plan.put("maxCapacity", SeatingModel.CAPACITY_MAX);
         plan.put("venueItems", model.areas().stream().map(this::area).toList());
         plan.put("tags", tagOf.entrySet().stream()
                 .map(e -> Map.of("id", e.getValue(), "name", tags.get(e.getKey()))).toList());
@@ -170,11 +189,19 @@ public final class SuggestionPrompt {
                 .filter(s -> s.type() == com.weddingflow.seating.internal.domain.suggest.SubjectType.TAG)
                 .map(Subject::id).filter(tags::containsKey).sorted()
                 .forEach(t -> tagOf.computeIfAbsent(t, x -> "K" + (tagOf.size() + 1)));
+        model.tables().stream().map(Table::groupTag).filter(java.util.Objects::nonNull).filter(tags::containsKey)
+                .sorted().forEach(t -> tagOf.computeIfAbsent(t, x -> "K" + (tagOf.size() + 1)));
         tagOf.forEach((id, alias) -> tagNames.put(alias, tags.get(id)));
         for (Table t : model.tables()) {
             String alias = "T" + (tableOf.size() + 1);
             tableOf.put(t.id(), alias);
             tableAliases.put(alias, t.id());
+            tableNumbers.put(alias, t.number());
+        }
+        for (Table t : offered(model)) {
+            String alias = "N" + (slotOf.size() + 1);
+            slotOf.put(t.id(), alias);
+            slotAliases.put(alias, t.id());
             tableNumbers.put(alias, t.number());
         }
         for (Area a : model.areas()) {
@@ -197,6 +224,34 @@ public final class SuggestionPrompt {
             m.put("x", t.x());
             m.put("y", t.y());
             m.put("coupleTable", t.coupleTable());
+            m.put("fromTag", t.groupTag() == null || !tagOf.containsKey(t.groupTag()) ? "" : tagOf.get(t.groupTag()));
+            m.put("removable", !model.keeps(t) && !load.containsKey(t.id()) && !model.fixed().containsValue(t.id()));
+            return m;
+        }).toList();
+    }
+
+    /**
+     * D-115: the new tables shown to the AI: as many as the guests to seat would fill, plus two,
+     * so the request stays small; the checker may still open the later slots for guests left over.
+     */
+    static List<Table> offered(SeatingModel model) {
+        if (model.slots().isEmpty()) {
+            return List.of();
+        }
+        int capacity = Math.max(1, model.slots().getFirst().capacity());
+        int seats = model.seats(model.movable());
+        return model.slots().subList(0, Math.min(model.slots().size(), (seats + capacity - 1) / capacity + 2));
+    }
+
+    /** D-115: the tables the suggestion may add, with the numbers and positions they would get. */
+    private List<Map<String, Object>> slots(SeatingModel model) {
+        return offered(model).stream().map(t -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", slotOf.get(t.id()));
+            m.put("number", t.number());
+            m.put("shape", t.shape().name());
+            m.put("x", t.x());
+            m.put("y", t.y());
             return m;
         }).toList();
     }
@@ -268,8 +323,9 @@ public final class SuggestionPrompt {
                 m.put("table", tableOf.get(p.table()));
             } else {
                 m.put("near", areaOf.get(p.area()));
-                m.put("nearTables", allowed.stream().map(tableOf::get)
-                        .sorted(Comparator.comparingInt(a -> Integer.parseInt(a.substring(1)))).toList());
+                m.put("nearTables", allowed.stream().map(id -> tableOf.containsKey(id) ? tableOf.get(id) : slotOf.get(id))
+                        .sorted(Comparator.comparing((String a) -> a.charAt(0)).reversed()
+                                .thenComparingInt(a -> Integer.parseInt(a.substring(1)))).toList());
             }
             out.add(m);
         }
@@ -291,7 +347,10 @@ public final class SuggestionPrompt {
                 "assignments", array(object(Map.of("guest", string(), "table", string()))),
                 "unplaced", array(object(Map.of("guest", string(), "reason", string()))),
                 "tableNotes", array(object(Map.of("table", string(), "why", string()))),
-                "summary", string()));
+                "summary", string(),
+                "newTables", array(string()),
+                "removeTables", array(string()),
+                "capacityChanges", array(object(Map.of("table", string(), "capacity", integer())))));
     }
 
     private static Map<String, Object> object(Map<String, Object> properties) {
@@ -311,15 +370,42 @@ public final class SuggestionPrompt {
         return Map.of("type", "string");
     }
 
+    private static Map<String, Object> integer() {
+        return Map.of("type", "integer");
+    }
+
     // ---- the reply ---------------------------------------------------------------------------------
 
     /**
-     * The checked shape of a reply in real ids: assignments of known guests to known tables (an
-     * unknown alias or a second seat for the same guest is dropped), the AI's note per unplaced
-     * guest and per table, and the summary, all with aliases replaced and cut to length.
+     * The checked shape of a reply in real ids: assignments of known guests to known tables or new
+     * tables (an unknown alias or a second seat for the same guest is dropped), the AI's note per
+     * unplaced guest and per table, and the summary, all with aliases replaced and cut to length;
+     * and (D-115) the new tables it opens, the tables it removes and the capacities it proposes,
+     * unknown aliases dropped. The checker decides what of it holds.
      */
     public record Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
-                         String summary, int droppedAliases) {
+                         String summary, int droppedAliases, List<UUID> newTables, Map<UUID, Integer> capacities,
+                         Set<UUID> removals) {
+
+        public Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
+                      String summary, int droppedAliases) {
+            this(proposed, unplacedNotes, tableNotes, summary, droppedAliases, List.of(), Map.of(), Set.of());
+        }
+
+        /** The checker's input. */
+        public com.weddingflow.seating.internal.domain.suggest.SeatingChecker.Proposal proposal() {
+            return new com.weddingflow.seating.internal.domain.suggest.SeatingChecker.Proposal(proposed, newTables,
+                    capacities, removals);
+        }
+    }
+
+    /** A table or new-table alias as an id, or null. */
+    private UUID anyTable(String alias) {
+        if (alias == null) {
+            return null;
+        }
+        String a = alias.trim();
+        return tableAliases.containsKey(a) ? tableAliases.get(a) : slotAliases.get(a);
     }
 
     public Mapped map(AdvisorReply reply) {
@@ -327,7 +413,7 @@ public final class SuggestionPrompt {
         int dropped = 0;
         for (AdvisorReply.Assignment a : reply.assignments()) {
             UUID guest = a.guest() == null ? null : guestAliases.get(a.guest().trim());
-            UUID table = a.table() == null ? null : tableAliases.get(a.table().trim());
+            UUID table = anyTable(a.table());
             if (guest == null || table == null || proposed.containsKey(guest)) {
                 dropped++;
             } else {
@@ -343,12 +429,40 @@ public final class SuggestionPrompt {
         }
         Map<UUID, String> tables = new LinkedHashMap<>();
         for (AdvisorReply.TableNote n : reply.tableNotes()) {
-            UUID table = n.table() == null ? null : tableAliases.get(n.table().trim());
+            UUID table = anyTable(n.table());
             if (table != null && n.why() != null) {
                 tables.putIfAbsent(table, text(n.why(), NOTE_MAX));
             }
         }
-        return new Mapped(proposed, unplaced, tables, text(reply.summary(), SUMMARY_MAX), dropped);
+        List<UUID> newTables = new ArrayList<>();
+        for (String alias : reply.newTables()) {
+            UUID slot = slotAliases.get(alias.trim());
+            if (slot == null) {
+                dropped++;
+            } else if (!newTables.contains(slot)) {
+                newTables.add(slot);
+            }
+        }
+        Set<UUID> removals = new java.util.LinkedHashSet<>();
+        for (String alias : reply.removeTables()) {
+            UUID table = tableAliases.get(alias.trim());
+            if (table == null) {
+                dropped++;
+            } else {
+                removals.add(table);
+            }
+        }
+        Map<UUID, Integer> capacities = new LinkedHashMap<>();
+        for (AdvisorReply.CapacityChange c : reply.capacityChanges()) {
+            UUID table = anyTable(c.table());
+            if (table == null || c.capacity() == null) {
+                dropped++;
+            } else {
+                capacities.putIfAbsent(table, c.capacity());
+            }
+        }
+        return new Mapped(proposed, unplaced, tables, text(reply.summary(), SUMMARY_MAX), dropped, newTables,
+                capacities, removals);
     }
 
     /** The AI's free text for the couple: aliases replaced, control characters gone, trimmed and capped. */
@@ -358,7 +472,7 @@ public final class SuggestionPrompt {
         while (m.find()) {
             String alias = m.group();
             String replacement = switch (m.group(1)) {
-                case "T" -> tableNumbers.containsKey(alias) ? "Table " + tableNumbers.get(alias) : "a table";
+                case "T", "N" -> tableNumbers.containsKey(alias) ? "Table " + tableNumbers.get(alias) : "a table";
                 case "K" -> tagNames.containsKey(alias) ? "\"" + tagNames.get(alias) + "\"" : "a group";
                 case "V" -> areaLabels.getOrDefault(alias, "a venue item");
                 case "H" -> "a household";
@@ -376,15 +490,16 @@ public final class SuggestionPrompt {
         return guestOf.get(guest);
     }
 
-    /** For tests: the alias the request used for a table. */
+    /** For tests: the alias the request used for a table or a new table. */
     String tableAlias(UUID table) {
-        return tableOf.get(table);
+        return tableOf.containsKey(table) ? tableOf.get(table) : slotOf.get(table);
     }
 
     /** The alias maps hold real ids only on the server side; for diagnostics, counts only. */
     @Override
     public String toString() {
-        return "SuggestionPrompt[guests=" + guestOf.size() + ", tables=" + tableOf.size() + "]";
+        return "SuggestionPrompt[guests=" + guestOf.size() + ", tables=" + tableOf.size() + ", newTables="
+                + slotOf.size() + "]";
     }
 
     static Set<String> aliasesIn(String text) {

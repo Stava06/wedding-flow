@@ -130,6 +130,90 @@ class SuggestionPromptTest {
         assertThat(mapped.summary()).isEqualTo("Everyone from a household is at Table 1.");
     }
 
+    /** D-115: a model whose suggestion may add tables; t2 was created from the tag and t1 is the couple's. */
+    private SeatingModel modelWithSlots(UUID s1, UUID s2) {
+        SeatingModel base = model();
+        List<Table> tables = List.of(new Table(t1, 1, 10, TableShape.ROUND, 0, 0, true, null, true),
+                new Table(t2, 2, 8, TableShape.RECT, 900, 0, false, tag, false));
+        return new SeatingModel(base.guests(), tables, base.areas(), base.fixed(), base.movable(), base.rules(),
+                base.pins(), List.of(new Table(s1, 3, 10, TableShape.ROUND, 200, 200, false),
+                new Table(s2, 4, 10, TableShape.ROUND, 3000, 3000, false)));
+    }
+
+    @Test
+    void new_tables_removals_and_raises_are_offered_with_aliases_only() {
+        UUID s1 = UUID.randomUUID();
+        UUID s2 = UUID.randomUUID();
+        SuggestionPrompt prompt = SuggestionPrompt.build(modelWithSlots(s1, s2), SuggestionMode.START_OVER,
+                Map.of(tag, "School friends"), null, json);
+        String content = prompt.request().userContent();
+        JsonNode plan = json.readTree(content.substring(content.indexOf('{')));
+
+        assertThat(UUID_TEXT.matcher(content).find()).isFalse();
+        assertThat(plan.get("newTableCapacity").asInt()).isEqualTo(10);
+        assertThat(plan.get("maxCapacity").asInt()).isEqualTo(30);
+        assertThat(plan.get("newTables")).hasSize(2);                       // 2 seats to fill: 1 table + 2 spare, capped
+        assertThat(plan.get("newTables").get(0).get("id").asString()).isEqualTo("N1");
+        assertThat(plan.get("newTables").get(0).get("number").asInt()).isEqualTo(3);
+        assertThat(plan.get("newTables").get(0).get("x").asInt()).isEqualTo(200);
+        JsonNode coupleTable = plan.get("tables").get(0);
+        JsonNode tagTable = plan.get("tables").get(1);
+        assertThat(coupleTable.get("removable").asBoolean()).as("named and the couple's").isFalse();
+        assertThat(coupleTable.get("fromTag").asString()).isEmpty();
+        assertThat(tagTable.get("removable").asBoolean()).as("g3 is seated there").isFalse();
+        assertThat(tagTable.get("fromTag").asString()).isEqualTo("K1");
+        // the pin near the dance floor (0,300 400×400) allows the new table at (200,200), not the far one
+        assertThat(plan.get("pins").get(0).get("nearTables")).extracting(JsonNode::asString)
+                .contains("N1").doesNotContain("N2");
+        assertThat(prompt.request().systemPrompt()).contains("newTables", "removeTables", "capacityChanges",
+                "friends table");
+    }
+
+    @Test
+    void table_changes_in_the_reply_map_back_and_unknown_aliases_are_dropped() {
+        UUID s1 = UUID.randomUUID();
+        UUID s2 = UUID.randomUUID();
+        SuggestionPrompt prompt = SuggestionPrompt.build(modelWithSlots(s1, s2), SuggestionMode.START_OVER,
+                Map.of(tag, "School friends"), null, json);
+        AdvisorReply reply = new AdvisorReply(
+                List.of(new AdvisorReply.Assignment(prompt.guestAlias(g1), "N1"),
+                        new AdvisorReply.Assignment(prompt.guestAlias(g2), "N1")),
+                List.of(), List.of(new AdvisorReply.TableNote("N1", "New Table for K1")), "N1 is new.",
+                List.of("N1", "N9", "N1"), List.of(prompt.tableAlias(t2), "T77"),
+                List.of(new AdvisorReply.CapacityChange("N1", 12), new AdvisorReply.CapacityChange("T1", null),
+                        new AdvisorReply.CapacityChange("X5", 9)),
+                AdvisorReply.Usage.NONE);
+
+        SuggestionPrompt.Mapped mapped = prompt.map(reply);
+
+        assertThat(mapped.proposed()).containsExactly(entry(g1, s1), entry(g2, s1));
+        assertThat(mapped.newTables()).containsExactly(s1);
+        assertThat(mapped.removals()).containsExactly(t2);
+        assertThat(mapped.capacities()).containsExactly(entry(s1, 12));
+        assertThat(mapped.droppedAliases()).isEqualTo(4);                  // N9, T77, T1 without a number, X5
+        assertThat(mapped.tableNotes()).containsEntry(s1, "New Table for \"School friends\"");
+        assertThat(mapped.summary()).isEqualTo("Table 3 is new.");
+        assertThat(mapped.proposal().newTables()).containsExactly(s1);
+    }
+
+    @Test
+    void a_reply_without_the_table_change_fields_still_parses() {
+        AdvisorReply reply = ReplyJson.parse("""
+                {"assignments":[{"guest":"G1","table":"T1"}],"unplaced":[],"tableNotes":[],"summary":"s"}
+                """, AdvisorReply.Usage.NONE, json);
+        AdvisorReply withChanges = ReplyJson.parse("""
+                {"assignments":[],"unplaced":[],"tableNotes":[],"summary":"s","newTables":["N1"],
+                 "removeTables":["T2"],"capacityChanges":[{"table":"T1","capacity":12},{"table":"T3","capacity":"x"}]}
+                """, AdvisorReply.Usage.NONE, json);
+
+        assertThat(reply.newTables()).isEmpty();
+        assertThat(reply.capacityChanges()).isEmpty();
+        assertThat(withChanges.newTables()).containsExactly("N1");
+        assertThat(withChanges.removeTables()).containsExactly("T2");
+        assertThat(withChanges.capacityChanges()).containsExactly(new AdvisorReply.CapacityChange("T1", 12),
+                new AdvisorReply.CapacityChange("T3", null));
+    }
+
     @Test
     void ai_text_is_cleaned_and_capped() {
         SuggestionPrompt prompt = prompt();
@@ -147,9 +231,10 @@ class SuggestionPromptTest {
 
         assertThat(schema).containsEntry("type", "object").containsEntry("additionalProperties", false);
         assertThat((List<Object>) schema.get("required"))
-                .containsExactly("assignments", "summary", "tableNotes", "unplaced");
+                .containsExactly("assignments", "capacityChanges", "newTables", "removeTables", "summary",
+                        "tableNotes", "unplaced");
         String text = json.writeValueAsString(schema);
-        assertThat(text.split("\"additionalProperties\":false", -1)).hasSize(5);   // root + 3 item objects
+        assertThat(text.split("\"additionalProperties\":false", -1)).hasSize(6);   // root + 4 item objects
     }
 
     @Test

@@ -111,7 +111,7 @@ class OllamaSeatingAdvisorTest {
         assertThat(body.get("think").asBoolean()).isFalse();
         assertThat(body.get("format")).isEqualTo(json.valueToTree(SuggestionPrompt.replySchema()));
         assertThat(body.get("format").get("additionalProperties").asBoolean()).isFalse();
-        assertThat(body.get("format").get("required")).hasSize(4);
+        assertThat(body.get("format").get("required")).hasSize(7);   // D-115 added three
         JsonNode options = body.get("options");
         assertThat(options.get("temperature").asDouble()).isEqualTo(0.2);
         assertThat(options.get("num_ctx").asInt()).isEqualTo(16384);

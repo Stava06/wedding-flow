@@ -20,16 +20,29 @@ import com.weddingflow.seating.internal.domain.VenueItemKind;
  * sees an aliased copy of it (D-102); the checker works on it directly. Immutable.
  *
  * @param guests  every guest the plan involves: the fixed ones and the movable ones
- * @param tables  by number
+ * @param tables  the plan's tables, by number
  * @param fixed   guest → table: seats the suggestion keeps (and counts)
  * @param movable attending guests the suggestion may seat; never fixed
+ * @param slots   D-115: the tables the suggestion may add, in the order they are opened, each of the
+ *                plan's default size, with its number and floor-map position already chosen; as
+ *                many as the venue's table limit leaves (empty: the suggestion adds none)
  */
 public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Area> areas, Map<UUID, UUID> fixed,
-                           Set<UUID> movable, List<Rule> rules, List<Pin> pins) {
+                           Set<UUID> movable, List<Rule> rules, List<Pin> pins, List<Table> slots) {
+
+    /** The largest capacity the checker may raise a table to (SEAT-2's limit, DB CHECK). */
+    public static final int CAPACITY_MAX = 30;   // = SeatingTable.CAPACITY_MAX (a test keeps them equal)
+
+    /** A model whose suggestion may not add tables. */
+    public SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Area> areas, Map<UUID, UUID> fixed,
+                        Set<UUID> movable, List<Rule> rules, List<Pin> pins) {
+        this(guests, tables, areas, fixed, movable, rules, pins, List.of());
+    }
 
     public SeatingModel {
         guests = Map.copyOf(guests);
         tables = List.copyOf(tables);
+        slots = List.copyOf(slots);
         areas = List.copyOf(areas);
         fixed = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(fixed));
         movable = java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(movable));
@@ -44,6 +57,11 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
         for (UUID guest : movable) {
             if (!guests.containsKey(guest) || fixed.containsKey(guest)) {
                 throw new IllegalArgumentException("movable guest unknown or fixed");
+            }
+        }
+        for (Table slot : slots) {
+            if (tableIds.contains(slot.id())) {
+                throw new IllegalArgumentException("a slot reuses a table id");
             }
         }
     }
@@ -62,8 +80,18 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
         }
     }
 
-    /** A table; {@code x}/{@code y} are its canvas position (SEAT-15). */
-    public record Table(UUID id, int number, int capacity, TableShape shape, int x, int y, boolean coupleTable) {
+    /**
+     * A table; {@code x}/{@code y} are its canvas position (SEAT-15).
+     *
+     * @param groupTag the tag the table was created from (D-96 "from tag"), else null
+     * @param named    the couple typed its name (D-97: not automatic), so the suggestion never removes it
+     */
+    public record Table(UUID id, int number, int capacity, TableShape shape, int x, int y, boolean coupleTable,
+                        UUID groupTag, boolean named) {
+
+        public Table(UUID id, int number, int capacity, TableShape shape, int x, int y, boolean coupleTable) {
+            this(id, number, capacity, shape, x, y, coupleTable, null, false);
+        }
     }
 
     /** A venue item (D-99) as an area of the floor map: the rectangle at {@code x, y} of the given size. */
@@ -103,18 +131,43 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
         return tables.stream().filter(t -> t.id().equals(id)).findFirst().orElse(null);
     }
 
+    /** A table or a slot by id, or null. */
+    public Table tableOrSlot(UUID id) {
+        Table table = table(id);
+        return table != null ? table : slots.stream().filter(t -> t.id().equals(id)).findFirst().orElse(null);
+    }
+
+    /** D-115: the couple's own tables the suggestion may never remove: named, pinned, or the couple's table. */
+    public boolean keeps(Table table) {
+        return table.named() || table.coupleTable()
+                || pins.stream().anyMatch(p -> table.id().equals(p.table()));
+    }
+
     /** The guests of the model the subject covers. */
     public Set<UUID> members(Subject subject) {
         return guests.values().stream().filter(subject::contains).map(Guest::id).collect(Collectors.toSet());
     }
 
-    /** The tables a pin allows: its table, or the tables near its area; empty when the target is gone. */
+    /**
+     * The tables a pin allows: its table, or the tables near its area; empty when the target is gone.
+     * A slot (a table the suggestion may add, D-115) is near an area only when it is within
+     * {@link Proximity#NEAR_DISTANCE}; the "closest table" fallback looks at the plan's own tables,
+     * and at the slots only when the plan has none, so adding a table never moves a pin.
+     */
     public Set<UUID> allowedTables(Pin pin) {
         if (pin.table() != null) {
             return table(pin.table()) == null ? Set.of() : Set.of(pin.table());
         }
         Area area = areas.stream().filter(a -> a.id().equals(pin.area())).findFirst().orElse(null);
-        return area == null ? Set.of() : Proximity.near(area, tables);
+        if (area == null) {
+            return Set.of();
+        }
+        if (tables.isEmpty()) {
+            return Proximity.near(area, slots);
+        }
+        Set<UUID> near = new java.util.HashSet<>(Proximity.near(area, tables));
+        slots.stream().filter(s -> Proximity.within(area, s)).forEach(s -> near.add(s.id()));
+        return Set.copyOf(near);
     }
 
     /** The seats a group of guests needs. */
