@@ -404,8 +404,9 @@ public class InvitationService {
      * under L2 ({@code FOR UPDATE}, CONCURRENCY §5a). On: the household's adults can be given
      * personal links (issued lazily by reveal, send or regenerate); the wedding must be in planning.
      * Off: every personal link of the household is deleted, so it stops working at once, and its
-     * queued invitation emails and pending confirmations are cancelled (L8); answers already given stay. The household link is untouched
-     * either way. Audited ({@code PERSONAL_LINKS_ENABLED}/{@code DISABLED}); no change → as it is.
+     * queued invitation emails and pending confirmations are cancelled (L8); answers already given
+     * stay. The household link is untouched either way. Audited
+     * ({@code PERSONAL_LINKS_ENABLED}/{@code DISABLED}); no change → as it is.
      * An anonymized household → 409 {@code conflict} ({@code ANONYMIZED}).
      */
     @RetryOnTransientDbError
