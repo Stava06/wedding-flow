@@ -2855,7 +2855,9 @@ paths:
         \ not errors. Idempotency-Key is required (D-33): a retry with the same key\
         \ and body replays the first response without sending again; the same key\
         \ with another body → 422. Keys expire after 24 h; a key reused after that\
-        \ is a new request, which re-sends SENT and FAILED invitations."
+        \ is a new request, which re-sends SENT and FAILED invitations. At most 30\
+        \ requests an hour per wedding (API.md §A8 W2; a replay is free) → 429 with\
+        \ Retry-After."
       operationId: sendInvitations
       parameters:
       - in: header
