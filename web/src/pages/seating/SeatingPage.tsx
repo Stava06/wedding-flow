@@ -31,6 +31,7 @@ import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
+import { AiAssistantButton } from './ai/AiAssistantButton';
 import { FloorMap, type FloorMapEditing } from './FloorMap';
 import { GroupTablesDialog, type GroupRequest } from './GroupTablesDialog';
 import {
@@ -740,6 +741,7 @@ export function SeatingPage() {
               {t('seating.print.link')}
             </Link>
           )}
+          <AiAssistantButton />
         </div>
         {canvasFits && (
           <ToggleButtonGroup

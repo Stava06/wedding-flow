@@ -2,9 +2,10 @@ package com.weddingflow.seating.internal.ai;
 
 /**
  * The port to the AI that proposes a first seating (D-101, SEAT-18). The production adapter is
- * {@link ClaudeSeatingAdvisor} (the Claude API); without {@code ANTHROPIC_API_KEY} it is
- * {@link DisabledSeatingAdvisor} and the feature is off ({@code aiSuggestionsAvailable: false}).
- * Tests use a fake: no test or CI run ever calls the real API.
+ * {@link ClaudeSeatingAdvisor} (the Claude API); {@link OllamaSeatingAdvisor} runs a local model for
+ * development (D-113); with neither configured it is {@link DisabledSeatingAdvisor} and the feature
+ * is off ({@code aiSuggestionsAvailable: false}). {@link SeatingAdvisorConfiguration} picks one.
+ * Tests use a fake: no test or CI run ever calls a real model.
  *
  * <p>The request holds aliases only (G1, H1, T1…), never a name, an email, a note, a meal or a
  * real id (D-102); {@link SuggestionPrompt} builds it and maps the reply back. The reply is only
@@ -12,7 +13,7 @@ package com.weddingflow.seating.internal.ai;
  */
 public interface SeatingAdvisor {
 
-    /** Whether suggestions can run at all (an API key is configured). */
+    /** Whether suggestions can run at all (a provider is configured). */
     boolean available();
 
     /**

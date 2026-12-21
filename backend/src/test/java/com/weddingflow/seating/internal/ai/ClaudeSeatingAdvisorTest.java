@@ -16,8 +16,8 @@ import tools.jackson.databind.json.JsonMapper;
 /** The Claude request settings (D-101) and the reply parsing, without a network call. */
 class ClaudeSeatingAdvisorTest {
 
-    private static final SeatingAiProperties PROPERTIES = new SeatingAiProperties("sk-test-not-real",
-            "claude-opus-5-5", "high", 32000, Duration.ofMinutes(5), 2, Duration.ofMinutes(10));
+    private static final SeatingAiProperties PROPERTIES = new SeatingAiProperties(null, "sk-test-not-real",
+            "claude-opus-5-5", "high", 32000, Duration.ofMinutes(4), 2, Duration.ofMinutes(10), null);
 
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -63,7 +63,7 @@ class ClaudeSeatingAdvisorTest {
 
     @Test
     void a_reply_parses_into_aliases_and_text() {
-        AdvisorReply reply = ClaudeSeatingAdvisor.parse("""
+        AdvisorReply reply = ReplyJson.parse("""
                 {"assignments":[{"guest":"G1","table":"T1"}],"unplaced":[{"guest":"G2","reason":"no room"}],
                  "tableNotes":[{"table":"T1","why":"family"}],"summary":"ok"}""", AdvisorReply.Usage.NONE, json);
 
@@ -77,7 +77,7 @@ class ClaudeSeatingAdvisorTest {
     void output_that_does_not_fit_the_schema_is_invalid() {
         for (String text : new String[]{"not json", "[]", "{\"assignments\":{}}", "{}",
                 "{\"assignments\":[],\"unplaced\":[]}"}) {
-            assertThatThrownBy(() -> ClaudeSeatingAdvisor.parse(text, AdvisorReply.Usage.NONE, json))
+            assertThatThrownBy(() -> ReplyJson.parse(text, AdvisorReply.Usage.NONE, json))
                     .isInstanceOfSatisfying(AdvisorException.class,
                             e -> assertThat(e.failure()).isEqualTo(AdvisorFailure.AI_INVALID_OUTPUT));
         }
@@ -85,8 +85,8 @@ class ClaudeSeatingAdvisorTest {
 
     @Test
     void without_a_key_the_feature_is_off() {
-        SeatingAiProperties none = new SeatingAiProperties("", "claude-opus-5-5", "high", 32000,
-                Duration.ofMinutes(5), 2, Duration.ofMinutes(10));
+        SeatingAiProperties none = new SeatingAiProperties(null, "", "claude-opus-5-5", "high", 32000,
+                Duration.ofMinutes(4), 2, Duration.ofMinutes(10), null);
         assertThat(none.hasKey()).isFalse();
         assertThat(new DisabledSeatingAdvisor().available()).isFalse();
     }
