@@ -239,6 +239,83 @@ export function nudge(position: { posX: number; posY: number }, key: ArrowKey, b
   return { posX: snap(position.posX + dx), posY: snap(position.posY + dy) };
 }
 
+/**
+ * Rotation on the floor map (D-108): a whole number of degrees clockwise about the shape's centre,
+ * 0–359. The panel and `[` / `]` turn a shape in 15° steps; the angle field takes any whole value.
+ * `posX`/`posY` stay the unrotated shape's top-left corner, so a turn never moves the centre.
+ */
+export const ROTATION_STEP = 15;
+export const ROTATION_MAX = 359;
+
+/** Any whole angle, as 0–359 (−15 → 345, 360 → 0). */
+export function normalizeAngle(degrees: number): number {
+  return ((Math.round(degrees) % 360) + 360) % 360;
+}
+
+/**
+ * One step left (counter-clockwise) or right (clockwise). An angle between steps (typed, e.g. 50°)
+ * goes to the neighbouring step first (60° right, 45° left), so steps always land on 0, 15, 30…
+ */
+export function rotateStep(angle: number, direction: 'left' | 'right'): number {
+  const current = normalizeAngle(angle);
+  const below = Math.floor(current / ROTATION_STEP) * ROTATION_STEP;
+  if (direction === 'right') return normalizeAngle(below + ROTATION_STEP);
+  return normalizeAngle(below === current ? current - ROTATION_STEP : below);
+}
+
+/** Round tables look the same at any angle, so they are drawn unrotated (the stored angle is kept). */
+export function drawnRotation(shape: SeatingTable['shape'] | 'ITEM', rotation: number): number {
+  return shape === 'ROUND' ? 0 : normalizeAngle(rotation);
+}
+
+export function canRotate(shape: SeatingTable['shape'] | 'ITEM'): boolean {
+  return shape !== 'ROUND';
+}
+
+/** The input of the angle field: a whole number 0–359, else `undefined` (the field shows an error). */
+export function parseAngle(text: string): number | undefined {
+  const trimmed = text.trim();
+  if (!/^\d{1,3}$/.test(trimmed)) return undefined;
+  const value = Number(trimmed);
+  return value <= ROTATION_MAX ? value : undefined;
+}
+
+const radians = (degrees: number) => (normalizeAngle(degrees) * Math.PI) / 180;
+/** Cos/sin rounded to 1e-9, so 90° gives exactly 0 and the boxes below stay whole numbers. */
+const trig = (degrees: number) => {
+  const round = (value: number) => Math.round(value * 1e9) / 1e9;
+  return { cos: Math.abs(round(Math.cos(radians(degrees)))), sin: Math.abs(round(Math.sin(radians(degrees)))) };
+};
+
+/**
+ * The axis-aligned box a rotated shape covers, in plan units (D-108): the map's extent, the print
+ * page's fit. The centre is the unrotated one: `posX + width / 2`, `posY + height / 2`.
+ */
+export function rotatedBounds(
+  position: { posX: number; posY: number },
+  size: { width: number; height: number },
+  rotation: number,
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  const { cos, sin } = trig(rotation);
+  const halfWidth = (size.width * cos + size.height * sin) / 2;
+  const halfHeight = (size.width * sin + size.height * cos) / 2;
+  const centreX = position.posX + size.width / 2;
+  const centreY = position.posY + size.height / 2;
+  return { minX: centreX - halfWidth, minY: centreY - halfHeight, maxX: centreX + halfWidth, maxY: centreY + halfHeight };
+}
+
+/**
+ * The upright box for a rotated shape's label (D-108: the shape turns, its number and name don't):
+ * the shape's horizontal and vertical chords through its centre. 0° gives the shape itself, 90°
+ * swaps width and height, a diagonal gives the narrower of the two edges' reach.
+ */
+export function uprightLabelBox(size: { width: number; height: number }, rotation: number): { width: number; height: number } {
+  const { cos, sin } = trig(rotation);
+  const chord = (along: number, across: number, c: number, s: number) =>
+    Math.min(c === 0 ? Infinity : along / c, s === 0 ? Infinity : across / s);
+  return { width: chord(size.width, size.height, cos, sin), height: chord(size.height, size.width, cos, sin) };
+}
+
 /** The grid cell of a position as announced ("row 3, column 5"), counted from 1 at the origin. */
 export function gridCell(position: { posX: number; posY: number }): { row: number; column: number } {
   return { row: Math.round(position.posY / LAYOUT_SNAP) + 1, column: Math.round(position.posX / LAYOUT_SNAP) + 1 };
