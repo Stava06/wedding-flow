@@ -220,7 +220,7 @@ test('household members waiting for an RSVP are listed greyed and not seated wit
   await expect(panel.getByRole('button', { name: isolated('Seat The Levi family together…') })).toHaveCount(0);
 });
 
-test('the canvas is not mirrored in Hebrew', async ({ page, bff }) => {
+test('the canvas lists tables by number in the reading direction, in Hebrew too (D-109)', async ({ page, bff }) => {
   const { seating, table4 } = seed(bff);
   placeSecond(seating, table4);
   await page.addInitScript(() => {
@@ -229,9 +229,11 @@ test('the canvas is not mirrored in Hebrew', async ({ page, bff }) => {
   await page.goto(SEATING);
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.getByRole('radio', { name: 'מפה' })).toBeChecked();
-  const [left, right] = [await table(page, 'Garden').boundingBox(), await table(page, 'Terrace').boundingBox()];
-  expect(left !== null && right !== null && left.x < right.x).toBe(true);
-  await expect(page.getByRole('region', { name: 'מפת הושבה' }).locator('[dir="rtl"]').first()).toBeVisible();
+  // Table 2 comes first, so in Hebrew it is on the right of table 4; nothing scrolls sideways.
+  const [first, second] = [await table(page, 'Garden').boundingBox(), await table(page, 'Terrace').boundingBox()];
+  expect(first !== null && second !== null && first.x > second.x).toBe(true);
+  const canvas = page.locator('[data-view="canvas"]');
+  expect(await canvas.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
 for (const locale of ['en', 'he'] as const) {
