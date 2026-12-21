@@ -590,7 +590,7 @@ The couple asks an AI (Claude, D-101) for a first seating, previews it, and appl
 | `listSeatingSuggestions` | `GET …/seating/suggestions` | V · R | 200 `SeatingSuggestionList` | — | The latest 10, newest first, without drafts; `aiSuggestionsAvailable` | SEAT-21 |
 | `getSeatingSuggestion` | `GET …/seating/suggestions/{suggestionId}` | V · R | 200 `SeatingSuggestion` | — | Polled every 2–3 s while `PENDING`/`RUNNING`. The draft (`assignments`, `unplaced`, `tableNotes`) once `READY`; `planChanged` when the tables or seats changed since | SEAT-20 |
 | `applySeatingSuggestion` | `POST …/seating/suggestions/{suggestionId}/apply` | E · W | 200 `AppliedSeatingSuggestion` | 409 `suggestion-not-ready` (`suggestionStatus`); 409 `suggestion-outdated` (`START_OVER` after a change) | One transaction, CONC §4d. The checker re-validates the draft against the current plan and rules | SEAT-22 |
-| `discardSeatingSuggestion` | `DELETE …/seating/suggestions/{suggestionId}` | E · W | 204 | — | Deletes it; a running one's result is then dropped | SEAT-21 |
+| `discardSeatingSuggestion` | `DELETE …/seating/suggestions/{suggestionId}` | E · W | 204 | — | Deletes it; a running one's call is not aborted, its result is dropped (W6 and the global concurrency cap bound the cost, THREAT_MODEL TM-D6) | SEAT-21 |
 
 ```ts
 type SubjectType = 'GUEST' | 'HOUSEHOLD' | 'TAG';

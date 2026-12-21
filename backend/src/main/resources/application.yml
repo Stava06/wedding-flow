@@ -195,7 +195,7 @@ weddingflow:
       model: claude-opus-5-5
       effort: high                        # output_config.effort; thinking is always on for this model
       max-tokens: 32000                   # thinking + the plan's JSON (~15 tokens per guest)
-      timeout: 5m                         # one streamed call
+      timeout: 4m                         # one streamed attempt; 2 attempts (1 retry) must end before stale-after
       max-concurrent: 2                   # suggestions generated at once on this instance
       stale-after: 10m                    # a PENDING/RUNNING suggestion older than this fails as TIMED_OUT
   # wedding jobs (LLD §4.5), UTC Spring cron; "-" disables one.

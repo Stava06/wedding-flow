@@ -15,6 +15,7 @@ import java.util.concurrent.Semaphore;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -61,7 +62,7 @@ import com.weddingflow.shared.WeddingId;
  * The usage log line carries ids, counts and token numbers only (no names, no request text).
  */
 @Component
-public class SuggestionRunner {
+public class SuggestionRunner implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(SuggestionRunner.class);
 
@@ -99,6 +100,15 @@ public class SuggestionRunner {
         return now.minus(staleAfter);
     }
 
+    /**
+     * On shutdown, queued and running suggestions are interrupted rather than abandoned; one that
+     * can't be marked FAILED in time reads as TIMED_OUT once {@code stale-after} has passed.
+     */
+    @Override
+    public void destroy() {
+        executor.shutdownNow();
+    }
+
     /** Runs the suggestion once the current transaction commits (never on rollback). */
     void startAfterCommit(WeddingId wedding, UUID suggestion) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -113,8 +123,9 @@ public class SuggestionRunner {
     public void run(WeddingId wedding, UUID suggestion) {
         try {
             permits.acquire();
-        } catch (InterruptedException e) {
+        } catch (InterruptedException e) {                       // shutting down while queued
             Thread.currentThread().interrupt();
+            finishFailed(wedding, suggestion, "INTERNAL_ERROR", AdvisorReply.Usage.NONE);
             return;
         }
         try {
@@ -170,7 +181,8 @@ public class SuggestionRunner {
         List<TableRow> tables = sql.tables(wedding.value());
         List<AssignmentRow> seats = sql.assignments(wedding.value());
         String revision = SuggestionModels.revision(tables, seats);
-        if (suggestions.markRunning(wedding.value(), id, revision, clock.instant()) == 0) {
+        if (suggestions.markRunning(wedding.value(), id, revision, clock.instant(),
+                staleCutoff(clock.instant())) == 0) {
             return null;
         }
         Set<GuestId> attending = attendance.attendingGuestIds(wedding);

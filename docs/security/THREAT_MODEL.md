@@ -142,7 +142,7 @@ flowchart LR
 | TM-D3 | Expensive operations (CSV parse, export, dashboard) | W3/W4, row/size limits, `statement_timeout` 60 s on import commit | GST-5, CONC §9 |
 | TM-D4 | One long transaction blocks others | `lock_timeout` 5 s → 503 + `Retry-After: 1`, SPA retries once | D-36, CONC §0.3 |
 | TM-D5 | One wedding exhausts the daily email quota | W1/W2; queue spreads sends across days | ADR-006 (Resend 100/day), HLD R4 |
-| TM-D6 | Cost exhaustion of the paid Claude API (a member requests suggestions in a loop) | `EDITOR`+ only; W6 = 10 per wedding per day; one running suggestion per wedding (partial unique index); at most `max-concurrent` (2) calls in flight server-wide; `max_tokens` 32,000 and a 5-minute timeout per call; stale runs fail after 10 minutes | D-101, D-103, API.md §A8; `SeatingSuggestionIT` |
+| TM-D6 | Cost exhaustion of the paid Claude API (a member requests suggestions in a loop) | `EDITOR`+ only; W6 = 10 per wedding per day; one running suggestion per wedding (partial unique index); at most `max-concurrent` (2) calls in flight server-wide; `max_tokens` 32,000, a 4-minute timeout per attempt and one SDK retry (checked at startup to end before stale-after); stale runs fail after 10 minutes and a run that waited that long never starts its call. Discarding a running suggestion frees the slot but doesn't abort the call in flight (its result is dropped), so a member can have a few paid calls in flight by discarding and re-creating; W6 and the global cap bound that | D-101, D-103, API.md §A8; `SeatingSuggestionIT` |
 
 ### Elevation of privilege
 | ID | Threat | Mitigation | Trace |

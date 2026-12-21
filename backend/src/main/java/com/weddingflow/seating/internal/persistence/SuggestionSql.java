@@ -239,17 +239,18 @@ public class SuggestionSql {
                 .update();
     }
 
-    public int markRunning(UUID wedding, UUID id, String baseRevision, Instant now) {
+    /** 0 rows when discarded, or when it waited past {@code staleCutoff} (no paid call for a run already TIMED_OUT). */
+    public int markRunning(UUID wedding, UUID id, String baseRevision, Instant now, Instant staleCutoff) {
         return jdbc.sql("""
                 UPDATE seating.seating_suggestion
                    SET status = 'RUNNING', base_revision = :revision, started_at = :now, updated_at = :now
-                 WHERE wedding_id = :wedding AND id = :id AND status = 'PENDING'
+                 WHERE wedding_id = :wedding AND id = :id AND status = 'PENDING' AND created_at >= :cutoff
                 """)
                 .param("wedding", wedding).param("id", id).param("revision", baseRevision).param("now", utc(now))
+                .param("cutoff", utc(staleCutoff))
                 .update();
     }
 
-    /** 0 rows: discarded (deleted) or timed out meanwhile; the result is dropped. */
     /** 0 rows when the run was discarded, or is older than {@code staleCutoff} (it already reads as TIMED_OUT). */
     public int markReady(UUID wedding, UUID id, String resultJson, String summary, int inputTokens,
                          int outputTokens, Instant now, Instant staleCutoff) {
