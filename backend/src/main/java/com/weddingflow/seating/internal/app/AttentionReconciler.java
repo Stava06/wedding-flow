@@ -18,7 +18,8 @@ import com.weddingflow.shared.WeddingId;
  * flagged, and the flag clears when the guest confirms again. Reconciled from current state, per
  * guest, under the household's L2 {@code FOR SHARE} (the read and the write under one lock that
  * every RSVP waits for), so duplicate and out-of-order deliveries converge. Only a decline flags:
- * a seated guest without an answer (for example after a household move, LLD §6.6) isn't flagged.
+ * a seated guest without an answer isn't flagged. A household move keeps both the seat and the
+ * answer (LLD §6.6, D-100), so it changes no flag.
  * Called by the durable {@code RsvpSubmitted} consumer ({@code SeatingRsvpListener}).
  */
 @Component

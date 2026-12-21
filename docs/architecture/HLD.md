@@ -177,7 +177,7 @@ Topological order (no cycles): `notification`, `audit` → `identity` → `weddi
 | Any module → `wedding.WeddingAccess.require` | Sync | Authorization must happen before the business logic runs, and its result decides 404 |
 | `invitation` → `guest` (household members, add plus-one) | Sync, in the RSVP transaction | RSVP-4 creates guests atomically with the submission; the allowance check is guest data |
 | `seating` → `invitation.RsvpQueries.lockAttendanceForSeating` (is the guest attending?) | Sync, **with a shared lock** | SEAT-7: only attending guests may be newly assigned (or moved). Closes the D-15 write skew; see below |
-| `guest` → `invitation`: `GuestHouseholdChanged` (GST-8 move, D-27) | In-transaction event, published **before** `guest` locks anything | `invitation` immediately locks the invitations of every source household and the target (ascending id) and bumps their `rsvp_version`; it deletes the moved guests' answers in the end-of-transaction phase (D-35), so the D-32 FK holds at commit. A moved `PLUS_ONE` guest becomes `MANUAL` in `guest`'s move `UPDATE` (D-38) ([LLD §6.6](LLD.md#66-guest-move-to-another-household-gst-8-d-27)) |
+| `guest` → `invitation`: `GuestHouseholdChanged` (GST-8 move, D-27) | In-transaction event, published **before** `guest` locks anything | `invitation` immediately locks the invitations of every source household and the target (ascending id) and bumps their `rsvp_version`; it re-attaches the moved guests' answers to the target household in the end-of-transaction phase (D-35; D-100 amends D-27, which deleted them), so the D-32 FK holds at commit. A moved `PLUS_ONE` guest becomes `MANUAL` in `guest`'s move `UPDATE` (D-38) ([LLD §6.6](LLD.md#66-guest-move-to-another-household-gst-8-d-27)) |
 | `wedding` → `invitation`, `guest`, `seating`: `WeddingDeleted` (WED-6, D-28) | In-transaction event | Each module deletes its own rows in the deleting transaction (D-20). `notification` sits below `wedding`, so `wedding` calls `OutboundEmails.cancelAll(weddingId)` directly instead |
 | `wedding` → `identity.Accounts.deleteAccount` (account deletion, D-17) | Sync, same transaction | `wedding` orchestrates, because `identity` is below it (§5.3) |
 | `guest` → `invitation`: `HouseholdCreated` | **In-transaction event** (plain `@EventListener`) | INV-1 says the invitation is created *together with* the household. A failure rolls both back. Works for a 2,000-row import in one transaction |
@@ -241,7 +241,7 @@ The full catalog (v1: payload records, listeners, phases, idempotency) is in [LL
 | `GuestDeleted` | `guest` | `seating`, `invitation` | Delete the assignment (GST-9) and the guest's responses |
 | `GuestSeatRequirementChanged` | `guest` | `seating` | Re-check capacity; throw a conflict to roll back if it would exceed it |
 | `GuestErased` | `guest` | `invitation` | Scrub dietary notes and history text; keep anonymous counts (`seating` holds no PII) |
-| `GuestHouseholdChanged` (D-27) | `guest` | `invitation` | GST-8 move. Lock the invitations of every source household and the target (ascending id), bump each `rsvp_version`; at the end of the transaction delete the moved guests' answers (D-35). A moved `PLUS_ONE` guest becomes `MANUAL` (D-38) |
+| `GuestHouseholdChanged` (D-27) | `guest` | `invitation` | GST-8 move. Lock the invitations of every source household and the target (ascending id), bump each `rsvp_version`; at the end of the transaction move the moved guests' answers to the target household (D-35, D-100). A moved `PLUS_ONE` guest becomes `MANUAL` (D-38) |
 | `WeddingDeleted` (D-28) | `wedding` | `invitation`, `guest`, `seating` | Each module deletes all its rows of the wedding in the same transaction; `wedding` then calls `OutboundEmails.cancelAll(weddingId)` |
 
 ### 6.3 Why emails with links are rendered at send time
@@ -557,7 +557,7 @@ Proposed in the Phase 3 LLD PR (2026-12-16); they take effect when that PR is me
 | §4.1 | `wedding`: 409 for writes to a `CANCELLED` wedding as well as an `ARCHIVED` one; deletion, PRV-3 erasure and the export stay allowed | D-37 |
 | §5.3 | `identity` described as below `wedding` (no longer "at the bottom", since `identity → audit`); case A′ (own workspace, no longer a member: transfer via `co_owner_personal_workspace_id`); the last-owner blocker | D-39, D-40 |
 | §10 | Audit purge job listed (`audit.purge_expired_audit_entries()`) | D-30 |
-| §5.2, §6 | `GuestHouseholdChanged` rows: answers deleted in the end-of-transaction phase; a moved plus-one becomes `MANUAL` (in `guest`'s move `UPDATE`) | D-35, D-38 |
+| §5.2, §6 | `GuestHouseholdChanged` rows: answers deleted in the end-of-transaction phase (since D-100, re-attached to the target household instead); a moved plus-one becomes `MANUAL` (in `guest`'s move `UPDATE`) | D-35, D-38 |
 
 **Amended in Phase 4 (API design, PR #10; owner answers of 2026-12-16, recorded by the bookkeeping PR):**
 
