@@ -782,6 +782,7 @@
   "invitations.send.resend": "Also send again to {count, plural, one {# household} other {# households}} already sent",
   "invitations.send.respondedNote": "{count, plural, one {# has already answered; they usually don't need the email again.} other {# have already answered; they usually don't need the email again.}}",
   "invitations.send.skipped.ALREADY_SENDING": "{count, plural, one {# was already being sent.} other {# were already being sent.}}",
+  "invitations.send.skipped.LINK_UNREADABLE": "{count, plural, one {# skipped: its link must be regenerated. The stored link can't be read, so sending won't help.} other {# skipped: their links must be regenerated. The stored links can't be read, so sending won't help.}}",
   "invitations.send.skipped.NO_CONTACT_EMAIL": "{count, plural, one {# has no email. Add an email or copy their link.} other {# have no email. Add an email or copy their links.}}",
   "invitations.send.skipped.REVOKED": "{count, plural, one {# has a revoked link. Regenerate their link first.} other {# have a revoked link. Regenerate their links first.}}",
   "invitations.send.tooMany": "Send to at most {max, number} households at a time.",

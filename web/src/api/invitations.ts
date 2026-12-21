@@ -48,13 +48,17 @@ export interface SendPreflight {
   /** No contact email (and not revoked): can't be emailed; offer Copy link. */
   noEmail: Invitation[];
   revoked: Invitation[];
+  /** D-86: the stored link can't be read; the server skips them (LINK_UNREADABLE) until a regenerate. */
+  unreadable: Invitation[];
 }
 
 export function preflight(invitations: readonly Invitation[]): SendPreflight {
-  const result: SendPreflight = { fresh: [], already: [], responded: 0, sending: [], noEmail: [], revoked: [] };
+  const result: SendPreflight = { fresh: [], already: [], responded: 0, sending: [], noEmail: [], revoked: [], unreadable: [] };
   for (const invitation of invitations) {
     const state = invitation.displayState;
     if (state === 'REVOKED') result.revoked.push(invitation);
+    // Before the email check, as on the server: neither sending nor copying the link can help.
+    else if (linkUnreadable(invitation)) result.unreadable.push(invitation);
     else if (!invitation.hasContactEmail) result.noEmail.push(invitation);
     else if (state === 'SENDING') result.sending.push(invitation);
     else if (state === 'NOT_SENT' || state === 'FAILED') result.fresh.push(invitation);
