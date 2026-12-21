@@ -1,8 +1,10 @@
 package com.weddingflow.seating.internal.app;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
@@ -10,6 +12,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.seating.SeatingQueries;
+import com.weddingflow.seating.internal.domain.TableNames;
 import com.weddingflow.seating.internal.persistence.SeatingSql;
 import com.weddingflow.shared.GuestId;
 import com.weddingflow.shared.WeddingId;
@@ -19,9 +22,11 @@ import com.weddingflow.shared.WeddingId;
 class SeatingQueriesService implements SeatingQueries {
 
     private final SeatingSql sql;
+    private final TableNaming naming;
 
-    SeatingQueriesService(SeatingSql sql) {
+    SeatingQueriesService(SeatingSql sql, TableNaming naming) {
         this.sql = sql;
+        this.naming = naming;
     }
 
     @Override
@@ -39,8 +44,12 @@ class SeatingQueriesService implements SeatingQueries {
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Map<GuestId, String> tableNames(WeddingId wedding) {
+        List<SeatingSql.TableRow> tables = sql.tables(wedding.value());
+        Map<UUID, TableNames.Name> names = naming.names(wedding, tables);
+        Map<UUID, String> labels = new HashMap<>();
+        tables.forEach(t -> labels.put(t.id(), TableNames.chartLabel(t.number(), names.get(t.id()))));
         Map<GuestId, String> result = new HashMap<>();
-        sql.tableNamesBySeatedGuest(wedding.value()).forEach((guest, table) -> result.put(GuestId.of(guest), table));
+        sql.assignments(wedding.value()).forEach(a -> result.put(GuestId.of(a.guestId()), labels.get(a.tableId())));
         return result;
     }
 }

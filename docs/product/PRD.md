@@ -214,7 +214,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | ID | Requirement | P |
 |---|---|---|
 | SEAT-1 | One seating plan per wedding in the MVP. Versioning and draft/published plans are deferred | M |
-| SEAT-2 | Tables: name, capacity (1–30), shape (`ROUND`/`RECT`), position on the canvas | M |
+| SEAT-2 | Tables: name, capacity (1–30), shape (`ROUND`/`RECT`), position on the canvas. Since seating v2 every table also has a number (SEAT-14), and its name may be automatic (SEAT-13) | M |
 | SEAT-3 | Assign attending guests to tables by drag-and-drop, or by a keyboard-accessible alternative | M |
 | SEAT-4 | Invariant: a guest appears at most once in the plan. Enforced by a database unique constraint | M |
 | SEAT-5 | Invariant: the number of **seat-taking** guests at a table never exceeds its capacity, even under concurrent assignment. Adults and children always take a seat; infants take one only when `needs_seat` is set (D-19). Enforced in a transaction with row locking (design in Phase 2) | M |
@@ -222,7 +222,14 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | SEAT-7 | Only guests whose answer is attending can be newly assigned. When a seated guest declines, the assignment is kept and **flagged as needing attention**; it still counts toward capacity until the couple resolves it. If the guest confirms again, the flag clears (D-15) | M |
 | SEAT-8 | Reducing a table's capacity below its current number of assigned guests is rejected | M |
 | SEAT-9 | The UI shows changes made by another user after a refresh or a short polling interval. Real-time push is deferred | M |
-| SEAT-10 | Export the seating chart as CSV, and a printable view | S |
+| SEAT-10 | Export the seating chart as CSV, and a printable view. The printable floor map moved into the MVP as SEAT-17 (D-99); the seating-chart CSV stays a should-have | S |
+| SEAT-11 | **Venue setup (D-95).** The couple enters the hall's table inventory as rows of count × capacity × shape (for example 25 round tables of 12 and 1 rectangular table of 24), and the app creates the tables, numbered and automatically named. More rows can be added later; removing tables from the inventory removes only empty tables (a table with guests is never removed this way). A "suggest tables" helper divides the expected guests (seat-taking guests attending, plus those who haven't answered yet) by the plan's default table size, which the couple sets, and shows seats available against attending guests. A plan holds at most 150 tables | M |
+| SEAT-12 | **Table from a group (D-96).** One action creates tables for the selected household(s), or for every guest with a tag, at the default table size, seating only their attending, not-yet-seated guests. If they don't fit one table they are split over several ("School friends 1", "School friends 2"…), never splitting a household; a household bigger than the largest table (30) is refused with a clear error. All or nothing, and SEAT-4…7 hold under concurrent requests | M |
+| SEAT-13 | **Automatic table names (D-97).** A table without a custom name is named after the groups seated there ("Cohen & Levi", "School friends & Cohen", "Cohen, Levi +2") and the name follows the guests as they move. A name the couple types stays fixed until they reset it to automatic. Names need not be unique; the number is the table's identity | M |
+| SEAT-14 | **Table numbers (D-98).** Every table has a number, unique in the plan, given as the next free number and editable. "Renumber by position" numbers the tables top to bottom, then in the reading direction. The number is shown wherever a table appears: as the main label on the map and in the printable view, and as "Table <number>" with the name everywhere else (guest list, seat badges, needs attention, move menus, CSV export) | M |
+| SEAT-15 | **Floor map editing (D-99).** Tables and venue items are dragged freely on the map with grid snap; a keyboard user selects one and moves it with the arrow keys. Positions are saved per wedding. The map is never mirrored in right-to-left languages | M |
+| SEAT-16 | **Venue items and the couple's table (D-99).** Fixed items of the hall (dance floor, stage, bar, entrance) are placed, moved, resized and labeled on the map (at most 30 per plan). The couple's table is a real table with a flag, because guests can sit at it; a plan has at most one | M |
+| SEAT-17 | **Printable floor map (D-99, the printable half of SEAT-10).** A print view of the map with every table's number and name and the venue items | M |
 
 ### 5.8 Notifications (NTF)
 | ID | Requirement | P |
@@ -268,7 +275,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 ## 7. MVP scope
 
 ### In scope
-IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9, NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
+IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9, INV-1…8, RSVP-1…10, DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
 
 ### "Should" items, in the MVP if time allows
 WED-6, GST-8, INV-9, DSH-5, SEAT-10, NTF-3, PRV-4.

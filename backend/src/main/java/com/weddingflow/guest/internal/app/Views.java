@@ -36,7 +36,7 @@ public final class Views {
     /** One row of the guest list (GST-3): facet values from {@code GuestFacetProvider}s (LLD §3.3). */
     public record GuestListItemView(GuestRow guest, List<TagRef> tags, String rsvpStatus, String seating,
                                     Optional<UUID> mealOptionId, Optional<UUID> tableId,
-                                    Optional<String> tableName) {
+                                    Optional<String> tableName, Optional<Integer> tableNumber) {
 
         public GuestListItemView {
             tags = List.copyOf(tags);

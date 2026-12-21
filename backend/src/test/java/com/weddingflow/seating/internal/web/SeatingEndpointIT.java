@@ -87,7 +87,7 @@ class SeatingEndpointIT extends AbstractPostgresIT {
     // ---- tables ---------------------------------------------------------------------------------
 
     @Test
-    void theFirstTableCreatesThePlanAndNamesAreUniqueCaseInsensitively() throws Exception {
+    void theFirstTableCreatesThePlanAndTablesAreNumberedWhileNamesMayRepeat() throws Exception {
         assertThat(api.get(viewer, path).body().get("planId").isNull()).isTrue();
 
         Response created = table("Family", 10);
@@ -99,13 +99,17 @@ class SeatingEndpointIT extends AbstractPostgresIT {
         table("Friends", 8);
         assertThat(count("SELECT count(*) FROM seating.seating_plan WHERE wedding_id = ?", wedding)).isEqualTo(1);
 
+        // D-97: numbers are the identity, names are labels (D-46's unique index is gone).
         Response duplicate = table("  FAMILY ", 4);
-        assertThat(duplicate.status()).isEqualTo(409);
-        assertThat(duplicate.problem()).isEqualTo("name-taken");
+        assertThat(duplicate.status()).isEqualTo(201);
+        assertThat(duplicate.body().get("number").asInt()).isEqualTo(3);
 
         JsonNode plan = api.get(viewer, path).body();
         assertThat(plan.get("planId").asString()).isNotBlank();
-        assertThat(plan.get("tables")).extracting(t -> t.get("name").asString()).containsExactly("Family", "Friends");
+        assertThat(plan.get("tables")).extracting(t -> t.get("name").asString())
+                .containsExactly("Family", "Friends", "FAMILY");
+        assertThat(plan.get("tables")).extracting(t -> t.get("number").asInt()).containsExactly(1, 2, 3);
+        assertThat(plan.get("tables")).extracting(t -> t.get("nameSource").asString()).containsOnly("CUSTOM");
     }
 
     @Test
@@ -343,6 +347,7 @@ class SeatingEndpointIT extends AbstractPostgresIT {
         assertThat(item.get("seating").asString()).isEqualTo("SEATED");
         assertThat(item.get("tableId").asString()).isEqualTo(t.toString());
         assertThat(item.get("tableName").asString()).isEqualTo("Family");
+        assertThat(item.get("tableNumber").asInt()).isEqualTo(1);
     }
 
     // ---- guest and wedding events (LLD §4.2) ----------------------------------------------------

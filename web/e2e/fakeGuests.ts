@@ -282,6 +282,7 @@ export class FakeGuests {
       mealOptionId: null,
       tableId: null,
       tableName: null,
+      tableNumber: null,
     };
   }
 

@@ -34,6 +34,14 @@ class RsvpAttendance implements SeatingAttendance {
     }
 
     @Override
+    public Map<GuestId, RsvpStatus> lockForSeating(WeddingId wedding, Collection<HouseholdId> households,
+                                                   Collection<GuestId> guests) {
+        Map<GuestId, RsvpStatus> statuses = new HashMap<>();
+        rsvp.lockAttendanceForSeating(wedding, households, guests).forEach((g, a) -> statuses.put(g, status(a)));
+        return statuses;
+    }
+
+    @Override
     public Map<GuestId, RsvpStatus> statuses(WeddingId wedding, Collection<GuestId> guests) {
         Map<GuestId, RsvpStatus> statuses = new HashMap<>();
         rsvp.attendance(wedding, guests).forEach((g, a) -> statuses.put(g, status(a)));

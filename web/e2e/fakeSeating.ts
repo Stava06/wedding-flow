@@ -1,12 +1,12 @@
 // The seating module of the in-memory BFF (slice 7.8; API.md §B9, contracts/openapi.yaml): tables
-// with capacity (SEAT-2, SEAT-8, D-46), assignments with the capacity and one-seat rules (SEAT-4,
+// with numbers and capacity (SEAT-2, SEAT-8, D-98; names may repeat since D-97), assignments with the capacity and one-seat rules (SEAT-4,
 // SEAT-5, D-19), moves with the `fromTableId` precondition, unassign, and the D-15 attention flags.
 // Its guests are seeded by the test (`addGuest`), with their RSVP status. Synthetic data only.
 import type { AssignSeatRequest, AttentionItem, CreateTableRequest, MoveSeatRequest, SeatingGuest, SeatingPlan, SeatingTable, UpdateTableRequest } from '../src/api/generated/model';
 import { invalidBody, newId, problem, type Reply, type Shape } from './fakeBff';
 
-const CREATE: Shape<CreateTableRequest> = { name: 'required', capacity: 'required', shape: 'optional', posX: 'optional', posY: 'optional' };
-const UPDATE: Shape<UpdateTableRequest> = { name: 'optional', capacity: 'optional', shape: 'optional', posX: 'optional', posY: 'optional', version: 'required' };
+const CREATE: Shape<CreateTableRequest> = { name: 'optional', capacity: 'required', shape: 'optional', posX: 'optional', posY: 'optional', number: 'optional', coupleTable: 'optional' };
+const UPDATE: Shape<UpdateTableRequest> = { name: 'optional', number: 'optional', capacity: 'optional', shape: 'optional', posX: 'optional', posY: 'optional', coupleTable: 'optional', version: 'required' };
 const ASSIGN: Shape<AssignSeatRequest> = { guestId: 'required', tableId: 'required' };
 const MOVE: Shape<MoveSeatRequest> = { tableId: 'required', fromTableId: 'required' };
 
@@ -39,23 +39,30 @@ export class FakeSeating {
       needsSeat: true,
       rsvpStatus: 'ATTENDING',
       tableId: null,
+      tableNumber: null,
       tags: [],
       ...overrides,
     });
     return guestId;
   }
 
-  addTable(name: string, capacity: number, shape: 'ROUND' | 'RECT' = 'ROUND'): string {
+  addTable(name: string | null, capacity: number, shape: 'ROUND' | 'RECT' = 'ROUND'): string {
     const id = newId();
     this.planId ??= newId();
-    this.tables.set(id, { id, name, capacity, shape, posX: 0, posY: 0, version: 0 });
+    const number = Math.max(0, ...[...this.tables.values()].map((table) => table.number)) + 1;
+    this.tables.set(id, {
+      id, number, name: name ?? `Table ${number}`, nameSource: name === null ? 'NUMBER' : 'CUSTOM', nameGroups: [],
+      coupleTable: false, capacity, shape, posX: 0, posY: 0, version: 0,
+    });
     return id;
   }
 
   /** A seat taken directly (another user, or the seed). */
   seat(guestId: string, tableId: string | null): void {
     const guest = this.guests.get(guestId);
-    if (guest !== undefined) this.guests.set(guestId, { ...guest, tableId });
+    if (guest !== undefined) {
+      this.guests.set(guestId, { ...guest, tableId, tableNumber: tableId === null ? null : (this.tables.get(tableId)?.number ?? null) });
+    }
   }
 
   private takes(guest: SeatingGuest): boolean {
@@ -71,7 +78,7 @@ export class FakeSeating {
       .filter((guest) => guest.tableId === table.id)
       .map((guest) => {
         const since = this.flagged.get(guest.guestId) ?? null;
-        return { guestId: guest.guestId, tableId: table.id, takesSeat: this.takes(guest), needsAttention: since !== null, attentionReason: since === null ? null : 'DECLINED', attentionSince: since };
+        return { guestId: guest.guestId, tableId: table.id, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: since !== null, attentionReason: since === null ? null : 'DECLINED', attentionSince: since };
       });
     return { ...table, seatsTaken: this.seatsTaken(table.id), assignments };
   }
@@ -79,6 +86,9 @@ export class FakeSeating {
   plan(): SeatingPlan {
     return {
       planId: this.planId,
+      defaultTableCapacity: 10,
+      planVersion: 0,
+      venueItems: [],
       tables: [...this.tables.values()].map((table) => this.view(table)),
       guests: [...this.guests.values()].filter((guest) => guest.rsvpStatus === 'ATTENDING' || guest.tableId !== null),
     };
@@ -89,12 +99,8 @@ export class FakeSeating {
       const guest = this.guests.get(guestId);
       const table = guest?.tableId == null ? undefined : this.tables.get(guest.tableId);
       if (guest === undefined || table === undefined) return [];
-      return [{ guestId, tableId: table.id, reason: 'DECLINED' as const, since, guestName: { firstName: guest.firstName, lastName: guest.lastName }, tableName: table.name }];
+      return [{ guestId, tableId: table.id, reason: 'DECLINED' as const, since, guestName: { firstName: guest.firstName, lastName: guest.lastName }, tableName: table.name, tableNumber: table.number }];
     });
-  }
-
-  private nameTaken(name: string, except?: string): boolean {
-    return [...this.tables.values()].some((table) => table.id !== except && table.name.toLowerCase() === name.trim().toLowerCase());
   }
 
   handle(context: SeatingRequestContext): Reply | undefined {
@@ -106,8 +112,7 @@ export class FakeSeating {
       const refused = invalidBody(body, CREATE) ?? write();
       if (refused !== undefined) return refused;
       const request = body as CreateTableRequest;
-      if (this.nameTaken(request.name)) return problem(409, 'NAME_TAKEN', { field: 'name' });
-      const id = this.addTable(request.name.trim(), request.capacity, request.shape ?? 'ROUND');
+      const id = this.addTable(request.name?.trim() ?? null, request.capacity, request.shape ?? 'ROUND');
       const stored = this.tables.get(id);
       if (stored === undefined) return problem(500, 'INTERNAL');
       this.tables.set(id, { ...stored, posX: request.posX ?? 0, posY: request.posY ?? 0 });
@@ -127,14 +132,14 @@ export class FakeSeating {
       if (method === 'PATCH') {
         const request = body as UpdateTableRequest;
         if (request.version !== table.version) return problem(409, 'STALE_VERSION', { currentVersion: table.version });
-        if (request.name !== undefined && this.nameTaken(request.name, table.id)) return problem(409, 'NAME_TAKEN', { field: 'name' });
         const taken = this.seatsTaken(table.id);
         if (request.capacity !== undefined && request.capacity < taken) {
           return problem(409, 'CAPACITY_BELOW_ASSIGNED', { tableId: table.id, seatsTaken: taken });
         }
         const updated = {
           ...table,
-          name: request.name?.trim() ?? table.name,
+          name: request.name?.trim() ?? (request.name === null ? `Table ${table.number}` : table.name),
+          nameSource: request.name === null ? ('NUMBER' as const) : request.name === undefined ? table.nameSource : ('CUSTOM' as const),
           capacity: request.capacity ?? table.capacity,
           shape: request.shape ?? table.shape,
           posX: request.posX ?? table.posX,
@@ -183,6 +188,6 @@ export class FakeSeating {
       return problem(409, 'CAPACITY_EXCEEDED', { tableId: table.id, capacity: table.capacity, seatsTaken: taken });
     }
     this.seat(guestId, tableId);
-    return { status, body: { guestId, tableId, takesSeat: this.takes(guest), needsAttention: false, attentionReason: null, attentionSince: null } };
+    return { status, body: { guestId, tableId, tableNumber: table.number, takesSeat: this.takes(guest), needsAttention: false, attentionReason: null, attentionSince: null } };
   }
 }

@@ -1,11 +1,14 @@
 package com.weddingflow.guest.internal.app;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -58,5 +61,52 @@ class GuestSeatingService implements GuestSeating {
                     .map(t -> new TagRef(t.id(), t.name())).toList()));
         }
         return out;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<HouseholdId, List<GuestId>> householdMembers(WeddingId wedding, Collection<HouseholdId> households) {
+        Map<HouseholdId, List<GuestId>> out = new LinkedHashMap<>();
+        sql.householdMembers(wedding.value(), households.stream().map(HouseholdId::value).distinct().toList())
+                .forEach(r -> {
+                    List<GuestId> members = out.computeIfAbsent(HouseholdId.of(r.household()), h -> new ArrayList<>());
+                    if (r.guest() != null) {
+                        members.add(GuestId.of(r.guest()));
+                    }
+                });
+        return out;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Optional<TaggedGuests> taggedGuests(WeddingId wedding, UUID tag) {
+        return sql.tagName(wedding.value(), tag).map(name -> {
+            Map<GuestId, HouseholdId> guests = new LinkedHashMap<>();
+            sql.taggedGuests(wedding.value(), tag).forEach(r ->
+                    guests.put(GuestId.of(r.guest()), HouseholdId.of(r.household())));
+            return new TaggedGuests(name, guests);
+        });
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Map<GuestId, SeatRequirement> lockSeatRequirements(WeddingId wedding, Collection<GuestId> ids) {
+        Map<GuestId, SeatRequirement> out = new LinkedHashMap<>();
+        sql.lockSeatRequirements(wedding.value(), ids.stream().map(GuestId::value).distinct().toList())   // L4 asc
+                .forEach(r -> out.put(GuestId.of(r.guest()),
+                        new SeatRequirement(GuestId.of(r.guest()), HouseholdId.of(r.household()), r.needsSeat())));
+        return out;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<UUID, String> tagNames(WeddingId wedding, Collection<UUID> tags) {
+        return sql.tagNames(wedding.value(), tags.stream().distinct().toList());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Set<GuestId> seatTakingGuestIds(WeddingId wedding) {
+        return sql.seatTakingGuestIds(wedding.value()).stream().map(GuestId::of).collect(Collectors.toSet());
     }
 }

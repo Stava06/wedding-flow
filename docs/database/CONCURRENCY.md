@@ -33,7 +33,8 @@ Every transaction that takes more than one row lock takes them **in this order**
 | L3 | `guest.household` | `FOR NO KEY UPDATE` (household edits, RSVP, guest deletion) |
 | L4 | `guest.guest` | `FOR SHARE` (seating reads `needs_seat`) / `FOR NO KEY UPDATE` (edits) / `FOR UPDATE` (delete) |
 | L5 | `invitation.rsvp_response`, `invitation.rsvp_submission` | row writes |
-| L6 | `seating.seating_table` | `FOR NO KEY UPDATE` (capacity) |
+| L5a | `seating.seating_plan` (one per wedding) | `FOR NO KEY UPDATE` (table numbering, the plan's caps, group seating; seating v2, D-95…D-99, §4a–§4c) |
+| L6 | `seating.seating_table` | `FOR NO KEY UPDATE` (capacity, renumbering) / `FOR UPDATE` (batch delete, §4c) |
 | L7 | `seating.seat_assignment` | row writes |
 | L8 | `notification.email_message` | insert / coalescing upsert |
 
@@ -133,6 +134,35 @@ Every concurrency test also asserts that **no `40P01` was raised** (from a SQLST
 - **Capacity reduction (SEAT-8):** `SELECT … FOR NO KEY UPDATE` on the table (L6), count, then `UPDATE … SET capacity = :c, version = version + 1 WHERE id = :t AND version = :v`. Count > new capacity → 409 `capacity-below-assigned` (*new*).
 - **Tests:** (a) US-06 #2, 100 iterations: one 200 and one `seat-changed`, one row at T2 or T3; (b) crossing moves between two full-minus-one tables → no `40P01`; (c) capacity reduction racing an assignment → never more seated than capacity.
 
+## 4a. Tables from a group (SEAT-12, D-96) (seating v2)
+
+- **Invariant:** every invariant of §2 and §3 holds for each guest the operation seats (attending, one seat per guest, capacity), no household is split across tables, and the operation is all or nothing.
+- **Transaction:** `POST /weddings/{w}/seating/tables/from-households` or `…/from-tag`, one transaction.
+- **Protocol (L2 → L4 → L5a → L6 → L7):**
+  1. `WeddingAccess.require(w, EDITOR)`; an unlocked read lists the candidate guests (the households' members, or everyone with the tag, without anonymized guests) and their households.
+  2. **L2** `RsvpQueries.lockAttendanceForSeating(households)`: `FOR SHARE` on those households' invitations in **ascending id**, then a new statement reads the answers. Only `ATTENDING` guests stay candidates (SEAT-7).
+  3. **L4** `GuestSeating.lockSeatRequirements(guests)`: `FOR SHARE` on the candidates in ascending id. A guest whose household changed after step 1 → `ConcurrentMoveDetected` re-runs the whole transaction, as in §2 step 3, so no attempt takes L2 after L4.
+  4. **L5a** `SELECT … FROM seating.seating_plan WHERE wedding_id = :w FOR NO KEY UPDATE` (the plan is inserted first with `ON CONFLICT DO NOTHING` if it doesn't exist yet). Then the guests already seated are dropped; none left → 409 `no-guests-to-seat`. The households are packed first-fit decreasing; a household larger than the table size gets a table of its own sized to it, and one larger than 30 → 409 `household-too-large`. The cap of 150 tables and the smallest free numbers are read under the same lock.
+  5. **L6** the new tables are inserted. Nobody else can see them before commit, so they need no explicit lock, and the capacity check of §2 holds by construction.
+  6. **L7** one `seat_assignment` per guest. `23505` on `(plan_id, guest_id)` (a single assignment of one of these guests committed after step 4's read) → 409 `guest-already-seated` and nothing is created; a retry leaves that guest out.
+- **Why L5a sits between L5 and L6:** the operation needs the L2/L4 locks of §2 *and* a point where two creators of tables serialize. The plan row is the natural one (one per wedding) and is never locked by the RSVP side, so no transaction that holds L6 or L7 ever waits for it. Two group seatings of the same tag serialize on L5a, and the second, reading after the first commits, sees the first's seats.
+- **Tests (`SeatingConcurrencyIT`):** `theSameTagSeatedTwiceAtOnceSeatsEveryGuestOnce` (two users seat the same tag at once: one 200, one 409 `no-guests-to-seat`, every guest seated exactly once, no `40P01`); `aGroupSeatingRacingSingleAssignmentsKeepsEveryInvariant` (a group seating against single assignments of the same guests: every guest seated at most once, no table over capacity, no deadlock).
+
+## 4b. Table numbers and renumbering (SEAT-14, D-98) (seating v2)
+
+- **Invariant:** table numbers are unique per plan (`uq_seating_table_number UNIQUE (wedding_id, plan_id, number)`, **`DEFERRABLE INITIALLY IMMEDIATE`**), and the plan never has more than 150 tables.
+- **Creating tables** (`createTable`, `createTables`, §4a): **L5a** first, then the smallest free numbers are read and the rows inserted. Two concurrent creators serialize on L5a, so they never pick the same number; without the lock the unique constraint would still hold, but one request would fail with a spurious `table-number-taken` the user didn't cause. A number the client chooses goes through the same lock; a taken one → 409 `table-number-taken`.
+- **Changing one number** (`updateTable` with `number`): L5a, then the version check (§10), then the `UPDATE`. With a capacity change as well, L6 follows L5a (L5a → L6).
+- **Renumber by position** (`renumberTables {readingDirection?, planVersion?}`): **L5a**, the plan's version check when a version is sent, then **L6** `FOR NO KEY UPDATE` on **every** table of the plan in ascending id, then the new order (rows top to bottom with a 100-unit tolerance, then the reading direction) is written by **one** `UPDATE … FROM unnest(:ids, :numbers)`. A permutation of numbers passes because the unique constraint is deferrable and, being `INITIALLY IMMEDIATE`, is checked at the end of the statement, not row by row. Only rows whose number changes get a new version.
+- **Why the L6 locks:** a capacity change or an assignment on one of the tables holds L6 only; the renumbering doesn't change capacities, but it does change the rows' versions, so taking the same locks keeps the version bumps ordered with the other edits instead of failing them late.
+- **Tests:** `tablesCreatedAtOnceGetDistinctNumbers` (concurrent `createTable`, `createTables` and `renumberTables`: every number distinct, no 500, no `40P01`); `SeatingLayoutEndpointIT` covers LTR/RTL order and the stale plan version.
+
+## 4c. Deleting empty tables in a batch (SEAT-11, D-95) (seating v2)
+
+- **Invariant:** the batch delete (`POST …/tables/bulk-delete`) never deletes a table with a guest seated at it; it deletes all listed tables or none.
+- **Protocol:** **L6** `FOR UPDATE` on every listed table in ascending id (a delete would take `FOR UPDATE` anyway), then count the assignments of each; any non-zero → 409 `table-not-empty` listing them, nothing deleted. Otherwise one `DELETE`.
+- **Why it is safe:** an assignment or move *to* one of the tables holds its L6 `FOR NO KEY UPDATE` until commit, which conflicts with `FOR UPDATE`. Either the assignment commits first, and the count sees it, or the delete commits first, and the assignment then finds no table (404). The single-table `deleteTable` stays as before: it cascades the seats away by design (SEAT-3), so it needs no count.
+
 ## 5. Household RSVP (RSVP-4/5/6/9, US-05)
 
 - **Invariant:** a submission applies only if it is based on the household's current `rsvp_version`, so no family member's answers are silently overwritten (RSVP-6). Plus-ones stay within `plus_one_allowance` (RSVP-4). Nothing is accepted after the deadline or once the wedding has left `PLANNING` (RSVP-5, INV-7).
@@ -224,7 +254,7 @@ Every concurrency test also asserts that **no `40P01` was raised** (from a SQLST
 ## 10. Optimistic `version` edits (WED-2, ADR-005 §4)
 
 - **Invariant:** an edit based on version *v* applies only if the row is still at *v*; otherwise 409 `stale-version` with the current version.
-- **Applies to:** `wedding`, `meal_option`, `wedding_member`, `household`, `guest`, `tag`, `seating_plan`, `seating_table` (name/shape/position), `import_batch`. **Not** to `invitation` (its own `rsvp_version` and conditional transitions) or `seat_assignment` (lock-protected commands, §2–4).
+- **Applies to:** `wedding`, `meal_option`, `wedding_member`, `household`, `guest`, `tag`, `seating_plan` (default table size, renumbering), `seating_table` (name, number, shape, position, couple table), `venue_item`, `import_batch`. **Not** to `invitation` (its own `rsvp_version` and conditional transitions) or `seat_assignment` (lock-protected commands, §2–4).
 - **Mechanism:** JPA `@Version` → `UPDATE … SET …, version = version + 1 WHERE id = :id AND version = :loaded`. Under READ COMMITTED a concurrent second `UPDATE` waits, re-evaluates its `WHERE` against the committed row, matches 0 rows [PG: transaction-iso], and Hibernate raises `OptimisticLockException` → 409.
 - **Subtlety:** Hibernate compares against the version it **loaded in this transaction**, not the version the **client** sent. If the other edit committed *before* this transaction loaded the row, Hibernate sees no conflict. So the service must check `request.version == entity.version` explicitly after loading (or load with the client's version as the expected one) → 409 `stale-version`. A shared helper and an ArchUnit/reflection test (ADR-005 risk) enforce this.
 - **Retry:** **never automatic**. The user must see the other change (A-11).

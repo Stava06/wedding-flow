@@ -349,7 +349,8 @@ type GuestListItem = Omit<Guest, 'notes'> & { householdName: string;
                      rsvpStatus: 'ATTENDING' | 'DECLINED' | 'NO_ANSWER';
                      seating: 'SEATED' | 'UNSEATED' | 'NEEDS_ATTENTION';
                      mealOptionId: UUID | null;        // G-1: the attending answer's meal; never dietary notes
-                     tableId: UUID | null; tableName: string | null };   // G-8: set iff seating is SEATED or NEEDS_ATTENTION
+                     tableId: UUID | null; tableName: string | null;   // G-8: set iff seating is SEATED or NEEDS_ATTENTION
+                     tableNumber: number | null };   // D-98: the table's number; tableName is its effective name (D-97)
 type Tag = { id: UUID; name: string; guestCount: number; version: number };
 type BulkTagRequest = { guestIds: UUID[] /* 1..1000 */; addTagIds?: UUID[]; removeTagIds?: UUID[] };
 type VersionedRef = { id: UUID; version: number };
@@ -370,7 +371,7 @@ Validation (DBD §4.3): household `displayName` 1–200, `notes` ≤ 2,000, `plu
 | `cancelImport` | `DELETE …/imports/{importId}` | E · W | 204 | 409 `import-not-committable` (already committed) | Status `CANCELLED`, preview nulled | GST-5 |
 | `exportGuests` | `GET …/exports/guests.csv` | E · R (EDITOR+, D-42) | 200 `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="guests-<yyyy-mm-dd>.csv"` | 429 (W4) | `dashboard` module, read-write tx: audit `GUESTS_EXPORTED` **before** streaming (HLD §4.2); cells starting with `=`, `+`, `-`, `@`, TAB, CR prefixed with `'` (LLD §3.8). Allowed on every status (D-37) | GST-7, PRV-5 |
 
-**CSV format (import template = export columns, so a round trip works):** header row required, names case-insensitive: `household` (required; rows with the same value form one **new** household), `first_name` (required), `last_name`, `age_group` (`ADULT|CHILD|INFANT`, default `ADULT`), `needs_seat` (`true|false`, infants only), `email`, `phone` (E.164), `tags` (`;`-separated, created if missing), `household_email`, `household_phone`, `plus_one_allowance` (0–10), `notes`. Comma delimiter, RFC 4180 quoting (FastCSV, D-49). Values are stored verbatim after A4 normalization; formula characters are neutralized on **export**, the only place a spreadsheet will read them (GST-7). Imports never merge into existing households; matches are duplicate **warnings** (GST-6). Export adds read-only columns `rsvp_status` (`ATTENDING`, `DECLINED` or `NO_ANSWER`), `meal` (the option's name, retired ones included), `dietary_notes`, `table` (the table's name) and `origin`; the RSVP and seating columns are filled since the pre-deploy work (LLD §3.8), the import ignores them. **Household values (D-74):** a household's `household_email`, `household_phone` and `plus_one_allowance` are the first non-empty values among its rows; a later valid row that gives a different value keeps its status `VALID` and gets a warning naming the column and the value kept (`keptValue`, `keptRowNo`). The warnings are computed over all valid rows; if the user excludes the row a value came from, the commit keeps the first non-empty value among the rows it imports. **Formula guard (D-75):** the import removes a leading `'` before `=`, `+`, `-`, `@`, TAB or CR, undoing the export's guard, so an export imports back unchanged; a value that really starts with such an apostrophe loses it. **Tag names (D-73):** each `;`-separated name follows `createTag`'s rules (≤ 50 characters, no control characters; `;` can't occur after the split).
+**CSV format (import template = export columns, so a round trip works):** header row required, names case-insensitive: `household` (required; rows with the same value form one **new** household), `first_name` (required), `last_name`, `age_group` (`ADULT|CHILD|INFANT`, default `ADULT`), `needs_seat` (`true|false`, infants only), `email`, `phone` (E.164), `tags` (`;`-separated, created if missing), `household_email`, `household_phone`, `plus_one_allowance` (0–10), `notes`. Comma delimiter, RFC 4180 quoting (FastCSV, D-49). Values are stored verbatim after A4 normalization; formula characters are neutralized on **export**, the only place a spreadsheet will read them (GST-7). Imports never merge into existing households; matches are duplicate **warnings** (GST-6). Export adds read-only columns `rsvp_status` (`ATTENDING`, `DECLINED` or `NO_ANSWER`), `meal` (the option's name, retired ones included), `dietary_notes`, `table` ("Table <number> · <name>", or "Table <number>" for a table named by its number only; D-98, seating v2) and `origin`; the RSVP and seating columns are filled since the pre-deploy work (LLD §3.8), the import ignores them. **Household values (D-74):** a household's `household_email`, `household_phone` and `plus_one_allowance` are the first non-empty values among its rows; a later valid row that gives a different value keeps its status `VALID` and gets a warning naming the column and the value kept (`keptValue`, `keptRowNo`). The warnings are computed over all valid rows; if the user excludes the row a value came from, the commit keeps the first non-empty value among the rows it imports. **Formula guard (D-75):** the import removes a leading `'` before `=`, `+`, `-`, `@`, TAB or CR, undoing the export's guard, so an export imports back unchanged; a value that really starts with such an apostrophe loses it. **Tag names (D-73):** each `;`-separated name follows `createTag`'s rules (≤ 50 characters, no control characters; `;` can't occur after the split).
 
 ```ts
 type ImportBatch = { id: UUID; status: 'PREVIEWED' | 'COMMITTED' | 'CANCELLED' | 'EXPIRED' /* derived: PREVIEWED past expiresAt, not yet purged */; version: number;
@@ -492,37 +493,84 @@ type Dashboard = {
 - The figures come from one `REPEATABLE READ`, read-only snapshot, so they agree with each other (LLD §3.8). There is no cache (§A13 `no-store`, DSH-6): the SPA polls every 15 s (UX §6.4).
 - Problems: 401, 404 (not a member, unknown wedding), 503, 500. Every role and every status may read it. Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4). Its response shape is **deferred** with DSH-5 (UX gap G-6, §B10).
 
-### B9. Seating (SEAT-1…9, D-15, D-19, D-29)
+### B9. Seating (SEAT-1…9, SEAT-11…17, D-15, D-19, D-29, D-95…D-99)
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
-| `getSeatingPlan` | `GET …/seating` | V · R | 200 `SeatingPlan` | — | One call for the canvas (≤ 100 tables, ≤ 1,000 guests); polled every 10–15 s (A-11, SEAT-9) | SEAT-1, SEAT-9 |
+| `getSeatingPlan` | `GET …/seating` | V · R | 200 `SeatingPlan` | — | One call for the canvas (≤ 150 tables, ≤ 1,000 guests); polled every 10–15 s (A-11, SEAT-9). Tables by number; automatic names computed here (D-97) | SEAT-1, SEAT-9 |
 | `listSeatingAttention` | `GET …/seating/attention` | V · R | 200 `AttentionItem[]` | — | Flags of D-15 (seated ∧ declined), oldest first | SEAT-7, DSH-4 |
-| `createTable` | `POST …/seating/tables` | E · W | 201 `SeatingTable` | 409 `name-taken` (D-46) | Plan created lazily (one per wedding) | SEAT-2, D-46 |
-| `updateTable` | `PATCH …/seating/tables/{tableId}` | E · W | 200 `SeatingTable` | 409 `capacity-below-assigned` (SEAT-8); 409 `name-taken` (D-46); 409 `stale-version` | Capacity change: L6 `FOR NO KEY UPDATE`, count, versioned update (CONC §4). Name/shape/position: `@Version` only | SEAT-2, SEAT-8 |
+| `updateSeatingPlan` | `PATCH …/seating` (merge patch) | E · W | 200 `SeatingPlanSettings` | 409 `stale-version` | The default table size (D-95). Creates the plan if needed (version 0); versioned conditional `UPDATE` (CONC §10) | SEAT-11 |
+| `getTableSuggestion` | `GET …/seating/suggestion?tableCapacity` | V · R | 200 `TableSuggestion` | — | Seat-taking guests (D-19) attending plus not yet answered, ÷ the table size (default: the plan's), next to the plan's seats (D-95) | SEAT-11 |
+| `createTable` | `POST …/seating/tables` | E · W | 201 `SeatingTable` | 409 `table-number-taken` (D-98); 409 `couple-table-exists` (D-99) | Plan created lazily (one per wedding). L5a on the plan, then the smallest free number unless one is given (CONC §4b). No name = automatic (D-97) | SEAT-2, SEAT-14 |
+| `createTables` | `POST …/seating/tables/bulk-create` | E · W | 200 `SeatingTableList` | 400 `LIMIT_REACHED` (> 150 tables) | The inventory wizard (D-95): 1–10 rows of count × capacity × shape, all or nothing; automatic names, smallest free numbers, laid out on a grid below the existing tables. L5a | SEAT-11 |
+| `deleteEmptyTables` | `POST …/seating/tables/bulk-delete` | E · W | 204 | 409 `table-not-empty` (`tableIds`) | Removing tables from the inventory (D-95): L6 `FOR UPDATE` on every listed table in ascending id, then all must be empty, else nothing is deleted (CONC §4c) | SEAT-11 |
+| `createTablesFromHouseholds` | `POST …/seating/tables/from-households` | E · W | 200 `GroupTablesResult` | 409 `no-guests-to-seat`; 409 `household-too-large`; 409 `guest-already-seated` (a concurrent `assignSeat` won) | D-96: the households' attending, unseated guests at new tables of the default (or given) size, split without splitting a household. L2 asc → L4 asc → L5a → new L6 → L7, all or nothing (CONC §4a) | SEAT-12 |
+| `createTablesFromTag` | `POST …/seating/tables/from-tag` | E · W | 200 `GroupTablesResult` | as above | As above for every guest with the tag; the tables are named after the tag, "School friends 1", "School friends 2"… when split (D-96, D-97) | SEAT-12 |
+| `renumberTables` | `POST …/seating/tables/renumber` | E · W | 200 `TableNumberList` | — | Numbers 1…n by position: top to bottom, then `readingDirection` (`LTR`/`RTL`; the map is never mirrored). L5a → L6 on every table, asc id → one `UPDATE` (the deferrable unique constraint allows the permutation); bumps the version of every renumbered table (CONC §4b) | SEAT-14 |
+| `updateTable` | `PATCH …/seating/tables/{tableId}` | E · W | 200 `SeatingTable` | 409 `capacity-below-assigned` (SEAT-8); 409 `table-number-taken`; 409 `couple-table-exists`; 409 `stale-version` | Number change: L5a first. Capacity change: L6 `FOR NO KEY UPDATE`, count, versioned update (CONC §4). Name/shape/position/couple flag: `@Version` only. `"name": null` resets to automatic (D-97) | SEAT-2, SEAT-8, SEAT-13…16 |
 | `deleteTable` | `DELETE …/seating/tables/{tableId}` | E · W | 204 | — | Cascades assignments: guests become unseated (DBD §4.5) | SEAT-2 |
+| `createVenueItem` | `POST …/seating/venue-items` | E · W | 201 `VenueItem` | 400 `LIMIT_REACHED` (> 30) | D-99. Plan created if needed; L5a for the cap. Width and height default per kind | SEAT-16 |
+| `updateVenueItem` | `PATCH …/seating/venue-items/{itemId}` (merge patch) | E · W | 200 `VenueItem` | 409 `stale-version` | Move, resize, relabel (`"label": null` clears it); `@Version` only | SEAT-15, SEAT-16 |
+| `deleteVenueItem` | `DELETE …/seating/venue-items/{itemId}` | E · W | 204 | — | | SEAT-16 |
 | `assignSeat` | `POST …/seating/assignments` | E · W | 201 `Assignment` | 409 `guest-not-attending` (SEAT-7); 409 `capacity-exceeded` (SEAT-5); 409 `guest-already-seated` (SEAT-4) | L2 `FOR SHARE` → L4 `FOR SHARE` → L6 → count → L7 insert (CONC §2, LLD §6.5). No version. A guest that moved household between the unlocked read and L4 re-runs the transaction (`ConcurrentMoveDetected`, LLD §7.2; after 3 attempts 503 `temporarily-unavailable`), *as built in slice 7.8* | SEAT-3…6, US-06 |
 | `moveSeat` | `PUT …/seating/assignments/{guestId}` | E · W | 200 `Assignment` | 409 `seat-changed` (`fromTableId` no longer true); 409 `capacity-exceeded`; 409 `guest-not-attending` | As assign, L6 on the destination only, conditional update `WHERE table_id = :from` (CONC §4) | SEAT-3, SEAT-5, US-06 |
 | `unassignSeat` | `DELETE …/seating/assignments/{guestId}` | E · W | 204 (also when not seated) | — | L7 delete; resolves a D-15 flag (there is no "dismiss", LLD §3.5) | SEAT-3, SEAT-7 |
 
 ```ts
-type SeatingPlan = { planId: UUID | null; tables: SeatingTable[];
-                     guests: SeatingGuest[] /* attending or seated guests; others aren't placeable */ };
-type SeatingTable = { id: UUID; name: string; capacity: number; shape: 'ROUND' | 'RECT'; posX: number; posY: number;
+type SeatingPlan = { planId: UUID | null; defaultTableCapacity: number /* 10 before the plan exists */;
+                     planVersion: number /* 0 before the plan exists */; tables: SeatingTable[] /* by number */;
+                     guests: SeatingGuest[] /* attending or seated guests; others aren't placeable */;
+                     venueItems: VenueItem[] };
+type SeatingTable = { id: UUID; number: number /* 1–9999, unique per plan, D-98 */;
+                      name: string /* effective: custom, or automatic (D-97) */;
+                      nameSource: 'CUSTOM' | 'GROUPS' | 'NUMBER'; nameGroups: string[];
+                      capacity: number; shape: 'ROUND' | 'RECT'; posX: number; posY: number; coupleTable: boolean;
                       seatsTaken: number; version: number; assignments: Assignment[] };
-type Assignment = { guestId: UUID; tableId: UUID; takesSeat: boolean; needsAttention: boolean;
+type Assignment = { guestId: UUID; tableId: UUID; tableNumber: number; takesSeat: boolean; needsAttention: boolean;
                     attentionReason: 'DECLINED' | null; attentionSince: Instant | null };
 type SeatingGuest = { guestId: UUID; firstName: string; lastName: string | null; householdId: UUID;
                       householdName: string; ageGroup: AgeGroup; needsSeat: boolean;
-                      rsvpStatus: 'ATTENDING' | 'DECLINED' | 'NO_ANSWER'; tableId: UUID | null; tags: TagRef[] };
-type AttentionItem = { guestId: UUID; tableId: UUID; reason: 'DECLINED'; since: Instant;
-                       guestName: PersonName; tableName: string };   // G-8
-type CreateTableRequest = { name: string; capacity: number; shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number };
-type UpdateTableRequest = Partial<CreateTableRequest> & { version: number };   // merge patch
+                      rsvpStatus: 'ATTENDING' | 'DECLINED' | 'NO_ANSWER'; tableId: UUID | null;
+                      tableNumber: number | null; tags: TagRef[] };
+type AttentionItem = { guestId: UUID; tableId: UUID; tableNumber: number; reason: 'DECLINED'; since: Instant;
+                       guestName: PersonName; tableName: string };   // G-8, D-98
+type CreateTableRequest = { name?: string | null /* absent or null = automatic */; capacity: number;
+                            shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number;
+                            number?: number /* absent = smallest free */; coupleTable?: boolean };
+type UpdateTableRequest = { name?: string | null /* null = reset to automatic */; number?: number; capacity?: number;
+                            shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number; coupleTable?: boolean;
+                            version: number };   // merge patch
+type SeatingPlanSettings = { planId: UUID; defaultTableCapacity: number; version: number };
+type UpdateSeatingPlanRequest = { defaultTableCapacity?: number; version: number };   // merge patch
+type TableSuggestion = { tableCapacity: number; attendingGuests: number; awaitingGuests: number;
+                         expectedGuests: number /* attending + awaiting */; suggestedTables: number;
+                         suggestedTablesForAttending: number; existingTables: number; existingSeats: number;
+                         seatsTaken: number; additionalTablesNeeded: number };
+type CreateTablesRequest = { rows: { count: number; capacity: number; shape?: 'ROUND' | 'RECT' }[] };
+type SeatingTableList = { tables: SeatingTable[] };
+type DeleteEmptyTablesRequest = { tableIds: UUID[] };
+type CreateTablesFromHouseholdsRequest = { householdIds: UUID[]; capacity?: number; shape?: 'ROUND' | 'RECT' };
+type CreateTablesFromTagRequest = { tagId: UUID; capacity?: number; shape?: 'ROUND' | 'RECT' };
+type GroupTablesResult = { tables: SeatingTable[]; seatedGuestIds: UUID[]; skippedNotAttending: number;
+                           skippedAlreadySeated: number };
+type RenumberTablesRequest = { readingDirection?: 'LTR' | 'RTL'; rowTolerance?: number /* default 100 */ };
+type TableNumberList = { tables: { id: UUID; number: number; version: number }[] };
+type VenueItemKind = 'DANCE_FLOOR' | 'STAGE' | 'BAR' | 'ENTRANCE';
+type VenueItem = { id: UUID; kind: VenueItemKind; label: string | null; posX: number; posY: number;
+                   width: number; height: number; version: number };
+type CreateVenueItemRequest = { kind: VenueItemKind; label?: string; posX?: number; posY?: number;
+                                width?: number; height?: number };
+type UpdateVenueItemRequest = Partial<CreateVenueItemRequest> & { label?: string | null; version: number };
 type AssignSeatRequest = { guestId: UUID; tableId: UUID };
 type MoveSeatRequest = { tableId: UUID; fromTableId: UUID };
 ```
-Validation (DBD §4.5): `name` 1–50 (unique per plan, case-insensitive → `name-taken`, through the unique index `(wedding_id, plan_id, lower(name))` in the seating migration V10, D-46), `capacity` 1–30, `posX`/`posY` −100,000…100,000; `tableId ≠ fromTableId`. SEAT-10 (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+Validation (DBD §4.5): `name` 1–50 when given (names may repeat since D-97; V13 dropped D-46's index), `number` 1–9,999, `capacity` and `defaultTableCapacity` 1–30, `posX`/`posY` −100,000…100,000, venue-item `width`/`height` 10–5,000 and `label` ≤ 50, `rowTolerance` 0–10,000; inventory `rows` 1–10 with `count` 1–150; `tableIds` 1–150 and `householdIds` 1–100, distinct; at most 150 tables and 30 venue items per plan (400 `LIMIT_REACHED`); `tableId ≠ fromTableId`. SEAT-10's CSV (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+
+**Seating v2 (D-95…D-99, V13).**
+- **Numbers are visible everywhere (D-98).** Every response that returns a table carries `number`, and every seat reference carries it next to the table id: `Assignment.tableNumber`, `SeatingGuest.tableNumber`, `AttentionItem.tableNumber` and the guest list's `GuestListItem.tableNumber` (the `SEATING` facet badge's ref, §B4), so the SPA never needs an extra lookup. The guest-list export's `table` column is "Table <number> · <name>" (§B5).
+- **Automatic names (D-97)** are computed on every read from the seated guests' households, and from the tag a table was created from (`group_tag_id`, with its index when the group was split): one group "Cohen", two "Cohen & Levi", more "Cohen, Levi +2"; an empty table without a group is "Table <number>" with `nameSource: 'NUMBER'`, which the SPA localizes. Nothing is written when guests move, so moves take no extra lock and no table's version changes. `nameGroups` lets the SPA re-join the labels in the user's language.
+- **Group seating (D-96)** seats only guests who are attending and not seated yet; the others are counted in `skippedNotAttending`/`skippedAlreadySeated`. Packing is first-fit decreasing by seats needed; a household larger than the table size but ≤ 30 gets a table of its own sized to it. A concurrent `assignSeat` of one of the guests that commits first makes the whole request fail with `guest-already-seated` (all or nothing); a retry leaves that guest out.
+- **Action endpoints answer 200** (`createTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `renumberTables`) like the other `POST …/<action>` operations (`moveGuests`, `bulkTagGuests`): they return a result for several resources, so there is no single `Location`.
 
 ### B10. UX gap additions (G-1…G-8)
 The UX design ([UX.md §13](../ux/UX.md#13-api-gaps-found-by-the-ux-design)) found eight places where the screens need more than this API returned. They are closed here, before the slices that use them, by the types and rows marked "G-n" in §B4–§B9. Every change is additive under §A15 (new fields, new operations, new filter values), with one exception: the `q` parameter is removed from three `GET` lists before any of them exists in `contracts/openapi.yaml` (G-4), so no deployed client is affected. None needs a migration.

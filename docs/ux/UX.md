@@ -267,15 +267,20 @@ Covered in §6.5–6.6; export is also on the read-only banner for E+.
 
 ### 6.10 Seating (`/weddings/:wid/seating`) — [wireframe](wireframes/seating.svg)
 - **Layout (≥ 1024 px, canvas view):** a side panel (inline-start) with **Unseated** attending guests (search, tag filter, grouped by household with a "Seat household together…" action that opens the same table menu for all members), a **Needs attention** section (D-15), and the canvas with tables. A header shows "142 of 160 attending guests seated · 150 / 170 seats".
-- **Table card:** name, "7 / 10" seats taken (`seatsTaken` / `capacity`), shape (round/rect outline), guest chips inside (name + age icon; infants without a seat show "no seat"). Full tables get a "Full" label and the warning border.
+- **Table card:** the **number** as the primary, large label (D-98: "numbers needs to be visible to owners. they need to know which table seats on the map"), readable at the default zoom and in print; the name below it as the secondary label; "7 / 10" seats taken (`seatsTaken` / `capacity`), shape (round/rect outline), guest chips inside (name + age icon; infants without a seat show "no seat"). Full tables get a "Full" label and the warning border. The couple's table (`coupleTable`) carries a heart icon and "Couple's table" (D-99).
 - **Assign / move / unassign:** drag-and-drop, pick-and-place, or the keyboard menu (ACCESSIBILITY_AND_I18N §2.7). Flow and errors: §10.5.
-- **Tables:** "Add table" dialog (name 1–50 unique per plan ignoring case, capacity 1–30, shape); new tables appear at the next free grid spot (`posX`/`posY` sent). Edit via the table's menu (name, capacity, shape); lowering capacity below the seated count → field error from 409 `capacity-below-assigned` ("7 guests are seated here. Move some first or keep capacity at 7 or more."). Delete table: "Its 7 guests will become unseated."
+- **Tables:** "Add table" dialog (name optional, 1–50, may repeat; number optional, 1–9,999, the next free one by default; capacity 1–30, default the plan's table size; shape; "This is the couple's table"); new tables appear at the next free grid spot (`posX`/`posY` sent). Edit via the table's menu (name, number, capacity, shape, couple's table); a taken number → field error from 409 `table-number-taken` ("Table 12 already exists. Pick another number, or renumber by position."); a second couple's table → 409 `couple-table-exists` ("Table 1 is already the couple's table."); lowering capacity below the seated count → field error from 409 `capacity-below-assigned` ("7 guests are seated here. Move some first or keep capacity at 7 or more."). Delete table: "Its 7 guests will become unseated."
+- **Venue setup (D-95, `/seating/setup`, also offered by the empty state).** Step 1, "Your hall's tables": the default table size (`updateSeatingPlan`) and rows of count × capacity × shape ("25 round tables of 12", "+ Add row", "1 rectangular table of 24"); a live total ("26 tables · 324 seats"). Step 2, the **suggestion** (`getTableSuggestion` with the default size): "You expect 290 guests (240 attending, 50 haven't answered). At 12 per table that's 25 tables. Your hall has 324 seats." When the inventory has fewer seats than expected guests the line turns to a warning ("34 seats short: add 3 tables of 12"). "Create tables" → `createTables`. Later the same screen shows the current inventory grouped by capacity and shape, with "Add more" (appends rows) and "Remove empty tables" (picks empty tables of that kind, highest numbers first → `deleteEmptyTables`; 409 `table-not-empty` names the tables that filled up meanwhile and removes none).
+- **A table from a group (D-96).** In the unseated panel, each household group has "New table for this household", a multi-select "New table for selected households", and the tag filter has "New table(s) for <tag>". The confirm dialog says what happens: "Seats 12 attending guests of School friends at 2 new tables of 10 (School friends 1, 2). 3 haven't said yes and aren't seated." Result toast: "2 tables created, 12 guests seated." Errors: `no-guests-to-seat` ("Nobody in School friends is attending and unseated."), `household-too-large` ("The Cohens need 31 seats, more than any table (30). Seat them by hand across two tables."), `guest-already-seated` (someone seated one of them meanwhile: refetch, "Someone just seated a guest of this group. Try again.").
+- **Automatic names (D-97).** A table without a custom name shows the groups seated there ("Cohen & Levi", "School friends 1 & Cohen", "Cohen, Levi +2"), joined in the user's language from `nameGroups` (Hebrew "כהן ולוי"); an empty table shows only its number ("Table 7" / "שולחן 7"). The name dialog says "Named automatically after who sits here" with a text field; typing a name fixes it; "Use automatic name" (`"name": null`) resets it.
+- **Numbers (D-98).** Everywhere else a table is referenced it reads "Table <number> · <name>": the guest list's seating column and facet badge (`tableNumber`, `tableName`), the needs-attention list (`tableNumber`), the "Seat at… / Move to…" menus (sorted by number) and the CSV export. "Renumber by position" (toolbar, with a confirm: "Number the tables 1–26 from the top, reading right to left?") calls `renumberTables` with `readingDirection` from the UI language (`RTL` for Hebrew, `LTR` for English); the map itself is never mirrored, only the reading order follows the language.
+- **Floor map (D-99).** "Edit layout" switches the canvas to layout mode: tables and venue items are dragged freely and snap to a 20-unit grid; each drop saves the position (`updateTable`/`updateVenueItem` with `posX`/`posY` and `version`; `stale-version` snaps it back and refetches). **Keyboard alternative:** Tab selects a table or item (focus ring), the arrow keys move it one grid step (Shift + arrow: 10 steps), Enter or leaving the item saves, Escape cancels the move; every move is announced ("Table 12 moved to row 3, column 5"). The "Add venue item" menu places a dance floor, stage, bar or entrance at the centre of the view (`createVenueItem`); an item's menu edits the label and size or removes it. Items are drawn behind tables, labelled (their label or the kind's name), and are not drop targets. **RTL:** the map is a picture of the hall, so it is never mirrored in Hebrew; only the panels, toolbars and text follow the reading direction.
 - **Needs attention** (`listSeatingAttention`, names joined client-side from the already loaded `getSeatingPlan` by `guestId`/`tableId`): "Dan Levi declined on 5 June but is still seated at Table 4." Actions: "Unseat" (`unassignSeat`, resolves it) or "Keep for now" (does nothing server-side; the text explains the flag clears automatically if Dan says yes again). There is no dismiss (API.md §B9).
 - **List view** (`?view=list`; the only view below 1024 px and the screen-reader-friendly view at any size): tables as sections with their guests; each guest has the "Seat at… / Move to… / Unseat" menu (editable from 768 px, view-only below, PRD §6).
 - **Guests who can't be placed:** `SeatingGuest` includes only attending or seated guests; the panel footer says "Guests appear here once they've said yes."
-- **Print** (SEAT-10, should): `/seating/print` renders tables and names in a print stylesheet.
+- **Print** (SEAT-17, D-99; the printable half of SEAT-10): `/seating/print` renders the floor map in a print stylesheet: venue items, every table with its number as the large label and its name and capacity underneath, fitted to one landscape page; a second page lists the tables by number with their guests. Black on white, no colour-only meaning; not mirrored in Hebrew.
 - **Polling:** every 10 s, paused during a drag and while a menu is open; a change by another user that affects the table under focus is announced politely ("Table 4 was updated by someone else").
-- VIEWER and read-only: canvas without drag, menus or "Add table".
+- VIEWER and read-only: canvas without drag, menus, "Add table", venue setup, layout mode or "Renumber"; print stays available.
 
 ### 6.11 Settings: details, meal options, tags (`/weddings/:wid/settings`)
 - **Details:** the create form's fields, edited with `updateWedding` (merge patch with `version`). Changing `eventDate`, `timeZone` or `rsvpDeadline` shows an inline note: "Guests' deadline and the archive date will follow the new values." The fields include "Your contact email" (slice 7.9, D-85; optional, also on create step 2 "Details for guests"): an `email` input, `dir="ltr"`, with the help text "Optional. When guests reply to their invitation or RSVP confirmation email, the reply comes to this address. It isn't shown on the guests' RSVP page." Client-side check `INVALID_EMAIL` with the server's rule; emptying it clears it (`null`).
@@ -569,34 +574,47 @@ Token storage (D-90): the token is never written to `sessionStorage`, `localStor
 
 `stale-rsvp` handling (RSVP-6, US-05): the refetched `RsvpPage` becomes the form; for each member where the guest had typed something different, the card shows "Your unsaved choice: Yes, Fish" with "Use my choice". A member who disappeared (moved by the couple) is shown as "No longer part of this invitation". The banner says "Someone else in your household just saved answers. Please check and send again."
 
-### 10.5 Seating (J6, SEAT-3…9, D-15)
+### 10.5 Seating (J6, SEAT-3…9, SEAT-11…17, D-15, D-95…D-99)
 ```mermaid
 flowchart TD
     A["Seating page: getSeatingPlan"] --> B{"Any tables?"}
-    B -- "No" --> C["Empty state: Add your first table"]
-    C --> D["createTable: name, capacity, shape"]
-    D -- "409 name-taken" --> D
-    D --> E["Canvas or list with unseated panel"]
+    B -- "No" --> S["Empty state: Set up your hall, or Add a table"]
+    S --> W["Venue setup: default size (updateSeatingPlan), rows count x capacity x shape"]
+    W --> SG["Suggestion: getTableSuggestion, seats vs expected guests"]
+    SG --> CT["createTables: numbered, automatic names"]
+    S --> D["createTable: capacity, shape, optional name and number"]
+    D -- "409 table-number-taken" --> D
+    CT --> E["Canvas or list with unseated panel"]
+    D --> E
     B -- "Yes" --> E
+    E --> GR{"Seat a whole group?"}
+    GR -- "Household(s) or tag" --> GT["createTablesFromHouseholds or createTablesFromTag"]
+    GT -- "409 no-guests-to-seat, household-too-large, guest-already-seated" --> GE["Explain, refetch plan"]
+    GT -- "200" --> E
     E --> F{"How does the user place a guest?"}
     F -- "Drag and drop" --> G["Drop chip on table"]
     F -- "Pick and place" --> G
-    F -- "Keyboard menu: Seat at" --> G
+    F -- "Keyboard menu: Seat at Table N" --> G
     G --> H{"Guest already seated?"}
     H -- "No" --> I["assignSeat"]
     H -- "Yes" --> J["moveSeat with fromTableId"]
-    I --> K["Optimistic: chip shown at table"]
+    I --> K["Optimistic: chip shown at table, automatic name follows"]
     J --> K
     K --> L{"Response"}
-    L -- "201 or 200" --> M["Announce: seated, seats taken"]
+    L -- "201 or 200" --> M["Announce: seated at Table N, seats taken"]
     L -- "409 capacity-exceeded, guest-already-seated, guest-not-attending, seat-changed, stale-version" --> N["Snap back, explain, refetch plan"]
     L -- "503 after one retry" --> N
+    E --> LY["Edit layout: drag or arrow keys, grid snap"]
+    LY --> LP["updateTable or updateVenueItem with posX, posY, version"]
+    LP -- "409 stale-version" --> N
+    LY --> RN["Renumber by position: renumberTables, LTR or RTL"]
+    E --> PR["Print: map with numbers and names"]
     M --> O["Poll every 10 s, paused while dragging"]
     O --> P{"Seated guest declined?"}
     P -- "Yes" --> Q["Needs attention list: Unseat or keep for now"]
     Q --> R["unassignSeat resolves the flag"]
 ```
-Optimistic seating is used because assignments are small, frequent and their failures are specific and explainable; every rejection rolls back the chip and refetches the plan, so the UI never shows a seat the server didn't accept for more than one round trip.
+Optimistic seating is used because assignments are small, frequent and their failures are specific and explainable; every rejection rolls back the chip and refetches the plan, so the UI never shows a seat the server didn't accept for more than one round trip. Group seating and the inventory are not optimistic: they create several tables at once, so the UI waits for the response (a progress state on the button) and then refetches.
 
 ### 10.6 Co-owner invite acceptance across login (IAM-6, D-26, API.md §B2)
 ```mermaid

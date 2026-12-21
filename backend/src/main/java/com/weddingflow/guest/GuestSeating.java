@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import com.weddingflow.shared.GuestId;
@@ -32,7 +33,40 @@ public interface GuestSeating {
     /** The listed guests that exist, with their household and tags, for the seating plan and its attention list. */
     Map<GuestId, SeatingGuest> seatingGuests(WeddingId wedding, Collection<GuestId> guests);
 
+    /**
+     * Seating v2, "create tables from a group" (D-96; CONCURRENCY §4a step 1): the live (not
+     * erased) members of the listed households, unlocked, by household. Every listed household of
+     * the wedding gets an entry, possibly empty; one that isn't the wedding's is absent.
+     */
+    Map<HouseholdId, List<GuestId>> householdMembers(WeddingId wedding, Collection<HouseholdId> households);
+
+    /**
+     * D-96: the tag's name and its live guests with their households, unlocked. Empty when the
+     * wedding has no such tag.
+     */
+    Optional<TaggedGuests> taggedGuests(WeddingId wedding, UUID tag);
+
+    /**
+     * CONCURRENCY §4a step 3: L4 {@code FOR SHARE} on every listed guest in ascending id order (D-29),
+     * then each one's household and {@code needs_seat}. Requires an open transaction
+     * ({@code MANDATORY}). Guests that are gone are absent.
+     */
+    Map<GuestId, SeatRequirement> lockSeatRequirements(WeddingId wedding, Collection<GuestId> guests);
+
+    /** The listed tags' current names; tags that are gone are absent (D-97 automatic names). */
+    Map<UUID, String> tagNames(WeddingId wedding, Collection<UUID> tags);
+
+    /** Every live guest who takes a seat (D-19), unlocked: the table suggestion's head count (D-95). */
+    Set<GuestId> seatTakingGuestIds(WeddingId wedding);
+
     record SeatRequirement(GuestId guest, HouseholdId household, boolean needsSeat) {
+    }
+
+    record TaggedGuests(String tagName, Map<GuestId, HouseholdId> guests) {
+
+        public TaggedGuests {
+            guests = Map.copyOf(guests);
+        }
     }
 
     /** A guest as the seating canvas shows them (API.md §B9 {@code SeatingGuest}). PII: never logged. */

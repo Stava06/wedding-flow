@@ -92,12 +92,12 @@ Three ways to do every seating action, all hitting the same API (`assignSeat`, `
 1. **Drag-and-drop** (pointer, ≥ 1024 px): drag a guest chip from the unseated panel or from a table onto a table.
 2. **Pick-and-place, single pointer without dragging** (2.5.7): tap/click a guest to pick it (chip shows "Picked"), then tap/click a table or "Unseat". Works on tablets and with switch or voice control.
 3. **Keyboard / screen reader:**
-   - Guest chips and tables are focusable buttons in a logical order (unseated panel, then tables by name), **not** spatial order.
+   - Guest chips and tables are focusable buttons in a logical order (unseated panel, then tables by number, D-98), **not** spatial order.
    - On a guest: `Enter`/`Space` opens the "Seat at…" menu listing tables with free seats ("Table 4, 3 of 10 free"); full tables are listed as unavailable with the reason. Choosing one assigns; for a seated guest the menu offers "Move to…" and "Unseat".
    - The library's keyboard DnD (if option A of DESIGN_TOKENS §10 is chosen) is offered too, but the menu is the primary path, because it doesn't require knowing the canvas layout.
    - Every result is announced politely: "Ruth Levi seated at Table 4. 7 of 10 seats taken." Rejections are announced assertively with the reason: "Table 4 is full. Ruth Levi was not seated."
-- Moving a **table** on the canvas: drag, or focus the table and use arrow keys (8 px steps, Shift = 40 px); the new position saves after 600 ms of no movement. The list view doesn't need positions.
-- The canvas region is a `role="group"` with a label and instructions ("Tables are listed by name. Press Enter on a guest to seat them."); it is not `role="application"`, so screen-reader browse mode still works.
+- Moving a **table** on the canvas: drag, or focus the table and use arrow keys (8 px steps, Shift = 40 px); the new position saves after 600 ms of no movement. The list view doesn't need positions. Venue items (dance floor, stage, bar, entrance; D-99) move the same way, and the map is not mirrored in RTL (UX §6.10).
+- The canvas region is a `role="group"` with a label and instructions ("Tables are listed by number. Press Enter on a guest to seat them."); it is not `role="application"`, so screen-reader browse mode still works.
 - Snap-back of a rejected drop animates with `motion.duration.slow`, instant under reduced motion.
 
 ### 2.8 RSVP form (mobile-first)

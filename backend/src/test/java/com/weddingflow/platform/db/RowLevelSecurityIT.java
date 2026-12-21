@@ -61,7 +61,7 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
             "guest.household", "guest.guest", "guest.tag", "guest.guest_tag", "guest.import_batch",
             "invitation.invitation", "invitation.rsvp_submission", "invitation.rsvp_response",
             "seating.seating_plan", "seating.seating_table", "seating.seat_assignment",
-            "notification.email_message", "notification.email_attempt", "platform.idempotency_key", "audit.audit_entry");
+            "seating.venue_item", "notification.email_message", "notification.email_attempt", "platform.idempotency_key", "audit.audit_entry");
 
     @Autowired
     MockMvc mvc;
@@ -330,6 +330,8 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
         attendance.answer(guest, RsvpStatus.ATTENDING);
         assertThat(api.postJson(owner, seating + "/assignments", Map.of("guestId", guest, "tableId", table)).status())
                 .isLessThan(300);
+        assertThat(api.postJson(owner, seating + "/venue-items", Map.of("kind", "DANCE_FLOOR")).status())
+                .isEqualTo(201);
         return wedding;
     }
 

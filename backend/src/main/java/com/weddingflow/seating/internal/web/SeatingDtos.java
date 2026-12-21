@@ -9,14 +9,22 @@ import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 
 import com.weddingflow.guest.AgeGroup;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
+import com.weddingflow.seating.internal.app.GroupSeatingService.GroupResult;
 import com.weddingflow.seating.internal.app.RsvpStatus;
 import com.weddingflow.seating.internal.app.SeatingPlanService.AttentionView;
 import com.weddingflow.seating.internal.app.SeatingPlanService.GuestView;
+import com.weddingflow.seating.internal.app.SeatingPlanService.PlanSettings;
 import com.weddingflow.seating.internal.app.SeatingPlanService.PlanView;
 import com.weddingflow.seating.internal.app.SeatingPlanService.TableView;
+import com.weddingflow.seating.internal.app.TableService.NumberView;
+import com.weddingflow.seating.internal.app.TableSuggestionService.Suggestion;
+import com.weddingflow.seating.internal.domain.TableNames;
+import com.weddingflow.seating.internal.domain.TableOrdering.ReadingDirection;
 import com.weddingflow.seating.internal.domain.TableShape;
+import com.weddingflow.seating.internal.domain.VenueItemKind;
 import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
+import com.weddingflow.seating.internal.persistence.SeatingSql.VenueItemRow;
 
 /** Request and response bodies of API.md §B9. */
 final class SeatingDtos {
@@ -30,26 +38,68 @@ final class SeatingDtos {
     @Schema(name = "SeatingPlan")
     record SeatingPlanResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
-                    description = "null until the first table is created (SEAT-1)") UUID planId,
-            @Schema(requiredMode = RequiredMode.REQUIRED) List<SeatingTableResponse> tables,
+                    description = "null until the first table, venue item or settings change (SEAT-1)") UUID planId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30",
+                    description = "The default table size (D-95); 10 before the plan exists")
+            int defaultTableCapacity,
             @Schema(requiredMode = RequiredMode.REQUIRED,
-                    description = "Attending or seated guests; the others aren't placeable") List<SeatingGuestResponse> guests) {
+                    description = "The plan's version, for updateSeatingPlan; 0 before the plan exists")
+            long planVersion,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "By number (D-98)")
+            List<SeatingTableResponse> tables,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Attending or seated guests; the others aren't placeable") List<SeatingGuestResponse> guests,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Fixed items of the hall (D-99)")
+            List<VenueItemResponse> venueItems) {
 
         static SeatingPlanResponse of(PlanView plan) {
-            return new SeatingPlanResponse(plan.planId().orElse(null),
+            return new SeatingPlanResponse(plan.settings().planId().orElse(null),
+                    plan.settings().defaultTableCapacity(), plan.settings().version(),
                     plan.tables().stream().map(SeatingTableResponse::of).toList(),
-                    plan.guests().stream().map(SeatingGuestResponse::of).toList());
+                    plan.guests().stream().map(SeatingGuestResponse::of).toList(),
+                    plan.venueItems().stream().map(VenueItemResponse::of).toList());
         }
+    }
+
+    @Schema(name = "SeatingPlanSettings")
+    record SeatingPlanSettingsResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, format = "uuid") UUID planId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30") int defaultTableCapacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+
+        static SeatingPlanSettingsResponse of(PlanSettings settings) {
+            return new SeatingPlanSettingsResponse(settings.planId().orElseThrow(), settings.defaultTableCapacity(),
+                    settings.version());
+        }
+    }
+
+    @Schema(name = "UpdateSeatingPlanRequest")
+    record UpdateSeatingPlanRequest(
+            @Schema(minimum = "1", maximum = "30") Integer defaultTableCapacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The plan's version (planVersion); 0 before the plan exists") long version) {
     }
 
     @Schema(name = "SeatingTable")
     record SeatingTableResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
-            @Schema(requiredMode = RequiredMode.REQUIRED) String name,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "9999",
+                    description = "Unique per plan; the table's identity on the chart (D-98)") int number,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The effective name: the custom one, or the automatic one (D-97)") String name,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "CUSTOM: typed by the couple. GROUPS: after the groups seated there (nameGroups). "
+                            + "NUMBER: nobody seated and no group; name is \"Table <number>\", which the SPA localizes")
+            TableNames.Source nameSource,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Group labels in display order when nameSource is GROUPS, else empty; "
+                            + "name joins them as \"A\", \"A & B\" or \"A, B +N\"") List<String> nameGroups,
             @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30") int capacity,
             @Schema(requiredMode = RequiredMode.REQUIRED) TableShape shape,
             @Schema(requiredMode = RequiredMode.REQUIRED) int posX,
             @Schema(requiredMode = RequiredMode.REQUIRED) int posY,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The couple's table (D-99); at most one")
+            boolean coupleTable,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "Seat-taking guests at the table, flagged ones included (SEAT-5, D-15, D-19)")
             int seatsTaken,
@@ -58,15 +108,167 @@ final class SeatingDtos {
 
         static SeatingTableResponse of(TableView view) {
             TableRow t = view.table();
-            return new SeatingTableResponse(t.id(), t.name(), t.capacity(), t.shape(), t.posX(), t.posY(),
-                    t.seatsTaken(), t.version(), view.assignments().stream().map(AssignmentResponse::of).toList());
+            TableNames.Name name = view.name();
+            return new SeatingTableResponse(t.id(), t.number(), name.display(), name.source(), name.groups(),
+                    t.capacity(), t.shape(), t.posX(), t.posY(), t.coupleTable(), t.seatsTaken(), t.version(),
+                    view.assignments().stream().map(AssignmentResponse::of).toList());
         }
+    }
+
+    @Schema(name = "SeatingTableList")
+    record SeatingTableListResponse(@Schema(requiredMode = RequiredMode.REQUIRED) List<SeatingTableResponse> tables) {
+
+        static SeatingTableListResponse of(List<TableView> views) {
+            return new SeatingTableListResponse(views.stream().map(SeatingTableResponse::of).toList());
+        }
+    }
+
+    @Schema(name = "InventoryRow")
+    record InventoryRowRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "150") Integer count,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30") Integer capacity,
+            @Schema(defaultValue = "ROUND") TableShape shape) {
+    }
+
+    @Schema(name = "CreateTablesRequest")
+    record CreateTablesRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–10 rows of count × capacity × shape (D-95)")
+            List<InventoryRowRequest> rows) {
+    }
+
+    @Schema(name = "DeleteEmptyTablesRequest")
+    record DeleteEmptyTablesRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–150 distinct ids; all must be empty")
+            List<UUID> tableIds) {
+    }
+
+    @Schema(name = "CreateTablesFromHouseholdsRequest")
+    record CreateTablesFromHouseholdsRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–100 distinct households")
+            List<UUID> householdIds,
+            @Schema(minimum = "1", maximum = "30", description = "Default: the plan's defaultTableCapacity")
+            Integer capacity,
+            @Schema(defaultValue = "ROUND") TableShape shape) {
+    }
+
+    @Schema(name = "CreateTablesFromTagRequest")
+    record CreateTablesFromTagRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID tagId,
+            @Schema(minimum = "1", maximum = "30", description = "Default: the plan's defaultTableCapacity")
+            Integer capacity,
+            @Schema(defaultValue = "ROUND") TableShape shape) {
+    }
+
+    @Schema(name = "GroupTablesResult")
+    record GroupTablesResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The new tables, by number")
+            List<SeatingTableResponse> tables,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<UUID> seatedGuestIds,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Group members without an attending answer")
+            int skippedNotAttending,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Group members who already had a seat")
+            int skippedAlreadySeated) {
+
+        static GroupTablesResponse of(GroupResult result) {
+            return new GroupTablesResponse(result.tables().stream().map(SeatingTableResponse::of).toList(),
+                    result.seatedGuestIds(), result.skippedNotAttending(), result.skippedAlreadySeated());
+        }
+    }
+
+    @Schema(name = "RenumberTablesRequest")
+    record RenumberTablesRequest(
+            @Schema(defaultValue = "LTR", description = "Within a row: LTR left to right, RTL right to left. "
+                    + "The map is never mirrored; the SPA sends RTL for Hebrew") ReadingDirection readingDirection,
+            @Schema(minimum = "0", maximum = "10000", defaultValue = "100",
+                    description = "Canvas units: a table more than this below its row's first table starts a new row")
+            Integer rowTolerance) {
+    }
+
+    @Schema(name = "TableNumber")
+    record TableNumberResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+                               @Schema(requiredMode = RequiredMode.REQUIRED) int number,
+                               @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+
+        static TableNumberResponse of(NumberView view) {
+            return new TableNumberResponse(view.id(), view.number(), view.version());
+        }
+    }
+
+    @Schema(name = "TableNumberList")
+    record TableNumberListResponse(@Schema(requiredMode = RequiredMode.REQUIRED) List<TableNumberResponse> tables) {
+    }
+
+    @Schema(name = "TableSuggestion")
+    record TableSuggestionResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) int tableCapacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Seat-taking guests attending (D-19)")
+            int attendingGuests,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Seat-taking guests without an answer yet")
+            int awaitingGuests,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "attending + awaiting")
+            int expectedGuests,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "ceil(expectedGuests / tableCapacity)")
+            int suggestedTables,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "ceil(attendingGuests / tableCapacity)")
+            int suggestedTablesForAttending,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int existingTables,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The sum of the tables' capacities")
+            int existingSeats,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int seatsTaken,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "ceil(max(0, expectedGuests - existingSeats) / tableCapacity)")
+            int additionalTablesNeeded) {
+
+        static TableSuggestionResponse of(Suggestion s) {
+            return new TableSuggestionResponse(s.tableCapacity(), s.attendingGuests(), s.awaitingGuests(),
+                    s.expectedGuests(), s.suggestedTables(), s.suggestedTablesForAttending(), s.existingTables(),
+                    s.existingSeats(), s.seatsTaken(), s.additionalTablesNeeded());
+        }
+    }
+
+    @Schema(name = "VenueItem")
+    record VenueItemResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) VenueItemKind kind,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String label,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int posX,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int posY,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "10", maximum = "5000") int width,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "10", maximum = "5000") int height,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+
+        static VenueItemResponse of(VenueItemRow i) {
+            return new VenueItemResponse(i.id(), i.kind(), i.label(), i.posX(), i.posY(), i.width(), i.height(),
+                    i.version());
+        }
+    }
+
+    @Schema(name = "CreateVenueItemRequest")
+    record CreateVenueItemRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED) VenueItemKind kind,
+            @Schema(maxLength = 50, description = "Optional; blank means none") String label,
+            @Schema(minimum = "-100000", maximum = "100000", defaultValue = "0") Integer posX,
+            @Schema(minimum = "-100000", maximum = "100000", defaultValue = "0") Integer posY,
+            @Schema(minimum = "10", maximum = "5000", description = "Default per kind") Integer width,
+            @Schema(minimum = "10", maximum = "5000", description = "Default per kind") Integer height) {
+    }
+
+    @Schema(name = "UpdateVenueItemRequest")
+    record UpdateVenueItemRequest(
+            VenueItemKind kind,
+            @Schema(maxLength = 50, types = {"string", "null"}, description = "null clears it") String label,
+            @Schema(minimum = "-100000", maximum = "100000") Integer posX,
+            @Schema(minimum = "-100000", maximum = "100000") Integer posY,
+            @Schema(minimum = "10", maximum = "5000") Integer width,
+            @Schema(minimum = "10", maximum = "5000") Integer height,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 
     @Schema(name = "Assignment")
     record AssignmentResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The table's number (D-98)") int tableNumber,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "Counts toward the table's capacity (an infant only with needsSeat, D-19)")
             boolean takesSeat,
@@ -78,7 +280,7 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant attentionSince) {
 
         static AssignmentResponse of(AssignmentRow a) {
-            return new AssignmentResponse(a.guestId(), a.tableId(), a.takesSeat(), a.needsAttention(),
+            return new AssignmentResponse(a.guestId(), a.tableId(), a.tableNumber(), a.takesSeat(), a.needsAttention(),
                     a.attentionReason(), a.attentionSince());
         }
     }
@@ -94,13 +296,15 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) boolean needsSeat,
             @Schema(requiredMode = RequiredMode.REQUIRED) RsvpStatus rsvpStatus,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, format = "int32",
+                    description = "The seat's table number (D-98)") Integer tableNumber,
             @Schema(requiredMode = RequiredMode.REQUIRED) List<TagRefResponse> tags) {
 
         static SeatingGuestResponse of(GuestView view) {
             SeatingGuest g = view.guest();
             return new SeatingGuestResponse(g.id().value(), g.firstName(), g.lastName().orElse(null),
                     g.householdId().value(), g.householdName(), g.ageGroup(), g.needsSeat(), view.rsvpStatus(),
-                    view.tableId().orElse(null),
+                    view.tableId().orElse(null), view.tableNumber().orElse(null),
                     g.tags().stream().map(t -> new TagRefResponse(t.id(), t.name())).toList());
         }
     }
@@ -122,35 +326,47 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) AttentionReason reason,
             @Schema(requiredMode = RequiredMode.REQUIRED) Instant since,
             @Schema(requiredMode = RequiredMode.REQUIRED) PersonName guestName,
-            @Schema(requiredMode = RequiredMode.REQUIRED) String tableName) {
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The table's effective name (D-97)")
+            String tableName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-98") int tableNumber) {
 
         static AttentionItemResponse of(AttentionView view) {
             AssignmentRow a = view.assignment();
             return new AttentionItemResponse(a.guestId(), a.tableId(), AttentionReason.valueOf(a.attentionReason()),
                     a.attentionSince(), new PersonName(view.guest().firstName(),
-                            view.guest().lastName().orElse(null)), a.tableName());
+                            view.guest().lastName().orElse(null)), view.tableName(), view.tableNumber());
         }
     }
 
     @Schema(name = "CreateTableRequest")
     record CreateTableRequest(
-            @Schema(requiredMode = RequiredMode.REQUIRED, minLength = 1, maxLength = 50,
-                    description = "Unique per plan, case-insensitively (D-46)") String name,
+            @Schema(minLength = 1, maxLength = 50, types = {"string", "null"},
+                    description = "A custom name; absent or null = automatic (D-97). Names need not be unique")
+            String name,
             @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30") Integer capacity,
             @Schema(defaultValue = "ROUND") TableShape shape,
             @Schema(minimum = "-100000", maximum = "100000", defaultValue = "0") Integer posX,
-            @Schema(minimum = "-100000", maximum = "100000", defaultValue = "0") Integer posY) {
+            @Schema(minimum = "-100000", maximum = "100000", defaultValue = "0") Integer posY,
+            @Schema(minimum = "1", maximum = "9999",
+                    description = "Absent = the smallest free number; taken → 409 table-number-taken (D-98)")
+            Integer number,
+            @Schema(defaultValue = "false", description = "The couple's table (D-99); at most one per plan")
+            Boolean coupleTable) {
     }
 
     @Schema(name = "UpdateTableRequest")
     record UpdateTableRequest(
-            @Schema(minLength = 1, maxLength = 50) String name,
+            @Schema(minLength = 1, maxLength = 50, types = {"string", "null"},
+                    description = "A custom name; null resets it to automatic (D-97)") String name,
+            @Schema(minimum = "1", maximum = "9999", description = "Taken → 409 table-number-taken (D-98)")
+            Integer number,
             @Schema(minimum = "1", maximum = "30",
                     description = "Below the seat-taking guests at the table → 409 capacity-below-assigned (SEAT-8)")
             Integer capacity,
             TableShape shape,
             @Schema(minimum = "-100000", maximum = "100000") Integer posX,
             @Schema(minimum = "-100000", maximum = "100000") Integer posY,
+            @Schema(description = "Another table already flagged → 409 couple-table-exists (D-99)") Boolean coupleTable,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 

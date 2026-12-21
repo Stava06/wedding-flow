@@ -6,7 +6,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -19,19 +19,23 @@ import org.springframework.stereotype.Repository;
 
 import com.weddingflow.seating.SeatingQueries;
 import com.weddingflow.seating.internal.domain.TableShape;
+import com.weddingflow.seating.internal.domain.VenueItemKind;
 
 /**
  * Every hand-written statement of the {@code seating} schema (LLD §1.2): the lazy plan, the lock
- * protocol (L6 {@code seating_table}, L7 {@code seat_assignment}; CONCURRENCY §0.2, §2, §4, §6, §7,
- * §13), the canvas reads and wedding deletion. Constant SQL with bind parameters only; only
+ * protocol (L5a {@code seating_plan}, L6 {@code seating_table}, L7 {@code seat_assignment};
+ * CONCURRENCY §0.2, §2, §4, §4a–§4c, §6, §7, §13), the canvas reads, venue items and wedding
+ * deletion. Constant SQL with bind parameters only; only
  * {@code seating.*} is referenced (LLD §11.2 R6); every statement is scoped by {@code wedding_id}
  * (US-02).
  */
 @Repository
 public class SeatingSql {
 
-    /** D-46's unique index (→ 409 {@code name-taken}). */
-    public static final String TABLE_NAME_INDEX = "uq_seating_table_name";
+    /** D-98's unique constraint (→ 409 {@code table-number-taken}). */
+    public static final String TABLE_NUMBER_UNIQUE = "uq_seating_table_number";
+    /** D-99's one couple's table per plan (→ 409 {@code couple-table-exists}). */
+    public static final String COUPLE_TABLE_INDEX = "uq_seating_table_couple";
     /** SEAT-4's unique constraint (→ 409 {@code guest-already-seated}). */
     public static final String ONE_SEAT_PER_GUEST = "uq_seat_assignment_plan_guest";
 
@@ -65,6 +69,53 @@ public class SeatingSql {
                 .param("now", utc(now))
                 .update();
         return planId(wedding).orElseThrow();
+    }
+
+    public record PlanRow(UUID id, int defaultTableCapacity, long version) {
+    }
+
+    /** The plan's settings, unlocked; empty before the first table, item or settings change. */
+    public Optional<PlanRow> plan(UUID wedding) {
+        return jdbc.sql("SELECT id, default_table_capacity, version FROM seating.seating_plan WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .query((rs, row) -> new PlanRow(rs.getObject(1, UUID.class), rs.getInt(2), rs.getLong(3)))
+                .optional();
+    }
+
+    /**
+     * L5a {@code FOR NO KEY UPDATE} on the wedding's plan, created first if needed (CONCURRENCY
+     * §0.2, §4b): every operation that picks or changes table numbers, or adds tables against the
+     * per-plan cap, holds it until commit, so two of them never pick the same free number.
+     */
+    public PlanRow lockPlan(UUID wedding, UUID newId, Instant now) {
+        ensurePlan(wedding, newId, now);
+        return jdbc.sql("""
+                SELECT id, default_table_capacity, version FROM seating.seating_plan
+                 WHERE wedding_id = :wedding FOR NO KEY UPDATE
+                """)
+                .param("wedding", wedding)
+                .query((rs, row) -> new PlanRow(rs.getObject(1, UUID.class), rs.getInt(2), rs.getLong(3)))
+                .single();
+    }
+
+    /** {@code updateSeatingPlan}: the versioned settings update (CONCURRENCY §10); 0 rows = stale. */
+    public int updatePlanSettings(UUID wedding, int defaultTableCapacity, long version, Instant now) {
+        return jdbc.sql("""
+                UPDATE seating.seating_plan
+                   SET default_table_capacity = :capacity, version = version + 1, updated_at = :now
+                 WHERE wedding_id = :wedding AND version = :version
+                """)
+                .param("wedding", wedding)
+                .param("capacity", defaultTableCapacity)
+                .param("version", version)
+                .param("now", utc(now))
+                .update();
+    }
+
+    /** The plan's settings, created first if needed (unlocked). */
+    public PlanRow ensurePlanRow(UUID wedding, UUID newId, Instant now) {
+        ensurePlan(wedding, newId, now);
+        return plan(wedding).orElseThrow();
     }
 
     /** WED-6 (LLD §4.2): the plan, cascading to its tables and their assignments. */
@@ -107,6 +158,95 @@ public class SeatingSql {
                 .single();
     }
 
+    /** The plan's table numbers in use, ascending. Exact under L5a. */
+    public List<Integer> tableNumbers(UUID wedding) {
+        return jdbc.sql("SELECT number FROM seating.seating_table WHERE wedding_id = :wedding ORDER BY number")
+                .param("wedding", wedding)
+                .query(Integer.class)
+                .list();
+    }
+
+    /** Whether another table of the plan has this number. Exact under L5a. */
+    public boolean numberTaken(UUID wedding, int number, UUID except) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM seating.seating_table
+                                WHERE wedding_id = :wedding AND number = :number AND id <> :except)
+                """)
+                .param("wedding", wedding)
+                .param("number", number)
+                .param("except", except)
+                .query(Boolean.class)
+                .single();
+    }
+
+    public record PositionedTable(UUID id, int number, int posX, int posY) {
+    }
+
+    /** L6 {@code FOR NO KEY UPDATE} on every table of the wedding, ascending id (renumbering, CONCURRENCY §4b). */
+    public List<PositionedTable> lockAllTables(UUID wedding) {
+        return jdbc.sql("""
+                SELECT id, number, pos_x, pos_y FROM seating.seating_table
+                 WHERE wedding_id = :wedding ORDER BY id FOR NO KEY UPDATE
+                """)
+                .param("wedding", wedding)
+                .query((rs, row) -> new PositionedTable(rs.getObject(1, UUID.class), rs.getInt(2), rs.getInt(3),
+                        rs.getInt(4)))
+                .list();
+    }
+
+    /**
+     * Renumbering (D-98): sets each listed table's number in one statement, bumping the version of
+     * the tables whose number changes. One statement, so the deferrable unique constraint is
+     * checked once, after every row: numbers can be permuted.
+     */
+    public int applyNumbers(UUID wedding, List<UUID> ids, List<Integer> numbers, Instant now) {
+        return jdbc.sql("""
+                UPDATE seating.seating_table t
+                   SET number = v.number, version = t.version + 1, updated_at = :now
+                  FROM unnest(CAST(:ids AS uuid[]), CAST(:numbers AS integer[])) AS v(id, number)
+                 WHERE t.wedding_id = :wedding AND t.id = v.id AND t.number <> v.number
+                """)
+                .param("wedding", wedding)
+                .param("ids", ids.toArray(UUID[]::new))
+                .param("numbers", numbers.toArray(Integer[]::new))
+                .param("now", utc(now))
+                .update();
+    }
+
+    /**
+     * L6 {@code FOR UPDATE} on the listed tables, ascending id (the batch delete, CONCURRENCY §4c),
+     * with the number of guests seated at each, flagged ones included. Missing tables are absent.
+     */
+    public Map<UUID, Integer> lockTablesForDelete(UUID wedding, Collection<UUID> tables) {
+        List<UUID> locked = jdbc.sql("""
+                SELECT id FROM seating.seating_table
+                 WHERE wedding_id = :wedding AND id = ANY (:tables) ORDER BY id FOR UPDATE
+                """)
+                .param("wedding", wedding)
+                .param("tables", ids(tables))
+                .query(UUID.class)
+                .list();
+        Map<UUID, Integer> guests = new LinkedHashMap<>();
+        locked.forEach(id -> guests.put(id, 0));
+        jdbc.sql("""
+                SELECT table_id, count(*) FROM seating.seat_assignment
+                 WHERE wedding_id = :wedding AND table_id = ANY (:tables) GROUP BY table_id
+                """)
+                .param("wedding", wedding)
+                .param("tables", ids(locked))
+                .query(rs -> {
+                    guests.put(rs.getObject(1, UUID.class), rs.getInt(2));
+                });
+        return guests;
+    }
+
+    public int deleteTables(UUID wedding, Collection<UUID> tables) {
+        return jdbc.sql("DELETE FROM seating.seating_table WHERE wedding_id = :wedding AND id = ANY (:tables)")
+                .param("wedding", wedding)
+                .param("tables", ids(tables))
+                .update();
+    }
+
     /** {@code deleteTable}: its assignments cascade, so its guests become unseated. */
     public int deleteTable(UUID wedding, UUID table) {
         return jdbc.sql("DELETE FROM seating.seating_table WHERE wedding_id = :wedding AND id = :table")
@@ -115,12 +255,18 @@ public class SeatingSql {
                 .update();
     }
 
-    public record TableRow(UUID id, String name, int capacity, TableShape shape, int posX, int posY,
-                           int seatsTaken, long version) {
+    /**
+     * @param customName the couple's name, or {@code null} for an automatic one (D-97)
+     * @param groupTagId the tag the table was created from (D-96), if any; the tag may be gone
+     */
+    public record TableRow(UUID id, int number, String customName, int capacity, TableShape shape, int posX,
+                           int posY, boolean coupleTable, UUID groupTagId, Integer groupIndex, int seatsTaken,
+                           long version) {
     }
 
     private static final String TABLE_SELECT = """
-            SELECT t.id, t.name, t.capacity, t.shape, t.pos_x, t.pos_y,
+            SELECT t.id, t.number, t.name, t.capacity, t.shape, t.pos_x, t.pos_y, t.couple_table, t.group_tag_id,
+                   t.group_index,
                    (SELECT count(*) FILTER (WHERE a.takes_seat) FROM seating.seat_assignment a
                      WHERE a.wedding_id = t.wedding_id AND a.table_id = t.id) AS seats_taken,
                    t.version
@@ -128,9 +274,9 @@ public class SeatingSql {
              WHERE t.wedding_id = :wedding
             """;
 
-    /** The wedding's tables by name (case-insensitive), then id. */
+    /** The wedding's tables by number (D-98). */
     public List<TableRow> tables(UUID wedding) {
-        return jdbc.sql(TABLE_SELECT + " ORDER BY lower(t.name), t.id")
+        return jdbc.sql(TABLE_SELECT + " ORDER BY t.number")
                 .param("wedding", wedding)
                 .query((rs, row) -> tableRow(rs))
                 .list();
@@ -144,9 +290,77 @@ public class SeatingSql {
                 .optional();
     }
 
+    /** The listed tables of the wedding, by number. */
+    public List<TableRow> tables(UUID wedding, Collection<UUID> tables) {
+        if (tables.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql(TABLE_SELECT + " AND t.id = ANY (:tables) ORDER BY t.number")
+                .param("wedding", wedding)
+                .param("tables", ids(tables))
+                .query((rs, row) -> tableRow(rs))
+                .list();
+    }
+
     private static TableRow tableRow(ResultSet rs) throws SQLException {
-        return new TableRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3),
-                TableShape.valueOf(rs.getString(4)), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getLong(8));
+        int groupIndex = rs.getInt(10);
+        Integer index = rs.wasNull() ? null : groupIndex;
+        return new TableRow(rs.getObject(1, UUID.class), rs.getInt(2), rs.getString(3), rs.getInt(4),
+                TableShape.valueOf(rs.getString(5)), rs.getInt(6), rs.getInt(7), rs.getBoolean(8),
+                rs.getObject(9, UUID.class), index, rs.getInt(11), rs.getLong(12));
+    }
+
+    public int tableCount(UUID wedding) {
+        return jdbc.sql("SELECT count(*) FROM seating.seating_table WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .query(Integer.class)
+                .single();
+    }
+
+    // ---- venue items ----------------------------------------------------------------------------
+
+    public record VenueItemRow(UUID id, VenueItemKind kind, String label, int posX, int posY, int width, int height,
+                               long version) {
+    }
+
+    private static final String ITEM_SELECT = """
+            SELECT id, kind, label, pos_x, pos_y, width, height, version FROM seating.venue_item
+             WHERE wedding_id = :wedding
+            """;
+
+    /** The wedding's venue items (D-99), oldest first. */
+    public List<VenueItemRow> venueItems(UUID wedding) {
+        return jdbc.sql(ITEM_SELECT + " ORDER BY id")
+                .param("wedding", wedding)
+                .query((rs, row) -> itemRow(rs))
+                .list();
+    }
+
+    public Optional<VenueItemRow> venueItem(UUID wedding, UUID item) {
+        return jdbc.sql(ITEM_SELECT + " AND id = :item")
+                .param("wedding", wedding)
+                .param("item", item)
+                .query((rs, row) -> itemRow(rs))
+                .optional();
+    }
+
+    public int venueItemCount(UUID wedding) {
+        return jdbc.sql("SELECT count(*) FROM seating.venue_item WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .query(Integer.class)
+                .single();
+    }
+
+    public int deleteVenueItem(UUID wedding, UUID item) {
+        return jdbc.sql("DELETE FROM seating.venue_item WHERE wedding_id = :wedding AND id = :item")
+                .param("wedding", wedding)
+                .param("item", item)
+                .update();
+    }
+
+    private static VenueItemRow itemRow(ResultSet rs) throws SQLException {
+        return new VenueItemRow(rs.getObject(1, UUID.class), VenueItemKind.valueOf(rs.getString(2)), rs.getString(3),
+                rs.getInt(4), rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getLong(8));
     }
 
     /**
@@ -170,12 +384,13 @@ public class SeatingSql {
 
     // ---- assignments ----------------------------------------------------------------------------
 
-    public record AssignmentRow(UUID guestId, UUID tableId, String tableName, boolean takesSeat,
-                                boolean needsAttention, String attentionReason, Instant attentionSince) {
+    /** {@code tableNumber}: the seat's table number (D-98), so every seat ref carries it. */
+    public record AssignmentRow(UUID guestId, UUID tableId, int tableNumber, boolean takesSeat, boolean needsAttention,
+                                String attentionReason, Instant attentionSince) {
     }
 
     private static final String ASSIGNMENT_SELECT = """
-            SELECT a.guest_id, a.table_id, t.name, a.takes_seat, a.needs_attention, a.attention_reason,
+            SELECT a.guest_id, a.table_id, t.number, a.takes_seat, a.needs_attention, a.attention_reason,
                    a.attention_since
               FROM seating.seat_assignment a
               JOIN seating.seating_table t ON t.wedding_id = a.wedding_id AND t.id = a.table_id
@@ -198,6 +413,18 @@ public class SeatingSql {
         return jdbc.sql(ASSIGNMENT_SELECT + " AND a.guest_id = ANY (:guests) ORDER BY a.guest_id")
                 .param("wedding", wedding)
                 .param("guests", ids(guests))
+                .query((rs, row) -> assignmentRow(rs))
+                .list();
+    }
+
+    /** The assignments at the listed tables, by guest id. */
+    public List<AssignmentRow> assignmentsAt(UUID wedding, Collection<UUID> tables) {
+        if (tables.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql(ASSIGNMENT_SELECT + " AND a.table_id = ANY (:tables) ORDER BY a.guest_id")
+                .param("wedding", wedding)
+                .param("tables", ids(tables))
                 .query((rs, row) -> assignmentRow(rs))
                 .list();
     }
@@ -225,7 +452,7 @@ public class SeatingSql {
 
     private static AssignmentRow assignmentRow(ResultSet rs) throws SQLException {
         OffsetDateTime since = rs.getObject(7, OffsetDateTime.class);
-        return new AssignmentRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3),
+        return new AssignmentRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3),
                 rs.getBoolean(4), rs.getBoolean(5), rs.getString(6), since == null ? null : since.toInstant());
     }
 
@@ -234,22 +461,6 @@ public class SeatingSql {
                 .param("wedding", wedding)
                 .query(UUID.class)
                 .list().stream().collect(Collectors.toSet());
-    }
-
-    /** GST-7: seated guest → the table's name, for the export. */
-    public Map<UUID, String> tableNamesBySeatedGuest(UUID wedding) {
-        Map<UUID, String> result = new HashMap<>();
-        jdbc.sql("""
-                SELECT a.guest_id, t.name
-                  FROM seating.seat_assignment a
-                  JOIN seating.seating_table t ON t.wedding_id = a.wedding_id AND t.id = a.table_id
-                 WHERE a.wedding_id = :wedding
-                """)
-                .param("wedding", wedding)
-                .query(rs -> {
-                    result.put(rs.getObject(1, UUID.class), rs.getString(2));
-                });
-        return result;
     }
 
     public Set<UUID> flaggedGuestIds(UUID wedding) {

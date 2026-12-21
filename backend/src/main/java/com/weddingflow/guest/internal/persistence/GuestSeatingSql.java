@@ -1,7 +1,9 @@
 package com.weddingflow.guest.internal.persistence;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -68,6 +70,102 @@ public class GuestSeatingSql {
                 .query((rs, row) -> new SeatingGuestRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getObject(4, UUID.class), rs.getString(5), AgeGroup.valueOf(rs.getString(6)),
                         rs.getBoolean(7)))
+                .list();
+    }
+
+    public record MemberRow(UUID household, UUID guest) {
+    }
+
+    /**
+     * The listed households of the wedding with their live (not erased) members, unlocked; a
+     * household without one yields a row with a {@code null} guest.
+     */
+    public List<MemberRow> householdMembers(UUID wedding, Collection<UUID> households) {
+        if (households.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                SELECT h.id, g.id
+                  FROM guest.household h
+                  LEFT JOIN guest.guest g ON g.wedding_id = h.wedding_id AND g.household_id = h.id
+                                         AND g.anonymized_at IS NULL
+                 WHERE h.wedding_id = :wedding AND h.id = ANY (:households)
+                 ORDER BY h.id, g.id
+                """)
+                .param("wedding", wedding)
+                .param("households", households.stream().sorted().toArray(UUID[]::new))
+                .query((rs, row) -> new MemberRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)))
+                .list();
+    }
+
+    public Optional<String> tagName(UUID wedding, UUID tag) {
+        return jdbc.sql("SELECT name FROM guest.tag WHERE wedding_id = :wedding AND id = :tag")
+                .param("wedding", wedding)
+                .param("tag", tag)
+                .query(String.class)
+                .optional();
+    }
+
+    /** The tag's live guests with their household, unlocked. */
+    public List<MemberRow> taggedGuests(UUID wedding, UUID tag) {
+        return jdbc.sql("""
+                SELECT g.household_id, g.id
+                  FROM guest.guest_tag gt
+                  JOIN guest.guest g ON g.wedding_id = gt.wedding_id AND g.id = gt.guest_id
+                 WHERE gt.wedding_id = :wedding AND gt.tag_id = :tag AND g.anonymized_at IS NULL
+                 ORDER BY g.id
+                """)
+                .param("wedding", wedding)
+                .param("tag", tag)
+                .query((rs, row) -> new MemberRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)))
+                .list();
+    }
+
+    public record LockedRequirementRow(UUID guest, UUID household, boolean needsSeat) {
+    }
+
+    /**
+     * L4 {@code FOR SHARE} on the listed guests in ascending id order (D-29: rows of one level in
+     * ascending id). PostgreSQL locks the rows as the sorted result is produced.
+     */
+    public List<LockedRequirementRow> lockSeatRequirements(UUID wedding, Collection<UUID> guests) {
+        if (guests.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                SELECT id, household_id, needs_seat FROM guest.guest
+                 WHERE wedding_id = :wedding AND id = ANY (:guests)
+                 ORDER BY id
+                   FOR SHARE
+                """)
+                .param("wedding", wedding)
+                .param("guests", guests.stream().sorted().toArray(UUID[]::new))
+                .query((rs, row) -> new LockedRequirementRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getBoolean(3)))
+                .list();
+    }
+
+    public Map<UUID, String> tagNames(UUID wedding, Collection<UUID> tags) {
+        Map<UUID, String> names = new HashMap<>();
+        if (tags.isEmpty()) {
+            return names;
+        }
+        jdbc.sql("SELECT id, name FROM guest.tag WHERE wedding_id = :wedding AND id = ANY (:tags)")
+                .param("wedding", wedding)
+                .param("tags", tags.stream().sorted().toArray(UUID[]::new))
+                .query(rs -> {
+                    names.put(rs.getObject(1, UUID.class), rs.getString(2));
+                });
+        return names;
+    }
+
+    /** Live guests who take a seat (D-19). */
+    public List<UUID> seatTakingGuestIds(UUID wedding) {
+        return jdbc.sql("""
+                SELECT id FROM guest.guest WHERE wedding_id = :wedding AND needs_seat AND anonymized_at IS NULL
+                """)
+                .param("wedding", wedding)
+                .query(UUID.class)
                 .list();
     }
 }

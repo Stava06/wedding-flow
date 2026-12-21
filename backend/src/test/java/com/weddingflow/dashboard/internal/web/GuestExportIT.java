@@ -69,13 +69,16 @@ class GuestExportIT extends AbstractPostgresIT {
         UUID head = table("Head table");
         seat(head, g.get("Dana"));
         seat(table("-Garden"), g.get("Avi"));                          // a formula-looking table name
+        // D-97/D-98: the column is "Table <number> · <effective name>"; an automatic name follows the household.
+        UUID auto = api.postJson(owner, path + "/seating/tables", Map.of("capacity", 8)).id();
+        seat(auto, g.get("Maya"));
 
         List<String> lines = export();
         assertThat(lines.getFirst()).isEqualTo("\uFEFF" + HEADER);   // the BOM stays (D-72)
         assertThat(lines.subList(1, lines.size())).containsExactly(
-                "The Cohens,Avi,,ADULT,,,,,,,0,,NO_ANSWER,,,'-Garden,MANUAL",
-                "The Levis,Dana,,ADULT,,,,,,,0,,ATTENDING,Fish,No nuts,Head table,MANUAL",
-                "The Levis,Maya,,ADULT,,,,,,,0,,ATTENDING,Beef,'=1+2,,MANUAL",
+                "The Cohens,Avi,,ADULT,,,,,,,0,,NO_ANSWER,,,Table 2 · -Garden,MANUAL",
+                "The Levis,Dana,,ADULT,,,,,,,0,,ATTENDING,Fish,No nuts,Table 1 · Head table,MANUAL",
+                "The Levis,Maya,,ADULT,,,,,,,0,,ATTENDING,Beef,'=1+2,Table 3 · The Levis,MANUAL",
                 "The Levis,Ori,,ADULT,,,,,,,0,,DECLINED,,,,MANUAL");
     }
 
@@ -86,14 +89,14 @@ class GuestExportIT extends AbstractPostgresIT {
         Map<String, UUID> g = new HashMap<>();
         UUID levis = household("The Levis", g, "Dana", "Ori");
         answer(wedding, levis, g.get("Dana"), true, fish, "Allergic to sesame");
-        seat(table("Table 1"), g.get("Dana"));
+        seat(table("Window"), g.get("Dana"));
 
         assertThat(api.postJson(owner, path + "/guests/" + g.get("Dana") + "/erasure", Map.of()).status())
                 .isEqualTo(200);
 
         List<String> lines = export();
         assertThat(String.join("\n", lines)).doesNotContain("sesame", "Dana");
-        assertThat(lines).contains("The Levis,Guest,,ADULT,,,,,,,0,,ATTENDING,Fish,,Table 1,MANUAL");
+        assertThat(lines).contains("The Levis,Guest,,ADULT,,,,,,,0,,ATTENDING,Fish,,Table 1 · Window,MANUAL");
     }
 
     @Test

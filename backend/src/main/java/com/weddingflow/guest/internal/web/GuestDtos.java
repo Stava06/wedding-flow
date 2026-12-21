@@ -242,7 +242,10 @@ final class GuestDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) SeatingFilter seating,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID mealOptionId,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID tableId,
-            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String tableName) {
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "The table's effective name (D-97)") String tableName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, format = "int32",
+                    description = "The table's number (D-98)") Integer tableNumber) {
 
         static GuestListItemResponse of(GuestListItemView view) {
             GuestRow g = view.guest();
@@ -250,7 +253,8 @@ final class GuestDtos {
                     g.ageGroup(), g.needsSeat(), g.email(), g.phone(), g.origin(), TagRefResponse.of(view.tags()),
                     g.anonymized(), g.version(), g.createdAt(), g.updatedAt(),
                     RsvpStatusFilter.valueOf(view.rsvpStatus()), SeatingFilter.valueOf(view.seating()),
-                    view.mealOptionId().orElse(null), view.tableId().orElse(null), view.tableName().orElse(null));
+                    view.mealOptionId().orElse(null), view.tableId().orElse(null), view.tableName().orElse(null),
+                    view.tableNumber().orElse(null));
         }
     }
 

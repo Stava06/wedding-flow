@@ -77,13 +77,17 @@ export function applyPlacement(plan: SeatingPlan, guestId: string, tableId: stri
         seatsTaken: table.seatsTaken + seat,
         assignments: [
           ...table.assignments,
-          { guestId, tableId, takesSeat: seat === 1, needsAttention: false, attentionReason: null, attentionSince: null },
+          { guestId, tableId, tableNumber: table.number, takesSeat: seat === 1, needsAttention: false, attentionReason: null, attentionSince: null },
         ],
       };
     }
     return table;
   });
-  return { ...plan, tables, guests: plan.guests.map((candidate) => (candidate.guestId === guestId ? { ...candidate, tableId } : candidate)) };
+  return { ...plan, tables, guests: plan.guests.map((candidate) =>
+    candidate.guestId === guestId
+      ? { ...candidate, tableId, tableNumber: plan.tables.find((t) => t.id === tableId)?.number ?? null }
+      : candidate,
+  ) };
 }
 
 export interface Rejection {

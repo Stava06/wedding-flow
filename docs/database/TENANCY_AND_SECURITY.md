@@ -95,7 +95,7 @@ GRANT EXECUTE ON FUNCTION platform.ctx_wedding_id(), platform.ctx_user_id() TO w
 - `wedding_id = NULL` is never true, so a missing context matches nothing in `USING` and fails every `WITH CHECK`.
 
 ### 3.2 Policy template for wedding-owned tables
-Applied to: `wedding.meal_option`, `wedding.member_invite`, `guest.household`, `guest.guest`, `guest.tag`, `guest.guest_tag`, `guest.import_batch`, `invitation.invitation`, `invitation.rsvp_response`, `invitation.rsvp_submission`, `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `notification.email_message`, `notification.email_attempt`, `platform.idempotency_key`.
+Applied to: `wedding.meal_option`, `wedding.member_invite`, `guest.household`, `guest.guest`, `guest.tag`, `guest.guest_tag`, `guest.import_batch`, `invitation.invitation`, `invitation.rsvp_response`, `invitation.rsvp_submission`, `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13 ships its own policy, as every table after V11 must), `notification.email_message`, `notification.email_attempt`, `platform.idempotency_key`.
 
 ```sql
 ALTER TABLE guest.guest ENABLE ROW LEVEL SECURITY;
@@ -336,7 +336,7 @@ No `CREATE` on any schema for `wf_app` or `wf_readonly`. No `ALTER DEFAULT PRIVI
 | `invitation.invitation` | S I U D | S | |
 | `invitation.rsvp_response` | S I U D | S | |
 | `invitation.rsvp_submission` | S I U D | S | U: scrub (PRV-3); D: retention |
-| `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment` | S I U D | S | |
+| `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13) | S I U D | S | |
 | `notification.email_message` | S I U D | S | D: `cancelAll` on wedding deletion |
 | `notification.email_attempt` | S I | S | append-only; D by cascade from `email_message` (runs as the owner) |
 | `audit.audit_entry` | **I** | S | append-only by privilege (PRV-5) |

@@ -54,8 +54,13 @@ public interface GuestFacetProvider {
 
     /**
      * A listed guest's facet value and the object it refers to, if any (G-1, G-8): for
-     * {@code RSVP_STATUS} the answer's meal option (id only), for {@code SEATING} the table.
+     * {@code RSVP_STATUS} the answer's meal option (id only), for {@code SEATING} the table (id,
+     * effective name and number, D-97, D-98).
      */
-    record FacetBadge(String value, Optional<UUID> refId, Optional<String> refName) {
+    record FacetBadge(String value, Optional<UUID> refId, Optional<String> refName, Optional<Integer> refNumber) {
+
+        public FacetBadge(String value, Optional<UUID> refId, Optional<String> refName) {
+            this(value, refId, refName, Optional.empty());
+        }
     }
 }

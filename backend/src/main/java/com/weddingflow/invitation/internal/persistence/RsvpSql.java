@@ -219,6 +219,26 @@ public class RsvpSql {
                 .isPresent();
     }
 
+    /**
+     * L2 {@code FOR SHARE} on the listed households' invitations, in ascending invitation id
+     * (D-29; the rows are locked as the sorted result is produced). Seating v2's group seating
+     * (CONCURRENCY §4a).
+     */
+    public void shareLockInvitations(UUID wedding, Collection<UUID> households) {
+        if (households.isEmpty()) {
+            return;
+        }
+        jdbc.sql("""
+                SELECT id FROM invitation.invitation WHERE wedding_id = :wedding AND household_id = ANY (:households)
+                 ORDER BY id
+                   FOR SHARE
+                """)
+                .param("wedding", wedding)
+                .param("households", households.toArray(UUID[]::new))
+                .query(UUID.class)
+                .list();
+    }
+
     /** One guest's current answer, {@code null} without one (a new statement after the L2 lock). */
     public Boolean attending(UUID wedding, UUID guest) {
         return jdbc.sql("SELECT attending FROM invitation.rsvp_response WHERE wedding_id = :wedding AND guest_id = :guest")

@@ -22,17 +22,24 @@ const RUTH = '0190a1b2-0000-7000-8000-0000000000g1';
 function plan(seated: boolean, seatsTaken = seated ? 1 : 0): SeatingPlan {
   return {
     planId: 'p',
+    defaultTableCapacity: 10,
+    planVersion: 0,
+    venueItems: [],
     tables: [
       {
         id: T2,
+        number: 2,
         name: 'Table 2',
+        nameSource: 'CUSTOM',
+        nameGroups: [],
+        coupleTable: false,
         capacity: 2,
         shape: 'ROUND',
         posX: 0,
         posY: 0,
         seatsTaken,
         version: 4,
-        assignments: seated ? [{ guestId: RUTH, tableId: T2, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }] : [],
+        assignments: seated ? [{ guestId: RUTH, tableId: T2, tableNumber: 2, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }] : [],
       },
     ],
     guests: [
@@ -46,6 +53,7 @@ function plan(seated: boolean, seatsTaken = seated ? 1 : 0): SeatingPlan {
         needsSeat: true,
         rsvpStatus: 'ATTENDING',
         tableId: seated ? T2 : null,
+        tableNumber: seated ? 2 : null,
         tags: [],
       },
     ],
@@ -66,7 +74,7 @@ describe('seating /seating (UX.md §6.10)', () => {
     const user = userEvent.setup();
     api.routes.set(`POST ${BASE}/seating/assignments`, () => {
       current = plan(true);
-      return json({ guestId: RUTH, tableId: T2, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+      return json({ guestId: RUTH, tableId: T2, tableNumber: 2, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
     });
     renderApp(PAGE);
     const chip = await screen.findByRole('button', { name: isolated('Ruth Levi') });
@@ -144,7 +152,7 @@ const T4 = '0190a1b2-0000-7000-8000-0000000000t4';
 const DAN = '0190a1b2-0000-7000-8000-0000000000g2';
 
 function guest(guestId: string, firstName: string, lastName: string, householdId: string, householdName: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {
-  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tags: [], ...extra };
+  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], ...extra };
 }
 
 /** Table 2 (posX 0) and Table 4 (posX 200), with `guests`; a guest with a `tableId` is seated there. */
@@ -153,7 +161,11 @@ function twoTables(guests: SeatingGuest[], attention: readonly string[] = []): S
     const seated = guests.filter((candidate) => candidate.tableId === id);
     return {
       id,
+      number: id === T2 ? 2 : 4,
       name,
+      nameSource: 'CUSTOM' as const,
+      nameGroups: [],
+      coupleTable: false,
       capacity: 10,
       shape: 'ROUND' as const,
       posX,
@@ -163,6 +175,7 @@ function twoTables(guests: SeatingGuest[], attention: readonly string[] = []): S
       assignments: seated.map((candidate) => ({
         guestId: candidate.guestId,
         tableId: id,
+        tableNumber: id === T2 ? 2 : 4,
         takesSeat: true,
         needsAttention: attention.includes(candidate.guestId),
         attentionReason: attention.includes(candidate.guestId) ? 'DECLINED' : null,
@@ -170,7 +183,7 @@ function twoTables(guests: SeatingGuest[], attention: readonly string[] = []): S
       })),
     };
   };
-  return { planId: 'p', tables: [table(T2, 'Table 2', 0), table(T4, 'Table 4', 200)], guests };
+  return { planId: 'p', defaultTableCapacity: 10, planVersion: 0, venueItems: [], tables: [table(T2, 'Table 2', 0), table(T4, 'Table 4', 200)], guests };
 }
 
 function pollInterval(queryClient: QueryClient) {
@@ -254,7 +267,7 @@ describe('seating follow-ups', () => {
   it('does not list a declined guest as unseated after "Unseat" in needs attention', async () => {
     const user = userEvent.setup();
     current = twoTables([guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T2 })], [DAN]);
-    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2' };
+    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2 };
     api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
     // The unassign stays pending: the optimistic plan (Dan without a table) is what's on screen.
     api.routes.set(`DELETE ${BASE}/seating/assignments/${DAN}`, () => new Promise<Response>(() => undefined));
@@ -271,9 +284,9 @@ describe('seating follow-ups', () => {
     const user = userEvent.setup();
     const ruth = guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family');
     current = twoTables([ruth, guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T2 })], [DAN]);
-    let flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2' };
+    let flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2 };
     api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
-    api.routes.set(`POST ${BASE}/seating/assignments`, () => json({ guestId: RUTH, tableId: T4, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201));
+    api.routes.set(`POST ${BASE}/seating/assignments`, () => json({ guestId: RUTH, tableId: T4, tableNumber: 4, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201));
     const { queryClient } = renderApp(PAGE);
     await user.click(await screen.findByRole('button', { name: isolated('Keep Dan Levi seated for now') }));
     expect(screen.queryByRole('region', { name: /Needs attention/ })).toBeNull();
@@ -334,7 +347,7 @@ describe('seating follow-ups', () => {
     current = twoTables([ruth, dan]);
     api.routes.set(`POST ${BASE}/seating/assignments`, () => {
       current = twoTables([{ ...ruth, tableId: T2 }, dan]);
-      return json({ guestId: RUTH, tableId: T2, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+      return json({ guestId: RUTH, tableId: T2, tableNumber: 2, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
     });
     const { queryClient } = renderApp(PAGE);
     const tableActions = await screen.findByRole('button', { name: isolated('Actions for Table 2') });
