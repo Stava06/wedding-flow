@@ -332,6 +332,42 @@ describe('invitations list: personal rows (D-106, UX.md §6.9)', () => {
     expect(bodyOf(`POST ${BASE}/invitations/send`)).toEqual({ invitationIds: [I1], guestIds: [DANA] });
   });
 
+  it('names a skipped person in a send resumed after a reload (PR #98 review)', async () => {
+    const user = userEvent.setup();
+    withList([withPeople()]);
+    sessionStorage.setItem(`wf.send.${WEDDING_ID}`, JSON.stringify({ key: 'stored-key', ids: [I1, `guest:${ALEX}`], createdAt: Date.now() - 60_000 }));
+    api.routes.set(`POST ${BASE}/invitations/send`, () =>
+      json({ requestId: 'r1', queued: [I1], queuedGuests: [], skipped: [{ invitationId: I1, guestId: ALEX, reason: 'NOT_ELIGIBLE' }] }, 202),
+    );
+    api.routes.set(`GET ${BASE}/guests/${ALEX}`, () =>
+      json({
+        id: ALEX,
+        householdId: H1,
+        firstName: 'Alex',
+        lastName: 'Levi',
+        ageGroup: 'ADULT',
+        anonymized: false,
+        broughtByGuestId: null,
+        broughtByName: null,
+        createdAt: '2027-01-01T00:00:00Z',
+        updatedAt: '2027-01-01T00:00:00Z',
+        email: null,
+        phone: null,
+        notes: null,
+        needsSeat: true,
+        origin: 'MANUAL',
+        plusOneAllowance: 0,
+        tags: [],
+        version: 1,
+      }),
+    );
+    renderApp(LIST_PATH);
+    await user.click(await screen.findByRole('button', { name: 'Check again' }));
+    const result = await screen.findByRole('dialog', { name: 'Invitations queued' });
+    expect(within(result).getByText('1 no longer gets a personal link.')).toBeInTheDocument();
+    expect(await within(result).findByText(plain('Alex Levi'))).toBeInTheDocument();
+  });
+
   it('regenerates a personal link from its menu', async () => {
     const user = userEvent.setup();
     withList([withPeople()]);

@@ -59,6 +59,11 @@ export function isPersonId(id: string): boolean {
   return id.startsWith(PERSON_PREFIX);
 }
 
+/** The guest id of a `guest:` person id. */
+export function personGuestId(id: string): string {
+  return id.slice(PERSON_PREFIX.length);
+}
+
 /** Polling interval of the invitations screen (UX.md §4, A-11). */
 export const INVITATION_POLL_MS = 15_000;
 export const INVITATION_PAGE_SIZE = 50;
