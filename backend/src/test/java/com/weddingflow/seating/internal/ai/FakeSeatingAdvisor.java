@@ -16,6 +16,7 @@ public class FakeSeatingAdvisor implements SeatingAdvisor {
     private volatile boolean available = true;
     private volatile Function<AdvisorRequest, AdvisorReply> responder = FakeSeatingAdvisor::nothing;
     private volatile CountDownLatch gate;
+    private volatile java.time.Duration maxCallTime = java.time.Duration.ZERO;
     private final List<AdvisorRequest> requests = new CopyOnWriteArrayList<>();
 
     /** An empty proposal: the checker's greedy pass seats everyone it can. */
@@ -28,6 +29,7 @@ public class FakeSeatingAdvisor implements SeatingAdvisor {
         available = true;
         responder = FakeSeatingAdvisor::nothing;
         gate = null;
+        maxCallTime = java.time.Duration.ZERO;
         requests.clear();
     }
 
@@ -49,6 +51,16 @@ public class FakeSeatingAdvisor implements SeatingAdvisor {
         if (g != null) {
             g.countDown();
         }
+    }
+
+    /** What the runner budgets for one call (the real advisors' wall-clock bound). */
+    public void maxCallTime(java.time.Duration value) {
+        maxCallTime = value;
+    }
+
+    @Override
+    public java.time.Duration maxCallTime() {
+        return maxCallTime;
     }
 
     public List<AdvisorRequest> requests() {

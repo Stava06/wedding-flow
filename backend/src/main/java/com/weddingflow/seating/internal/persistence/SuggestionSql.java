@@ -86,14 +86,18 @@ public class SuggestionSql {
                   FROM seating.seating_rule WHERE wedding_id = :wedding ORDER BY id
                 """)
                 .param("wedding", wedding)
-                .query((rs, n) -> new RuleRow(rs.getObject(1, UUID.class), RuleKind.valueOf(rs.getString(2)),
-                        SubjectType.valueOf(rs.getString(3)), rs.getObject(4, UUID.class),
-                        SubjectType.valueOf(rs.getString(5)), rs.getObject(6, UUID.class), instant(rs, 7)))
+                .query(SuggestionSql::ruleRow)
                 .list();
     }
 
     public Optional<RuleRow> rule(UUID wedding, UUID id) {
-        return rules(wedding).stream().filter(r -> r.id().equals(id)).findFirst();
+        return jdbc.sql("""
+                SELECT id, kind, subject_a_type, subject_a_id, subject_b_type, subject_b_id, created_at
+                  FROM seating.seating_rule WHERE wedding_id = :wedding AND id = :id
+                """)
+                .param("wedding", wedding).param("id", id)
+                .query(SuggestionSql::ruleRow)
+                .optional();
     }
 
     public int ruleCount(UUID wedding) {
@@ -131,14 +135,18 @@ public class SuggestionSql {
                   FROM seating.seating_pin WHERE wedding_id = :wedding ORDER BY id
                 """)
                 .param("wedding", wedding)
-                .query((rs, n) -> new PinRow(rs.getObject(1, UUID.class), SubjectType.valueOf(rs.getString(2)),
-                        rs.getObject(3, UUID.class), rs.getObject(4, UUID.class), rs.getObject(5, UUID.class),
-                        instant(rs, 6)))
+                .query(SuggestionSql::pinRow)
                 .list();
     }
 
     public Optional<PinRow> pin(UUID wedding, UUID id) {
-        return pins(wedding).stream().filter(p -> p.id().equals(id)).findFirst();
+        return jdbc.sql("""
+                SELECT id, subject_type, subject_id, table_id, venue_item_id, created_at
+                  FROM seating.seating_pin WHERE wedding_id = :wedding AND id = :id
+                """)
+                .param("wedding", wedding).param("id", id)
+                .query(SuggestionSql::pinRow)
+                .optional();
     }
 
     public int pinCount(UUID wedding) {
@@ -205,6 +213,14 @@ public class SuggestionSql {
                 .param("wedding", wedding).param("limit", limit)
                 .query((rs, n) -> suggestionRow(rs))
                 .list();
+    }
+
+    /** The wedding's PENDING or RUNNING suggestion: at most one ({@link #ONE_ACTIVE_SUGGESTION}). */
+    public Optional<SuggestionRow> activeSuggestion(UUID wedding) {
+        return jdbc.sql(SUGGESTION_SELECT + " AND status IN ('PENDING', 'RUNNING') LIMIT 1")
+                .param("wedding", wedding)
+                .query((rs, n) -> suggestionRow(rs))
+                .optional();
     }
 
     /** A PENDING or RUNNING suggestion created before {@code cutoff} is failed as TIMED_OUT (a crashed run). */
@@ -329,18 +345,33 @@ public class SuggestionSql {
 
     /**
      * D-115 apply: raises a table's capacity from {@code from} to {@code to}, bumping its version so
-     * a stale edit of it fails (CONCURRENCY §10). Under the apply's L6 lock on the table; 0 rows
-     * when the capacity isn't {@code from} any more (can't happen under that lock).
+     * a stale edit of it fails (CONCURRENCY §10). Under the apply's L6 lock on the table. Returns the
+     * new version (an undo of the apply sends it, D-110), or empty when the capacity isn't
+     * {@code from} any more (can't happen under that lock).
      */
-    public int raiseCapacity(UUID wedding, UUID table, int from, int to, Instant now) {
+    public Optional<Long> raiseCapacity(UUID wedding, UUID table, int from, int to, Instant now) {
         return jdbc.sql("""
                 UPDATE seating.seating_table
                    SET capacity = :to, version = version + 1, updated_at = :now
                  WHERE wedding_id = :wedding AND id = :table AND capacity = :from AND :to > :from
+                RETURNING version
                 """)
                 .param("wedding", wedding).param("table", table).param("from", from).param("to", to)
                 .param("now", utc(now))
-                .update();
+                .query(Long.class)
+                .optional();
+    }
+
+    private static RuleRow ruleRow(ResultSet rs, int row) throws SQLException {
+        return new RuleRow(rs.getObject(1, UUID.class), RuleKind.valueOf(rs.getString(2)),
+                SubjectType.valueOf(rs.getString(3)), rs.getObject(4, UUID.class),
+                SubjectType.valueOf(rs.getString(5)), rs.getObject(6, UUID.class), instant(rs, 7));
+    }
+
+    private static PinRow pinRow(ResultSet rs, int row) throws SQLException {
+        return new PinRow(rs.getObject(1, UUID.class), SubjectType.valueOf(rs.getString(2)),
+                rs.getObject(3, UUID.class), rs.getObject(4, UUID.class), rs.getObject(5, UUID.class),
+                instant(rs, 6));
     }
 
     private static SuggestionRow suggestionRow(ResultSet rs) throws SQLException {
