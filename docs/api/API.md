@@ -526,7 +526,7 @@ type Dashboard = {
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
 | `getSeatingPlan` | `GET …/seating` | V · R | 200 `SeatingPlan` | — | One call for the canvas (≤ 150 tables, ≤ 1,000 guests); polled every 10–15 s (A-11, SEAT-9). Tables by number; automatic names computed here (D-97). `guests`: attending or seated guests, plus the members without an answer of every household with an attending guest (D-100: shown, not placeable); unseated declined guests are left out | SEAT-1, SEAT-9 |
-| `listSeatingAttention` | `GET …/seating/attention` | V · R | 200 `AttentionItem[]` | — | Flags of D-15 (seated ∧ declined), oldest first | SEAT-7, DSH-4 |
+| `listSeatingAttention` | `GET …/seating/attention` | V · R | 200 `AttentionItem[]` | — | Flags of D-15 (seated ∧ declined, `DECLINED`) and of the D-111 amendment (an infant seated with no attending non-infant of its household at its table, `INFANT_WITHOUT_FAMILY`), oldest first; one reason per seat, `DECLINED` wins | SEAT-7, SEAT-24, DSH-4 |
 | `updateSeatingPlan` | `PATCH …/seating` (merge patch) | E · W | 200 `SeatingPlanSettings` | 409 `stale-version` | The default table size (D-95). Creates the plan if needed (version 0); versioned conditional `UPDATE` (CONC §10) | SEAT-11 |
 | `getTableSuggestion` | `GET …/seating/suggestion?tableCapacity` | V · R | 200 `TableSuggestion` | — | Seat-taking guests (D-19) attending plus not yet answered, ÷ the table size (default: the plan's), next to the plan's seats (D-95) | SEAT-11 |
 | `createTable` | `POST …/seating/tables` | E · W | 201 `SeatingTable` | 409 `table-number-taken` (D-98); 409 `couple-table-exists` (D-99) | Plan created lazily (one per wedding). L5a on the plan, then the smallest free number unless one is given (CONC §4b). No name = automatic (D-97) | SEAT-2, SEAT-14 |
@@ -559,12 +559,12 @@ type SeatingTable = { id: UUID; number: number /* 1–9999, unique per plan, D-9
                       rotation: number /* 0–359, D-108 */; coupleTable: boolean;
                       seatsTaken: number; version: number; assignments: Assignment[] };
 type Assignment = { guestId: UUID; tableId: UUID; tableNumber: number; takesSeat: boolean; needsAttention: boolean;
-                    attentionReason: 'DECLINED' | null; attentionSince: Instant | null };
+                    attentionReason: 'DECLINED' | 'INFANT_WITHOUT_FAMILY' | null; attentionSince: Instant | null };
 type SeatingGuest = { guestId: UUID; firstName: string; lastName: string | null; householdId: UUID;
                       householdName: string; ageGroup: AgeGroup; needsSeat: boolean;
                       rsvpStatus: 'ATTENDING' | 'DECLINED' | 'NO_ANSWER'; tableId: UUID | null;
                       tableNumber: number | null; tags: TagRef[] };
-type AttentionItem = { guestId: UUID; tableId: UUID; tableNumber: number; reason: 'DECLINED'; since: Instant;
+type AttentionItem = { guestId: UUID; tableId: UUID; tableNumber: number; reason: 'DECLINED' | 'INFANT_WITHOUT_FAMILY'; since: Instant;
                        guestName: PersonName; tableName: string };   // G-8, D-98
 type CreateTableRequest = { name?: string | null /* absent or null = automatic */; capacity: number;
                             shape?: 'ROUND' | 'RECT'; posX?: number; posY?: number;

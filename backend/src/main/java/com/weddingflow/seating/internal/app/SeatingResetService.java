@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -61,7 +62,9 @@ import com.weddingflow.wedding.WeddingAccess;
  *       family isn't at the table (D-111; the family is seated first), are skipped and reported,
  *       never failed.</li>
  * </ul>
- * None of them publishes an event, so the D-35 end-of-transaction rule has nothing to defer.
+ * Each calls {@link FamilyRule#flagInfantsAt} on the tables it rewrote (the D-111 attention flag),
+ * under the L6 locks it already holds. None of them publishes an event, so the D-35
+ * end-of-transaction rule has nothing to defer.
  */
 @Service
 public class SeatingResetService {
@@ -122,6 +125,8 @@ public class SeatingResetService {
         List<RemovedSeat> unseated = sql.deleteAllAssignments(wedding.value());                     // L7
         if (deleteTables) {
             sql.deleteAllTables(wedding.value());
+        } else {
+            family.flagInfantsAt(wedding, tablesOf(unseated));          // D-111 flag (nobody is left), L6 held
         }
         return new ResetResult(unseated, deleted);
     }
@@ -144,8 +149,17 @@ public class SeatingResetService {
             leaving.addAll(FamilySeating.leftAlone(members, family.seatsOf(wedding, members),
                     tagged.guests().keySet()));
         }
-        return new ResetResult(sql.deleteAssignmentsOf(wedding.value(),                             // L7
-                leaving.stream().map(GuestId::value).toList()), List.of());
+        List<RemovedSeat> unseated = sql.deleteAssignmentsOf(wedding.value(),                       // L7
+                leaving.stream().map(GuestId::value).toList());
+        // D-111 flag: an infant whose remaining family at the table declined (L6 held on every table).
+        family.flagInfantsAt(wedding, tablesOf(unseated));
+        return new ResetResult(unseated, List.of());
+    }
+
+    private static Set<UUID> tablesOf(List<RemovedSeat> seats) {
+        Set<UUID> tables = new TreeSet<>();
+        seats.forEach(s -> tables.add(s.tableId()));
+        return tables;
     }
 
     /**
@@ -322,6 +336,9 @@ public class SeatingResetService {
             }
             seatedNow.add(seat.guestId());
         }
+        Set<UUID> touched = new TreeSet<>(existing.keySet());
+        created.forEach(t -> touched.add(t.id()));
+        family.flagInfantsAt(wedding, touched);           // D-111 flag: e.g. an infant back with a declined parent
         return new RestoreResult(tableService.views(wedding, created.stream().map(SeatingTable::id).toList()),
                 createdIds, seatedNow, skipped, renumbered, coupleDropped);
     }

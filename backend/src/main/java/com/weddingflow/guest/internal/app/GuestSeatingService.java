@@ -96,6 +96,16 @@ class GuestSeatingService implements GuestSeating {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<GuestId, Membership> memberships(WeddingId wedding, Collection<GuestId> ids) {
+        Map<GuestId, Membership> out = new LinkedHashMap<>();
+        sql.memberships(wedding.value(), ids.stream().map(GuestId::value).distinct().toList())
+                .forEach(r -> out.put(GuestId.of(r.guest()),
+                        new Membership(GuestId.of(r.guest()), HouseholdId.of(r.household()), r.infant())));
+        return out;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Optional<TaggedGuests> taggedGuests(WeddingId wedding, UUID tag) {
         return sql.tagName(wedding.value(), tag).map(name -> {
             Map<GuestId, HouseholdId> guests = new LinkedHashMap<>();

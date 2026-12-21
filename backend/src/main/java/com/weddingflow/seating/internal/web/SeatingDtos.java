@@ -36,8 +36,12 @@ final class SeatingDtos {
     private SeatingDtos() {
     }
 
-    /** The only D-15 reason in the MVP. */
-    enum AttentionReason { DECLINED }
+    /**
+     * Why a seat needs attention: {@code DECLINED} (seated, then declined, D-15) or
+     * {@code INFANT_WITHOUT_FAMILY} (an infant with no attending non-infant member of its household
+     * at its table, D-111 amendment). One per seat; {@code DECLINED} wins.
+     */
+    enum AttentionReason { DECLINED, INFANT_WITHOUT_FAMILY }
 
     @Schema(name = "SeatingPlan")
     record SeatingPlanResponse(
@@ -292,9 +296,11 @@ final class SeatingDtos {
                     description = "Counts toward the table's capacity (an infant only with needsSeat, D-19)")
             boolean takesSeat,
             @Schema(requiredMode = RequiredMode.REQUIRED,
-                    description = "Seated, then declined (D-15); unassign to resolve") boolean needsAttention,
+                    description = "Seated, then declined (D-15; unassign to resolve), or an infant seated "
+                            + "without family (D-111; seat a parent there or move the infant to its family)")
+            boolean needsAttention,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
-                    description = "DECLINED (the only reason in the MVP) while needsAttention, else null")
+                    description = "DECLINED or INFANT_WITHOUT_FAMILY while needsAttention, else null")
             String attentionReason,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant attentionSince) {
 

@@ -23,7 +23,7 @@ const RULE = '0190a1b2-0000-7000-8000-0000000000d1';
 const PIN = '0190a1b2-0000-7000-8000-0000000000d2';
 
 function table(id: string, number: number, overrides: Partial<SeatingTable> = {}): SeatingTable {
-  return { id, number, name: `Table ${String(number)}`, nameSource: 'NUMBER', nameGroups: [], coupleTable: false, capacity: 10, shape: 'ROUND', posX: 0, posY: 0, seatsTaken: 0, version: 1, assignments: [], ...overrides };
+  return { id, number, name: `Table ${String(number)}`, nameSource: 'NUMBER', nameGroups: [], coupleTable: false, capacity: 10, shape: 'ROUND', posX: 0, posY: 0, rotation: 0, seatsTaken: 0, version: 1, assignments: [], ...overrides };
 }
 
 function guest(guestId: string, firstName: string, lastName: string, householdId: string, householdName: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {

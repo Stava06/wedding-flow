@@ -677,21 +677,53 @@ public class SeatingSql {
                 .update();
     }
 
+    /** The two needs-attention reasons (V10, V18). One per seat; {@code DECLINED} wins. */
+    public static final String DECLINED = "DECLINED";
+    public static final String INFANT_WITHOUT_FAMILY = "INFANT_WITHOUT_FAMILY";
+
     /**
-     * CONCURRENCY §6 (D-15): {@code needs_attention := flag}, keeping the first {@code attention_since}.
-     * Guarded, so a duplicate or reordered delivery that finds the current state changes nothing.
+     * CONCURRENCY §6 (D-15): the {@code DECLINED} flag := {@code flag}. Guarded, so a duplicate or
+     * reordered delivery that finds the current state changes nothing. Flagging replaces an
+     * {@code INFANT_WITHOUT_FAMILY} flag (the infant's own decline wins); clearing touches only a
+     * {@code DECLINED} flag, and the caller then re-checks the infant flag (D-111 amendment).
      */
     public int reconcileAttention(UUID wedding, UUID guest, boolean flag, Instant now) {
         return jdbc.sql("""
                 UPDATE seating.seat_assignment
                    SET needs_attention = :flag,
                        attention_reason = CASE WHEN :flag THEN 'DECLINED' END,
-                       attention_since  = CASE WHEN :flag THEN coalesce(attention_since, :now) END,
+                       attention_since  = CASE WHEN :flag THEN :now END,
                        updated_at = :now
-                 WHERE wedding_id = :wedding AND guest_id = :guest AND needs_attention IS DISTINCT FROM :flag
+                 WHERE wedding_id = :wedding AND guest_id = :guest
+                   AND CASE WHEN :flag THEN attention_reason IS DISTINCT FROM 'DECLINED'
+                            ELSE attention_reason = 'DECLINED' END
                 """)
                 .param("wedding", wedding)
                 .param("guest", guest)
+                .param("flag", flag)
+                .param("now", utc(now))
+                .update();
+    }
+
+    /**
+     * D-111 amendment (CONCURRENCY §2a): the {@code INFANT_WITHOUT_FAMILY} flag of one seat at
+     * {@code table} := {@code flag}, under L6 on that table. Never touches a {@code DECLINED} seat
+     * (D-15 wins) or a seat that has left the table meanwhile; guarded like the D-15 write.
+     */
+    public int setInfantAttention(UUID wedding, UUID guest, UUID table, boolean flag, Instant now) {
+        return jdbc.sql("""
+                UPDATE seating.seat_assignment
+                   SET needs_attention = :flag,
+                       attention_reason = CASE WHEN :flag THEN 'INFANT_WITHOUT_FAMILY' END,
+                       attention_since  = CASE WHEN :flag THEN :now END,
+                       updated_at = :now
+                 WHERE wedding_id = :wedding AND guest_id = :guest AND table_id = :table
+                   AND attention_reason IS DISTINCT FROM 'DECLINED'
+                   AND needs_attention IS DISTINCT FROM :flag
+                """)
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .param("table", table)
                 .param("flag", flag)
                 .param("now", utc(now))
                 .update();

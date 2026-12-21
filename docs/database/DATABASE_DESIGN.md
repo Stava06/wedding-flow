@@ -494,7 +494,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `guest_id` | uuid | no | | |
 | `takes_seat` | boolean | no | | Copy of `guest.needs_seat`, kept current by the `GuestSeatRequirementChanged` listener (D-19) |
 | `needs_attention` | boolean | no | `false` | D-15 flag |
-| `attention_reason` | text | yes | | `IN ('DECLINED')`; `CHECK (needs_attention = (attention_reason IS NOT NULL))` |
+| `attention_reason` | text | yes | | `IN ('DECLINED', 'INFANT_WITHOUT_FAMILY')` (V18, D-111 amendment: an infant seated without attending family); `CHECK (needs_attention = (attention_reason IS NOT NULL))` |
 | `attention_since` | timestamptz | yes | | `CHECK (needs_attention = (attention_since IS NOT NULL))` |
 | `assigned_by_user_id` | uuid | no | | actor column |
 | `assigned_at` | timestamptz | no | `now()` | |

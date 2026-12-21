@@ -196,6 +196,7 @@ public class GroupSeatingService {
                 }
             }
         }
+        familyRule.flagInfantsAt(wedding, created.stream().map(SeatingTable::id).toList());           // D-111 flag
         return new GroupResult(tableService.views(wedding, created.stream().map(SeatingTable::id).toList()),
                 seatedNow, notAttending, alreadySeated, infantsWithoutFamily);
     }

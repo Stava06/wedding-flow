@@ -358,6 +358,31 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
     }
 
     @Test
+    void resetByTagAndItsUndoKeepTheInfantAttentionFlagCurrent() throws Exception {
+        UUID tag = api.postJson(alice, "/api/v1/weddings/" + wedding + "/tags", Map.of("name", "Work")).id();
+        UUID t1 = table(Map.of("capacity", 8)).id();
+        Map<String, UUID> cohens = household("The Cohens", Map.of("firstName", "Dana"), Map.of("firstName", "Avi"),
+                Map.of("firstName", "Baby", "ageGroup", "INFANT", "needsSeat", false));
+        UUID avi = cohens.get("Avi");
+        UUID baby = cohens.get("Baby");
+        tag(tag, List.of(avi));
+        assign(cohens.get("Dana"), t1);
+        assign(avi, t1);
+        assign(baby, t1);
+        attendance.answer(cohens.get("Dana"), RsvpStatus.DECLINED);
+
+        // Dana (declined) still sits there, so the baby stays (D-111) and is flagged (the amendment).
+        Response reset = api.postJson(alice, path + "/reset-by-tag", Map.of("tagId", tag));
+        assertThat(seats(reset.body())).containsOnlyKeys(avi);
+        assertThat(seatOf(baby)).isEqualTo(t1);
+        assertThat(attention()).containsEntry(baby.toString(), "INFANT_WITHOUT_FAMILY");
+
+        // The undo puts Avi back, and the flag clears.
+        assertThat(restore(json.createArrayNode(), reset.body().get("unseated")).status()).isEqualTo(200);
+        assertThat(attention()).doesNotContainKey(baby.toString());
+    }
+
+    @Test
     void anotherWeddingsTagIsNotFoundAndNothingIsUnseated() throws Exception {
         UUID t1 = table(Map.of("capacity", 8)).id();
         List<UUID> guests = guests("Cohen", 1);
@@ -554,6 +579,13 @@ class SeatingResetEndpointIT extends AbstractPostgresIT {
         created.body().get("members").forEach(m -> ids.add(UUID.fromString(m.get("id").asString())));
         attendance.attending(ids);
         return ids;
+    }
+
+    private Map<String, String> attention() throws Exception {
+        Map<String, String> items = new HashMap<>();
+        api.get(alice, path + "/attention").body()
+                .forEach(i -> items.put(i.get("guestId").asString(), i.get("reason").asString()));
+        return items;
     }
 
     @SafeVarargs
