@@ -30,10 +30,12 @@ Node 26 and pnpm 9 (`packageManager` in `package.json`).
 | `pnpm test:stack` | Playwright smoke test of the **running full local stack** (root README, [Run the full stack](../README.md#run-the-full-stack)): registers a new user through Keycloak, verifies the email through Mailpit's API, sets the password, creates a wedding, signs out to `/signed-out`; fails on a CSP violation on our origin. Manual only, not in CI. `WF_STACK_PORT`/`WF_MAILPIT_UI_PORT` for other ports |
 | `pnpm api:generate` | Orval: `../contracts/openapi.yaml` → `src/api/generated/` (not committed). **Run it after `pnpm install`** and after every contract change: the app imports the generated hooks. Fails if the spec is missing |
 
-CI (`.github/workflows/web.yml`) runs two kinds of jobs in parallel after install (frozen lockfile)
-and `api:generate`: one runs lint, typecheck, test, build and both CSP checks; the other builds, runs
-`playwright install --with-deps chromium` and `test:e2e`, split into two shards (`--shard=1/2`,
-`--shard=2/2`) on separate runners.
+CI (`.github/workflows/ci.yml`) runs the web jobs in parallel when a change touches `web/`,
+`contracts/`, `docs/api/` or `infra/`; each starts with the shared setup in `.github/actions/setup-web`
+(install with a frozen lockfile, `api:generate`). `web-checks` runs lint, typecheck, build and both
+CSP checks; `web-unit` runs `test` (Vitest); `web-e2e` builds, runs `playwright install --with-deps
+chromium` and `test:e2e`, split into two shards (`--shard=1/2`, `--shard=2/2`) on separate runners,
+and uploads the traces of failed tests as an artifact.
 
 ### Production image
 `web/Dockerfile` builds the SPA (pnpm, `api:generate`, `build`) and serves `dist/` with the standard
