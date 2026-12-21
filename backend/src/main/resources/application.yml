@@ -128,6 +128,16 @@ management:
       show-components: never
       probes:
         enabled: true                   # /actuator/health/liveness and /readiness
+      group:
+        # Liveness says only "the JVM isn't stuck": a database outage must not get the app
+        # restarted (that wouldn't fix the database and would drop every session in flight).
+        liveness:
+          include: livenessState
+        # Readiness says "send traffic here": the app has started (Flyway, when it runs in the app,
+        # has finished before the context is ready) and the database answers. DOWN → 503, so
+        # Compose (and later the deploy's checks) stop treating the app as healthy.
+        readiness:
+          include: readinessState,db
   health:
     mail:
       enabled: false                    # don't connect to the SMTP provider on every probe

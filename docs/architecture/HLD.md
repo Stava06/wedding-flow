@@ -482,7 +482,7 @@ flowchart TB
 | Availability | Best effort; RPO ≤ 24 h, RTO ≤ 4 h | Nightly encrypted off-site `pg_dump` (+ optional VM backups); scripted rebuild of the VM from Compose and a restore runbook; restore tested before the public demo |
 | Accessibility | WCAG 2.2 AA | Phase 5. Architecture only adds that the keyboard seating alternative uses the same assignment API |
 | i18n | EN/HE, RTL | Locale per wedding plus a guest toggle; times stored as `TIMESTAMPTZ`, event local date/time + IANA zone stored as such; email templates per locale |
-| Observability | JSON logs, correlation IDs, no PII; health; basic metrics | Spring Boot structured logging; trace and span IDs in MDC through Micrometer; Actuator health (DB, incomplete events, email backlog); metrics for HTTP, Hikari, email outcomes and incomplete events; a log redaction filter plus a test |
+| Observability | JSON logs, correlation IDs, no PII; health; basic metrics | Spring Boot structured logging; trace and span IDs in MDC through Micrometer; Actuator health (DB, incomplete events, email backlog) on the management port (D-65), with readiness = started + DB and liveness without the DB (pre-deploy work); metrics for HTTP, Hikari, email outcomes and incomplete events; a log redaction filter plus a test |
 | Cost | ≤ $20/month | ADR-006 (about €7–13/month excl. VAT) |
 | Maintainability | Boundaries, Flyway, OpenAPI in CI | Modulith `verify()`, ArchUnit, Flyway `validate`, OpenAPI drift check (ADR-005) |
 
