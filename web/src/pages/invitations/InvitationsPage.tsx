@@ -257,7 +257,7 @@ export function InvitationsPage() {
       )}
 
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-field-min">
           <TextInput
             id="invitation-search"
             label={t('invitations.search')}
@@ -365,8 +365,8 @@ export function InvitationsPage() {
           <p className="text-fg-muted" aria-live="polite">
             {t('invitations.count', { count: total })}
           </p>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-start">
+          <div className="relative overflow-x-auto">
+            <table className="w-full border-collapse text-start [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
               <caption className="sr-only">{t('invitations.tableCaption')}</caption>
               <thead>
                 <tr className="border-b border-line-strong text-start text-sm text-fg-muted">

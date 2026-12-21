@@ -221,8 +221,8 @@ function Preview({ batch }: { batch: ImportBatch }) {
       ) : rows.data.items.length === 0 ? (
         <p>{t('import.noRows')}</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse">
+        <div className="relative overflow-x-auto">
+          <table className="w-full border-collapse [&_th]:whitespace-nowrap">
             <caption className="sr-only">{t('import.tableCaption')}</caption>
             <thead>
               <tr className="border-b border-line-strong text-sm text-fg-muted">
