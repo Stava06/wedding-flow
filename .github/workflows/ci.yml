@@ -1,14 +1,24 @@
-# WeddingFlow CI. Design: docs/database/MIGRATIONS_AND_ENVIRONMENTS.md §1 (rules 2, 3, 10),
-# §2 (layout), §5.2 (TEST environment); backend/README.md ("Continuous integration").
+# WeddingFlow CI: one pipeline for the backend, the web app and the local stack, with a single
+# required status check, "CI passed", for branch protection.
+#
+# Design: docs/database/MIGRATIONS_AND_ENVIRONMENTS.md §1 (rules 2, 3, 10), §2 (layout), §5.2 (TEST
+# environment); backend/README.md and web/README.md ("Continuous integration").
+#
+# Shape:
+#   changes ── decides which job groups a pull request needs (.github/scripts/ci-changes.sh;
+#              fail-safe: an unclassified path runs everything; pushes to main run everything).
+#   lint, migrations ── always (seconds).
+#   backend, compose, images, web-checks, web-unit, web-e2e (2 shards) ── in parallel, when needed.
+#   ci-passed ── the gate: fails if any job failed or was cancelled; skipped jobs count as passed.
 #
 # OpenAPI drift check (D-12, ADR-005 §2): OpenApiContractIT writes the springdoc output to
 # backend/target/openapi/openapi.yaml and fails on drift; the step after the build prints the diff.
+# The full local stack (compose.yaml profile `stack`) is validated and its images are built here,
+# never pushed; the stack itself isn't started in CI.
 #
-# The frontend has its own workflow (web.yml). The full local stack (compose.yaml profile `stack`)
-# is validated and its images are built here, never pushed; the stack itself isn't started in CI.
-#
-# Third-party actions are pinned to full commit SHAs (tags are mutable); the comment names the
-# release tag the SHA was resolved from.
+# Hardening: read-only token, no persisted credentials, timeouts, concurrency. Third-party actions
+# are pinned to full commit SHAs (tags are mutable); the comment names the release tag the SHA was
+# resolved from. Downloaded tools are verified against a pinned SHA-256.
 name: CI
 
 on:
@@ -16,6 +26,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,8 +39,64 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      web: ${{ steps.filter.outputs.web }}
+      stack: ${{ steps.filter.outputs.stack }}
+    steps:
+      - name: Check out (the PR merge commit and its base parent)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Classify the changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: .github/scripts/ci-changes.sh "$EVENT_NAME"
+
+  lint:
+    name: Workflow and script lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # actionlint (MIT) checks workflow syntax, expressions, action inputs and, through the
+      # runner's preinstalled shellcheck, every `run:` script. The release binary is verified
+      # against the pinned checksum before it runs.
+      - name: Install actionlint
+        run: |
+          set -euo pipefail
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+
+      # SC2337 is ignored only until the label-removal step of claude-review.yml is fixed in its
+      # own (owner-merged) PR: a change to that file makes the Claude review skip the PR.
+      - name: actionlint
+        run: '"$RUNNER_TEMP/actionlint" -color -ignore SC2337'
+
+      - name: shellcheck .github/scripts
+        run: shellcheck .github/scripts/*.sh
+
   backend:
     name: Backend build and tests
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -110,6 +177,8 @@ jobs:
 
   compose:
     name: Compose file is valid
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -129,6 +198,8 @@ jobs:
 
   images:
     name: Stack images build
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -147,3 +218,134 @@ jobs:
       # The Caddyfile the web image carries must parse (Caddy's own validator, inside the image).
       - name: caddy validate
         run: docker run --rm -e WF_KEYCLOAK_ORIGIN=http://localhost:8180 weddingflow-web:local caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+  # Web (web/). The jobs run in parallel, so the wall-clock time is the slowest job rather than the
+  # sum of all steps. Shared setup: .github/actions/setup-web (pnpm, Node.js, install, api:generate).
+  web-checks:
+    name: Web lint, typecheck, build and CSP
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up web
+        uses: ./.github/actions/setup-web
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm build
+
+      # API.md §A12: the build must work under script-src/style-src 'self' with no 'unsafe-inline'.
+      - name: CSP check (static, dist/)
+        run: pnpm check:csp
+
+      # Headless Chrome (preinstalled on ubuntu-latest) against `vite preview` with the production CSP,
+      # as desktop Chrome and as emulated iOS WebKit (React Aria's hash-allowed styles, D-61).
+      - name: CSP check (browser)
+        run: pnpm check:csp:browser
+
+  web-unit:
+    name: Web unit, component and accessibility tests (Vitest)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up web
+        uses: ./.github/actions/setup-web
+
+      - name: Unit, component and accessibility tests
+        run: pnpm test
+
+  # E2E (D-70): Playwright drives the built SPA under `vite preview` (production CSP), with every
+  # BFF call answered by an in-memory fake (web/e2e/fakeBff.ts), plus axe on every slice route in
+  # light and dark. Chromium only; the browser comes from Playwright's own CDN at the pinned
+  # @playwright/test version, with its system libraries. The config is fullyParallel, so --shard
+  # splits the suite by test, not by file. To add a shard, extend `shard` and SHARD_TOTAL together.
+  web-e2e:
+    name: Web E2E and accessibility (shard ${{ matrix.shard }}/2)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false  # report every shard's failures, not only the first
+      matrix:
+        shard: [1, 2]
+    env:
+      SHARD_TOTAL: "2"
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up web
+        uses: ./.github/actions/setup-web
+
+      # The E2E suite serves dist/ (vite preview); web-checks verifies the same build.
+      - name: Build
+        run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: E2E and accessibility tests (Playwright)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: pnpm test:e2e --shard="$SHARD/$SHARD_TOTAL"
+
+      # Traces of failed tests (trace: 'retain-on-failure'); open with `pnpm exec playwright show-trace`.
+      # Synthetic data only (fake BFF), so the traces hold no personal data.
+      - name: Upload Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-traces-shard-${{ matrix.shard }}
+          path: web/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The single required status check. `needs` lists every job; a skipped job (not needed by the
+  # change) counts as passed, a failed or cancelled one fails the gate. Add every new job here.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [changes, lint, migrations, backend, compose, images, web-checks, web-unit, web-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the results of every job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          if ! jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS" >/dev/null; then
+            echo "::error::At least one CI job failed or was cancelled."
+            exit 1
+          fi

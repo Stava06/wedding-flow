@@ -17,7 +17,7 @@ import {
 import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingTable, VenueItem } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
-import { applyPlacement, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
+import { applyPlacement, infantsFollowing, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
 import { primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -185,6 +185,7 @@ function groupResultText(t: ReturnType<typeof useI18n>['t'], labels: TableLabels
   const parts = [t('seating.group.result', { count: result.tables.length, tableList: tables, seated: result.seatedGuestIds.length })];
   if (result.skippedNotAttending > 0) parts.push(t('seating.group.skippedNotAttending', { count: result.skippedNotAttending }));
   if (result.skippedAlreadySeated > 0) parts.push(t('seating.group.skippedSeated', { count: result.skippedAlreadySeated }));
+  if (result.skippedInfantsWithoutFamily > 0) parts.push(t('seating.group.skippedInfants', { count: result.skippedInfantsWithoutFamily }));
   return parts.join(' ');
 }
 
@@ -283,6 +284,9 @@ export function SeatingPage() {
         const found = current.tables.find((table) => table.id === id);
         return found === undefined ? undefined : labels.label(found);
       };
+      const householdName = (id: string) => current.guests.find((candidate) => candidate.householdId === id)?.householdName;
+      // D-111: the household's infants who leave the table with this guest (moved along or unseated).
+      const followers = infantsFollowing(current, guestId, from).map((follower) => personName(follower));
       await queryClient.cancelQueries({ queryKey: planKey });
       const optimistic = applyPlacement(current, guestId, tableId);
       queryClient.setQueryData(planKey, optimistic);
@@ -296,7 +300,11 @@ export function SeatingPage() {
           const table = optimistic.tables.find((candidate) => candidate.id === (tableId ?? from));
           if (table !== undefined) {
             const values = { guest: name, table: labels.label(table), taken: table.seatsTaken, capacity: table.capacity };
-            announce(tableId === null ? t('seating.unseatedResult', values) : t('seating.assigned', values));
+            const along =
+              followers.length === 0
+                ? ''
+                : ` ${t(tableId === null ? 'seating.unseatedAlong' : 'seating.movedAlong', { names: new Intl.ListFormat(locale, { type: 'conjunction' }).format(followers), count: followers.length })}`;
+            announce((tableId === null ? t('seating.unseatedResult', values) : t('seating.assigned', values)) + along);
           }
         }
         return true;
@@ -304,7 +312,7 @@ export function SeatingPage() {
         // Snap back (UX.md §10.5): the refetch below replaces the optimistic plan.
         queryClient.setQueryData(planKey, current);
         // A move whose guest is no longer seated (404, or 409 `seat-changed`): the seat changed meanwhile.
-        const reason = placementRejection(error, name, tableName, from !== null && tableId !== null);
+        const reason = placementRejection(error, name, tableName, from !== null && tableId !== null, householdName);
         if (reason !== undefined) setRejection(t(reason.key, reason.values));
         else onActionError(error);
         return false;
@@ -313,7 +321,7 @@ export function SeatingPage() {
         void refetchSeating();
       }
     },
-    [queryClient, planKey, personName, labels, wedding.id, announce, t, onActionError, refetchSeating],
+    [queryClient, planKey, personName, labels, wedding.id, announce, t, locale, onActionError, refetchSeating],
   );
 
   const place = useCallback(
@@ -327,7 +335,11 @@ export function SeatingPage() {
     (guestIds: readonly string[], tableId: string) => {
       void (async () => {
         let seated = 0;
-        for (const guestId of guestIds) {
+        // D-111: the family first, so each infant finds someone from the household at the table.
+        const plan = queryClient.getQueryData<SeatingPlan>(planKey);
+        const infant = (id: string) => plan?.guests.find((guest) => guest.guestId === id)?.ageGroup === 'INFANT';
+        const ordered = [...guestIds.filter((id) => !infant(id)), ...guestIds.filter((id) => infant(id))];
+        for (const guestId of ordered) {
           if (!(await placeOne(guestId, tableId, true))) break;
           seated += 1;
         }

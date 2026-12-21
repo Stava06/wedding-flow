@@ -3,6 +3,7 @@ package com.weddingflow.seating.internal.app;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -25,7 +26,9 @@ import com.weddingflow.audit.AuditDetails;
 import com.weddingflow.audit.AuditEntry;
 import com.weddingflow.audit.AuditLog;
 import com.weddingflow.audit.TargetRef;
+import com.weddingflow.guest.AgeGroup;
 import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.GuestSeating.FamilyMember;
 import com.weddingflow.guest.GuestSeating.SeatRequirement;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
 import com.weddingflow.platform.ratelimit.RateLimit;
@@ -34,9 +37,11 @@ import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.seating.internal.ai.SeatingAdvisor;
 import com.weddingflow.seating.internal.ai.SeatingAiProperties;
+import com.weddingflow.seating.internal.domain.FamilySeating;
 import com.weddingflow.seating.internal.domain.suggest.SeatingChecker;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
 import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
+import com.weddingflow.seating.internal.domain.suggest.UnplacedReason;
 import com.weddingflow.seating.internal.persistence.SeatingSql;
 import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.PlanRow;
@@ -87,11 +92,12 @@ public class SeatingSuggestionService {
     private final JsonMapper json;
     private final Clock clock;
     private final Duration staleAfter;
+    private final FamilyRule family;
 
     SeatingSuggestionService(WeddingAccess access, SuggestionSql suggestions, SeatingSql sql, GuestSeating guests,
                              SeatingAttendance attendance, SeatingAdvisor advisor, SuggestionRunner runner,
                              RateLimiter limits, AuditLog audit, JsonMapper json, Clock clock,
-                             SeatingAiProperties properties) {
+                             SeatingAiProperties properties, FamilyRule family) {
         this.access = access;
         this.suggestions = suggestions;
         this.sql = sql;
@@ -104,6 +110,7 @@ public class SeatingSuggestionService {
         this.json = json;
         this.clock = clock;
         this.staleAfter = properties.staleAfter();
+        this.family = family;
     }
 
     /** A suggestion as the API shows it; {@code draft} is set for READY and APPLIED. */
@@ -297,7 +304,7 @@ public class SeatingSuggestionService {
         all.putAll(guests.seatingGuests(wedding, fixedGuests));
         SeatingModel model = SuggestionModels.build(tables, sql.venueItems(wedding.value()), all, movable, fixed,
                 suggestions.rules(wedding.value()), suggestions.pins(wedding.value()));
-        SeatingChecker.Outcome outcome = SeatingChecker.validate(model, proposed);
+        SeatingChecker.Outcome outcome = withFamilies(wedding, SeatingChecker.validate(model, proposed), fixed, all);
 
         suggestions.deleteAssignments(wedding.value(), unseat);                                    // L7
         for (Map.Entry<UUID, UUID> seat : outcome.placed().entrySet()) {
@@ -317,6 +324,43 @@ public class SeatingSuggestionService {
                 new AuditDetails(Map.of("planId", plan.id()), Map.of("seated", outcome.placed().size(),
                         "skipped", outcome.unplaced().size(), "unseated", unseated))));
         return new ApplyResult(id, outcome.placed().size(), unseated, outcome.unplaced(), changed);
+    }
+
+    /**
+     * D-111 (PRD SEAT-24, CONCURRENCY §2a): the checker keeps a household at one table, but an infant
+     * may still be placed where no non-infant member of its household sits (its family not
+     * attending, or a household too big for one table). Such infants are left out with
+     * {@code RULE_CONFLICT}, judged against the seats after the apply (the fixed ones plus the
+     * placed ones). Runs under L6 on every table.
+     */
+    private SeatingChecker.Outcome withFamilies(WeddingId wedding, SeatingChecker.Outcome outcome,
+                                                List<AssignmentRow> fixed, Map<GuestId, SeatingGuest> details) {
+        Map<GuestId, UUID> after = new LinkedHashMap<>();
+        fixed.forEach(a -> after.put(GuestId.of(a.guestId()), a.tableId()));
+        outcome.placed().forEach((g, t) -> after.put(GuestId.of(g), t));
+        Set<HouseholdId> households = outcome.placed().keySet().stream()
+                .map(g -> details.get(GuestId.of(g)))
+                .filter(d -> d != null && d.ageGroup() == AgeGroup.INFANT)
+                .map(SeatingGuest::householdId)
+                .collect(Collectors.toSet());
+        if (households.isEmpty()) {
+            return outcome;
+        }
+        Map<HouseholdId, List<FamilyMember>> families = family.families(wedding, households);
+        Map<UUID, UUID> placed = new LinkedHashMap<>(outcome.placed());
+        List<SeatingChecker.Unplaced> unplaced = new ArrayList<>(outcome.unplaced());
+        for (Map.Entry<UUID, UUID> seat : outcome.placed().entrySet()) {
+            SeatingGuest d = details.get(GuestId.of(seat.getKey()));
+            if (d == null || d.ageGroup() != AgeGroup.INFANT) {
+                continue;
+            }
+            List<FamilyMember> members = families.getOrDefault(d.householdId(), List.of());
+            if (!FamilySeating.infantMaySitAt(members, after, seat.getValue())) {
+                placed.remove(seat.getKey());
+                unplaced.add(new SeatingChecker.Unplaced(seat.getKey(), UnplacedReason.RULE_CONFLICT));
+            }
+        }
+        return new SeatingChecker.Outcome(placed, unplaced);
     }
 
     private static void requireReady(SuggestionRow row) {

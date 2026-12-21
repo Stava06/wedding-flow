@@ -2,6 +2,11 @@ package com.weddingflow.seating.internal.app;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.dao.DuplicateKeyException;
@@ -9,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.GuestSeating.FamilyMember;
 import com.weddingflow.guest.GuestSeating.SeatRequirement;
 import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
@@ -25,13 +31,19 @@ import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.wedding.WeddingAccess;
 
 /**
- * Seat assignments (SEAT-3…7; API.md §B9; LLD §6.5). Assign and move follow CONCURRENCY §2 and §4
- * in the D-29 lock order: L2 {@code FOR SHARE} on the household's invitation and the answer read
- * after it (D-15), L4 {@code FOR SHARE} on the guest ({@code needs_seat}, D-19), L6
- * {@code FOR NO KEY UPDATE} on the (destination) table, the count, then the L7 write. Unassign only
- * lowers a count, so it takes no L6. The domain 409s are never retried; a guest that moved
- * household between the unlocked read and L4 re-runs the whole transaction
- * ({@link ConcurrentMoveDetected}), so no attempt ever takes L2 after L4.
+ * Seat assignments (SEAT-3…7, SEAT-18; API.md §B9; LLD §6.5). Assign and move follow CONCURRENCY
+ * §2 and §4 in the D-29 lock order: L2 {@code FOR SHARE} on the household's invitation and the
+ * answer read after it (D-15), L4 {@code FOR SHARE} on the guest ({@code needs_seat}, D-19; a move
+ * also locks the household's infants, who may have to move along), L6 {@code FOR NO KEY UPDATE} on
+ * the destination table (a move: on its source too, ascending), the count, then the L7 writes.
+ *
+ * <p>D-111 ({@link FamilyRule}): an infant is seated or moved only to a table where a non-infant
+ * member of its household sits; when the last such member leaves a table (move or unassign), the
+ * household's infants there leave with them, in the same transaction. Every check runs under L6
+ * on the table it is about, so an infant being seated and its parent leaving serialize (CONCURRENCY
+ * §2a). The domain 409s are never retried; a guest that moved household between the unlocked read
+ * and L4 re-runs the whole transaction ({@link ConcurrentMoveDetected}), so no attempt ever takes
+ * L2 after L4.
  */
 @Service
 public class AssignmentService {
@@ -40,14 +52,16 @@ public class AssignmentService {
     private final GuestSeating guests;
     private final SeatingAttendance attendance;
     private final SeatingSql sql;
+    private final FamilyRule family;
     private final Clock clock;
 
     AssignmentService(WeddingAccess access, GuestSeating guests, SeatingAttendance attendance, SeatingSql sql,
-                      Clock clock) {
+                      FamilyRule family, Clock clock) {
         this.access = access;
         this.guests = guests;
         this.attendance = attendance;
         this.sql = sql;
+        this.family = family;
         this.clock = clock;
     }
 
@@ -62,7 +76,10 @@ public class AssignmentService {
         if (sql.assignmentOf(wedding.value(), guest.value()).isPresent()) {
             throw SeatingProblems.alreadySeated(guest.value());       // friendlier than the 23505 below
         }
-        requireRoom(wedding, table, seat.needsSeat());
+        if (seat.infant()) {
+            family.requireFamilyAt(wedding, guest, seat.household(), table.id());                // D-111
+        }
+        requireRoom(wedding, table, seat.needsSeat() ? 1 : 0);
         try {
             sql.insertAssignment(Ids.newId(), wedding.value(), table.planId(), table.id(), guest.value(),   // L7
                     seat.needsSeat(), ctx.userId().value(), clock.instant());
@@ -73,35 +90,97 @@ public class AssignmentService {
     }
 
     /**
-     * {@code moveSeat} (CONCURRENCY §4): L6 on the destination only, then the conditional update
-     * {@code WHERE table_id = :from}; 0 rows → 409 {@code seat-changed}.
+     * {@code moveSeat} (CONCURRENCY §4): L6 on the source and the destination (ascending), then the
+     * conditional update {@code WHERE table_id = :from}; 0 rows → 409 {@code seat-changed}. The
+     * household's infants who must follow (D-111) move too, and the destination needs room for
+     * them all, else the whole move is refused with {@code capacity-exceeded}.
      */
     @RetryOnTransientDbError
     @Transactional
     public AssignmentRow move(WeddingId wedding, GuestId guest, UUID toTable, UUID fromTable) {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
-        SeatRequirement seat = lockAttendingGuest(wedding, guest);                               // L2, L4
-        LockedTable table = sql.lockTable(wedding.value(), toTable)                                // L6
-                .orElseThrow(SeatingProblems::notFound);
+        HouseholdId household = guests.householdOf(wedding, guest).orElseThrow(SeatingProblems::notFound);
+        List<FamilyMember> members = family.family(wedding, household);
+        RsvpStatus status = attendance.lockForSeating(wedding, household, guest);                    // L2
+        Set<GuestId> toLock = new HashSet<>();
+        toLock.add(guest);
+        members.stream().filter(FamilyMember::infant).map(FamilyMember::guest).forEach(toLock::add);
+        Map<GuestId, SeatRequirement> locked = guests.lockSeatRequirements(wedding, toLock);       // L4 asc
+        SeatRequirement seat = locked.get(guest);
+        if (seat == null) {
+            throw SeatingProblems.notFound();
+        }
+        if (!seat.household().equals(household)) {
+            throw new ConcurrentMoveDetected();
+        }
+        if (status != RsvpStatus.ATTENDING) {
+            throw SeatingProblems.notAttending(guest.value());
+        }
+        Map<UUID, LockedTable> tables = sql.lockTables(wedding.value(), List.of(fromTable, toTable));  // L6 asc
+        LockedTable table = tables.get(toTable);
+        if (table == null) {
+            throw SeatingProblems.notFound();
+        }
         AssignmentRow current = sql.assignmentOf(wedding.value(), guest.value()).orElse(null);
         if (current == null || !current.tableId().equals(fromTable)) {
             throw SeatingProblems.seatChanged(guest.value());
         }
-        requireRoom(wedding, table, seat.needsSeat());
+        List<SeatRequirement> followers = new ArrayList<>();
+        if (seat.infant()) {
+            family.requireFamilyAt(wedding, guest, household, table.id());                       // D-111
+        } else {
+            for (GuestId infant : family.followers(wedding, members, guest, fromTable)) {
+                SeatRequirement follower = locked.get(infant);
+                if (follower == null || !follower.household().equals(household)) {
+                    throw new ConcurrentMoveDetected();                // its L4 isn't held: re-run
+                }
+                followers.add(follower);
+            }
+        }
+        int seats = (seat.needsSeat() ? 1 : 0) + (int) followers.stream().filter(SeatRequirement::needsSeat).count();
+        requireRoom(wedding, table, seats);
         Instant now = clock.instant();
         if (sql.moveAssignment(wedding.value(), guest.value(), fromTable, table.id(), table.planId(),          // L7
                 seat.needsSeat(), now) == 0) {
             throw SeatingProblems.seatChanged(guest.value());
         }
+        for (SeatRequirement follower : followers) {                                                // L7
+            sql.moveAssignment(wedding.value(), follower.guest().value(), fromTable, table.id(), table.planId(),
+                    follower.needsSeat(), now);
+        }
         return sql.assignmentOf(wedding.value(), guest.value()).orElseThrow();
     }
 
-    /** {@code unassignSeat}: L7 delete; also resolves a D-15 flag (LLD §3.5). Idempotent. */
+    /**
+     * {@code unassignSeat}: L7 delete; also resolves a D-15 flag (LLD §3.5). Idempotent. When the
+     * guest is the last non-infant member of the household at the table, the household's infants
+     * there are unseated too (D-111), under L6 on that table so an infant seated there meanwhile is
+     * either seen or refused.
+     */
     @RetryOnTransientDbError
     @Transactional
     public void unassign(WeddingId wedding, GuestId guest) {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
-        sql.deleteAssignment(wedding.value(), guest.value());
+        AssignmentRow seat = sql.assignmentOf(wedding.value(), guest.value()).orElse(null);
+        HouseholdId household = guests.householdOf(wedding, guest).orElse(null);
+        List<FamilyMember> members = household == null ? List.of() : family.family(wedding, household);
+        boolean mayHaveFollowers = seat != null && members.stream().anyMatch(FamilyMember::infant)
+                && members.stream().anyMatch(m -> m.guest().equals(guest) && !m.infant());
+        if (!mayHaveFollowers) {
+            sql.deleteAssignment(wedding.value(), guest.value());
+            return;
+        }
+        LockedTable table = sql.lockTable(wedding.value(), seat.tableId()).orElse(null);         // L6
+        AssignmentRow current = sql.assignmentOf(wedding.value(), guest.value()).orElse(null);
+        if (current == null) {
+            return;                                                     // unseated meanwhile (or the table deleted)
+        }
+        if (table == null || !current.tableId().equals(table.id())) {
+            throw new ConcurrentMoveDetected();                         // moved meanwhile: re-run against its new table
+        }
+        List<GuestId> followers = family.followers(wedding, members, guest, table.id());
+        sql.deleteAssignment(wedding.value(), guest.value());                                       // L7
+        sql.deleteAssignmentsAt(wedding.value(), table.id(), followers.stream().map(GuestId::value).toList());
     }
 
     /**
@@ -123,13 +202,13 @@ public class AssignmentService {
         return seat;
     }
 
-    /** SEAT-5: a seat-taking guest needs a free seat; a seatless infant always fits (D-19). Under L6. */
-    private void requireRoom(WeddingId wedding, LockedTable table, boolean takesSeat) {
-        if (!takesSeat) {
+    /** SEAT-5: {@code seats} more seat-taking guests need free seats; seatless infants always fit (D-19). Under L6. */
+    private void requireRoom(WeddingId wedding, LockedTable table, int seats) {
+        if (seats == 0) {
             return;
         }
         int taken = sql.seatsTaken(wedding.value(), table.id());
-        if (taken + 1 > table.capacity()) {
+        if (taken + seats > table.capacity()) {
             throw SeatingProblems.capacityExceeded(table.id(), table.capacity(), taken);
         }
     }

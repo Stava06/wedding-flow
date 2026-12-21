@@ -180,6 +180,19 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 api.postJson(owner, invitations + "/" + invitation + "/regenerate", Map.of()));
         actual.put("revokeInvitationLink", api.postJson(owner, invitations + "/" + invitation + "/revoke", Map.of()));
 
+        // D-106: personal links (API.md §B6).
+        Response gabays = api.postJson(owner, path + "/households", Map.of("displayName", "The Gabays",
+                "guests", List.of(Map.of("firstName", "Yael", "plusOneAllowance", 1))));
+        String gabaysInvitation = api.postJson(owner, invitations + "/search", Map.of("q", "gabay"))
+                .body().get("items").get(0).get("id").asString();
+        String yael = gabays.body().get("members").get(0).get("id").asString();
+        String personalPath = invitations + "/" + gabaysInvitation + "/personal/" + yael;
+        actual.put("setPersonalLinks", api.putJson(owner, invitations + "/" + gabaysInvitation + "/personal-links",
+                Map.of("enabled", true)));
+        actual.put("revealPersonalInvitationLink", api.postJson(owner, personalPath + "/link", Map.of()));
+        actual.put("regeneratePersonalInvitationLink", api.postJson(owner, personalPath + "/regenerate", Map.of()));
+        actual.put("revokePersonalInvitationLink", api.postJson(owner, personalPath + "/revoke", Map.of()));
+
         // Slice 7.8: seating (API.md §B9). Answers are scripted until invitation exposes RsvpQueries.
         String seating = path + "/seating";
         Response seatingTable = api.postJson(owner, seating + "/tables", Map.of("name", "Family", "capacity", 8));

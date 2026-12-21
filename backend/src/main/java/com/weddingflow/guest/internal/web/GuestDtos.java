@@ -112,7 +112,14 @@ final class GuestDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
             @Schema(requiredMode = RequiredMode.REQUIRED) Instant updatedAt,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"object", "null"},
-                    description = "null = no answer") GuestRsvpResponse rsvp) {
+                    description = "null = no answer") GuestRsvpResponse rsvp,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-106: plus-ones this person may bring") int plusOneAllowance,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-106: the member who brought this plus-one; null for anyone else and for "
+                            + "a plus-one of the household's pool") UUID broughtByGuestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName) {
 
         static HouseholdMemberResponse of(MemberView member) {
             GuestRow g = member.guest().guest();
@@ -122,7 +129,8 @@ final class GuestDtos {
                     member.dietaryNotesRedacted())).orElse(null);
             return new HouseholdMemberResponse(g.id(), g.householdId(), g.firstName(), g.lastName(), g.ageGroup(),
                     g.needsSeat(), g.email(), g.phone(), g.notes(), g.origin(), TagRefResponse.of(member.guest().tags()),
-                    g.anonymized(), g.version(), g.createdAt(), g.updatedAt(), rsvp);
+                    g.anonymized(), g.version(), g.createdAt(), g.updatedAt(), rsvp, g.plusOneAllowance(),
+                    g.broughtByGuestId(), g.broughtByName());
         }
     }
 
@@ -160,11 +168,14 @@ final class GuestDtos {
             @Schema(types = {"string", "null"}, maxLength = 320) String email,
             @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String phone,
             @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
-            @ArraySchema(maxItems = 200) List<UUID> tagIds) {
+            @ArraySchema(maxItems = 200) List<UUID> tagIds,
+            @Schema(minimum = "0", maximum = "10", defaultValue = "0",
+                    description = "D-106: plus-ones this person may bring; above 0 only for an adult")
+            Integer plusOneAllowance) {
 
         GuestInput toInput() {
             return new GuestInput(firstName, lastName, ageGroup, needsSeat, email, phone, notes,
-                    tagIds == null ? List.of() : tagIds);
+                    tagIds == null ? List.of() : tagIds, plusOneAllowance);
         }
     }
 
@@ -211,13 +222,21 @@ final class GuestDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) boolean anonymized,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version,
             @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
-            @Schema(requiredMode = RequiredMode.REQUIRED) Instant updatedAt) {
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant updatedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-106: plus-ones this person may bring") int plusOneAllowance,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-106: the member who brought this plus-one; null for anyone else and for "
+                            + "a plus-one of the household's pool") UUID broughtByGuestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName) {
 
         static GuestResponse of(GuestView view) {
             GuestRow g = view.guest();
             return new GuestResponse(g.id(), g.householdId(), g.firstName(), g.lastName(), g.ageGroup(),
                     g.needsSeat(), g.email(), g.phone(), g.notes(), g.origin(), TagRefResponse.of(view.tags()),
-                    g.anonymized(), g.version(), g.createdAt(), g.updatedAt());
+                    g.anonymized(), g.version(), g.createdAt(), g.updatedAt(), g.plusOneAllowance(),
+                    g.broughtByGuestId(), g.broughtByName());
         }
     }
 
@@ -245,7 +264,14 @@ final class GuestDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
                     description = "The table's effective name (D-97)") String tableName,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, format = "int32",
-                    description = "The table's number (D-98)") Integer tableNumber) {
+                    description = "The table's number (D-98)") Integer tableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "D-106: plus-ones this person may bring") int plusOneAllowance,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-106: the member who brought this plus-one; null for anyone else and for "
+                            + "a plus-one of the household's pool") UUID broughtByGuestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName) {
 
         static GuestListItemResponse of(GuestListItemView view) {
             GuestRow g = view.guest();
@@ -254,7 +280,7 @@ final class GuestDtos {
                     g.anonymized(), g.version(), g.createdAt(), g.updatedAt(),
                     RsvpStatusFilter.valueOf(view.rsvpStatus()), SeatingFilter.valueOf(view.seating()),
                     view.mealOptionId().orElse(null), view.tableId().orElse(null), view.tableName().orElse(null),
-                    view.tableNumber().orElse(null));
+                    view.tableNumber().orElse(null), g.plusOneAllowance(), g.broughtByGuestId(), g.broughtByName());
         }
     }
 
@@ -281,11 +307,14 @@ final class GuestDtos {
             @Schema(types = {"string", "null"}, maxLength = 320) String email,
             @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String phone,
             @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
-            @ArraySchema(maxItems = 200) List<UUID> tagIds) {
+            @ArraySchema(maxItems = 200) List<UUID> tagIds,
+            @Schema(minimum = "0", maximum = "10", defaultValue = "0",
+                    description = "D-106: plus-ones this person may bring; above 0 only for an adult")
+            Integer plusOneAllowance) {
 
         GuestInput toInput() {
             return new GuestInput(firstName, lastName, ageGroup, needsSeat, email, phone, notes,
-                    tagIds == null ? List.of() : tagIds);
+                    tagIds == null ? List.of() : tagIds, plusOneAllowance);
         }
     }
 
@@ -301,6 +330,10 @@ final class GuestDtos {
             @Schema(types = {"string", "null"}, pattern = "^\\+[1-9][0-9]{1,14}$") String phone,
             @Schema(types = {"string", "null"}, maxLength = 2000) String notes,
             @Schema(description = "Replaces the guest's tags") List<UUID> tagIds,
+            @Schema(minimum = "0", maximum = "10",
+                    description = "D-106: plus-ones this person may bring; above 0 only for an adult; not below "
+                            + "the plus-ones they already named (409 conflict ALLOWANCE_BELOW_PLUS_ONES)")
+            Integer plusOneAllowance,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 

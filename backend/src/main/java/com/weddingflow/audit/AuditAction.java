@@ -24,6 +24,9 @@ public enum AuditAction {
     WEDDING_DELETED,
     WEDDING_TRANSFERRED,
     IMPORT_COMMITTED,
+    /** D-106: a household's switch "each adult answers separately" turned on or off. */
+    PERSONAL_LINKS_ENABLED,
+    PERSONAL_LINKS_DISABLED,
     ACCOUNT_DELETED,
     /** SEAT-18: an AI seating suggestion was requested (D-101). */
     SEATING_SUGGESTION_REQUESTED,

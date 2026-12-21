@@ -87,6 +87,7 @@ public class GuestService {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
         FieldErrors errors = new FieldErrors();
         GuestFields fields = fields(input, "", errors);
+        int allowance = plusOneAllowance(input.plusOneAllowance(), 0, fields, GuestOrigin.MANUAL, "", errors);
         errors.throwIfAny();
         requireOpenHousehold(wedding, household.value());                                    // L3
         Set<UUID> tags = tagging.requireTags(wedding, input.tagIds() == null ? List.of() : input.tagIds());
@@ -94,7 +95,7 @@ public class GuestService {
         // L3 is held: a concurrent household deletion (FOR UPDATE) made requireOpenHousehold wait
         // and then find nothing (404); the FK check can't fail any more.
         guests.saveAndFlush(Guest.create(id, wedding.value(), household.value(), fields, GuestOrigin.MANUAL,
-                clock.instant()));
+                allowance, null, clock.instant()));
         sql.addTags(wedding.value(), List.of(id), tags);
         return view(wedding, id);
     }
@@ -114,7 +115,29 @@ public class GuestService {
     @RetryOnTransientDbError
     @Transactional
     public GuestView update(WeddingId wedding, GuestId id, UnaryOperator<GuestInput> patch, long version) {
+        return update(wedding, id, patch, version, false);
+    }
+
+    /**
+     * As {@link #update(WeddingId, GuestId, UnaryOperator, long)}; {@code allowanceChange} (D-106:
+     * the request sets {@code plusOneAllowance}) takes L3 on the guest's household first, so the
+     * check against the plus-ones already named and an RSVP adding one (which holds the same L3,
+     * CONCURRENCY §5a) serialize, as the household allowance does (CONC §5 test e).
+     */
+    @RetryOnTransientDbError
+    @Transactional
+    public GuestView update(WeddingId wedding, GuestId id, UnaryOperator<GuestInput> patch, long version,
+                            boolean allowanceChange) {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        if (allowanceChange) {
+            UUID household = sql.householdOf(wedding.value(), id.value()).orElseThrow(GuestProblems::notFound);
+            if (!sql.lockHousehold(wedding.value(), household)) {                            // L3
+                throw new ConcurrentMoveDetected();
+            }
+            if (!sql.householdOf(wedding.value(), id.value()).map(household::equals).orElse(false)) {
+                throw new ConcurrentMoveDetected();                       // moved before the lock: retry
+            }
+        }
         if (!sql.lockGuest(wedding.value(), id.value())) {                                  // L4
             throw GuestProblems.notFound();
         }
@@ -125,15 +148,22 @@ public class GuestService {
         }
         GuestFields current = guest.fields();
         GuestInput patched = patch.apply(new GuestInput(current.firstName(), current.lastName(), current.ageGroup(),
-                current.needsSeat(), current.email(), current.phone(), current.notes(), null));
+                current.needsSeat(), current.email(), current.phone(), current.notes(), null,
+                guest.plusOneAllowance()));
         FieldErrors errors = new FieldErrors();
         GuestFields fields = fields(patched, "", errors);
+        int allowance = plusOneAllowance(patched.plusOneAllowance(), guest.plusOneAllowance(), fields, guest.origin(),
+                "", errors);
         errors.throwIfAny();
+        if (allowance < guest.plusOneAllowance() && allowance < sql.countPlusOnesOf(wedding.value(), id.value())) {
+            throw GuestProblems.allowanceBelowPlusOnes();
+        }
         Instant now = clock.instant();
         if (fields.needsSeat() != current.needsSeat()) {
             events.publishEvent(new GuestSeatRequirementChanged(wedding, id, fields.needsSeat(), now));
         }
         boolean changed = guest.update(fields, now);
+        changed |= guest.updatePlusOneAllowance(allowance, now);
         if (patched.tagIds() != null) {
             Set<UUID> tags = tagging.requireTags(wedding, patched.tagIds());
             if (sql.replaceTags(wedding.value(), id.value(), tags) && !changed) {
@@ -169,6 +199,7 @@ public class GuestService {
         }
         List<UUID> toAnonymize = householdsToAnonymize(wedding, households, deleted, preLocked);
         events.publishEvent(new GuestDeleted(wedding, HouseholdId.of(household), id, GuestDeleted.Reason.COUPLE, now));
+        sql.detachPlusOnes(wedding.value(), deleted, now);                                  // D-106 (L3 held)
         sql.deleteGuests(wedding.value(), deleted);
         anonymize(wedding, toAnonymize, now);
         audit.record(wedding, ctx.userId(), AuditAction.GUEST_DELETED, GuestAudit.GUEST, id.value(),
@@ -201,6 +232,7 @@ public class GuestService {
             events.publishEvent(new GuestDeleted(wedding, HouseholdId.of(householdOf.get(id)), GuestId.of(id),
                     GuestDeleted.Reason.COUPLE, now));
         }
+        sql.detachPlusOnes(wedding.value(), ids, now);                                      // D-106 (L3 held)
         sql.deleteGuests(wedding.value(), ids);
         anonymize(wedding, toAnonymize, now);
         for (UUID id : new TreeSet<>(ids)) {
@@ -319,10 +351,14 @@ public class GuestService {
             throw GuestProblems.notFound();
         }
         Instant now = clock.instant();
-        List<GuestHouseholdChanged.Move> moves = byGuest.values().stream()
-                .sorted((a, b) -> a.guestId().compareTo(b.guestId()))
-                .map(i -> new GuestHouseholdChanged.Move(GuestId.of(i.guestId()), HouseholdId.of(i.fromHouseholdId())))
-                .toList();
+        // D-106: a bringer's plus-ones move with it (read unlocked here, re-checked under L3 below).
+        Map<UUID, UUID> followers = followers(wedding, byGuest);
+        List<GuestHouseholdChanged.Move> moves = new ArrayList<>();
+        byGuest.values().forEach(i -> moves.add(new GuestHouseholdChanged.Move(GuestId.of(i.guestId()),
+                HouseholdId.of(i.fromHouseholdId()))));
+        followers.forEach((guest, from) -> moves.add(new GuestHouseholdChanged.Move(GuestId.of(guest),
+                HouseholdId.of(from))));
+        moves.sort((a, b) -> a.guestId().value().compareTo(b.guestId().value()));
         events.publishEvent(new GuestHouseholdChanged(wedding, target, moves, now));       // L2 in invitation
         Set<UUID> sources = new TreeSet<>();
         byGuest.values().forEach(i -> sources.add(i.fromHouseholdId()));
@@ -331,31 +367,67 @@ public class GuestService {
         // Result ignored on purpose: a vanished household surfaces at L4 below as stale-version or 404.
         sql.lockHouseholds(wedding.value(), households);                                    // L3 ascending
         requireOpenHousehold(wedding, target.value());                                      // (L3 held) open?
-        List<MoveCandidate> locked = sql.lockGuestsForMove(wedding.value(), byGuest.keySet()); // L4 ascending
-        if (locked.size() != byGuest.size()) {
+        // Under L3 no plus-one can be added to (or removed from) a source household: the set is final.
+        if (!followers.equals(followers(wedding, byGuest))) {
+            throw new ConcurrentMoveDetected();
+        }
+        Set<UUID> moving = new TreeSet<>(byGuest.keySet());
+        moving.addAll(followers.keySet());
+        List<MoveCandidate> locked = sql.lockGuestsForMove(wedding.value(), moving);        // L4 ascending
+        if (locked.size() != moving.size()) {
             throw GuestProblems.notFound();
         }
         List<UUID> stale = new ArrayList<>();
         for (MoveCandidate candidate : locked) {
             MoveItem item = byGuest.get(candidate.id());
-            if (candidate.version() != item.version() || !candidate.householdId().equals(item.fromHouseholdId())) {
+            if (item != null && (candidate.version() != item.version()
+                    || !candidate.householdId().equals(item.fromHouseholdId()))) {
                 stale.add(candidate.id());
             }
         }
         if (!stale.isEmpty()) {
             throw GuestProblems.staleGuests(stale);
         }
-        if (locked.stream().anyMatch(MoveCandidate::anonymized)) {
+        // An erased plus-one moves with its bringer (the bringer FK needs it); only the guests the
+        // couple picked must be un-erased.
+        if (locked.stream().anyMatch(c -> c.anonymized() && byGuest.containsKey(c.id()))) {
             throw GuestProblems.anonymized();
         }
         // D-83: every source's invitation is already L2-locked through GuestHouseholdChanged (a
         // source other than the declared one is 409 stale above), so all of them count as pre-locked.
-        List<UUID> toAnonymize = householdsToAnonymize(wedding, sources, byGuest.keySet(), sources);
-        sql.moveGuests(wedding.value(), byGuest.keySet(), target.value(), now);
+        List<UUID> toAnonymize = householdsToAnonymize(wedding, sources, moving, sources);
+        sql.moveGuests(wedding.value(), moving, target.value(), now);
         anonymize(wedding, toAnonymize, now);
         audit.record(wedding, ctx.userId(), AuditAction.GUESTS_MOVED, GuestAudit.HOUSEHOLD, target.value(),
                 Map.of(), Map.of("guests", byGuest.size()));
         return views(wedding, byGuest.keySet());
+    }
+
+    /**
+     * D-106: the plus-ones brought by the moving guests that the request doesn't list itself
+     * ({@code guest → household}). They are in their bringer's household (the bringer FK).
+     */
+    private Map<UUID, UUID> followers(WeddingId wedding, Map<UUID, MoveItem> byGuest) {
+        Map<UUID, UUID> out = new java.util.TreeMap<>(sql.plusOnesOf(wedding.value(), byGuest.keySet()));
+        out.keySet().removeAll(byGuest.keySet());
+        return out;
+    }
+
+    /**
+     * D-106: a plus-one allowance of 0–10 ({@code raw} null → {@code current}), only for an adult
+     * who isn't a plus-one (the V15 CHECK): anyone else may only have 0 ({@code /plusOneAllowance},
+     * {@code ADULTS_ONLY}).
+     */
+    static int plusOneAllowance(Integer raw, int current, GuestFields fields, GuestOrigin origin, String prefix,
+                                FieldErrors errors) {
+        int value = raw == null ? current : raw;
+        if (value < 0 || value > 10) {
+            errors.add(prefix + "/plusOneAllowance", FieldErrorCode.OUT_OF_RANGE);
+        } else if (value > 0 && (fields == null || fields.ageGroup() != com.weddingflow.guest.AgeGroup.ADULT
+                || origin == GuestOrigin.PLUS_ONE)) {
+            errors.add(prefix + "/plusOneAllowance", FieldErrorCode.ADULTS_ONLY);
+        }
+        return value;
     }
 
     /**
