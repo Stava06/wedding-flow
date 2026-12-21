@@ -264,6 +264,44 @@ describe('seating follow-ups', () => {
     });
   });
 
+  it('shows household members waiting for an RSVP greyed, and seats only the attending ones (D-100)', async () => {
+    const user = userEvent.setup();
+    current = twoTables([
+      guest('a1', 'Ruth', 'Cohen', 'ha', 'The Cohen family'),
+      guest('a2', 'Avi', 'Cohen', 'ha', 'The Cohen family'),
+      guest('a3', 'Noa', 'Cohen', 'ha', 'The Cohen family', { rsvpStatus: 'NO_ANSWER' }),
+      guest('b1', 'Tamar', 'Levi', 'hb', 'The Levi family', { tableId: T2, tableNumber: 2 }),
+      guest('b2', 'Moshe', 'Levi', 'hb', 'The Levi family', { rsvpStatus: 'NO_ANSWER' }),
+    ]);
+    const seated: string[] = [];
+    api.routes.set(`POST ${BASE}/seating/assignments`, ({ init }) => {
+      const body = JSON.parse(init.body as string) as { guestId: string; tableId: string };
+      seated.push(body.guestId);
+      return json({ ...body, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+    });
+    renderApp(PAGE);
+    const panel = await screen.findByRole('region', { name: /^Unseated/ });
+    // Only attending guests count as unseated; the waiting ones are listed with their household.
+    expect(within(panel).getByRole('heading', { name: 'Unseated (2)' })).toBeInTheDocument();
+    const cohens = within(panel).getByRole('list', { name: isolated('Unseated in The Cohen family') });
+    expect(within(cohens).getByText(isolated('Noa Cohen'))).toBeInTheDocument();
+    expect(cohens).toHaveTextContent(isolated('Noa Cohen · Waiting for RSVP'));
+    expect(within(cohens).queryByRole('button', { name: isolated('Noa Cohen') })).toBeNull();
+    // A household whose attending members are all seated still shows who is waiting, with no seat actions.
+    const levis = within(panel).getByRole('list', { name: isolated('Unseated in The Levi family') });
+    expect(levis).toHaveTextContent(isolated('Moshe Levi · Waiting for RSVP'));
+    expect(within(panel).queryByRole('button', { name: isolated('Seat The Levi family together…') })).toBeNull();
+    expect(within(panel).queryByRole('checkbox', { name: isolated('Select The Levi family') })).toBeNull();
+
+    await user.click(within(panel).getByRole('button', { name: isolated('Seat The Cohen family together…') }));
+    expect(await screen.findByText(isolated('Seat The Cohen family (2 guests; 1 waiting for RSVP) at…'))).toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
+    await waitFor(() => {
+      expect(seated).toHaveLength(2);
+    });
+    expect(seated.sort()).toEqual(['a1', 'a2']);
+  });
+
   it('does not list a declined guest as unseated after "Unseat" in needs attention', async () => {
     const user = userEvent.setup();
     current = twoTables([guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T2 })], [DAN]);

@@ -11,8 +11,12 @@ import { useGuestDrop } from './useGuestDrop';
 
 const SEARCH_MAX = 100;
 
-/** "Seat household together…" (UX.md §6.10): the same table menu, for all the household's unseated members. */
-function SeatTogether({ householdName, members }: { householdName: string; members: SeatingGuest[] }) {
+/**
+ * "Seat household together…" (UX.md §6.10): the same table menu, for all the household's unseated
+ * attending members. Members still waiting for an answer aren't seated (SEAT-7); the menu says how
+ * many there are (D-100).
+ */
+function SeatTogether({ householdName, members, waiting }: { householdName: string; members: SeatingGuest[]; waiting: number }) {
   const { t } = useI18n();
   const { tables, placeAll } = useSeating();
   const tableChoice = useTableChoice();
@@ -41,7 +45,11 @@ function SeatTogether({ householdName, members }: { householdName: string; membe
           }}
         >
           <MenuSection>
-            <Header className={menuHeader}>{t('seating.household.seatAt', { household: householdName, count: members.length })}</Header>
+            <Header className={menuHeader}>
+              {waiting > 0
+                ? t('seating.household.seatAtWaiting', { household: householdName, count: members.length, waiting })
+                : t('seating.household.seatAt', { household: householdName, count: members.length })}
+            </Header>
             {tables.map((table) => {
               const choice = tableChoice(table, members);
               return (
@@ -63,9 +71,27 @@ function SeatTogether({ householdName, members }: { householdName: string; membe
 }
 
 /**
+ * A household member who hasn't answered yet (D-100): shown greyed with "Waiting for RSVP", so the
+ * household is seen whole, but neither draggable nor seatable (SEAT-7).
+ */
+function WaitingGuest({ guest }: { guest: SeatingGuest }) {
+  const { t } = useI18n();
+  const { guestName } = useSeating();
+  const name = guestName(guest);
+  return (
+    <span className="inline-flex min-h-target-min max-w-full items-center gap-1 rounded-full border border-dashed border-line-strong px-3 text-sm text-fg-muted">
+      <span className="truncate">
+        <bdi>{name}</bdi> · {t('seating.chip.waiting')}
+      </span>
+    </span>
+  );
+}
+
+/**
  * The unseated attending guests (UX.md §6.10): search (case- and accent-insensitive, in memory),
- * a tag filter, grouped by household with "Seat household together…". Dropping a seated guest's
- * chip here unseats them.
+ * a tag filter, grouped by household with "Seat household together…". A household's members who
+ * haven't answered yet are listed greyed with it (D-100). Dropping a seated guest's chip here
+ * unseats them.
  */
 export function UnseatedPanel() {
   const { t, locale } = useI18n();
@@ -81,6 +107,8 @@ export function UnseatedPanel() {
   // Only attending guests: right after "Unseat" in needs attention, the optimistic plan still holds
   // the declined guest (without a table) until the refetch drops them.
   const unseated = plan.guests.filter((guest) => guest.tableId === null && guest.rsvpStatus === 'ATTENDING');
+  // D-100: the plan also holds the members without an answer of a household with an attending guest.
+  const listed = plan.guests.filter((guest) => guest.tableId === null && (guest.rsvpStatus === 'ATTENDING' || guest.rsvpStatus === 'NO_ANSWER'));
   const tags = useMemo(() => {
     const byId = new Map<string, string>();
     for (const guest of plan.guests) for (const tag of guest.tags) byId.set(tag.id, tag.name);
@@ -89,15 +117,15 @@ export function UnseatedPanel() {
   }, [plan.guests, locale]);
 
   const needle = normalizeSearch(query, locale);
-  const shown = unseated.filter(
+  const shown = listed.filter(
     (guest) =>
       (tagId === '' || guest.tags.some((tag) => tag.id === tagId)) &&
       (needle === '' || normalizeSearch(`${guestName(guest)} ${guest.householdName}`, locale).includes(needle)),
   );
-  const households = new Map<string, { name: string; members: SeatingGuest[] }>();
+  const households = new Map<string, { name: string; members: SeatingGuest[]; waiting: SeatingGuest[] }>();
   for (const guest of shown) {
-    const entry = households.get(guest.householdId) ?? { name: guest.householdName, members: [] };
-    entry.members.push(guest);
+    const entry = households.get(guest.householdId) ?? { name: guest.householdName, members: [], waiting: [] };
+    (guest.rsvpStatus === 'ATTENDING' ? entry.members : entry.waiting).push(guest);
     households.set(guest.householdId, entry);
   }
   const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
@@ -173,14 +201,15 @@ export function UnseatedPanel() {
           {t('seating.unseated.shown', { count: shown.length })}
         </p>
       )}
+      {unseated.length === 0 && !filtered && <p className="text-fg-muted">{t('seating.unseated.none')}</p>}
       {groups.length === 0 ? (
-        <p className="text-fg-muted">{unseated.length === 0 ? t('seating.unseated.none') : t('seating.unseated.noMatch')}</p>
+        filtered && <p className="text-fg-muted">{t('seating.unseated.noMatch')}</p>
       ) : (
         <ul className="flex flex-col gap-3" aria-label={t('seating.unseated.listLabel')}>
-          {groups.map(([householdId, { name, members }]) => (
+          {groups.map(([householdId, { name, members, waiting }]) => (
             <li key={householdId} className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                {canEdit && (
+                {canEdit && members.length > 0 && (
                   <input
                     type="checkbox"
                     className="size-4 accent-accent"
@@ -200,8 +229,10 @@ export function UnseatedPanel() {
                 <h3 className="min-w-0 flex-1 text-sm font-semibold">
                   <bdi>{name}</bdi>
                 </h3>
-                {canEdit && members.length > 1 && <SeatTogether householdName={name} members={members} />}
-                {canEdit && (
+                {canEdit && members.length > 0 && members.length + waiting.length > 1 && (
+                  <SeatTogether householdName={name} members={members} waiting={waiting.length} />
+                )}
+                {canEdit && members.length > 0 && (
                   <Button
                     aria-label={t('seating.group.forHouseholdLabel', { household: name })}
                     onPress={() => {
@@ -217,6 +248,11 @@ export function UnseatedPanel() {
                 {members.map((guest) => (
                   <li key={guest.guestId} className="max-w-full">
                     <GuestChip guest={guest} />
+                  </li>
+                ))}
+                {waiting.map((guest) => (
+                  <li key={guest.guestId} className="max-w-full">
+                    <WaitingGuest guest={guest} />
                   </li>
                 ))}
               </ul>

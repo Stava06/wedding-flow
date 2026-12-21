@@ -263,13 +263,17 @@ class SeatingEndpointIT extends AbstractPostgresIT {
     @Test
     void thePlanShowsAttendingOrSeatedGuestsWithTheirTable() throws Exception {
         UUID t = table("Family", 5).id();
-        List<UUID> g = guests("Levis", 3);
+        List<UUID> g = guests("Levis", 4);
         attendance.attending(List.of(g.get(0), g.get(1)));
+        attendance.answer(g.get(3), RsvpStatus.DECLINED);
+        guests("Strangers", 1);   // no answer, and no one in the household attends
         assign(g.get(0), t, 201);
 
         JsonNode plan = api.get(viewer, path).body();
+        // D-100: the household's member without an answer is shown too (not placeable); the declined one isn't.
         assertThat(plan.get("guests")).extracting(x -> x.get("guestId").asString())
-                .containsExactlyInAnyOrder(g.get(0).toString(), g.get(1).toString());
+                .containsExactlyInAnyOrder(g.get(0).toString(), g.get(1).toString(), g.get(2).toString());
+        assertThat(find(plan.get("guests"), g.get(2)).get("rsvpStatus").asString()).isEqualTo("NO_ANSWER");
         JsonNode seated = find(plan.get("guests"), g.get(0));
         assertThat(seated.get("tableId").asString()).isEqualTo(t.toString());
         assertThat(seated.get("householdName").asString()).isEqualTo("Levis");

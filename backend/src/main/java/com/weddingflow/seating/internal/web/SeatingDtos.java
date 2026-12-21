@@ -48,7 +48,9 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "By number (D-98)")
             List<SeatingTableResponse> tables,
             @Schema(requiredMode = RequiredMode.REQUIRED,
-                    description = "Attending or seated guests; the others aren't placeable") List<SeatingGuestResponse> guests,
+                    description = "Attending or seated guests, plus the members without an answer of a household with "
+                            + "an attending guest (D-100: shown, not placeable); unseated declined guests are left out")
+            List<SeatingGuestResponse> guests,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Fixed items of the hall (D-99)")
             List<VenueItemResponse> venueItems) {
 

@@ -176,8 +176,18 @@ export class FakeSeating {
       planVersion: this.planVersion,
       venueItems: [...this.venueItems.values()],
       tables: this.sortedTables().map((table) => this.view(table)),
-      guests: [...this.guests.values()].filter((guest) => guest.rsvpStatus === 'ATTENDING' || guest.tableId !== null),
+      guests: this.planGuests(),
     };
+  }
+
+  /** As the server: attending or seated, plus the members without an answer of a household with an attending guest (D-100). */
+  private planGuests(): SeatingGuest[] {
+    const all = [...this.guests.values()];
+    const attendingHouseholds = new Set(all.filter((guest) => guest.rsvpStatus === 'ATTENDING').map((guest) => guest.householdId));
+    return all.filter(
+      (guest) =>
+        guest.rsvpStatus === 'ATTENDING' || guest.tableId !== null || (guest.rsvpStatus === 'NO_ANSWER' && attendingHouseholds.has(guest.householdId)),
+    );
   }
 
   attention(): AttentionItem[] {

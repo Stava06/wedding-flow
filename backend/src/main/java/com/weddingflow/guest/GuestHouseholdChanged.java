@@ -13,7 +13,8 @@ import com.weddingflow.shared.WeddingId;
  * {@code targetHouseholdId}. Published <b>first</b>, before {@code guest} locks any guest, and
  * carrying every move of one request, so {@code invitation} can lock the invitations of all source
  * households and the target in one ascending pass (L2), bump their {@code rsvp_version}, and
- * delete the moved guests' answers in the end-of-transaction phase (the D-32 FK).
+ * re-attach the moved guests' answers to the target household in the end-of-transaction phase
+ * (D-100: the answer goes with the guest; the D-32 FK holds at commit).
  */
 public record GuestHouseholdChanged(WeddingId weddingId, HouseholdId targetHouseholdId, List<Move> moves,
                                     Instant occurredAt) {
@@ -22,7 +23,7 @@ public record GuestHouseholdChanged(WeddingId weddingId, HouseholdId targetHouse
         moves = List.copyOf(Objects.requireNonNull(moves, "moves"));
     }
 
-    /** End-of-transaction order of {@code invitation}'s answer deletion. */
+    /** End-of-transaction order of {@code invitation}'s answer move (D-100). */
     public static final int INVITATION_END_PHASE_ORDER = 1;
 
     public record Move(GuestId guestId, HouseholdId fromHouseholdId) {

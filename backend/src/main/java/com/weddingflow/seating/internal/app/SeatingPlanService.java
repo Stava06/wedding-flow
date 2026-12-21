@@ -3,9 +3,11 @@ package com.weddingflow.seating.internal.app;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -25,6 +27,7 @@ import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.VenueItemRow;
 import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.Ids;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.shared.WeddingRole;
@@ -83,7 +86,8 @@ public class SeatingPlanService {
 
     /**
      * The tables (by number) with their assignments and names, every guest that is attending or
-     * seated (the others aren't placeable), the venue items and the plan's settings.
+     * seated, plus the members without an answer of a household with an attending guest (D-100,
+     * shown but not placeable, SEAT-7), the venue items and the plan's settings.
      */
     @Transactional(readOnly = true)
     public PlanView plan(WeddingId wedding) {
@@ -94,9 +98,20 @@ public class SeatingPlanService {
                 .collect(Collectors.groupingBy(AssignmentRow::tableId));
         Map<UUID, AssignmentRow> seatOf = seats.stream()
                 .collect(Collectors.toMap(AssignmentRow::guestId, a -> a));
-        Set<GuestId> shown = new LinkedHashSet<>(attendance.attendingGuestIds(wedding));
+        Set<GuestId> attending = attendance.attendingGuestIds(wedding);
+        Set<GuestId> shown = new LinkedHashSet<>(attending);
         seats.forEach(a -> shown.add(GuestId.of(a.guestId())));
-        Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding, shown);
+        Map<GuestId, SeatingGuest> details = new LinkedHashMap<>(guests.seatingGuests(wedding, shown));
+        // D-100: the members of a household with an attending guest who haven't answered yet, so the
+        // canvas shows the whole household (greyed, not placeable: SEAT-7). Declined ones stay out.
+        Set<HouseholdId> households = attending.stream().map(details::get).filter(Objects::nonNull)
+                .map(SeatingGuest::householdId).collect(Collectors.toSet());
+        List<GuestId> others = guests.householdMembers(wedding, households).values().stream()
+                .flatMap(List::stream).filter(id -> !details.containsKey(id)).toList();
+        Map<GuestId, RsvpStatus> otherStatuses = attendance.statuses(wedding, others);
+        details.putAll(guests.seatingGuests(wedding, others.stream()
+                .filter(id -> otherStatuses.getOrDefault(id, RsvpStatus.NO_ANSWER) == RsvpStatus.NO_ANSWER)
+                .toList()));
         Map<GuestId, RsvpStatus> statuses = attendance.statuses(wedding, details.keySet());
         Map<UUID, TableNames.Name> names = naming.names(wedding, tables, seats, details);
         List<GuestView> guestViews = new ArrayList<>();

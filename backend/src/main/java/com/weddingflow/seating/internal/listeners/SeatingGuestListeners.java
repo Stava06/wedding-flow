@@ -24,8 +24,8 @@ import com.weddingflow.wedding.WeddingDeleted;
  *
  * <p>Deliberately not handled (LLD §4.2, §6.6): {@code GuestErased} and {@code HouseholdAnonymized}
  * (seating holds no guest PII, and the guest row stays, so the seat stays), and
- * {@code GuestHouseholdChanged} (a moved guest keeps the seat; having no answer in the new
- * household, it isn't flagged, D-15). {@code WeddingRetentionDue} isn't handled either (CONCURRENCY §11).
+ * {@code GuestHouseholdChanged} (a moved guest keeps the seat and, D-100, the answer, so its D-15
+ * flag stays as it was). {@code WeddingRetentionDue} isn't handled either (CONCURRENCY §11).
  */
 @Component
 class SeatingGuestListeners {
