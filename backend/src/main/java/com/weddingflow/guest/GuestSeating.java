@@ -59,7 +59,19 @@ public interface GuestSeating {
     /** Every live guest who takes a seat (D-19), unlocked: the table suggestion's head count (D-95). */
     Set<GuestId> seatTakingGuestIds(WeddingId wedding);
 
-    record SeatRequirement(GuestId guest, HouseholdId household, boolean needsSeat) {
+    /**
+     * D-111 (an infant sits with its family): the live members of the listed households with
+     * whether each is an infant, unlocked, by household. Every listed household of the wedding gets
+     * an entry, possibly empty; one that isn't the wedding's is absent.
+     */
+    Map<HouseholdId, List<FamilyMember>> families(WeddingId wedding, Collection<HouseholdId> households);
+
+    /** @param infant the guest's age group is {@link AgeGroup#INFANT} (D-111), read with {@code needsSeat} */
+    record SeatRequirement(GuestId guest, HouseholdId household, boolean needsSeat, boolean infant) {
+    }
+
+    /** A household member for the D-111 rule: an infant, or a family member an infant can sit with. */
+    record FamilyMember(GuestId guest, boolean infant) {
     }
 
     record TaggedGuests(String tagName, Map<GuestId, HouseholdId> guests) {

@@ -4882,7 +4882,8 @@ paths:
   /api/v1/weddings/{weddingId}/seating/assignments:
     post:
       description: Guarded by the table's capacity (SEAT-5) and one seat per guest
-        (SEAT-4).
+        (SEAT-4). An infant only joins a table where someone from their household
+        sits (D-111).
       operationId: assignSeat
       parameters:
       - in: path
@@ -4941,7 +4942,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only; Guest is not attending; Table is full;
-            Guest is already seated
+            Guest is already seated; An infant sits with their family
         "415":
           content:
             application/problem+json:
@@ -4987,11 +4988,14 @@ paths:
       - guest-not-attending
       - capacity-exceeded
       - guest-already-seated
+      - infant-without-family
       - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/seating/assignments/{guestId}:
     delete:
+      description: "When the guest is the household's last non-infant member at the\
+        \ table, the household's infants there are unseated too (D-111)."
       operationId: unassignSeat
       parameters:
       - in: path
@@ -5071,7 +5075,11 @@ paths:
       - temporarily-unavailable
       - internal-error
     put:
-      description: "fromTableId must still hold the guest, else 409 seat-changed."
+      description: "fromTableId must still hold the guest, else 409 seat-changed.\
+        \ An infant only moves to a table where someone from their household sits;\
+        \ when the household's last non-infant member at a table moves, the household's\
+        \ infants there move along, and the destination must have room for all of\
+        \ them (D-111)."
       operationId: moveSeat
       parameters:
       - in: path
@@ -5129,7 +5137,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only; Seat was changed by someone else; Table
-            is full; Guest is not attending
+            is full; Guest is not attending; An infant sits with their family
         "415":
           content:
             application/problem+json:
@@ -5175,6 +5183,7 @@ paths:
       - seat-changed
       - capacity-exceeded
       - guest-not-attending
+      - infant-without-family
       - rate-limited
       - temporarily-unavailable
       - internal-error
@@ -7501,6 +7510,11 @@ components:
           type: integer
           format: int32
           description: Group members who already had a seat
+        skippedInfantsWithoutFamily:
+          type: integer
+          format: int32
+          description: Infants left out because no one from their household is seated
+            with them (D-111)
         skippedNotAttending:
           type: integer
           format: int32
@@ -7513,6 +7527,7 @@ components:
       required:
       - seatedGuestIds
       - skippedAlreadySeated
+      - skippedInfantsWithoutFamily
       - skippedNotAttending
       - tables
     Guest:

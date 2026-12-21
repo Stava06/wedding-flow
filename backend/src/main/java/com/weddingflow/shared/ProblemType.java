@@ -39,6 +39,7 @@ public enum ProblemType {
     TABLE_NOT_EMPTY("table-not-empty", 409, "Table has guests"),
     NO_GUESTS_TO_SEAT("no-guests-to-seat", 409, "No guests to seat"),
     HOUSEHOLD_TOO_LARGE("household-too-large", 409, "Household is larger than any table"),
+    INFANT_WITHOUT_FAMILY("infant-without-family", 409, "An infant sits with their family"),
     INVITE_PENDING("invite-pending", 409, "An invite is already pending"),
     INVITATION_REVOKED("invitation-revoked", 409, "Link was revoked"),
     CONFLICT("conflict", 409, "Request conflicts with current state"),

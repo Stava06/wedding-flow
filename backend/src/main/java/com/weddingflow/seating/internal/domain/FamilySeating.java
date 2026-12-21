@@ -1,0 +1,61 @@
+package com.weddingflow.seating.internal.domain;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import com.weddingflow.guest.GuestSeating.FamilyMember;
+import com.weddingflow.shared.GuestId;
+
+/**
+ * D-111, an infant sits with its family (PRD SEAT-18): an infant may only be seated at a table
+ * where at least one non-infant member of its household is seated. A household made only of
+ * infants has no family to keep them with and is exempt. When the last non-infant member of the
+ * household leaves a table (moved or unseated), the household's infants at that table leave with
+ * them. Pure functions over the household's members and their current tables; the callers hold the
+ * locks that make the answer stable (CONCURRENCY §2a).
+ */
+public final class FamilySeating {
+
+    private FamilySeating() {
+    }
+
+    /** A household with at least one non-infant member keeps its infants with them. */
+    public static boolean hasFamily(Collection<FamilyMember> household) {
+        return household.stream().anyMatch(m -> !m.infant());
+    }
+
+    /**
+     * @param household the infant's household, the infant included
+     * @param seatOf    the table of each seated member ({@code null} or absent: not seated)
+     * @return whether an infant of this household may sit at {@code table}
+     */
+    public static boolean infantMaySitAt(Collection<FamilyMember> household, Map<GuestId, UUID> seatOf, UUID table) {
+        return !hasFamily(household) || household.stream()
+                .anyMatch(m -> !m.infant() && table.equals(seatOf.get(m.guest())));
+    }
+
+    /**
+     * The infants who leave {@code table} with {@code leaving}: none when {@code leaving} is an
+     * infant or another non-infant member stays at the table; otherwise every infant of the
+     * household seated there.
+     */
+    public static List<GuestId> followers(Collection<FamilyMember> household, Map<GuestId, UUID> seatOf,
+                                          GuestId leaving, UUID table) {
+        boolean leaverIsFamily = household.stream().anyMatch(m -> m.guest().equals(leaving) && !m.infant());
+        if (!leaverIsFamily) {
+            return List.of();
+        }
+        boolean othersStay = household.stream().anyMatch(m -> !m.infant() && !m.guest().equals(leaving)
+                && table.equals(seatOf.get(m.guest())));
+        if (othersStay) {
+            return List.of();
+        }
+        return household.stream()
+                .filter(m -> m.infant() && table.equals(seatOf.get(m.guest())))
+                .map(FamilyMember::guest)
+                .sorted((a, b) -> a.value().compareTo(b.value()))
+                .toList();
+    }
+}
