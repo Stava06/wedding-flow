@@ -1124,7 +1124,7 @@ sequenceDiagram
 
 ### 6.10 Personal RSVP links and per-person plus-ones (D-106, INV-10…13, RSVP-11…13)
 
-**Switch.** `setPersonalLinks(w, invitationId, enabled)`: EDITOR+, planning (when turning on), L2 on the household's invitation; on → `personal_links = true`, nothing else (links are issued lazily); off → `DELETE … RETURNING id` of the household's personal links and `OutboundEmails.cancel(INVITATION, id)` for each (L8). Audited.
+**Switch.** `setPersonalLinks(w, invitationId, enabled)`: EDITOR+, planning (when turning on), L2 on the household's invitation; on → `personal_links = true`, nothing else (links are issued lazily); off → `DELETE … RETURNING id` of the household's personal links and, for each, `OutboundEmails.cancel` of its queued `INVITATION` email and its pending coalesced `RSVP_CONFIRMATION` (L8), as the move and deletion listeners do. Audited.
 
 **Issue.** On the first reveal, send or regenerate of an eligible member, under the household's L2: a new 32-byte token, hashed and sealed with AAD = `wedding_id‖personal_id`, inserted with generation 1. Eligibility (switch on; the member is an un-erased `ADULT`, not a `PLUS_ONE`, of that household) comes from `GuestQueries.member` and is re-checked at every use.
 
