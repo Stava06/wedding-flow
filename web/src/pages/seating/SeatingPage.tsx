@@ -5,16 +5,21 @@ import { Link, useSearchParams } from 'react-router';
 import {
   assignSeat,
   createVenueItem,
+  deleteEmptyTables,
+  deleteTable,
   getGetSeatingPlanQueryKey,
   getListSeatingAttentionQueryKey,
   getSeatingPlan,
   listSeatingAttention,
   moveSeat,
+  resetSeating,
+  resetSeatingByTag,
+  restoreSeating,
   unassignSeat,
   updateTable,
   updateVenueItem,
 } from '../../api/generated/endpoints/seating/seating';
-import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingTable, VenueItem } from '../../api/generated/model';
+import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingResetResult, SeatingTable, TagRef, VenueItem } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
 import { applyPlacement, familyTableFor, infantsFollowing, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
@@ -29,6 +34,27 @@ import { useCurrentWedding } from '../../shell/WeddingContext';
 import { AiAssistantButton } from './ai/AiAssistantButton';
 import { FloorMap, type FloorMapEditing } from './FloorMap';
 import { GroupTablesDialog, type GroupRequest } from './GroupTablesDialog';
+import {
+  compositeCommand,
+  createTableCommand,
+  deleteTableCommand,
+  editTableCommand,
+  groupTablesCommand,
+  type HistoryApi,
+  isFamilyConflict,
+  type Placement,
+  moveItemCommand,
+  moveTableCommand,
+  runReset as runHistoryReset,
+  runResetByTag,
+  SeatingHistory,
+  seatCommand,
+  type SeatingCommand,
+  type StepLabel,
+  type StepResult,
+  tableState,
+} from './history';
+import { HistoryToolbar, ResetAllDialog, ResetByTagDialog, UndoSessionDialog, type ResetDialog } from './HistoryToolbar';
 import { DeleteVenueItemDialog, RenumberDialog, VenueItemDialog } from './LayoutDialogs';
 import { SeatingContext, usePauseTokens, useSeating, type SeatingContextValue } from './seatingContext';
 import { TableCard } from './TableCard';
@@ -49,7 +75,8 @@ type PageDialog =
   | { kind: 'group'; request: GroupRequest }
   | { kind: 'renumber' }
   | { kind: 'venueEdit'; item: VenueItem }
-  | { kind: 'venueDelete'; item: VenueItem };
+  | { kind: 'venueDelete'; item: VenueItem }
+  | { kind: 'reset'; reset: ResetDialog };
 
 /** What another user's change to a table looks like to this page (name, size, shape, guests, version). */
 function tableSignature(table: SeatingTable): string {
@@ -92,6 +119,37 @@ class RemoteChangeTracker {
     if (after !== undefined && tableSignature(after) === tableSignature(old)) return undefined;
     return { before: old, after };
   }
+}
+
+/** The writes of the page's undo history (D-110), on the generated client. */
+function historyApi(weddingId: string): HistoryApi {
+  return {
+    assign: (guestId, tableId) => assignSeat(weddingId, { guestId, tableId }),
+    move: (guestId, tableId, fromTableId) => moveSeat(weddingId, guestId, { tableId, fromTableId }),
+    unassign: (guestId, fromTableId) => unassignSeat(weddingId, guestId, { fromTableId }),
+    updateTable: (tableId, patch) => updateTable(weddingId, tableId, patch),
+    updateVenueItem: (itemId, patch) => updateVenueItem(weddingId, itemId, patch),
+    deleteTable: (tableId) => deleteTable(weddingId, tableId),
+    deleteEmptyTables: (tableIds) => deleteEmptyTables(weddingId, { tableIds }),
+    reset: (deleteTables) => resetSeating(weddingId, { deleteTables }),
+    resetByTag: (tagId) => resetSeatingByTag(weddingId, { tagId }),
+    restore: (request) => restoreSeating(weddingId, request),
+  };
+}
+
+/** Whether a key press belongs to a text field (the browser's own undo stays there). */
+/** The node's placement before a floor-map change: the same fields the change sets (D-99, D-108). */
+function placementBefore(node: { posX: number; posY: number; rotation: number }, change: Placement): Placement {
+  return {
+    ...(change.posX === undefined ? {} : { posX: node.posX }),
+    ...(change.posY === undefined ? {} : { posY: node.posY }),
+    ...(change.rotation === undefined ? {} : { rotation: node.rotation }),
+  };
+}
+
+function isTextEntry(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
 }
 
 function useMediaQuery(query: string): boolean {
@@ -243,7 +301,11 @@ export function SeatingPage() {
   const [dialog, setDialog] = useState<PageDialog>();
   const [rejection, setRejection] = useState<string>();
   const [groupResult, setGroupResult] = useState<string>();
+  const [resetPending, setResetPending] = useState(false);
   const instructionsId = useId();
+  // The undo/redo history of this page (D-110): per page and per wedding, lost on reload.
+  const history = useMemo(() => new SeatingHistory(historyApi(wedding.id)), [wedding.id]);
+  const describe = useCallback((label: StepLabel) => t(label.key, label.values), [t]);
 
   const paused = menuOrDragOpen || inFlight > 0 || dialog !== undefined;
   const planKey = getGetSeatingPlanQueryKey(wedding.id);
@@ -296,7 +358,7 @@ export function SeatingPage() {
 
   /** One placement: optimistic, then assign, move or unassign; returns whether it was accepted. */
   const placeOne = useCallback(
-    async (guestId: string, tableId: string | null, quiet = false): Promise<boolean> => {
+    async (guestId: string, tableId: string | null, quiet = false, collect?: SeatingCommand[]): Promise<boolean> => {
       const current = queryClient.getQueryData<SeatingPlan>(planKey);
       const guest = current?.guests.find((candidate) => candidate.guestId === guestId);
       if (current === undefined || guest === undefined || guest.tableId === tableId) return true;
@@ -318,6 +380,20 @@ export function SeatingPage() {
         if (tableId === null) await unassignSeat(wedding.id, guestId);
         else if (from === null) await assignSeat(wedding.id, { guestId, tableId });
         else await moveSeat(wedding.id, guestId, { tableId, fromTableId: from });
+        const ref = (id: string | null) => {
+          const found = id === null ? undefined : current.tables.find((table) => table.id === id);
+          return found === undefined ? null : { id: found.id, label: labels.label(found) };
+        };
+        // D-111: the server unseated the infants with the guest; recorded first, so the undo seats the guest
+        // back before them (a move needs nothing: the server moves them along both ways).
+        const unseated = tableId === null ? infantsFollowing(current, guestId, from) : [];
+        const own = seatCommand(guestId, name, ref(from), ref(tableId));
+        const command =
+          unseated.length === 0
+            ? own
+            : compositeCommand(own.label, [...unseated.map((infant) => seatCommand(infant.guestId, personName(infant), ref(from), null)), own]);
+        if (collect === undefined) history.record(command);
+        else collect.push(command);
         if (!quiet) {
           const table = optimistic.tables.find((candidate) => candidate.id === (tableId ?? from));
           if (table !== undefined) {
@@ -343,7 +419,7 @@ export function SeatingPage() {
         void refetchSeating();
       }
     },
-    [queryClient, planKey, personName, labels, wedding.id, announce, t, locale, onActionError, refetchSeating],
+    [queryClient, planKey, personName, labels, wedding.id, announce, t, locale, onActionError, refetchSeating, history],
   );
 
   const place = useCallback(
@@ -361,17 +437,22 @@ export function SeatingPage() {
         const plan = queryClient.getQueryData<SeatingPlan>(planKey);
         const infant = (id: string) => plan?.guests.find((guest) => guest.guestId === id)?.ageGroup === 'INFANT';
         const ordered = [...guestIds.filter((id) => !infant(id)), ...guestIds.filter((id) => infant(id))];
+        const steps: SeatingCommand[] = [];
         for (const guestId of ordered) {
-          if (!(await placeOne(guestId, tableId, true))) break;
+          if (!(await placeOne(guestId, tableId, true, steps))) break;
           seated += 1;
         }
         const table = queryClient.getQueryData<SeatingPlan>(planKey)?.tables.find((candidate) => candidate.id === tableId);
+        if (steps.length > 0) {
+          // One step in the history: Back unseats the whole household again.
+          history.record(compositeCommand({ key: 'seating.history.step.seatMany', values: { count: steps.length, table: table === undefined ? '' : labels.label(table) } }, steps));
+        }
         if (seated > 0 && table !== undefined) {
           announce(t('seating.household.seated', { count: seated, table: labels.label(table), taken: table.seatsTaken, capacity: table.capacity }));
         }
       })();
     },
-    [placeOne, queryClient, planKey, announce, t, labels],
+    [placeOne, queryClient, planKey, announce, t, labels, history],
   );
 
   const openGroup = useCallback((request: GroupRequest) => {
@@ -462,6 +543,8 @@ export function SeatingPage() {
                 async (current) => {
                   const version = current.tables.find((candidate) => candidate.id === table.id)?.version ?? table.version;
                   const saved = await updateTable(wedding.id, table.id, { version, ...position });
+                  history.context.versions.set(saved.id, saved.version);
+                  history.record(moveTableCommand({ id: table.id, label: labels.label(table) }, placementBefore(table, position), position));
                   return (latest, keepPosition) => ({
                     ...latest,
                     tables: latest.tables.map((candidate) =>
@@ -482,6 +565,8 @@ export function SeatingPage() {
                 async (current) => {
                   const version = current.venueItems.find((candidate) => candidate.id === item.id)?.version ?? item.version;
                   const saved = await updateVenueItem(wedding.id, item.id, { version, ...position });
+                  history.context.versions.set(saved.id, saved.version);
+                  history.record(moveItemCommand(item.id, item.label ?? t(`seating.venue.kind.${item.kind}`), placementBefore(item, position), position));
                   return (latest, keepPosition) => ({
                     ...latest,
                     venueItems: latest.venueItems.map((candidate) =>
@@ -529,8 +614,91 @@ export function SeatingPage() {
             pause,
             canAddItem: (venueItems?.length ?? 0) < VENUE_ITEMS_MAX,
           },
-    [canEdit, savePosition, wedding.id, labels, t, announce, onActionError, refetchSeating, pause, venueItems, addingItem],
+    [canEdit, savePosition, wedding.id, labels, t, announce, onActionError, refetchSeating, pause, venueItems, addingItem, history],
   );
+
+  /** Back or Forward (D-110): one step of the history, announced; a conflict drops it and reloads. */
+  const runStep = useCallback(
+    async (direction: 'undo' | 'redo') => {
+      if (history.busy) return;
+      setRejection(undefined);
+      setInFlight((count) => count + 1);
+      try {
+        const result: StepResult = direction === 'undo' ? await history.undo() : await history.redo();
+        if (result.status === 'done') {
+          const step = describe(result.command.label);
+          const parts = [t(direction === 'undo' ? 'seating.history.undone' : 'seating.history.redone', { step })];
+          if (result.outcome.skipped > 0) parts.push(t('seating.history.skipped', { count: result.outcome.skipped }));
+          announce(parts.join(' '));
+          if (result.outcome.skipped > 0) setGroupResult(parts.join(' '));
+        } else if (result.status === 'conflict') {
+          const family = isFamilyConflict(result.error);
+          const key = direction === 'undo' ? (family ? 'seating.history.infantUndo' : 'seating.history.conflictUndo') : family ? 'seating.history.infantRedo' : 'seating.history.conflictRedo';
+          setRejection(t(key, { step: describe(result.command.label) }));
+        }
+      } catch (error) {
+        onActionError(error);
+      } finally {
+        setInFlight((count) => count - 1);
+        void refetchSeating();
+      }
+    },
+    [history, describe, t, announce, onActionError, refetchSeating],
+  );
+
+  /** Runs a reset or the session undo from its dialog, then closes it and reports the result. */
+  const runReset = useCallback(
+    async (work: () => Promise<string | { stopped: string }>) => {
+      setResetPending(true);
+      setRejection(undefined);
+      setInFlight((count) => count + 1);
+      try {
+        const message = await work();
+        if (typeof message === 'string') {
+          announce(message);
+          setGroupResult(message);
+        } else {
+          setRejection(message.stopped);
+        }
+      } catch (error) {
+        onActionError(error);
+      } finally {
+        setResetPending(false);
+        setInFlight((count) => count - 1);
+        setDialog(undefined);
+        void refetchSeating();
+      }
+    },
+    [announce, onActionError, refetchSeating],
+  );
+
+  const resetText = useCallback(
+    (result: SeatingResetResult) =>
+      result.tablesDeleted > 0
+        ? t('seating.reset.doneDelete', { count: result.guestsUnseated, tables: result.tablesDeleted })
+        : t('seating.reset.done', { count: result.guestsUnseated }),
+    [t],
+  );
+
+  // Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z and Ctrl+Y redo (D-110), except in text fields and while a
+  // dialog is open (the browser's own undo stays in text fields).
+  const dialogOpen = dialog !== undefined;
+  useEffect(() => {
+    if (!canEdit || dialogOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (isTextEntry(event.target) || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const redo = (key === 'z' && event.shiftKey) || (key === 'y' && event.ctrlKey && !event.shiftKey);
+      const undo = key === 'z' && !event.shiftKey;
+      if (!undo && !redo) return;
+      event.preventDefault();
+      void runStep(undo ? 'undo' : 'redo');
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [canEdit, dialogOpen, runStep]);
 
   if (plan.isError && plan.data === undefined) {
     return (
@@ -565,7 +733,7 @@ export function SeatingPage() {
     <Page titleKey="seating.title">
       <SeatingContext value={value}>
         <div className="flex flex-wrap items-center gap-3">
-          <p className="min-w-0 flex-1" aria-live="polite">
+          <p className="min-w-64 flex-1" aria-live="polite">
             {t('seating.summary', { seated: seatedAttending, attending: attending.length, taken: seatsTaken, capacity })}
           </p>
           {canEdit && tables.length > 0 && (
@@ -600,36 +768,50 @@ export function SeatingPage() {
           )}
           <AiAssistantButton />
         </div>
-        {canvasFits && (
-          <ToggleButtonGroup
-            aria-label={t('seating.view.label')}
-            selectionMode="single"
-            disallowEmptySelection
-            selectedKeys={[view]}
-            onSelectionChange={(keys) => {
-              const next = [...keys][0];
-              setSearch(
-                (current) => {
-                  const params = new URLSearchParams(current);
-                  params.set('view', next === 'list' ? 'list' : next === 'map' ? 'map' : 'canvas');
-                  return params;
-                },
-                { replace: true },
-              );
-            }}
-            className="flex gap-1"
-          >
-            <ToggleButton id="canvas" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
-              {t('seating.view.canvas')}
-            </ToggleButton>
-            <ToggleButton id="list" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
-              {t('seating.view.list')}
-            </ToggleButton>
-            <ToggleButton id="map" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
-              {t('seating.view.map')}
-            </ToggleButton>
-          </ToggleButtonGroup>
-        )}
+        {/* The views and, for editors, undo/redo and resets (D-110), which act on every view. */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {canvasFits && (
+            <ToggleButtonGroup
+              aria-label={t('seating.view.label')}
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={[view]}
+              onSelectionChange={(keys) => {
+                const next = [...keys][0];
+                setSearch(
+                  (current) => {
+                    const params = new URLSearchParams(current);
+                    params.set('view', next === 'list' ? 'list' : next === 'map' ? 'map' : 'canvas');
+                    return params;
+                  },
+                  { replace: true },
+                );
+              }}
+              className="flex gap-1"
+            >
+              <ToggleButton id="canvas" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+                {t('seating.view.canvas')}
+              </ToggleButton>
+              <ToggleButton id="list" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+                {t('seating.view.list')}
+              </ToggleButton>
+              <ToggleButton id="map" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+                {t('seating.view.map')}
+              </ToggleButton>
+            </ToggleButtonGroup>
+          )}
+          {canEdit && (
+            <HistoryToolbar
+              history={history}
+              describe={describe}
+              onUndo={() => void runStep('undo')}
+              onRedo={() => void runStep('redo')}
+              onReset={(reset) => {
+                setDialog({ kind: 'reset', reset });
+              }}
+            />
+          )}
+        </div>
         {permissions.canEdit && !wide && <p className="rounded-md bg-info-subtle p-3 text-info-fg">{t('seating.viewOnlySmall')}</p>}
 
         {rejection !== undefined && (
@@ -732,7 +914,16 @@ export function SeatingPage() {
             onClose={() => {
               setDialog(undefined);
             }}
-            onSaved={() => void refetchSeating()}
+            onSaved={(change) => {
+              if (change.kind === 'created') {
+                history.context.versions.set(change.table.id, change.table.version);
+                history.record(createTableCommand(change.table, labels.label(change.table)));
+              } else {
+                history.context.versions.set(change.after.id, change.after.version);
+                history.record(editTableCommand({ id: change.after.id, label: labels.label(change.after) }, tableState(change.before), tableState(change.after)));
+              }
+              void refetchSeating();
+            }}
             refetch={refetchTables}
           />
         )}
@@ -742,7 +933,14 @@ export function SeatingPage() {
             onClose={() => {
               setDialog(undefined);
             }}
-            onDeleted={() => void refetchSeating()}
+            onDeleted={(deleted) => {
+              if (deleted) {
+                // The latest copy of the table, so the undo seats the guests it had when it went.
+                const latest = queryClient.getQueryData<SeatingPlan>(planKey)?.tables.find((table) => table.id === dialog.table.id) ?? dialog.table;
+                history.record(deleteTableCommand(latest, labels.label(latest)));
+              }
+              void refetchSeating();
+            }}
           />
         )}
         {dialog?.kind === 'group' && (
@@ -753,6 +951,10 @@ export function SeatingPage() {
               setDialog(undefined);
             }}
             onDone={(result) => {
+              const request = dialog.request;
+              const group = request.kind === 'tag' ? request.tag.name : new Intl.ListFormat(locale, { type: 'conjunction' }).format(request.households.map((household) => household.name));
+              for (const table of result.tables) history.context.versions.set(table.id, table.version);
+              history.record(groupTablesCommand(result, group, request.kind === 'tag' ? request.tag.id : null));
               setGroupResult(groupResultText(t, labels, locale, result));
             }}
             refetch={async () => {
@@ -766,7 +968,11 @@ export function SeatingPage() {
             onClose={() => {
               setDialog(undefined);
             }}
-            onDone={() => void refetchSeating()}
+            onDone={(result) => {
+              // Renumbering bumps versions; the history's next table step must send the new ones.
+              for (const table of result?.tables ?? []) history.context.versions.set(table.id, table.version);
+              void refetchSeating();
+            }}
           />
         )}
         {dialog?.kind === 'venueEdit' && (
@@ -775,10 +981,60 @@ export function SeatingPage() {
             onClose={() => {
               setDialog(undefined);
             }}
-            onSaved={() => void refetchSeating()}
+            onSaved={(item) => {
+              history.context.versions.set(item.id, item.version);
+              void refetchSeating();
+            }}
             refetch={async () => {
               await refetchSeating();
               return queryClient.getQueryData<SeatingPlan>(planKey)?.venueItems ?? [];
+            }}
+          />
+        )}
+        {dialog?.kind === 'reset' && dialog.reset === 'all' && (
+          <ResetAllDialog
+            plan={value.plan}
+            pending={resetPending}
+            onClose={() => {
+              setDialog(undefined);
+            }}
+            onConfirm={(deleteTables) => {
+              void runReset(async () => resetText(await runHistoryReset(history, deleteTables)));
+            }}
+          />
+        )}
+        {dialog?.kind === 'reset' && dialog.reset === 'tag' && (
+          <ResetByTagDialog
+            plan={value.plan}
+            pending={resetPending}
+            onClose={() => {
+              setDialog(undefined);
+            }}
+            onConfirm={(tag: TagRef) => {
+              void runReset(async () => {
+                const result = await runResetByTag(history, tag.id, tag.name);
+                return t('seating.reset.tagDone', { count: result.guestsUnseated, tag: tag.name });
+              });
+            }}
+          />
+        )}
+        {dialog?.kind === 'reset' && dialog.reset === 'session' && (
+          <UndoSessionDialog
+            count={history.undoCount}
+            pending={resetPending}
+            onClose={() => {
+              setDialog(undefined);
+            }}
+            onConfirm={() => {
+              void runReset(async () => {
+                const result = await history.undoAll();
+                const skipped = result.skipped > 0 ? ` ${t('seating.history.skipped', { count: result.skipped })}` : '';
+                if (result.conflict !== undefined) {
+                  const key = isFamilyConflict(result.error) ? 'seating.reset.sessionStoppedFamily' : 'seating.reset.sessionStopped';
+                  return { stopped: t(key, { count: result.undone, step: describe(result.conflict.label) }) + skipped };
+                }
+                return t('seating.reset.sessionDone', { count: result.undone }) + skipped;
+              });
             }}
           />
         )}

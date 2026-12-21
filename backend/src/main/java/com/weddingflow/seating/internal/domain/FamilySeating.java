@@ -67,6 +67,28 @@ public final class FamilySeating {
                 .toList();
     }
 
+    /**
+     * The infants a bulk unseat leaves alone (D-110 reset by tag): every infant of the household,
+     * not itself leaving, seated at a table where a leaving non-infant member sat and no
+     * non-infant member stays. An infant that already sat without family is not touched.
+     */
+    public static List<GuestId> leftAlone(Collection<FamilyMember> household, Map<GuestId, UUID> seatOf,
+                                          Set<GuestId> leaving) {
+        if (!hasFamily(household)) {
+            return List.of();
+        }
+        Set<UUID> emptied = new HashSet<>();
+        household.stream().filter(m -> !m.infant() && leaving.contains(m.guest()) && seatOf.get(m.guest()) != null)
+                .forEach(m -> emptied.add(seatOf.get(m.guest())));
+        household.stream().filter(m -> !m.infant() && !leaving.contains(m.guest()))
+                .forEach(m -> emptied.remove(seatOf.get(m.guest())));
+        return household.stream()
+                .filter(m -> m.infant() && !leaving.contains(m.guest()) && emptied.contains(seatOf.get(m.guest())))
+                .map(FamilyMember::guest)
+                .sorted((a, b) -> a.value().compareTo(b.value()))
+                .toList();
+    }
+
     /** A seat for {@link #infantsWithoutFamily}: the guest and its table. */
     public record Seat(GuestId guest, UUID table) {
     }

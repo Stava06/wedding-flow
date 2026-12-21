@@ -155,22 +155,32 @@ public class AssignmentService {
     }
 
     /**
-     * {@code unassignSeat}: L7 delete; also resolves a D-15 flag (LLD §3.5). Idempotent. When the
-     * guest is the last non-infant member of the household at the table, the household's infants
-     * there are unseated too (D-111), under L6 on that table so an infant seated there meanwhile is
-     * either seen or refused.
+     * {@code unassignSeat}: L7 delete; also resolves a D-15 flag (LLD §3.5). Idempotent. With
+     * {@code fromTable} (the SPA's undo, D-110) the seat is deleted only at that table: a guest
+     * seated at another table meanwhile → 409 {@code seat-changed}; not seated → nothing to do.
+     * When the guest is the last non-infant member of the household at the table, the household's
+     * infants there are unseated too (D-111), under L6 on that table so an infant seated there
+     * meanwhile is either seen or refused.
      */
     @RetryOnTransientDbError
     @Transactional
-    public void unassign(WeddingId wedding, GuestId guest) {
+    public void unassign(WeddingId wedding, GuestId guest, UUID fromTable) {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
         AssignmentRow seat = sql.assignmentOf(wedding.value(), guest.value()).orElse(null);
+        if (seat != null && fromTable != null && !seat.tableId().equals(fromTable)) {
+            throw SeatingProblems.seatChanged(guest.value());
+        }
         HouseholdId household = guests.householdOf(wedding, guest).orElse(null);
         List<FamilyMember> members = household == null ? List.of() : family.family(wedding, household);
         boolean mayHaveFollowers = seat != null && members.stream().anyMatch(FamilyMember::infant)
                 && members.stream().anyMatch(m -> m.guest().equals(guest) && !m.infant());
         if (!mayHaveFollowers) {
-            sql.deleteAssignment(wedding.value(), guest.value());
+            if (fromTable == null) {
+                sql.deleteAssignment(wedding.value(), guest.value());
+            } else if (sql.deleteAssignmentAt(wedding.value(), guest.value(), fromTable) == 0
+                    && sql.assignmentOf(wedding.value(), guest.value()).isPresent()) {
+                throw SeatingProblems.seatChanged(guest.value());
+            }
             return;
         }
         LockedTable table = sql.lockTable(wedding.value(), seat.tableId()).orElse(null);         // L6
@@ -179,7 +189,7 @@ public class AssignmentService {
             return;                                                     // unseated meanwhile (or the table deleted)
         }
         if (table == null || !current.tableId().equals(table.id())) {
-            throw new ConcurrentMoveDetected();                         // moved meanwhile: re-run against its new table
+            throw new ConcurrentMoveDetected();     // moved meanwhile: re-run (with fromTable, that gives seat-changed)
         }
         List<GuestId> followers = family.followers(wedding, members, guest, table.id());
         sql.deleteAssignment(wedding.value(), guest.value());                                       // L7

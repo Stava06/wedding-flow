@@ -16,6 +16,9 @@ import com.weddingflow.seating.internal.app.SeatingPlanService.GuestView;
 import com.weddingflow.seating.internal.app.SeatingPlanService.PlanSettings;
 import com.weddingflow.seating.internal.app.SeatingPlanService.PlanView;
 import com.weddingflow.seating.internal.app.SeatingPlanService.TableView;
+import com.weddingflow.seating.internal.app.SeatingResetService.ResetResult;
+import com.weddingflow.seating.internal.app.SeatingResetService.RestoreResult;
+import com.weddingflow.seating.internal.app.SeatingResetService.SkipReason;
 import com.weddingflow.seating.internal.app.TableService.NumberView;
 import com.weddingflow.seating.internal.app.TableSuggestionService.Suggestion;
 import com.weddingflow.seating.internal.domain.TableNames;
@@ -23,6 +26,7 @@ import com.weddingflow.seating.internal.domain.TableOrdering.ReadingDirection;
 import com.weddingflow.seating.internal.domain.TableShape;
 import com.weddingflow.seating.internal.domain.VenueItemKind;
 import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
+import com.weddingflow.seating.internal.persistence.SeatingSql.RemovedSeat;
 import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.VenueItemRow;
 
@@ -409,5 +413,125 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "The destination table") UUID tableId,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "The table the client saw the guest at; else 409 seat-changed") UUID fromTableId) {
+    }
+
+    // ---- D-110: resets and their undo ------------------------------------------------------------
+
+    @Schema(name = "ResetSeatingRequest")
+    record ResetSeatingRequest(
+            @Schema(defaultValue = "false",
+                    description = "false: unseat everyone; tables, names, numbers and positions stay. true: also "
+                            + "delete every table. Venue items always stay") Boolean deleteTables) {
+    }
+
+    @Schema(name = "ResetSeatingByTagRequest")
+    record ResetSeatingByTagRequest(@Schema(requiredMode = RequiredMode.REQUIRED) UUID tagId) {
+    }
+
+    @Schema(name = "SeatRef", description = "A guest and a table")
+    record SeatRef(@Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+                   @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId) {
+
+        static SeatRef of(RemovedSeat seat) {
+            return new SeatRef(seat.guestId(), seat.tableId());
+        }
+    }
+
+    @Schema(name = "TableDefinition",
+            description = "Everything needed to re-create a table (D-110). In a restore, id is the client's key "
+                    + "for the new table (the deleted table's old id), which seats in the same request may name")
+    record TableDefinition(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "9999") Integer number,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minLength = 1, maxLength = 50, types = {"string", "null"},
+                    description = "The custom name, or null for an automatic one (D-97)") String name,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30") Integer capacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED) TableShape shape,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "-100000", maximum = "100000") Integer posX,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "-100000", maximum = "100000") Integer posY,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0", maximum = "359",
+                    description = "Degrees clockwise (D-108)") Integer rotation,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Boolean coupleTable,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "The tag the table was created from (D-96); one that is gone is dropped")
+            UUID groupTagId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, minimum = "1", maximum = "999",
+                    description = "Its index when the tag's group was split; needs groupTagId") Integer groupIndex) {
+
+        static TableDefinition of(TableRow t) {
+            return new TableDefinition(t.id(), t.number(), t.customName(), t.capacity(), t.shape(), t.posX(),
+                    t.posY(), t.rotation(), t.coupleTable(), t.groupTagId(), t.groupIndex());
+        }
+    }
+
+    @Schema(name = "SeatingResetResult")
+    record SeatingResetResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) int guestsUnseated,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int tablesDeleted,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The seats removed, as they were: what restoreSeating takes to undo the reset")
+            List<SeatRef> unseated,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The deleted tables, by number (empty unless deleteTables)")
+            List<TableDefinition> deletedTables) {
+
+        static SeatingResetResponse of(ResetResult result) {
+            return new SeatingResetResponse(result.unseated().size(), result.deletedTables().size(),
+                    result.unseated().stream().map(SeatRef::of).toList(),
+                    result.deletedTables().stream().map(TableDefinition::of).toList());
+        }
+    }
+
+    @Schema(name = "RestoreSeatingRequest")
+    record RestoreSeatingRequest(
+            @Schema(description = "0–150 tables to re-create, distinct ids and numbers") List<TableDefinition> tables,
+            @Schema(description = "0–3,000 seats, one per guest; tableId is an existing table or one of tables[].id")
+            List<SeatRef> assignments) {
+    }
+
+    @Schema(name = "CreatedTableRef")
+    record CreatedTableRef(@Schema(requiredMode = RequiredMode.REQUIRED, description = "The request's tables[].id")
+                           UUID ref,
+                           @Schema(requiredMode = RequiredMode.REQUIRED, description = "The new table's id") UUID id) {
+    }
+
+    @Schema(name = "SkippedSeat")
+    record SkippedSeat(@Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+                       @Schema(requiredMode = RequiredMode.REQUIRED) SkipReason reason) {
+    }
+
+    @Schema(name = "RenumberedTable")
+    record RenumberedTable(@Schema(requiredMode = RequiredMode.REQUIRED) UUID ref,
+                           @Schema(requiredMode = RequiredMode.REQUIRED) int requested,
+                           @Schema(requiredMode = RequiredMode.REQUIRED) int number) {
+    }
+
+    @Schema(name = "RestoreSeatingResult")
+    record RestoreSeatingResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The re-created tables, by number")
+            List<SeatingTableResponse> tables,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Each re-created table's new id")
+            List<CreatedTableRef> tableIds,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Guests seated where the request said (including those already there)")
+            List<UUID> seatedGuestIds,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Seats not restored: the guest is gone, seated elsewhere or not attending, or the "
+                            + "table is gone or full") List<SkippedSeat> skipped,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Re-created tables whose number was taken meanwhile and got the smallest free one")
+            List<RenumberedTable> renumbered,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "A re-created couple's table lost its flag: the plan has one again (D-99)")
+            boolean coupleTableDropped) {
+
+        static RestoreSeatingResponse of(RestoreResult r) {
+            return new RestoreSeatingResponse(r.tables().stream().map(SeatingTableResponse::of).toList(),
+                    r.tableIds().stream().map(c -> new CreatedTableRef(c.ref(), c.id())).toList(),
+                    r.seatedGuestIds(),
+                    r.skipped().stream().map(k -> new SkippedSeat(k.guestId(), k.reason())).toList(),
+                    r.renumbered().stream().map(n -> new RenumberedTable(n.ref(), n.requested(), n.number())).toList(),
+                    r.coupleTableDropped());
+        }
     }
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { deleteVenueItem, renumberTables, updateVenueItem } from '../../api/generated/endpoints/seating/seating';
-import type { VenueItem } from '../../api/generated/model';
+import type { TableNumberList, VenueItem } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { fieldErrorMessage, mapFieldErrors } from '../../api/problemMessages';
 import { VENUE_LABEL_MAX, VENUE_SIZE_MAX, VENUE_SIZE_MIN } from '../../api/seating';
@@ -37,7 +37,7 @@ export function VenueItemDialog({
 }: {
   item: VenueItem;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (item: VenueItem) => void;
   refetch: () => Promise<VenueItem[]>;
 }) {
   const { t } = useI18n();
@@ -73,14 +73,14 @@ export function VenueItemDialog({
     const typed = label.trim() === '' ? null : label.trim();
     setPending(true);
     try {
-      await updateVenueItem(wedding.id, current.id, {
+      const saved = await updateVenueItem(wedding.id, current.id, {
         version: current.version,
         ...(typed === current.label ? {} : { label: typed }),
         ...(Number(width) === current.width ? {} : { width: Number(width) }),
         ...(Number(height) === current.height ? {} : { height: Number(height) }),
       });
       toast('success', t('seating.venue.saved', { item: typed ?? kindName }));
-      onSaved();
+      onSaved(saved);
       onClose();
     } catch (error) {
       if (error instanceof ApiProblemError && error.code === 'STALE_VERSION') {
@@ -208,7 +208,7 @@ export function DeleteVenueItemDialog({ item, onClose, onDeleted }: { item: Venu
  * reading direction (`RTL` in Hebrew). The map itself is never mirrored; only the order follows
  * the language.
  */
-export function RenumberDialog({ count, onClose, onDone }: { count: number; onClose: () => void; onDone: () => void }) {
+export function RenumberDialog({ count, onClose, onDone }: { count: number; onClose: () => void; onDone: (result?: TableNumberList) => void }) {
   const { t, direction } = useI18n();
   const { wedding } = useCurrentWedding();
   const toast = useToast();
@@ -226,14 +226,16 @@ export function RenumberDialog({ count, onClose, onDone }: { count: number; onCl
       pending={pending}
       onConfirm={() => {
         setPending(true);
+        let result: TableNumberList | undefined;
         renumberTables(wedding.id, { readingDirection: direction === 'rtl' ? 'RTL' : 'LTR' })
-          .then(() => {
+          .then((numbers) => {
+            result = numbers;
             toast('success', t('seating.renumber.done', { count }));
           })
           .catch(onActionError)
           .finally(() => {
             setPending(false);
-            onDone();
+            onDone(result);
             onClose();
           });
       }}

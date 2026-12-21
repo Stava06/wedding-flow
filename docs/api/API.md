@@ -521,7 +521,7 @@ type Dashboard = {
 - The figures come from one `REPEATABLE READ`, read-only snapshot, so they agree with each other (LLD §3.8). There is no cache (§A13 `no-store`, DSH-6): the SPA polls every 15 s (UX §6.4).
 - Problems: 401, 404 (not a member, unknown wedding), 503, 500. Every role and every status may read it. Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4). Its response shape is **deferred** with DSH-5 (UX gap G-6, §B10).
 
-### B9. Seating (SEAT-1…9, SEAT-11…17, D-15, D-19, D-29, D-95…D-99)
+### B9. Seating (SEAT-1…9, SEAT-11…17, SEAT-25…27, D-15, D-19, D-29, D-95…D-99, D-110)
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
@@ -542,7 +542,10 @@ type Dashboard = {
 | `deleteVenueItem` | `DELETE …/seating/venue-items/{itemId}` | E · W | 204 | — | | SEAT-16 |
 | `assignSeat` | `POST …/seating/assignments` | E · W | 201 `Assignment` | 409 `guest-not-attending` (SEAT-7); 409 `capacity-exceeded` (SEAT-5); 409 `guest-already-seated` (SEAT-4); 409 `infant-without-family` (an infant at a table where no non-infant member of its household sits, D-111) | L2 `FOR SHARE` → L4 `FOR SHARE` → L6 → count → L7 insert (CONC §2, LLD §6.5). No version. A guest that moved household between the unlocked read and L4 re-runs the transaction (`ConcurrentMoveDetected`, LLD §7.2; after 3 attempts 503 `temporarily-unavailable`), *as built in slice 7.8* | SEAT-3…6, US-06 |
 | `moveSeat` | `PUT …/seating/assignments/{guestId}` | E · W | 200 `Assignment` | 409 `seat-changed` (`fromTableId` no longer true); 409 `capacity-exceeded` (also when the infants who follow don't fit); 409 `guest-not-attending`; 409 `infant-without-family` (D-111) | As assign, with L4 on the household's infants too and L6 on the source and the destination (ascending), conditional update `WHERE table_id = :from`. When the mover is the household's last non-infant member at the source, the household's infants there move along in the same transaction (D-111, CONC §2a, §4) | SEAT-3, SEAT-5, US-06 |
-| `unassignSeat` | `DELETE …/seating/assignments/{guestId}` | E · W | 204 (also when not seated) | — | L7 delete; resolves a D-15 flag (there is no "dismiss", LLD §3.5). The household's last non-infant member at a table takes the household's infants there along (L6 on the table first; D-111, CONC §2a) | SEAT-3, SEAT-7 |
+| `unassignSeat` | `DELETE …/seating/assignments/{guestId}[?fromTableId]` | E · W | 204 (also when not seated) | 409 `seat-changed` (seated at another table than `fromTableId`) | L7 delete; resolves a D-15 flag (there is no "dismiss", LLD §3.5). The household's last non-infant member at a table takes the household's infants there along (L6 on the table first; D-111, CONC §2a)  With `fromTableId` (D-110, used by undo) only the seat at that table is removed, so a partner's move isn't undone | SEAT-3, SEAT-7, SEAT-27 |
+| `resetSeating` | `POST …/seating/reset` | E · W | 200 `SeatingResetResult` | — | D-110: unseat everyone; `deleteTables: true` also deletes every table (venue items stay). L5a → L6 on every table, asc id (CONC §4e). Returns the removed seats and table definitions for undo. No plan → zeros, and no plan is created | SEAT-25 |
+| `resetSeatingByTag` | `POST …/seating/reset-by-tag` | E · W | 200 `SeatingResetResult` | 404 (tag not in this wedding) | D-110: unseat the guests with the tag, and the household infants that leaves without family at their table (D-111); tables stay. L5a → L6 on every table, asc id → one delete (CONC §4e) | SEAT-26 |
+| `restoreSeating` | `POST …/seating/restore` | E · W | 200 `RestoreSeatingResult` | 400 `LIMIT_REACHED` (> 150 tables) | D-110, the undo of a reset or a deleted table: re-creates `tables` (new ids, mapped in `tableIds`) and seats `assignments` in one transaction, L2 → L4 → L5a → L6 → L7 (CONC §4e). Seats that can't be restored are listed in `skipped`, not failed (an infant whose family isn't at the table: `INFANT_WITHOUT_FAMILY`, D-111; the family is seated first); a taken number gets the smallest free one (`renumbered`) | SEAT-27 |
 
 ```ts
 type SeatingPlan = { planId: UUID | null; defaultTableCapacity: number /* 10 before the plan exists */;
@@ -586,6 +589,21 @@ type GroupTablesResult = { tables: SeatingTable[]; seatedGuestIds: UUID[]; skipp
                            skippedInfantsWithoutFamily: number /* D-111 */ };
 type RenumberTablesRequest = { readingDirection?: 'LTR' | 'RTL'; rowTolerance?: number /* default 100 */ };
 type TableNumberList = { tables: { id: UUID; number: number; version: number }[] };
+type ResetSeatingRequest = { deleteTables?: boolean /* default false */ };
+type ResetSeatingByTagRequest = { tagId: UUID };
+type SeatRef = { guestId: UUID; tableId: UUID };
+type TableDefinition = { id: UUID; number: number; name: string | null /* null = automatic */; capacity: number;
+                         shape: 'ROUND' | 'RECT'; posX: number; posY: number; rotation: number /* 0–359, D-108 */;
+                         coupleTable: boolean; groupTagId: UUID | null; groupIndex: number | null /* 1–999, needs groupTagId */ };
+type SeatingResetResult = { guestsUnseated: number; tablesDeleted: number; unseated: SeatRef[];
+                            deletedTables: TableDefinition[] /* by number; empty unless deleteTables */ };
+type RestoreSeatingRequest = { tables?: TableDefinition[] /* ≤ 150, distinct ids and numbers */;
+                               assignments?: SeatRef[] /* ≤ 3,000, one per guest; tableId existing or a tables[].id */ };
+type RestoreSeatingResult = { tables: SeatingTable[]; tableIds: { ref: UUID; id: UUID }[]; seatedGuestIds: UUID[];
+                              skipped: { guestId: UUID; reason: 'GUEST_GONE' | 'NOT_ATTENDING' | 'SEATED_ELSEWHERE'
+                                         | 'TABLE_GONE' | 'TABLE_FULL' | 'INFANT_WITHOUT_FAMILY' }[];
+                              renumbered: { ref: UUID; requested: number; number: number }[];
+                              coupleTableDropped: boolean };
 type VenueItemKind = 'DANCE_FLOOR' | 'STAGE' | 'BAR' | 'ENTRANCE';
 type VenueItem = { id: UUID; kind: VenueItemKind; label: string | null; posX: number; posY: number;
                    width: number; height: number; rotation: number /* 0–359, D-108 */; version: number };
