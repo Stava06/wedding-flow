@@ -297,8 +297,8 @@ export function HouseholdPage() {
         {data.members.length === 0 ? (
           <p>{t('household.noMembers')}</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse">
+          <div className="relative overflow-x-auto">
+            <table className="w-full border-collapse [&_th]:whitespace-nowrap">
               <caption className="sr-only">{t('household.membersCaption', { name: displayName })}</caption>
               <thead>
                 <tr className="border-b border-line-strong text-sm text-fg-muted">
