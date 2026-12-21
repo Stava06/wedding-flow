@@ -1,6 +1,7 @@
 package com.weddingflow.platform.openapi;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -79,7 +80,7 @@ class OpenApiConfiguration {
             if (annotation == null) {
                 return operation;
             }
-            List<ProblemType> types = Arrays.asList(annotation.value());
+            List<ProblemType> types = withSessionRateLimit(Arrays.asList(annotation.value()));
             operation.addExtension("x-problem-types", types.stream().map(ProblemType::slug).toList());
             ApiResponses responses = operation.getResponses() == null ? new ApiResponses() : operation.getResponses();
             Map<Integer, List<ProblemType>> byStatus = types.stream()
@@ -101,6 +102,21 @@ class OpenApiConfiguration {
             operation.setResponses(responses);
             return operation;
         };
+    }
+
+    /**
+     * U1 (API.md §A8) applies to every operation behind the session, which is every operation that
+     * lists {@code unauthenticated}: {@code rate-limited} is added to those that don't list it,
+     * before {@code temporarily-unavailable} (or last), so no annotation can forget it.
+     */
+    static List<ProblemType> withSessionRateLimit(List<ProblemType> declared) {
+        if (!declared.contains(ProblemType.UNAUTHENTICATED) || declared.contains(ProblemType.RATE_LIMITED)) {
+            return declared;
+        }
+        List<ProblemType> types = new ArrayList<>(declared);
+        int at = types.indexOf(ProblemType.TEMPORARILY_UNAVAILABLE);
+        types.add(at < 0 ? types.size() : at, ProblemType.RATE_LIMITED);
+        return types;
     }
 
     /**

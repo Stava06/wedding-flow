@@ -20,6 +20,8 @@ class RateLimiterTest {
     void theTableOfApiA8() {
         assertThat(RateLimit.L1.capacity()).isEqualTo(20);
         assertThat(RateLimit.L1.refillEvery()).isEqualTo(Duration.ofSeconds(6));
+        assertThat(RateLimit.U1.capacity()).isEqualTo(600);
+        assertThat(RateLimit.U1.refillEvery().multipliedBy(10)).as("10 per second").isEqualTo(Duration.ofSeconds(1));
         assertThat(RateLimit.U2.capacity()).isEqualTo(10);
         assertThat(RateLimit.U2.refillEvery()).isEqualTo(Duration.ofMinutes(6));
         // C per period P: C tokens, one back every P / C.

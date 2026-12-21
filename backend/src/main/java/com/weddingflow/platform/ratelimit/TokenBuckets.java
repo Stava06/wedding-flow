@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -83,6 +84,56 @@ public final class TokenBuckets {
         }
     }
 
+    /**
+     * Takes one token from every key's bucket, or from none: all-or-nothing under the limit's one
+     * lock, so concurrent callers can never take more than the buckets hold (U2's user and address
+     * buckets). Refused → the longest wait among the empty buckets.
+     */
+    public Decision tryConsumeAll(List<String> keys) {
+        long now = clock.millis();
+        synchronized (this) {
+            expire(now);
+            long wait = 0;
+            for (String key : keys) {
+                Bucket bucket = buckets.get(Objects.requireNonNull(key, "key"));
+                if (bucket != null) {
+                    Decision available = bucket.take(now, false);
+                    if (!available.allowed()) {
+                        wait = Math.max(wait, available.retryAfterSeconds());
+                    }
+                }
+            }
+            if (wait > 0) {
+                return new Decision(false, wait);
+            }
+            for (String key : keys) {
+                Bucket bucket = buckets.get(key);
+                if (bucket == null) {
+                    bucket = new Bucket(capacity, now);
+                    buckets.put(key, bucket);
+                }
+                bucket.take(now, true);
+            }
+            evictOverBound();
+            return Decision.ALLOWED;
+        }
+    }
+
+    /**
+     * Gives back a token taken by {@link #tryConsume} or {@link #tryConsumeAll} (a reservation
+     * that wasn't needed), never above capacity. A key that expired or was evicted meanwhile is
+     * already full, so there is nothing to give back.
+     */
+    public void refund(String key) {
+        long now = clock.millis();
+        synchronized (this) {
+            Bucket bucket = buckets.get(Objects.requireNonNull(key, "key"));
+            if (bucket != null) {
+                bucket.refund(now);
+            }
+        }
+    }
+
     /** Whether a token is available, without taking it (U2: "while empty, every attempt gets 429"). */
     public Decision peek(String key) {
         Objects.requireNonNull(key, "key");
@@ -141,10 +192,7 @@ public final class TokenBuckets {
 
         Decision take(long now, boolean consume) {
             touched = Math.max(touched, now);
-            if (now > updated) {
-                tokens = Math.min(capacity, tokens + (double) (now - updated) / refillMillis);
-                updated = now;
-            }
+            refill(now);
             if (tokens >= 1) {
                 if (consume) {
                     tokens -= 1;
@@ -153,6 +201,18 @@ public final class TokenBuckets {
             }
             long waitMillis = (long) Math.ceil((1 - tokens) * refillMillis);
             return new Decision(false, Math.max(1, (waitMillis + 999) / 1000));
+        }
+
+        void refund(long now) {
+            refill(now);
+            tokens = Math.min(capacity, tokens + 1);
+        }
+
+        private void refill(long now) {
+            if (now > updated) {
+                tokens = Math.min(capacity, tokens + (double) (now - updated) / refillMillis);
+                updated = now;
+            }
         }
     }
 }

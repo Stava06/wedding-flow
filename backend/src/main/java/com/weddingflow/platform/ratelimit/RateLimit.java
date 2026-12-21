@@ -21,6 +21,8 @@ public enum RateLimit {
     L1(20, Duration.ofSeconds(6)),
     /** Login callback {@code /login/oauth2/code/**}, per IP: 20, one every 6 s. */
     L2(20, Duration.ofSeconds(6)),
+    /** Every authenticated {@code /api/v1/**} request, per user: 600, ten back per second. */
+    U1(600, Duration.ofMillis(100)),
     /** {@code acceptMemberInvite} failures, per user and per IP: 10, one every 6 min. */
     U2(10, Duration.ofMinutes(6)),
     /** {@code createMemberInvite}, per wedding: 20 a day. */

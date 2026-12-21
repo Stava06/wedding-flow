@@ -119,7 +119,7 @@ class SecurityConfiguration {
                 // Before Spring's back-channel logout filter (registered just before CsrfFilter).
                 .addFilterAfter(new BackChannelLogoutErrorFilter(), HeaderWriterFilter.class)
                 .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class)
-                .addFilterAfter(new ProvisioningFilter(provisioning, tenantContext, problems),
+                .addFilterAfter(new ProvisioningFilter(provisioning, tenantContext, problems, limits),
                         AuthorizationFilter.class);
         return http.build();
     }

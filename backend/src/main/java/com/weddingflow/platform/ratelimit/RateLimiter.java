@@ -2,6 +2,7 @@ package com.weddingflow.platform.ratelimit;
 
 import java.time.Clock;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -37,6 +38,16 @@ public class RateLimiter {
     /** Takes one token from {@code limit}'s bucket for {@code key} when there is one. */
     public Decision tryConsume(RateLimit limit, String key) {
         return logged(limit, buckets.get(limit).tryConsume(key));
+    }
+
+    /** Takes one token from every key's bucket for {@code limit}, or from none (atomic). */
+    public Decision tryConsumeAll(RateLimit limit, List<String> keys) {
+        return logged(limit, buckets.get(limit).tryConsumeAll(keys));
+    }
+
+    /** Gives back a token that was taken as a reservation and turned out not to be needed. */
+    public void refund(RateLimit limit, String key) {
+        buckets.get(limit).refund(key);
     }
 
     /** Whether {@code key} has a token left, without taking it. */
