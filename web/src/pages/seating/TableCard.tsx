@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
 import type { SeatingTable } from '../../api/generated/model';
 import { rowButton } from '../../components/buttons';
@@ -6,18 +6,20 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { GuestChip, menuItem, popover } from './GuestChip';
 import { usePollingPause, useSeating } from './seatingContext';
 import type { TableDialog } from './TableDialogs';
+import { useTableLabels } from './tableLabels';
 import { useGuestDrop } from './useGuestDrop';
 
 /**
- * A table card (UX.md §6.10): name, "7 / 10" seats taken, the shape's outline, the guests as chips,
+ * A table card (UX.md §6.10): the number as the large label (D-98), the name under it, "7 / 10" seats taken, the shape's outline, the guests as chips,
  * and "Full" with the warning border at capacity. A drop target for guest chips; the table's menu
  * (editors) edits or deletes it. In the list view (`list`) the guests are one per line. Focus inside
  * the card (its menus included) makes it the table whose changes by others are announced.
  */
 export function TableCard({ table, openDialog, list = false }: { table: SeatingTable; openDialog: (dialog: TableDialog) => void; list?: boolean }) {
   const { t } = useI18n();
+  const labels = useTableLabels();
   const { plan, canEdit, place, trackFocus } = useSeating();
-  const headingId = useId();
+  const label = labels.label(table);
   const [menuOpen, setMenuOpen] = useState(false);
   usePollingPause(canEdit && menuOpen);
   const { ref, dropProps, isDropTarget } = useGuestDrop<HTMLElement>((guestId) => {
@@ -40,32 +42,36 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
         dropProps.onBlur?.(event);
         trackFocus(table.id, false);
       }}
-      aria-labelledby={headingId}
+      // The label, not the heading: "Table 7 · Cohen & Levi" whatever the heading's layout (D-98).
+      aria-label={label}
       data-shape={table.shape}
       className={`flex flex-col gap-2 border-2 bg-canvas p-3 ${table.shape === 'ROUND' ? 'rounded-lg' : 'rounded-sm'} ${
         isDropTarget ? 'border-accent bg-selected' : full ? 'border-warning-fg' : 'border-line-strong'
       }`}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 id={headingId} className="min-w-0 flex-1 truncate font-semibold">
-          <bdi>{table.name}</bdi>
-        </h3>
-        <span className="text-sm" dir="ltr">
-          <span className="sr-only">{t('seating.table.seatsLabel', { taken: table.seatsTaken, capacity: table.capacity })}</span>
-          <span aria-hidden="true">
-            {table.seatsTaken} / {table.capacity}
+      <div className="flex items-start gap-2">
+        <h3 className="flex min-w-0 flex-1 flex-col">
+          <span className="text-2xl font-bold whitespace-nowrap" data-table-number>
+            {labels.number(table.number)}
           </span>
-        </span>
-        {full && <span className="rounded-full bg-warning-subtle px-2 text-sm font-medium text-warning-fg">{t('seating.table.full')}</span>}
+          {table.nameSource !== 'NUMBER' && (
+            <>
+              <span className="sr-only"> · </span>
+              <span className="text-sm font-semibold break-words">
+                <bdi>{labels.name(table)}</bdi>
+              </span>
+            </>
+          )}
+        </h3>
         {canEdit && (
           <MenuTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
-            <Button aria-label={t('seating.table.actionsFor', { table: table.name })} className={rowButton}>
+            <Button aria-label={t('seating.table.actionsFor', { table: label })} className={rowButton}>
               <span aria-hidden="true">⋯</span>
             </Button>
             <Popover placement="bottom end" className={popover}>
               <Menu
                 className="outline-none"
-                aria-label={t('seating.table.actionsFor', { table: table.name })}
+                aria-label={t('seating.table.actionsFor', { table: label })}
                 onAction={(key) => {
                   if (key === 'edit') openDialog({ kind: 'edit', table });
                   else if (key === 'delete') openDialog({ kind: 'delete', table });
@@ -82,11 +88,26 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
           </MenuTrigger>
         )}
       </div>
-      <p className="text-sm text-fg-muted">{t(`seating.shape.${table.shape === 'RECT' ? 'RECT' : 'ROUND'}`)}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm" dir="ltr">
+          <span className="sr-only">{t('seating.table.seatsLabel', { taken: table.seatsTaken, capacity: table.capacity })}</span>
+          <span aria-hidden="true">
+            {table.seatsTaken} / {table.capacity}
+          </span>
+        </span>
+        {table.coupleTable && (
+          <span className="rounded-full bg-surface px-2 text-sm font-medium">
+            <span aria-hidden="true">♥ </span>
+            {t('seating.table.coupleBadge')}
+          </span>
+        )}
+        {full && <span className="rounded-full bg-warning-subtle px-2 text-sm font-medium text-warning-fg">{t('seating.table.full')}</span>}
+        <span className="text-sm text-fg-muted">{t(`seating.shape.${table.shape === 'RECT' ? 'RECT' : 'ROUND'}`)}</span>
+      </div>
       {guests.length === 0 ? (
         <p className="text-sm text-fg-muted">{canEdit ? t('seating.table.emptyEditable') : t('seating.table.empty')}</p>
       ) : (
-        <ul aria-label={t('seating.table.guestsAt', { table: table.name })} className={list ? 'flex flex-col items-start gap-1' : 'flex flex-wrap gap-1'}>
+        <ul aria-label={t('seating.table.guestsAt', { table: label })} className={list ? 'flex flex-col items-start gap-1' : 'flex flex-wrap gap-1'}>
           {guests.map(({ assignment, guest }) =>
             guest === undefined ? null : (
               <li key={guest.guestId} className="max-w-full">

@@ -328,7 +328,7 @@ export function HouseholdPage() {
                       <td className="p-2">
                         <RsvpBadge status={state?.rsvpStatus ?? rsvp} />
                       </td>
-                      <td className="p-2">{state === undefined ? '—' : <SeatingBadge seating={state.seating} tableName={state.tableName} />}</td>
+                      <td className="p-2">{state === undefined ? '—' : <SeatingBadge seating={state.seating} tableName={state.tableName} tableNumber={state.tableNumber} />}</td>
                       <td className="p-2 text-sm">{enumLabel('origin', member.origin)}</td>
                       <td className="p-2">
                         <Button

@@ -1,5 +1,6 @@
 import { useEnumLabel } from '../../components/badges';
 import { useI18n } from '../../i18n/I18nProvider';
+import { useTableLabels } from '../seating/tableLabels';
 
 const BADGE = 'inline-flex items-center gap-1 rounded-full px-2 text-sm font-medium';
 
@@ -16,12 +17,17 @@ export function RsvpBadge({ status }: { status: string }) {
   );
 }
 
-/** Seating state, with the table name once known (G-8); "Needs attention" in warning. */
-export function SeatingBadge({ seating, tableName }: { seating: string; tableName: string | null }) {
+/**
+ * Seating state, with the table once known: "Seated · Table 4 · Cohen & Levi" (G-8, D-98: the
+ * number is how the couple finds the table on the map); "Needs attention" in warning.
+ */
+export function SeatingBadge({ seating, tableName, tableNumber }: { seating: string; tableName: string | null; tableNumber: number | null }) {
   const { t } = useI18n();
+  const labels = useTableLabels();
   const label = useEnumLabel();
   const attention = seating === 'NEEDS_ATTENTION';
-  const text = tableName !== null && seating !== 'UNSEATED' ? t('guests.seatedAt', { state: label('seating', seating), table: tableName }) : label('seating', seating);
+  const table = tableNumber === null ? tableName : labels.reference(tableNumber, tableName ?? '');
+  const text = table !== null && seating !== 'UNSEATED' ? t('guests.seatedAt', { state: label('seating', seating), table }) : label('seating', seating);
   return (
     <span className={`${BADGE} ${attention ? 'bg-warning-subtle text-warning-fg' : 'bg-surface text-fg-muted'}`}>
       {attention && <span aria-hidden="true">⚠</span>}
