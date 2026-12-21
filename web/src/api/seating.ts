@@ -33,8 +33,20 @@ export const LAYOUT_SNAP = 20;
 export const LAYOUT_BIG_STEP = 10;
 export const POSITION_LIMIT = 100_000;
 /** A table's footprint on the floor map, in plan units (tables are 200 apart on the default grid). */
-export function tableFootprint(shape: SeatingTable['shape']): { width: number; height: number } {
-  return shape === 'RECT' ? { width: 180, height: 120 } : { width: 150, height: 150 };
+/**
+ * A table's size on the floor map grows with its capacity in steps of 5 seats (owner, 2026-12-21:
+ * "we can do it in jumps of 5"): 1–5 seats is size 1, 6–10 size 2, … 26–30 size 6. A round table's
+ * diameter and a long table's length grow 30 px a step; a 10-seat table keeps its earlier size.
+ */
+export function tableSizeStep(capacity: number): number {
+  return Math.min(6, Math.max(1, Math.ceil(capacity / 5)));
+}
+
+export function tableFootprint(shape: SeatingTable['shape'], capacity: number): { width: number; height: number } {
+  const step = tableSizeStep(capacity);
+  if (shape === 'RECT') return { width: 120 + 30 * step, height: 120 };
+  const diameter = 90 + 30 * step;
+  return { width: diameter, height: diameter };
 }
 
 /** Adults and children always take a seat; infants only with `needsSeat` (D-19). */
