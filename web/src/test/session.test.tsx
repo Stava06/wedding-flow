@@ -260,7 +260,10 @@ describe('/signed-out (UX.md §2.2, D-68)', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: "You're signed out" })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', LOGIN_PATH);
-    expect(document.title).toBe("You're signed out · WeddingFlow");
+    // Set by Page's effect, which may run after the commit findBy* saw (as in rsvp.test.tsx).
+    await waitFor(() => {
+      expect(document.title).toBe("You're signed out · WeddingFlow");
+    });
 
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(router.state.location.pathname).toBe('/signed-out');

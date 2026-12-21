@@ -65,8 +65,12 @@ describe('the public RSVP page', () => {
     expect(api.fetch.mock.calls.every(([input]) => typeof input === 'string' && !input.includes(TOKEN))).toBe(true);
     expect(sessionStorage.length).toBe(0);
     expect(Object.keys(localStorage).map((key) => localStorage.getItem(key)).join()).not.toContain(TOKEN);
-    expect(document.title).toBe('Dana & Alex');
     expect(screen.getByText('Please answer by Friday, April 30, 2027.')).toBeInTheDocument();
+    // The title is set by an effect, which can run after the commit that showed the heading (findBy*
+    // sees the DOM change first; under load the effect comes later), so wait for it.
+    await waitFor(() => {
+      expect(document.title).toBe('Dana & Alex');
+    });
   });
 
   it('answers per member, with a meal only when attending, then confirms and focuses the confirmation', async () => {
