@@ -18,6 +18,13 @@ public interface WeddingQueries {
     Optional<PublicWeddingDetails> publicDetails(WeddingId wedding);
 
     /**
+     * The couple's contact email (D-85): the {@code Reply-To} of guest emails (A-09). Empty when
+     * it isn't set or the wedding doesn't exist. Kept out of {@link PublicWeddingDetails} on
+     * purpose: the RSVP page never shows it (UX.md §6.15).
+     */
+    Optional<String> guestReplyTo(WeddingId wedding);
+
+    /**
      * Every meal option of the wedding, retired ones included, in display order ({@code sort_order},
      * then name). The RSVP page offers only the active ones (WED-5, RSVP-3); old answers keep
      * pointing at retired ones (DATABASE_DESIGN §4.2).

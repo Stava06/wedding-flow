@@ -70,6 +70,9 @@ public class Wedding {
     @Column(name = "invitation_message", columnDefinition = "text")
     private String invitationMessage;
 
+    @Column(name = "contact_email", columnDefinition = "text")
+    private String contactEmail;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, updatable = false, columnDefinition = "text")
     private WeddingStatus status;
@@ -121,12 +124,13 @@ public class Wedding {
         expectedGuestCount = details.expectedGuestCount();
         locale = details.locale();
         invitationMessage = details.invitationMessage();
+        contactEmail = details.contactEmail();
         updatedAt = now;
     }
 
     public WeddingDetails details() {
         return new WeddingDetails(displayName, partner1Name, partner2Name, eventDate, startTime, timeZone, venueName,
-                venueAddress, currency, rsvpDeadline, expectedGuestCount, locale, invitationMessage);
+                venueAddress, currency, rsvpDeadline, expectedGuestCount, locale, invitationMessage, contactEmail);
     }
 
     public UUID id() {

@@ -30,6 +30,12 @@ class WeddingQueriesService implements WeddingQueries {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Optional<String> guestReplyTo(WeddingId wedding) {
+        return sql.contactEmail(wedding.value());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public List<MealOptionRef> mealOptions(WeddingId wedding) {
         return sql.mealOptionRefs(wedding.value());
     }

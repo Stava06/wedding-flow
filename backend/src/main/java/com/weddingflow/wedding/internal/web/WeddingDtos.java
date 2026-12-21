@@ -21,6 +21,9 @@ final class WeddingDtos {
     private WeddingDtos() {
     }
 
+    static final String CONTACT_EMAIL = "The couple's contact email: the Reply-To of invitation and RSVP confirmation "
+            + "emails (A-09, D-85). Never shown to guests on the RSVP page.";
+
     @Schema(name = "Wedding")
     record WeddingResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
@@ -39,6 +42,8 @@ final class WeddingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}) Integer expectedGuestCount,
             @Schema(requiredMode = RequiredMode.REQUIRED, allowableValues = {"en", "he"}) String locale,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String invitationMessage,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "email",
+                    description = CONTACT_EMAIL) String contactEmail,
             @Schema(requiredMode = RequiredMode.REQUIRED) WeddingStatus status,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "date-time")
             Instant completedAt,
@@ -55,7 +60,7 @@ final class WeddingDtos {
             WeddingDetails d = view.details();
             return new WeddingResponse(view.id(), d.displayName(), d.partner1Name(), d.partner2Name(), d.eventDate(),
                     d.startTime(), d.timeZone(), d.venueName(), d.venueAddress(), d.currency(), d.rsvpDeadline(),
-                    d.expectedGuestCount(), d.locale(), d.invitationMessage(), view.status(), view.completedAt(),
+                    d.expectedGuestCount(), d.locale(), d.invitationMessage(), d.contactEmail(), view.status(), view.completedAt(),
                     view.archivedAt(), view.cancelledAt(), view.myRole(), view.version(), view.createdAt(),
                     view.updatedAt());
         }
@@ -76,12 +81,14 @@ final class WeddingDtos {
             @Schema(types = {"string", "null"}, format = "date") LocalDate rsvpDeadline,
             @Schema(types = {"integer", "null"}, minimum = "0", maximum = "5000") Integer expectedGuestCount,
             @Schema(allowableValues = {"en", "he"}, defaultValue = "en") String locale,
-            @Schema(types = {"string", "null"}, maxLength = 2000) String invitationMessage) {
+            @Schema(types = {"string", "null"}, maxLength = 2000) String invitationMessage,
+            @Schema(types = {"string", "null"}, format = "email", maxLength = 320, description = CONTACT_EMAIL)
+            String contactEmail) {
 
         WeddingDetails toDetails() {
             return new WeddingDetails(displayName, partner1Name, partner2Name, eventDate, startTime, timeZone,
                     venueName, venueAddress, currency, rsvpDeadline, expectedGuestCount,
-                    locale == null ? "en" : locale, invitationMessage);
+                    locale == null ? "en" : locale, invitationMessage, contactEmail);
         }
     }
 
@@ -102,6 +109,8 @@ final class WeddingDtos {
             @Schema(types = {"integer", "null"}, minimum = "0", maximum = "5000") Integer expectedGuestCount,
             @Schema(allowableValues = {"en", "he"}) String locale,
             @Schema(types = {"string", "null"}, maxLength = 2000) String invitationMessage,
+            @Schema(types = {"string", "null"}, format = "email", maxLength = 320, description = CONTACT_EMAIL)
+            String contactEmail,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 

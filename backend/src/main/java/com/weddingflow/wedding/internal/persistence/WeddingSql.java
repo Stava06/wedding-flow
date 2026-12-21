@@ -444,6 +444,14 @@ public class WeddingSql {
                 .optional();
     }
 
+    /** {@code WeddingQueries.guestReplyTo}: the couple's contact email, when set (D-85). */
+    public Optional<String> contactEmail(UUID weddingId) {
+        return jdbc.sql("SELECT contact_email FROM wedding.wedding WHERE id = :wedding AND contact_email IS NOT NULL")
+                .param("wedding", weddingId)
+                .query(String.class)
+                .optional();
+    }
+
     /** {@code WeddingQueries.mealOptions}: every option, retired ones included, in display order. */
     public List<WeddingQueries.MealOptionRef> mealOptionRefs(UUID weddingId) {
         return jdbc.sql("""

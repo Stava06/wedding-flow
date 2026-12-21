@@ -203,6 +203,45 @@ class WeddingEndpointIT extends AbstractPostgresIT {
         assertThat(api.patchJson(editor, path, Map.of("displayName", "Renamed", "version", 1)).version()).isEqualTo(1);
     }
 
+    /** D-85: the couple's contact email is set on create, changed and cleared by patch, and validated. */
+    @Test
+    void theContactEmailIsSetChangedClearedAndValidated() throws Exception {
+        Response created = api.postJson(owner, "/api/v1/weddings", WeddingApi.weddingBody(Map.of(
+                "contactEmail", "  Dana.Noa@Example.test ")));
+        assertThat(created.status()).isEqualTo(201);
+        assertThat(created.text("contactEmail")).isEqualTo("Dana.Noa@Example.test");   // trimmed, case kept
+        assertThat(rows("SELECT contact_email FROM wedding.wedding WHERE id = ?", created.id()))
+                .containsExactly(Map.of("contact_email", "Dana.Noa@Example.test"));
+
+        assertThat(api.get(viewer, path).body().get("contactEmail").isNull()).isTrue();   // not set yet
+        Response set = api.patchJson(editor, path, Map.of("contactEmail", "couple@example.test", "version", 0));
+        assertThat(set.status()).isEqualTo(200);
+        assertThat(set.text("contactEmail")).isEqualTo("couple@example.test");
+        assertThat(set.version()).isEqualTo(1);
+        assertThat(api.get(viewer, path).text("contactEmail")).isEqualTo("couple@example.test");
+
+        Map<String, Object> clear = new HashMap<>();
+        clear.put("contactEmail", null);
+        clear.put("version", 1);
+        Response cleared = api.patchJson(editor, path, clear);
+        assertThat(cleared.body().get("contactEmail").isNull()).isTrue();
+        assertThat(cleared.version()).isEqualTo(2);
+        Map<String, Object> blank = new HashMap<>(Map.of("contactEmail", "   ", "version", 2));
+        assertThat(api.patchJson(editor, path, blank).version()).isEqualTo(2);   // blank = cleared = no change
+
+        for (String invalid : List.of("couple", "couple@localhost", "a b@example.test", "<x>@example.test",
+                "x@example.test, y@example.test", "a..b@example.test", "x(y)@example.test", "dana@דוגמה.test",
+                "x".repeat(310) + "@example.test")) {
+            Response refused = api.patchJson(editor, path, Map.of("contactEmail", invalid, "version", 2));
+            assertThat(refused.status()).as(invalid).isEqualTo(400);
+            assertThat(refused.fieldErrors()).as(invalid).containsExactly(Map.entry("/contactEmail", "INVALID_EMAIL"));
+        }
+        assertThat(api.postJson(owner, "/api/v1/weddings", WeddingApi.weddingBody(Map.of("contactEmail", "nope")))
+                .fieldErrors()).containsExactly(Map.entry("/contactEmail", "INVALID_EMAIL"));
+        assertThat(api.patchJson(viewer, path, Map.of("contactEmail", "v@example.test", "version", 2)).status())
+                .isEqualTo(403);
+    }
+
     @Test
     void aStaleVersionIs409WithTheCurrentVersion() throws Exception {
         assertThat(api.patchJson(owner, path, Map.of("displayName", "First", "version", 0)).status()).isEqualTo(200);
