@@ -189,9 +189,10 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | **Invitations** | | | | | | |
 | `listInvitations`, `searchInvitations`, `getInvitation`, `listRsvpSubmissions` | ✓ | ✓ | ✓ᵈ | 404 | 401 | 401 |
 | `sendInvitations`, `revealInvitationLink`, `regenerateInvitationLink`, `revokeInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
+| D-106 personal links: `setPersonalLinks`, `revealPersonalInvitationLink`, `regeneratePersonalInvitationLink`, `revokePersonalInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | **Public RSVP** (session ignored) | | | | | | |
-| `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household; 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
-| `submitPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household; 409 `rsvp-closed` after the deadline; 404ᵍ when not `PLANNING` | 404ᵍ |
+| `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
+| `submitPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 409 `rsvp-closed` after the deadline; 404ᵍ when not `PLANNING` | 404ᵍ |
 | **Dashboard and seating** | | | | | | |
 | `getDashboard`, `getSeatingPlan`, `listSeatingAttention`, `getTableSuggestion` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
 | `createTable`, `updateTable`, `deleteTable`, `assignSeat`, `moveSeat`, `unassignSeat` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |

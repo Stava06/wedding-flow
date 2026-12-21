@@ -60,6 +60,7 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
             "wedding.wedding", "wedding.wedding_member", "wedding.meal_option", "wedding.member_invite",
             "guest.household", "guest.guest", "guest.tag", "guest.guest_tag", "guest.import_batch",
             "invitation.invitation", "invitation.rsvp_submission", "invitation.rsvp_response",
+            "invitation.personal_invitation",
             "seating.seating_plan", "seating.seating_table", "seating.seat_assignment",
             "seating.venue_item", "notification.email_message", "notification.email_attempt", "platform.idempotency_key", "audit.audit_entry");
 
@@ -324,6 +325,12 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
                     return r;
                 })).andReturn().getResponse();
         assertThat(rsvp.getStatus()).as(rsvp.getContentAsString()).isLessThan(300);
+
+        // D-106: personal links on, and Noa's own link issued (invitation.personal_invitation).
+        assertThat(api.putJson(owner, invitations + "/" + invitation + "/personal-links", Map.of("enabled", true))
+                .status()).isEqualTo(200);
+        assertThat(api.postJson(owner, invitations + "/" + invitation + "/personal/" + noa + "/link", Map.of())
+                .status()).isEqualTo(200);
 
         String seating = path + "/seating";
         UUID table = created(api.postJson(owner, seating + "/tables", Map.of("name", "Family", "capacity", 8)));
