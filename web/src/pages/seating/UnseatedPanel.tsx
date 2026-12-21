@@ -6,7 +6,7 @@ import { rowButton } from '../../components/buttons';
 import { TextInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
 import { GuestChip, menuHeader, menuItem, popover, useTableChoice } from './GuestChip';
-import { useSeating } from './seatingContext';
+import { usePollingPause, useSeating } from './seatingContext';
 import { useGuestDrop } from './useGuestDrop';
 
 const SEARCH_MAX = 100;
@@ -14,15 +14,15 @@ const SEARCH_MAX = 100;
 /** "Seat household together…" (UX.md §6.10): the same table menu, for all the household's unseated members. */
 function SeatTogether({ householdName, members }: { householdName: string; members: SeatingGuest[] }) {
   const { t } = useI18n();
-  const { tables, placeAll, setBusy } = useSeating();
+  const { tables, placeAll } = useSeating();
   const tableChoice = useTableChoice();
+  // Its own pause token (not a key shared by name: two households can have the same name),
+  // released on unmount too, for example when another user seats the household meanwhile.
+  const [open, setOpen] = useState(false);
+  usePollingPause(open);
   const label = t('seating.household.seatTogetherFor', { household: householdName });
   return (
-    <MenuTrigger
-      onOpenChange={(open) => {
-        setBusy(`household:${householdName}`, open);
-      }}
-    >
+    <MenuTrigger isOpen={open} onOpenChange={setOpen}>
       <Button aria-label={label} className={rowButton}>
         {t('seating.household.seatTogether')}
       </Button>
@@ -77,7 +77,9 @@ export function UnseatedPanel() {
     if (plan.guests.find((guest) => guest.guestId === guestId)?.tableId != null) place(guestId, null);
   }, !canEdit);
 
-  const unseated = plan.guests.filter((guest) => guest.tableId === null);
+  // Only attending guests: right after "Unseat" in needs attention, the optimistic plan still holds
+  // the declined guest (without a table) until the refetch drops them.
+  const unseated = plan.guests.filter((guest) => guest.tableId === null && guest.rsvpStatus === 'ATTENDING');
   const tags = useMemo(() => {
     const byId = new Map<string, string>();
     for (const guest of plan.guests) for (const tag of guest.tags) byId.set(tag.id, tag.name);

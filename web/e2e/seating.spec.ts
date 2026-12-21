@@ -161,6 +161,59 @@ test('a VIEWER sees the plan without edit controls', async ({ page, bff }) => {
   await expect(page.getByText('Tables are listed by name.', { exact: true })).toBeVisible();
 });
 
+/** Puts the table in the canvas's second grid column (the seed leaves every table at 0, 0). */
+function placeSecond(seating: FakeSeating, tableId: string) {
+  const stored = seating.tables.get(tableId);
+  if (stored !== undefined) seating.tables.set(tableId, { ...stored, posX: 200 });
+}
+
+test('canvas and list views; a change by someone else to the focused table is announced', async ({ page, bff }) => {
+  const { seating, ruth, table2, table4 } = seed(bff);
+  placeSecond(seating, table4);
+  await page.clock.install();
+  await page.goto(SEATING);
+
+  // The canvas places tables by position: Table 2 (first grid spot) left of Table 4.
+  const canvas = page.getByRole('region', { name: 'Seating canvas' });
+  await expect(canvas).toBeVisible();
+  const [left, right] = [await table(page, 'Table 2').boundingBox(), await table(page, 'Table 4').boundingBox()];
+  expect(left !== null && right !== null && left.x < right.x).toBe(true);
+
+  // Another user seats Ruth at Table 2 while it has focus; the next poll announces it.
+  await page.getByRole('button', { name: isolated('Actions for Table 2') }).focus();
+  seating.seat(ruth, table2);
+  await page.clock.fastForward(10_000);
+  await expect(table(page, 'Table 2')).toContainText('2 / 10');
+  await expect(page.getByRole('status').filter({ hasText: 'someone else' })).toHaveText(isolated('Table 2 was updated by someone else.'));
+
+  // The list view, by the switch and in the URL.
+  await page.getByRole('radio', { name: 'List' }).click();
+  await expect(page).toHaveURL(/\?view=list$/);
+  await expect(canvas).toHaveCount(0);
+  await expect(table(page, 'Table 4')).toBeVisible();
+
+  // Below 1024 px the list is the only view.
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto(`${SEATING}?view=canvas`);
+  await expect(table(page, 'Table 4')).toBeVisible();
+  await expect(page.getByRole('radiogroup', { name: 'View' })).toHaveCount(0);
+  await expect(canvas).toHaveCount(0);
+});
+
+test('the canvas is not mirrored in Hebrew', async ({ page, bff }) => {
+  const { seating, table4 } = seed(bff);
+  placeSecond(seating, table4);
+  await page.addInitScript(() => {
+    localStorage.setItem('wf.locale', 'he');
+  });
+  await page.goto(SEATING);
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('radio', { name: 'מפה' })).toBeChecked();
+  const [left, right] = [await table(page, 'Table 2').boundingBox(), await table(page, 'Table 4').boundingBox()];
+  expect(left !== null && right !== null && left.x < right.x).toBe(true);
+  await expect(page.getByRole('region', { name: 'מפת הושבה' }).locator('[dir="rtl"]').first()).toBeVisible();
+});
+
 for (const locale of ['en', 'he'] as const) {
   for (const theme of locale === 'en' ? (['light', 'dark'] as const) : (['light'] as const)) {
     test(`axe and layout, ${locale}, ${theme} theme, with an open guest menu`, async ({ page, bff }) => {

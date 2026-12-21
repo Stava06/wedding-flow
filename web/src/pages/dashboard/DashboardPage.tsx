@@ -48,8 +48,12 @@ function Bar({ percent }: { percent: number }) {
   );
 }
 
-/** "Updated 12 s ago · Refresh" (UX.md §4, §8.4): `generatedAt` drives the age; Refresh announces "Updated". */
-function Freshness({ generatedAt, onRefresh }: { generatedAt: string; onRefresh: () => Promise<unknown> }) {
+/**
+ * "Updated 12 s ago · Refresh" (UX.md §4, §8.4): `generatedAt` drives the age. Refresh announces
+ * "Updated" only when the refetch succeeded, and the stale message when it failed (TanStack's
+ * `refetch()` resolves either way, with the error in its result).
+ */
+function Freshness({ generatedAt, onRefresh }: { generatedAt: string; onRefresh: () => Promise<{ isError: boolean }> }) {
   const { t } = useI18n();
   const announce = useAnnounce();
   const now = useNow();
@@ -60,8 +64,8 @@ function Freshness({ generatedAt, onRefresh }: { generatedAt: string; onRefresh:
       <span aria-hidden="true">·</span>
       <Button
         onPress={() => {
-          void onRefresh().then(() => {
-            announce(t('dashboard.refreshed'));
+          void onRefresh().then((result) => {
+            announce(result.isError ? t('dashboard.stale') : t('dashboard.refreshed'));
           });
         }}
         className={rowButton}

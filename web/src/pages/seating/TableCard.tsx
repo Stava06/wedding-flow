@@ -1,22 +1,25 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
 import type { SeatingTable } from '../../api/generated/model';
 import { rowButton } from '../../components/buttons';
 import { useI18n } from '../../i18n/I18nProvider';
 import { GuestChip, menuItem, popover } from './GuestChip';
-import { useSeating } from './seatingContext';
+import { usePollingPause, useSeating } from './seatingContext';
 import type { TableDialog } from './TableDialogs';
 import { useGuestDrop } from './useGuestDrop';
 
 /**
  * A table card (UX.md §6.10): name, "7 / 10" seats taken, the shape's outline, the guests as chips,
  * and "Full" with the warning border at capacity. A drop target for guest chips; the table's menu
- * (editors) edits or deletes it.
+ * (editors) edits or deletes it. In the list view (`list`) the guests are one per line. Focus inside
+ * the card (its menus included) makes it the table whose changes by others are announced.
  */
-export function TableCard({ table, openDialog }: { table: SeatingTable; openDialog: (dialog: TableDialog) => void }) {
+export function TableCard({ table, openDialog, list = false }: { table: SeatingTable; openDialog: (dialog: TableDialog) => void; list?: boolean }) {
   const { t } = useI18n();
-  const { plan, canEdit, place, setBusy } = useSeating();
+  const { plan, canEdit, place, trackFocus } = useSeating();
   const headingId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
+  usePollingPause(canEdit && menuOpen);
   const { ref, dropProps, isDropTarget } = useGuestDrop<HTMLElement>((guestId) => {
     place(guestId, table.id);
   }, !canEdit);
@@ -29,6 +32,14 @@ export function TableCard({ table, openDialog }: { table: SeatingTable; openDial
     <section
       ref={ref}
       {...dropProps}
+      onFocus={(event) => {
+        dropProps.onFocus?.(event);
+        trackFocus(table.id, true);
+      }}
+      onBlur={(event) => {
+        dropProps.onBlur?.(event);
+        trackFocus(table.id, false);
+      }}
       aria-labelledby={headingId}
       data-shape={table.shape}
       className={`flex flex-col gap-2 border-2 bg-canvas p-3 ${table.shape === 'ROUND' ? 'rounded-lg' : 'rounded-sm'} ${
@@ -47,11 +58,7 @@ export function TableCard({ table, openDialog }: { table: SeatingTable; openDial
         </span>
         {full && <span className="rounded-full bg-warning-subtle px-2 text-sm font-medium text-warning-fg">{t('seating.table.full')}</span>}
         {canEdit && (
-          <MenuTrigger
-            onOpenChange={(open) => {
-              setBusy(`table:${table.id}`, open);
-            }}
-          >
+          <MenuTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
             <Button aria-label={t('seating.table.actionsFor', { table: table.name })} className={rowButton}>
               <span aria-hidden="true">⋯</span>
             </Button>
@@ -79,7 +86,7 @@ export function TableCard({ table, openDialog }: { table: SeatingTable; openDial
       {guests.length === 0 ? (
         <p className="text-sm text-fg-muted">{canEdit ? t('seating.table.emptyEditable') : t('seating.table.empty')}</p>
       ) : (
-        <ul aria-label={t('seating.table.guestsAt', { table: table.name })} className="flex flex-wrap gap-1">
+        <ul aria-label={t('seating.table.guestsAt', { table: table.name })} className={list ? 'flex flex-col items-start gap-1' : 'flex flex-wrap gap-1'}>
           {guests.map(({ assignment, guest }) =>
             guest === undefined ? null : (
               <li key={guest.guestId} className="max-w-full">

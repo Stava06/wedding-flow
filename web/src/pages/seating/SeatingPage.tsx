@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { Button } from 'react-aria-components';
+import { Button, ToggleButton, ToggleButtonGroup } from 'react-aria-components';
+import { useSearchParams } from 'react-router';
 import {
   assignSeat,
   getGetSeatingPlanQueryKey,
@@ -10,9 +11,9 @@ import {
   moveSeat,
   unassignSeat,
 } from '../../api/generated/endpoints/seating/seating';
-import type { AttentionItem, SeatingPlan } from '../../api/generated/model';
+import type { AttentionItem, SeatingPlan, SeatingTable } from '../../api/generated/model';
 import { usePersonName } from '../../api/guests';
-import { applyPlacement, placementRejection, SEATING_POLL_MS, sortTables, takesSeat } from '../../api/seating';
+import { applyPlacement, GRID_STEP, placementRejection, SEATING_POLL_MS, sortTables, takesSeat } from '../../api/seating';
 import { primaryButton, rowButton, secondaryButton } from '../../components/buttons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -21,13 +22,81 @@ import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
-import { SeatingContext, useSeating, type SeatingContextValue } from './seatingContext';
+import { SeatingContext, usePauseTokens, useSeating, type SeatingContextValue } from './seatingContext';
 import { TableCard } from './TableCard';
 import { DeleteTableDialog, TableFormDialog, type TableDialog } from './TableDialogs';
 import { UnseatedPanel } from './UnseatedPanel';
 
 /** Editing needs 768 px or more; below, seating is view-only (PRD §6, UX.md §6.10). */
 const EDIT_MIN_WIDTH = '(min-width: 48rem)';
+/** The canvas view needs 1024 px or more; below, the list view is the only one (UX.md §6.10). */
+const CANVAS_MIN_WIDTH = '(min-width: 64rem)';
+
+type SeatingView = 'canvas' | 'list';
+
+/** What another user's change to a table looks like to this page (name, size, shape, guests, version). */
+function tableSignature(table: SeatingTable): string {
+  const guests = table.assignments.map((assignment) => `${assignment.guestId}:${String(assignment.needsAttention)}`).sort();
+  return JSON.stringify([table.version, table.name, table.capacity, table.shape, table.seatsTaken, guests]);
+}
+
+/**
+ * Tells a change by someone else to the focused table from this page's own changes (UX.md §6.10):
+ * the table card that has focus (its menus included), and how many refetches this page started
+ * after its own changes are still running. Plain mutable state outside React's render.
+ */
+class RemoteChangeTracker {
+  private focusedTable: string | undefined;
+  private ownRefetches = 0;
+
+  trackFocus(tableId: string, focused: boolean): void {
+    if (focused) this.focusedTable = tableId;
+    else if (this.focusedTable === tableId) this.focusedTable = undefined;
+  }
+
+  async own<T>(refetch: () => Promise<T>): Promise<T> {
+    this.ownRefetches += 1;
+    try {
+      return await refetch();
+    } finally {
+      this.ownRefetches -= 1;
+    }
+  }
+
+  /**
+   * The focused table before and after a fetched plan, when that fetch was a poll: `after` is
+   * undefined when the table is gone. Undefined when nothing is to be announced.
+   */
+  remoteChange(before: SeatingPlan | undefined, next: SeatingPlan): { before: SeatingTable; after: SeatingTable | undefined } | undefined {
+    if (this.ownRefetches > 0 || this.focusedTable === undefined) return undefined;
+    const old = before?.tables.find((table) => table.id === this.focusedTable);
+    if (old === undefined) return undefined;
+    const after = next.tables.find((table) => table.id === old.id);
+    if (after !== undefined && tableSignature(after) === tableSignature(old)) return undefined;
+    return { before: old, after };
+  }
+}
+
+/**
+ * The canvas grid cell of each table, from `posX`/`posY` (GRID_STEP apart). A table whose cell is
+ * already taken, or that lies off the grid, is placed by the browser in the next free cell.
+ */
+function canvasCells(tables: readonly SeatingTable[]): Map<string, { gridColumnStart: number; gridRowStart: number } | undefined> {
+  const taken = new Set<string>();
+  const cells = new Map<string, { gridColumnStart: number; gridRowStart: number } | undefined>();
+  for (const table of tables) {
+    const column = Math.round(table.posX / GRID_STEP) + 1;
+    const row = Math.round(table.posY / GRID_STEP) + 1;
+    const cell = `${String(column)},${String(row)}`;
+    if (column < 1 || row < 1 || taken.has(cell)) {
+      cells.set(table.id, undefined);
+    } else {
+      taken.add(cell);
+      cells.set(table.id, { gridColumnStart: column, gridRowStart: row });
+    }
+  }
+  return cells;
+}
 
 function useMediaQuery(query: string): boolean {
   const get = () => (typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : true);
@@ -58,7 +127,10 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
   const headingId = useId();
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   const context = useSeating();
-  const shown = items.filter((item) => !kept.has(item.guestId));
+  // Kept per flag, not per guest: if the guest says yes and then declines again, the new flag (a
+  // new `since`) is shown again.
+  const keepKey = (item: AttentionItem) => `${item.guestId}|${item.since}`;
+  const shown = items.filter((item) => !kept.has(keepKey(item)));
   if (shown.length === 0) return null;
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2 rounded-md border border-warning-fg bg-warning-subtle p-3">
@@ -92,7 +164,7 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
                   <Button
                     aria-label={t('seating.attention.keepLabel', { guest: name })}
                     onPress={() => {
-                      setKept((current) => new Set([...current, item.guestId]));
+                      setKept((current) => new Set([...current, keepKey(item)]));
                     }}
                     className={rowButton}
                   >
@@ -114,11 +186,13 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
  * unseated panel, needs attention, and the tables with their guests. Guests are seated, moved and
  * unseated by drag and drop, or by the chip's menu (keyboard and single pointer, 2.5.7). Placements
  * are optimistic; every rejection is explained inline, announced and the plan refetched. Polls every
- * 10 s, paused while a drag, a menu or a dialog is open. VIEWERs (and read-only weddings, and
+ * 10 s, paused while a drag, a menu or a dialog is open; a poll that changed the focused table is
+ * announced. Two views (`?view=canvas|list`): the canvas places the tables by position (1024 px and
+ * wider, the default there); the list stacks them by name (the only view below 1024 px). VIEWERs (and read-only weddings, and
  * screens under 768 px) see the plan without edit controls.
  */
 export function SeatingPage() {
-  const { t, locale } = useI18n();
+  const { t, locale, direction } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
   const queryClient = useQueryClient();
   const announce = useAnnounce();
@@ -126,17 +200,36 @@ export function SeatingPage() {
   const onActionError = useActionError(wedding.id);
   const wide = useMediaQuery(EDIT_MIN_WIDTH);
   const canEdit = permissions.canEdit && wide;
-  const [busy, setBusyState] = useState<ReadonlySet<string>>(new Set());
+  const canvasFits = useMediaQuery(CANVAS_MIN_WIDTH);
+  const [search, setSearch] = useSearchParams();
+  // Canvas by default at 1024 px and wider; the list view at any width with `?view=list`.
+  const view: SeatingView = canvasFits && search.get('view') !== 'list' ? 'canvas' : 'list';
+  const { paused: menuOrDragOpen, pause } = usePauseTokens();
   const [inFlight, setInFlight] = useState(0);
   const [dialog, setDialog] = useState<TableDialog>();
   const [rejection, setRejection] = useState<string>();
   const instructionsId = useId();
 
-  const paused = busy.size > 0 || inFlight > 0 || dialog !== undefined;
+  const paused = menuOrDragOpen || inFlight > 0 || dialog !== undefined;
   const planKey = getGetSeatingPlanQueryKey(wedding.id);
+  const [tracker] = useState(() => new RemoteChangeTracker());
   const plan = useQuery({
     queryKey: planKey,
-    queryFn: ({ signal }) => getSeatingPlan(wedding.id, { signal }),
+    queryFn: async ({ signal }) => {
+      const next = await getSeatingPlan(wedding.id, { signal });
+      // A poll (not a refetch after this page's own change) that changed the focused table was a
+      // change by someone else: announce it politely (UX.md §6.10). Compared here, before the cache
+      // takes the new plan, so the page's own optimistic updates never count.
+      const change = tracker.remoteChange(queryClient.getQueryData<SeatingPlan>(planKey), next);
+      if (change !== undefined) {
+        announce(
+          change.after === undefined
+            ? t('seating.table.gone', { table: change.before.name })
+            : t('seating.table.updatedElsewhere', { table: change.after.name }),
+        );
+      }
+      return next;
+    },
     refetchInterval: paused ? false : SEATING_POLL_MS,
   });
   const attention = useQuery({
@@ -145,25 +238,25 @@ export function SeatingPage() {
     refetchInterval: paused ? false : SEATING_POLL_MS,
   });
 
-  const setBusy = useCallback((reason: string, on: boolean) => {
-    setBusyState((current) => {
-      if (current.has(reason) === on) return current;
-      const next = new Set(current);
-      if (on) next.add(reason);
-      else next.delete(reason);
-      return next;
-    });
-  }, []);
+  const trackFocus = useCallback(
+    (tableId: string, focused: boolean) => {
+      tracker.trackFocus(tableId, focused);
+    },
+    [tracker],
+  );
 
+  /** Refetches the plan and needs attention after this page's own change (not announced as remote). */
   const refetchSeating = useCallback(
     () =>
-      queryClient.invalidateQueries({
-        predicate: (query) => {
-          const first = query.queryKey[0];
-          return typeof first === 'string' && first.startsWith(`/api/v1/weddings/${wedding.id}/seating`);
-        },
-      }),
-    [queryClient, wedding.id],
+      tracker.own(() =>
+        queryClient.invalidateQueries({
+          predicate: (query) => {
+            const first = query.queryKey[0];
+            return typeof first === 'string' && first.startsWith(`/api/v1/weddings/${wedding.id}/seating`);
+          },
+        }),
+      ),
+    [tracker, queryClient, wedding.id],
   );
 
   /** One placement: optimistic, then assign, move or unassign; returns whether it was accepted. */
@@ -240,8 +333,8 @@ export function SeatingPage() {
     () =>
       plan.data === undefined
         ? undefined
-        : { plan: plan.data, tables, canEdit, guestName: personName, place, placeAll, setBusy },
-    [plan.data, tables, canEdit, personName, place, placeAll, setBusy],
+        : { plan: plan.data, tables, canEdit, guestName: personName, place, placeAll, pause, trackFocus },
+    [plan.data, tables, canEdit, personName, place, placeAll, pause, trackFocus],
   );
 
   if (plan.isError && plan.data === undefined) {
@@ -266,6 +359,8 @@ export function SeatingPage() {
   const seatsTaken = tables.reduce((sum, table) => sum + table.seatsTaken, 0);
   const capacity = tables.reduce((sum, table) => sum + table.capacity, 0);
   const seatTakers = value.plan.guests.filter(takesSeat).length;
+  const cells = canvasCells(tables);
+  const canvasColumns = Math.max(1, ...[...cells.values()].map((cell) => cell?.gridColumnStart ?? 1));
 
   return (
     <Page titleKey="seating.title">
@@ -285,6 +380,33 @@ export function SeatingPage() {
             </Button>
           )}
         </div>
+        {canvasFits && (
+          <ToggleButtonGroup
+            aria-label={t('seating.view.label')}
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={[view]}
+            onSelectionChange={(keys) => {
+              const next = [...keys][0];
+              setSearch(
+                (current) => {
+                  const params = new URLSearchParams(current);
+                  params.set('view', next === 'list' ? 'list' : 'canvas');
+                  return params;
+                },
+                { replace: true },
+              );
+            }}
+            className="flex gap-1"
+          >
+            <ToggleButton id="canvas" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+              {t('seating.view.canvas')}
+            </ToggleButton>
+            <ToggleButton id="list" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+              {t('seating.view.list')}
+            </ToggleButton>
+          </ToggleButtonGroup>
+        )}
         {permissions.canEdit && !wide && <p className="rounded-md bg-info-subtle p-3 text-info-fg">{t('seating.viewOnlySmall')}</p>}
 
         {rejection !== undefined && (
@@ -305,7 +427,7 @@ export function SeatingPage() {
 
         <div className="grid gap-4 lg:grid-cols-[minmax(16rem,20rem)_1fr]">
           <UnseatedPanel />
-          <div role="group" aria-labelledby={`${instructionsId}-heading`} aria-describedby={instructionsId} className="flex flex-col gap-3">
+          <div role="group" aria-labelledby={`${instructionsId}-heading`} aria-describedby={instructionsId} className="flex min-w-0 flex-col gap-3">
             <h2 id={`${instructionsId}-heading`} className="text-lg font-semibold">
               {t('seating.tables.heading', { count: tables.length })}
             </h2>
@@ -326,10 +448,29 @@ export function SeatingPage() {
                   </Button>
                 )}
               </div>
-            ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3">
+            ) : view === 'canvas' ? (
+              // The canvas keeps the tables' physical positions, not mirrored in RTL (ACCESSIBILITY_AND_I18N
+              // §3.3); each card's content still follows the locale. DOM (focus) order stays by name.
+              // Focusable, because it scrolls sideways when the room is wider than the screen.
+              <div
+                role="region"
+                aria-label={t('seating.view.canvasLabel')}
+                tabIndex={0}
+                dir="ltr"
+                data-view="canvas"
+                className="grid gap-3 overflow-x-auto pb-1"
+                style={{ gridTemplateColumns: `repeat(${String(canvasColumns)}, minmax(14rem, 1fr))` }}
+              >
                 {tables.map((table) => (
-                  <TableCard key={table.id} table={table} openDialog={setDialog} />
+                  <div key={table.id} dir={direction} style={cells.get(table.id)} className="min-w-0">
+                    <TableCard table={table} openDialog={setDialog} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div data-view="list" className="flex flex-col gap-3">
+                {tables.map((table) => (
+                  <TableCard key={table.id} table={table} openDialog={setDialog} list />
                 ))}
               </div>
             )}
