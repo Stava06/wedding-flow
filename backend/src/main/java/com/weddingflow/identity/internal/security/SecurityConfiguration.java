@@ -13,6 +13,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.oauth2.client.oidc.session.OidcSessionRegistry;
 import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler;
@@ -27,6 +28,7 @@ import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 
 import com.weddingflow.identity.internal.app.UserProvisioning;
+import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.web.ApiSecurityHeaders;
 import com.weddingflow.platform.web.ProblemResponseWriter;
 import com.weddingflow.shared.TenantContext;
@@ -40,7 +42,8 @@ import com.weddingflow.shared.TenantContext;
  *   <li><b>BFF</b> (everything else, order 2): {@code oauth2Login} with no stored tokens, back-channel
  *       logout deleting JDBC sessions, RP-initiated logout, {@code csrf.spa()} with the
  *       {@code __Host-XSRF-TOKEN} cookie (D-45), 401 Problems for the API, the absolute session
- *       lifetime and per-request provisioning and tenant binding.</li>
+ *       lifetime, the L1/L2 login rate limits ({@link LoginRateLimitFilter}) and per-request
+ *       provisioning and tenant binding.</li>
  * </ol>
  * The Bearer chain for mobile (Phase 11) is not registered.
  */
@@ -56,6 +59,7 @@ class SecurityConfiguration {
                                  FindByIndexNameSessionRepository<? extends Session> sessions,
                                  UserProvisioning provisioning, TenantContext tenantContext,
                                  ProblemResponseWriter problems, AuthProperties properties, Clock clock,
+                                 RateLimiter limits,
                                  @Value("${springdoc.api-docs.enabled:false}") boolean apiDocsEnabled)
             throws Exception {
         OidcClientInitiatedLogoutSuccessHandler rpLogout =
@@ -109,6 +113,9 @@ class SecurityConfiguration {
                         .accessDeniedHandler(new ProblemAccessDeniedHandler(problems)))
                 .addFilterAfter(new AbsoluteSessionLifetimeFilter(clock, properties.absoluteSessionLifetime()),
                         SecurityContextHolderFilter.class)
+                // L1/L2 (API.md §A8): ahead of the login start and callback filters.
+                .addFilterBefore(new LoginRateLimitFilter(limits, problems),
+                        OAuth2AuthorizationRequestRedirectFilter.class)
                 // Before Spring's back-channel logout filter (registered just before CsrfFilter).
                 .addFilterAfter(new BackChannelLogoutErrorFilter(), HeaderWriterFilter.class)
                 .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class)

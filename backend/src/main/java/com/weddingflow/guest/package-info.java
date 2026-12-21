@@ -5,7 +5,7 @@
 @ApplicationModule(
         displayName = "Guest",
         allowedDependencies = {"wedding", "audit", "shared", "platform", "platform :: web", "platform :: tx",
-                "platform :: idempotency"})
+                "platform :: idempotency", "platform :: ratelimit"})
 package com.weddingflow.guest;
 
 import org.springframework.modulith.ApplicationModule;

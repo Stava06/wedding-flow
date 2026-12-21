@@ -5,7 +5,7 @@
  */
 @ApplicationModule(
         displayName = "Identity",
-        allowedDependencies = {"audit", "shared", "platform", "platform :: web"})
+        allowedDependencies = {"audit", "shared", "platform", "platform :: web", "platform :: ratelimit"})
 package com.weddingflow.identity;
 
 import org.springframework.modulith.ApplicationModule;

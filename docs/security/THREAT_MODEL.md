@@ -132,7 +132,7 @@ flowchart LR
 ### Denial of service
 | ID | Threat | Mitigation | Trace |
 |---|---|---|---|
-| TM-D1 | Flooding the public RSVP endpoints | Buckets P1–P4; 32 KB body limit; cheap pre-checks before the DB (format, length) | RSVP-7, API.md §A8; AT-04; D-41 (no edge limit) |
+| TM-D1 | Flooding the public RSVP endpoints | Buckets P1–P4; 32 KB body limit on the bytes received (chunked bodies included); cheap pre-checks before the DB (format, length) | RSVP-7, API.md §A8; AT-04; D-41 (no edge limit) |
 | TM-D2 | Flooding login start (pre-auth session rows) | L1/L2 per IP; expired-session cleanup | ADR-004 risks, HLD §9.2 |
 | TM-D3 | Expensive operations (CSV parse, export, dashboard) | W3/W4, row/size limits, `statement_timeout` 60 s on import commit | GST-5, CONC §9 |
 | TM-D4 | One long transaction blocks others | `lock_timeout` 5 s → 503 + `Retry-After: 1`, SPA retries once | D-36, CONC §0.3 |
@@ -222,7 +222,7 @@ HLD §13 "Phase 4" item; applied in the committed realm export (synthetic users 
 | AT-01 | Every unsafe BFF `operationId` without `X-XSRF-TOKEN` → 403 `CSRF`; with it → not 403 | TM-T1 |
 | AT-02 | A couple's session cookie on `/api/v1/public/rsvp` without a token → 404ᵍ, and 0 `spring_session` statements (S8); a guest token on a BFF route → 401 | TM-E3 |
 | AT-03 | Seven causes of an invalid link → byte-identical Problem (minus `traceId`) and headers | TM-S4, TM-I4 |
-| AT-04 | 10 failed lookups from one IP then 1 more → 429 + `Retry-After`, also for a valid token from that IP; refill restores access | RSVP-7, US-04 |
+| AT-04 | 10 failed lookups from one IP then 1 more → 429 + `Retry-After`; refill restores the 404. A valid token from that IP is still served (amended by the pre-deploy hardening PR, 2026-12-21: guests behind one carrier-grade NAT address must not lock each other out; was "also for a valid token") | RSVP-7, US-04 |
 | AT-05 | Header snapshot of `index.html`, `/rsvp`, `GET /api/v1/users/me`, a Problem: CSP, `Referrer-Policy: no-referrer`, HSTS, nosniff, frame denial, `no-store` | TM-I6, TM-I7, RSVP-8 |
 | AT-06 | Cross-origin preflight and simple request → no `Access-Control-Allow-Origin` | TM-I11 |
 | AT-07 | Fuzzed bad inputs on every operation → `application/problem+json`, catalog `type`, no `Exception`, `org.`, `SQL`, constraint names | TM-I5 |

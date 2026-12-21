@@ -55,10 +55,12 @@ class ImportController {
     @Operation(operationId = "createImport", summary = "Upload a guest CSV and get a preview (kept 24 h)",
             description = "multipart/form-data with the part 'file', at most 1 MB and 2,000 rows; strict UTF-8 "
                     + "(a byte-order mark is stripped). Header row required; names case-insensitive. Nothing is "
-                    + "created until commitImport.")
+                    + "created until commitImport. At most 20 uploads an hour per user (API.md §A8 W3) → 429 with "
+                    + "Retry-After.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.PAYLOAD_TOO_LARGE, ProblemType.UNSUPPORTED_MEDIA_TYPE,
-            ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.WEDDING_ARCHIVED, ProblemType.RATE_LIMITED, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
     ResponseEntity<ImportBatchResponse> createImport(@PathVariable UUID weddingId,
                                                      @RequestPart("file") MultipartFile file) {
         if (file.getSize() > ImportCsv.MAX_BYTES) {

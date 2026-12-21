@@ -8,6 +8,12 @@ import static com.weddingflow.support.WeddingApi.update;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayInputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -30,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -74,6 +81,9 @@ class RsvpEndpointIT extends AbstractPostgresIT {
 
     @Autowired
     RsvpService rsvpService;
+
+    @LocalServerPort
+    int port;
 
     WeddingApi api;
     User owner;
@@ -352,23 +362,98 @@ class RsvpEndpointIT extends AbstractPostgresIT {
         assertThat(shape).contains("invalid-invitation").contains("INVALID_INVITATION");
     }
 
-    /** US-04, AT-04: 10 failed lookups from one client, then even a valid link gets 429 with Retry-After. */
+    /**
+     * US-04, AT-04: 10 failed lookups from one client, then every further failed lookup gets 429
+     * with Retry-After instead of the generic 404, until P2 refills.
+     */
     @Test
     void failedLookupsFromOneClientAreThrottled() throws Exception {
-        String token = token(household("The Levis", null, 0, "Dana"));
         for (int i = 0; i < 10; i++) {
             assertThat(get("B".repeat(42) + i).status()).isEqualTo(404);
         }
-        Response throttled = get(token);
+        Response throttled = get("C".repeat(43));
         assertThat(throttled.status()).isEqualTo(429);
         assertThat(throttled.problem()).isEqualTo("rate-limited");
-        assertThat(Long.parseLong(throttled.raw().getHeader("Retry-After"))).isPositive();
+        assertThat(Long.parseLong(throttled.raw().getHeader("Retry-After"))).isBetween(1L, 60L);
+        assertThat(get(null).status()).as("a missing header is a failed lookup too").isEqualTo(429);
         String other = ip;
         ip = "10.200.0.1";
-        assertThat(get(token).status()).as("another client").isEqualTo(200);
+        assertThat(get("C".repeat(43)).status()).as("another client").isEqualTo(404);
         ip = other;
         clock.advance(Duration.ofMinutes(2));
-        assertThat(get(token).status()).as("refilled").isEqualTo(200);
+        assertThat(get("C".repeat(43)).status()).as("refilled").isEqualTo(404);
+    }
+
+    /**
+     * PR #60 review, P2 behind a carrier-grade NAT: many guests share one address. Somebody else's
+     * stale links empty the address's P2 bucket, yet a guest with a valid link still answers.
+     */
+    @Test
+    void aValidLinkIsNotLockedOutByOtherGuestsFailuresOnTheSameAddress() throws Exception {
+        String token = token(household("The Levis", null, 0, "Dana"));
+        for (int i = 0; i < 11; i++) {
+            get("D".repeat(42) + i);
+        }
+        assertThat(get("E".repeat(43)).status()).as("P2 empty for the shared address").isEqualTo(429);
+        Response page = get(token);
+        assertThat(page.status()).isEqualTo(200);
+        String dana = page.body().get("members").get(0).get("guestId").asString();
+        assertThat(put(token, Map.of("rsvpVersion", 0, "answers", List.of(answer(dana, true, fish, null)))).status())
+                .isEqualTo(200);
+        assertThat(get("E".repeat(43)).status()).as("still throttled for failures").isEqualTo(429);
+    }
+
+    /** P4: 10 saves per link, then 429 with Retry-After (one back every 30 s). */
+    @Test
+    void savesPerLinkAreLimited() throws Exception {
+        String token = token(household("The Levis", null, 0, "Dana"));
+        String dana = get(token).body().get("members").get(0).get("guestId").asString();
+        for (int version = 0; version < 10; version++) {
+            assertThat(put(token, Map.of("rsvpVersion", version,
+                    "answers", List.of(answer(dana, version % 2 == 0, null, null)))).status()).isEqualTo(200);
+        }
+        Response throttled = put(token, Map.of("rsvpVersion", 10, "answers", List.of(answer(dana, true, null, null))));
+        assertThat(throttled.status()).isEqualTo(429);
+        assertThat(throttled.problem()).isEqualTo("rate-limited");
+        assertThat(Long.parseLong(throttled.raw().getHeader("Retry-After"))).isBetween(1L, 30L);
+        assertThat(get(token).status()).as("reads have their own bucket").isEqualTo(200);
+    }
+
+    /**
+     * TM-D1, PR #60 review: the 32 KB cap holds on the bytes received. A chunked body (no
+     * {@code Content-Length}) over the cap → 413 over real HTTP; a declared length over it → 413;
+     * a chunked body within it reaches the controller intact.
+     */
+    @Test
+    void theBodyLimitHoldsForChunkedBodiesToo() throws Exception {
+        String token = token(household("The Levis", null, 0, "Dana"));
+        String dana = get(token).body().get("members").get(0).get("guestId").asString();
+        HttpClient http = HttpClient.newHttpClient();
+
+        byte[] big = ("{\"rsvpVersion\":0,\"answers\":[],\"pad\":\"" + "x".repeat(40 * 1024) + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
+        HttpResponse<String> chunked = http.send(chunkedPut(token, big), HttpResponse.BodyHandlers.ofString());
+        assertThat(chunked.statusCode()).isEqualTo(413);
+        assertThat(json.readTree(chunked.body()).get("code").asString()).isEqualTo("PAYLOAD_TOO_LARGE");
+
+        Response declared = perform(MockMvcRequestBuilders.put(RSVP).contentType(MediaType.APPLICATION_JSON)
+                .content(big), token);
+        assertThat(declared.status()).isEqualTo(413);
+
+        byte[] small = json.writeValueAsBytes(Map.of("rsvpVersion", 0, "answers", List.of(answer(dana, true, fish,
+                null))));
+        HttpResponse<String> ok = http.send(chunkedPut(token, small), HttpResponse.BodyHandlers.ofString());
+        assertThat(ok.statusCode()).as(ok.body()).isEqualTo(200);
+        assertThat(json.readTree(ok.body()).get("rsvpVersion").asLong()).isEqualTo(1);
+    }
+
+    private HttpRequest chunkedPut(String token, byte[] body) {
+        // ofInputStream has no known length, so the client sends Transfer-Encoding: chunked.
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + RSVP))
+                .header("Authorization", "Invitation " + token)
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(body)))
+                .build();
     }
 
     /** PRV-3: an erasure removes the guest's notes and scrubs the household's history. */
