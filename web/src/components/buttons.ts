@@ -8,7 +8,7 @@ export const secondaryButton = `${base} border border-line-strong bg-canvas text
 export const dangerButton = `${base} bg-danger text-on-danger`;
 /** Small inline action in a list row. */
 export const rowButton =
-  'inline-flex min-h-target-min items-center justify-center rounded-md border border-line-strong px-3 text-sm text-fg data-hovered:bg-surface data-pressed:bg-sunken data-disabled:opacity-60';
+  'inline-flex min-h-8 items-center justify-center rounded-md border border-line-strong px-3 text-sm text-fg data-hovered:bg-surface data-pressed:bg-sunken data-disabled:opacity-60';
 export const linkClass = 'rounded-sm text-fg-accent underline';
 export const primaryLink = `${base} bg-accent text-on-accent hover:bg-accent-hover`;
 export const secondaryLink = `${base} border border-line-strong text-fg-accent hover:bg-surface`;
