@@ -290,7 +290,8 @@ public interface GuestFacetProvider {
 }
 /** value: the facet value; ref: the referenced object, if any (G-1, G-8):
  *  RSVP_STATUS → ref = the answer's meal option (id only); SEATING → ref = the table (id and name). */
-public record FacetBadge(String value, Optional<UUID> refId, Optional<String> refName) { }
+public record FacetBadge(String value, Optional<UUID> refId, Optional<String> refName,
+                         Optional<Integer> refNumber) { }   // refNumber: the table number (seating v2, D-98)
 
 /** SPI (dependency inversion 1, extended for G-1). Implemented by invitation. Called by getHousehold. */
 public interface GuestAnswerProvider {
@@ -354,6 +355,9 @@ public interface RsvpQueries {
     /** L2 FOR SHARE on the household's invitation, then the answer read in a new statement
      *  (CONC §2 step 2, §6). Used by seating's assign/move and by the RsvpSubmitted consumer. */
     Attendance lockAttendanceForSeating(WeddingId w, HouseholdId h, GuestId g);
+    /** Bulk form for "tables from a group" (seating v2, CONC §4a): L2 FOR SHARE on the households'
+     *  invitations in ascending id, then one answer read. MANDATORY. */
+    Map<GuestId, Attendance> lockAttendanceForSeating(WeddingId w, Set<HouseholdId> hs, Set<GuestId> gs);
     RsvpTotals totals(WeddingId w);                                          // DSH-1/2/3 aggregates
     Set<GuestId> attendingGuestIds(WeddingId w);
     Map<GuestId, RsvpExportAnswer> answersForExport(WeddingId w);           // GST-7
@@ -399,8 +403,10 @@ record PlusOneInput(Optional<GuestId> existingId, String firstName, Optional<Str
 **Domain**
 | Type | Kind | Invariants and enforcement |
 |---|---|---|
-| `SeatingPlan` | Aggregate root | One per wedding (DB unique); created lazily on the first table |
-| `SeatingTable` | Aggregate root (JPA, `@Version` for name/shape/position) | `capacity ∈ [1,30]` (DB); capacity ≥ seat-taking assignments (SEAT-8, L6 protocol) |
+| `SeatingPlan` | Aggregate root | One per wedding (DB unique); created lazily on the first table; `default_table_capacity ∈ [1,30]` (V13, D-95); its row is the L5a lock for numbering and caps (CONC §4a–§4c) |
+| `SeatingTable` | Aggregate root (JPA, `@Version` for name/number/shape/position) | `capacity ∈ [1,30]` (DB); capacity ≥ seat-taking assignments (SEAT-8, L6 protocol); `number` unique per plan (DB, D-98); `name` NULL = automatic (D-97); at most one `couple_table` per plan (DB) |
+| `VenueItem` | Aggregate root (JPA, `@Version`), V13 | `kind ∈ {DANCE_FLOOR, STAGE, BAR, ENTRANCE}`, size and position ranges (DB); ≤ 30 per plan (service, under L5a) (D-99) |
+| `TableNames`, `GroupPacking`, `TableOrdering` | Pure domain functions (seating v2) | automatic names "Cohen & Levi", "School friends 2", "Cohen, Levi +2", fallback "Table N" (D-97); first-fit-decreasing packing that never splits a household (D-96); renumber order top-to-bottom then reading direction (D-98) |
 | `SeatAssignment` | Entity (`JdbcClient`) | One per guest per plan (DB unique, SEAT-4); same wedding as table and guest (composite FKs, SEAT-6); Σ `takes_seat` ≤ capacity (L6 protocol, SEAT-5); `takes_seat = guest.needs_seat` (D-19, `GuestSeatRequirementChanged`); `needs_attention = seated ∧ declined` after the consumer has run (D-15) |
 
 Resolving a D-15 flag means unassigning the guest (`DELETE …/assignments/{guestId}`) or the guest confirming again. There's no "dismiss" action: dismissing would contradict the flag's definition.
@@ -422,7 +428,13 @@ Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTI
 - **A household change between the unlocked read and L4** throws `ConcurrentMoveDetected`, so the whole transaction re-runs (LLD §7.2: 3 attempts, then 503). The §6.5 restart inside the transaction would take L2 again after L4 and invert the D-29 order.
 - **Listeners** (`SeatingGuestListeners`): `GuestDeleted` (`@Order(2)`, L7 delete), `GuestSeatRequirementChanged` (CONC §13) and `WeddingDeleted` (`@Order(3)`, which deletes the plan in end-phase order 2, cascading tables and assignments). `GuestErased`, `HouseholdAnonymized` and `GuestHouseholdChanged` need nothing: the guest row stays, seating holds no PII, and a moved guest keeps the seat (§6.6).
 - **Guest-list facet.** `SEATED` = seated and not flagged, `NEEDS_ATTENTION` = flagged, `UNSEATED` = `Exclude(seated)`. The badge's ref is the table (id and name).
-- `SeatingQueries` (`progress`, `seatedGuestIds`) ships now for slice 7.7. **Pre-deploy work (GST-7):** `tableNames(w)` → `Map<GuestId, String>`, each seated guest's table name in one join of `seat_assignment` and `seating_table`, for the export's `table` column (name only; a table number can be added there when seating v2 has one).
+- `SeatingQueries` (`progress`, `seatedGuestIds`) ships now for slice 7.7. **Pre-deploy work (GST-7):** `tableNames(w)` → `Map<GuestId, String>`, each seated guest's table for the export's `table` column. **Seating v2 (D-97, D-98):** the label is "Table <number> · <effective name>" (`TableNames.chartLabel`; "Table <number>" alone for a table named by its number only), built from the tables, the assignments and the seated guests' households in three reads, because automatic names are computed, not stored.
+
+**Seating v2 (V13, D-95…D-99).**
+- **Services.** `TableService` gains the inventory (`createTables`, one row per size and shape, numbered from the smallest free number), `deleteEmptyTables` (CONC §4c), `renumberTables` (CONC §4b) and number/couple-table edits; caps 150 tables and 30 venue items per plan, both checked under L5a. `TableSuggestionService` divides the seat-taking guests (attending + no answer, so it settles to attending once everyone answers) by the requested or default size and compares with the seats already set up (read-only). `GroupSeatingService` runs `createTablesFromHouseholds` / `createTablesFromTag` in the CONC §4a order. `VenueItemService` is plain CRUD with optimistic versions. `SeatingPlanService.updateSettings` edits the default table size.
+- **Names are computed, not stored.** `TableNaming` turns tables, the seated guests' households (`GuestSeating.seatingGuests`) and, for "from tag" tables, the tag's name (`GuestSeating.tagNames`) into a `TableNames.Name(display, source, groups)`; source is `CUSTOM`, `GROUPS` or `NUMBER`. It is used by `getSeatingPlan`, the attention list, the `SEATING` facet badge (`refName` = effective name, `refNumber` = number) and `SeatingQueries.tableNames` (export).
+- **Guest side additions.** `GuestSeating` gains `householdMembers(w, households)`, `taggedGuests(w, tag)`, `lockSeatRequirements(w, guests)` (L4 `FOR SHARE`, ascending id, `MANDATORY`), `tagNames(w, tags)` and `seatTakingGuestIds(w)` (suggestion). Anonymized guests are never candidates. `SeatingAttendance` gains the bulk `lockForSeating`, backed by the new `RsvpQueries.lockAttendanceForSeating(w, households, guests)`.
+- **Problems.** `table-number-taken`, `couple-table-exists`, `table-not-empty`, `no-guests-to-seat`, `household-too-large` (all 409), and 400 `validation-failed` with `LIMIT_REACHED` for the caps (PROBLEM_TYPES §2.2). `uq_seating_table_number` and `uq_seating_table_couple` are mapped by `SeatingConstraintProblems`, so a lost race returns the same 409 as the service check.
 
 ### 3.6 `notification`
 

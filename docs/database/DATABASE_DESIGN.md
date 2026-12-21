@@ -51,7 +51,7 @@ flowchart LR
         wedding["wedding<br/>wedding · meal_option · wedding_member · member_invite"]
         guest["guest<br/>household · guest · tag · guest_tag · import_batch"]
         invitation["invitation<br/>invitation · rsvp_response · rsvp_submission"]
-        seating["seating<br/>seating_plan · seating_table · seat_assignment"]
+        seating["seating<br/>seating_plan · seating_table · seat_assignment · venue_item"]
         notification["notification<br/>email_message · email_attempt"]
         audit["audit<br/>audit_entry"]
     end
@@ -65,7 +65,7 @@ flowchart LR
 | `wedding` | `wedding` | `wedding`, `meal_option`, `wedding_member`, `member_invite` | `wedding.workspace_id → identity.workspace`; `wedding_member.user_id → identity.app_user` |
 | `guest` | `guest` | `household`, `guest`, `tag`, `guest_tag`, `import_batch` | `household`, `tag`, `import_batch` → `wedding.wedding` |
 | `invitation` | `invitation` (incl. RSVP) | `invitation`, `rsvp_response`, `rsvp_submission` | `invitation → guest.household`; `rsvp_response → guest.guest`, `→ wedding.meal_option` |
-| `seating` | `seating` | `seating_plan`, `seating_table`, `seat_assignment` | `seating_plan → wedding.wedding`; `seat_assignment → guest.guest` |
+| `seating` | `seating` | `seating_plan`, `seating_table`, `seat_assignment`, `venue_item` (V13) | `seating_plan → wedding.wedding`; `seat_assignment → guest.guest` (`seating_table.group_tag_id` deliberately has no FK, §4.5) |
 | `notification` | `notification` | `email_message`, `email_attempt` | **none** (decided here, HLD §13.11; see [§4.7](#47-notification)) |
 | `audit` | `audit` | `audit_entry` | **none** (D-20) |
 
@@ -416,24 +416,48 @@ FOREIGN KEY (wedding_id, meal_option_id)
 ### 4.5 `seating`
 
 #### `seating.seating_plan` (SEAT-1, A-07)
-`id` PK, `wedding_id` XFK→`wedding.wedding(id)` **UNIQUE** (one plan per wedding in the MVP; the uniqueness is dropped when Phase 8 adds plan versions), `name text ≤ 100 DEFAULT 'Main'`, `version`, `created_at`, `updated_at`; `UNIQUE (wedding_id, id)`.
+`id` PK, `wedding_id` XFK→`wedding.wedding(id)` **UNIQUE** (one plan per wedding in the MVP; the uniqueness is dropped when Phase 8 adds plan versions), `name text ≤ 100 DEFAULT 'Main'`, `default_table_capacity smallint NOT NULL DEFAULT 10 CHECK (1..30)` *(V13, D-95: the size "create tables from a group" and the suggestion helper use)*, `version`, `created_at`, `updated_at`; `UNIQUE (wedding_id, id)`.
 
-#### `seating.seating_table` (SEAT-2, SEAT-5, SEAT-8)
+#### `seating.seating_table` (SEAT-2, SEAT-5, SEAT-8, SEAT-13, SEAT-14)
 | Column | Type | Null | Default | Key / check |
 |---|---|---|---|---|
 | `id` | uuid | no | | PK; U(`wedding_id`,`id`); **U(`wedding_id`,`plan_id`,`id`)** |
 | `wedding_id` | uuid | no | | |
 | `plan_id` | uuid | no | | FK→`seating_plan(wedding_id, id)` `ON DELETE CASCADE` |
-| `name` | text | no | | `1..50`; unique per plan, case-insensitive (D-46) |
+| `number` | integer | no | | *(V13, D-98)* `BETWEEN 1 AND 9999`; **unique per plan** (`uq_seating_table_number`, `DEFERRABLE INITIALLY IMMEDIATE`); the table's identity on the map, chart and export |
+| `name` | text | **yes** *(V13)* | | `1..50`; **NULL = automatic name** (D-97), computed on read from the seated households/tag, never stored. Not unique (D-46 superseded) |
 | `capacity` | smallint | no | | `BETWEEN 1 AND 30` (SEAT-2) |
 | `shape` | text | no | `'ROUND'` | `IN ('ROUND','RECT')` |
 | `pos_x`, `pos_y` | integer | no | `0` | canvas units, `BETWEEN -100000 AND 100000` |
-| `version` | bigint | no | `0` | edits of name/shape/position (ADR-005) |
+| `couple_table` | boolean | no | `false` | *(V13, D-99)* at most one per plan (`uq_seating_table_couple`, partial unique on `(wedding_id, plan_id) WHERE couple_table`) |
+| `group_tag_id` | uuid | yes | | *(V13, D-96/D-97)* the tag a "from tag" table was created for; seeds its automatic name ("School friends 2"). **No FK** (see below) |
+| `group_index` | smallint | yes | | *(V13)* `BETWEEN 1 AND 999`; the split index; `CHECK (group_index IS NULL OR group_tag_id IS NOT NULL)` |
+| `version` | bigint | no | `0` | edits of name/number/shape/position (ADR-005) |
 | `created_at`, `updated_at` | timestamptz | no | `now()` | |
 
 - **No `seats_taken` counter column.** Capacity (SEAT-5) is checked by counting under a row lock on this table row ([CONCURRENCY §2](CONCURRENCY.md#2-seat-assignment-under-capacity-seat-5-d-19)). A trigger-maintained counter with `CHECK (seats_taken <= capacity)` was considered: it would make SEAT-5 declarative, but it puts hidden write logic in triggers, conflicts with the entity's JPA `@Version` (a trigger update of the same row either bumps it, causing spurious 409s on rename, or doesn't, leaving a stale entity that can overwrite the counter), and still needs the same lock ordering. At ≤ 30 seats per table, `count(*)` under the lock is ~free.
-- Index: `(wedding_id, plan_id, id)` unique; ≤ 100 tables per wedding.
-- **Unique index `(wedding_id, plan_id, lower(name))`** *(added by D-46 / Phase 4, 2026-12-16)*: two tables named `Family` and `family` in one plan would make the seating chart and the CSV export ambiguous. A duplicate → `23505` → 409 `name-taken` (LLD §10, API.md §B9). Created in V10 with the table, so no data migration is needed.
+- Index: `(wedding_id, plan_id, id)` unique; ≤ 150 tables per plan (checked by the service under the plan lock, [CONCURRENCY §4b](CONCURRENCY.md); 400 `validation-failed` with `LIMIT_REACHED`).
+- ~~**Unique index `(wedding_id, plan_id, lower(name))`** (D-46)~~ **dropped in V13** (D-97): automatic names repeat by design (two "Cohen" tables), and the **number** is now the unique identity the chart and the export use ("Table 4 · Cohen"). A taken number → `23505` on `uq_seating_table_number` → 409 `table-number-taken`.
+- **Why the custom name is the nullable `name` column** rather than a separate `name_is_custom` flag: one column can't disagree with itself (a flag plus a stale stored automatic name could), and "reset to automatic" is simply `name = NULL`. The automatic name depends on who is seated, so storing it would need rewriting on every seat change and every household rename in another module.
+- **Why `group_tag_id` has no FK:** `seating → guest.tag` would add a cross-module FK only for a naming hint. If the tag is deleted the table keeps its seats and falls back to its seated households' names (or "Table N"); the tag name is read through `GuestSeating.tagNames` at render time.
+- **Why the number constraint is deferrable:** renumbering by position permutes numbers in one `UPDATE`; `INITIALLY IMMEDIATE` checks at the end of that statement rather than per row ([CONCURRENCY §4b](CONCURRENCY.md)). Backfill in V13: `row_number()` per plan ordered by `id`.
+
+#### `seating.venue_item` (SEAT-16, D-99) *(V13)*
+| Column | Type | Null | Default | Key / check |
+|---|---|---|---|---|
+| `id` | uuid | no | | PK; U(`wedding_id`,`id`) |
+| `wedding_id` | uuid | no | | |
+| `plan_id` | uuid | no | | FK→`seating_plan(wedding_id, id)` `ON DELETE CASCADE` |
+| `kind` | text | no | | `IN ('DANCE_FLOOR','STAGE','BAR','ENTRANCE')` |
+| `label` | text | yes | | `1..50`; optional ("Main bar") |
+| `pos_x`, `pos_y` | integer | no | | `BETWEEN -100000 AND 100000`, same canvas units as tables |
+| `width`, `height` | integer | no | | `BETWEEN 10 AND 5000` |
+| `version` | bigint | no | `0` | ADR-005 |
+| `created_at`, `updated_at` | timestamptz | no | `now()` | |
+
+- Index `ix_venue_item_wedding_plan (wedding_id, plan_id)`; ≤ 30 items per plan (service check under L5a, 400 `validation-failed` with `LIMIT_REACHED`).
+- RLS `ENABLE` + `FORCE` with the `wedding_isolation` policy for `wf_app` and `wf_readonly`, and grants `S I U D` / `S`, in V13 itself (TENANCY §3.2, §5.3).
+- The couple table is **not** a venue item: it is a real `seating_table` with `couple_table = true`, so it has seats, a number and capacity checks like any other.
 
 #### `seating.seat_assignment` (SEAT-4…7, D-15, D-19, GST-9)
 | Column | Type | Null | Default | Key / check |

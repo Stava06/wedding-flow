@@ -193,8 +193,9 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household; 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
 | `submitPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household; 409 `rsvp-closed` after the deadline; 404ᵍ when not `PLANNING` | 404ᵍ |
 | **Dashboard and seating** | | | | | | |
-| `getDashboard`, `getSeatingPlan`, `listSeatingAttention` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
+| `getDashboard`, `getSeatingPlan`, `listSeatingAttention`, `getTableSuggestion` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
 | `createTable`, `updateTable`, `deleteTable`, `assignSeat`, `moveSeat`, `unassignSeat` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
+| Seating v2 (D-95…D-99): `updateSeatingPlan`, `createTables`, `deleteEmptyTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `renumberTables`, `createVenueItem`, `updateVenueItem`, `deleteVenueItem` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 
 Notes: **✓ᵈ** = allowed, with guests' dietary notes withheld (D-57): `getHousehold` returns `dietaryNotes: null`, `dietaryNotesRedacted: true` on every answer, and `listRsvpSubmissions` leaves out `dietaryNotes` changes (D-67, API.md §B10); the other operations in those rows carry no notes for any role. The `…/search` operations are POSTs with `READ` intent, so they work on every status and need the CSRF header (AT-01). The "non-member" outcome is also what any member gets for a child id belonging to another wedding (US-02). The 401 for "guest token" holds because the BFF chain never reads `Authorization: Invitation` (TM-E3). `deleteAccount` can still end in 409 `last-owner` (D-39), and `acceptMemberInvite` in 404 `invalid-invite` (D-26), for any caller.
 
