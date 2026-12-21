@@ -70,6 +70,8 @@ public class GuestListService {
         Map<UUID, List<TagRef>> tags = sql.tagsOf(wedding.value(), pageIds);
         Map<GuestId, FacetBadge> rsvpBadges = badges(wedding, rsvp, pageIds);
         Map<GuestId, FacetBadge> seatBadges = badges(wedding, seating, pageIds);
+        Map<UUID, Integer> memberCounts = sql.memberCounts(wedding.value(),
+                rows.stream().map(GuestRow::householdId).collect(Collectors.toSet()));
         List<GuestListItemView> items = rows.stream().map(row -> {
             GuestId id = GuestId.of(row.id());
             Optional<FacetBadge> answer = Optional.ofNullable(rsvpBadges.get(id));
@@ -77,7 +79,8 @@ public class GuestListService {
             return new GuestListItemView(row, tags.getOrDefault(row.id(), List.of()),
                     answer.map(FacetBadge::value).orElse(NO_ANSWER), seat.map(FacetBadge::value).orElse(UNSEATED),
                     answer.flatMap(FacetBadge::refId), seat.flatMap(FacetBadge::refId),
-                    seat.flatMap(FacetBadge::refName), seat.flatMap(FacetBadge::refNumber));
+                    seat.flatMap(FacetBadge::refName), seat.flatMap(FacetBadge::refNumber),
+                    memberCounts.getOrDefault(row.householdId(), 0));
         }).toList();
         return new Page<>(items, query.page().page(), query.page().size(), total);
     }

@@ -106,6 +106,31 @@ describe('the public RSVP page', () => {
     expect(screen.getByRole('radio', { name: 'Fish' })).toBeChecked();
   });
 
+  it('a solo guest (D-112) is asked as "you", by name only in the heading, and never about a household', async () => {
+    const user = userEvent.setup();
+    saved = rsvpPage({
+      householdName: 'Ruth Levi',
+      members: [
+        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', answer: null, plusOneAllowance: 0, broughtByGuestId: null },
+        // A plus-one Ruth named earlier: still Ruth's own invitation.
+        { guestId: DAN, firstName: 'Dan', lastName: null, ageGroup: 'ADULT', origin: 'PLUS_ONE', answer: { attending: true, mealOptionId: null, dietaryNotes: null }, plusOneAllowance: 0, broughtByGuestId: null },
+      ],
+    });
+    openRsvp();
+    await screen.findByRole('heading', { level: 2, name: plain('For Ruth Levi') });
+    expect(screen.getByRole('group', { name: 'Will you attend?' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: plain('Will Ruth Levi attend?') })).toBeNull();
+    expect(screen.getByRole('group', { name: plain('Will Dan attend?') })).toBeInTheDocument();
+    await user.click(screen.getAllByRole('radio', { name: 'Yes' })[0] as HTMLElement);
+    expect(screen.getByRole('group', { name: 'Your meal' })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/household/i);
+
+    api.routes.set(PUT, () => problem(409, 'STALE_RSVP'));
+    await user.click(screen.getByRole('button', { name: 'Send answers' }));
+    expect(await screen.findByText('Your answers were just changed from another window or device. Please check and send again.')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/household/i);
+  });
+
   it('adds plus-ones up to the allowance, and says why Add is unavailable at the limit', async () => {
     const user = userEvent.setup();
     openRsvp();

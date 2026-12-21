@@ -45,7 +45,7 @@ test('shows the figures; a legend item opens the invitations list, whose chips c
 
   await page.goto(DASHBOARD);
   await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
-  await expect(page.getByText('2 of 3 households answered')).toBeVisible();
+  await expect(page.getByText('2 of 3 invitations answered')).toBeVisible();
   await expect(page.getByText(/RSVP deadline in 12 days/)).toBeVisible();
   const headline = page.locator('dl').first();
   await expect(headline).toContainText('Attending2');
@@ -73,13 +73,13 @@ test('shows the figures; a legend item opens the invitations list, whose chips c
 test('Refresh picks up new figures; a failed refresh keeps them and says they may be out of date', async ({ page, bff }) => {
   seed(bff);
   await page.goto(DASHBOARD);
-  await expect(page.getByText('2 of 3 households answered')).toBeVisible();
+  await expect(page.getByText('2 of 3 invitations answered')).toBeVisible();
   await expect(page.getByText(/Updated just now/)).toBeVisible();
 
   const current = bff.dashboards.get(WEDDING_ID);
   bff.dashboards.set(WEDDING_ID, { ...current, households: { invited: 3, responded: 3 }, responseRate: 1 });
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect(page.getByText('3 of 3 households answered')).toBeVisible();
+  await expect(page.getByText('3 of 3 invitations answered')).toBeVisible();
 
   // A 4xx isn't retried (queryClient.ts), so the stale state shows at once.
   bff.dashboardFailure = problem(400, 'BAD_REQUEST');
@@ -87,7 +87,7 @@ test('Refresh picks up new figures; a failed refresh keeps them and says they ma
   await expect(page.locator('#main').getByText("We couldn't refresh the figures. They may be out of date.")).toBeVisible();
   // Announced as a failure, not "Updated" (refetch() resolves even when it fails).
   await expect(page.locator('.sr-only[role="status"][aria-live="polite"]')).toHaveText("We couldn't refresh the figures. They may be out of date.");
-  await expect(page.getByText('3 of 3 households answered')).toBeVisible();
+  await expect(page.getByText('3 of 3 invitations answered')).toBeVisible();
 
   bff.dashboardFailure = undefined;
   await page.getByRole('button', { name: 'Try again' }).click();
@@ -102,7 +102,7 @@ test('renders in Hebrew, right to left, with the bars filling from the right', a
   await page.goto(DASHBOARD);
   await expect(page.getByRole('heading', { level: 1, name: 'לוח בקרה' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-  await expect(page.getByText('2 מתוך 3 משקי בית ענו')).toBeVisible();
+  await expect(page.getByText('2 מתוך 3 הזמנות נענו')).toBeVisible();
 
   // The seating bar (1 of 2 seated, 50 %) starts at the inline start, the right edge in RTL.
   const track = page.getByRole('region', { name: 'הושבה' }).locator('[aria-hidden="true"]').filter({ has: page.locator('div') }).first();

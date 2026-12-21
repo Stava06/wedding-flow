@@ -109,6 +109,9 @@ public record ImportPreview(List<Row> rows) {
         private final Map<String, Map<String, Kept>> byHousehold = new HashMap<>();
 
         List<Warning> check(ImportedGuest guest) {
+            if (guest.household() == null) {
+                return List.of();   // a solo guest (D-112): a household of its own, nothing to compare
+            }
             Map<String, Kept> kept = byHousehold.computeIfAbsent(guest.household(), k -> new LinkedHashMap<>());
             List<Warning> warnings = new ArrayList<>();
             check(kept, "household_email", guest.householdEmail(), NormalizedKeys.email(guest.householdEmail()),

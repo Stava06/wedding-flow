@@ -18,11 +18,14 @@ export function HouseholdInvitation({
   anonymized,
   paused,
   open,
+  solo = false,
 }: {
   householdId: string;
   anonymized: boolean;
   paused: boolean;
   open: (action: InvitationAction) => void;
+  /** One person (D-112): no "household" wording. */
+  solo?: boolean;
 }) {
   const { t } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
@@ -37,14 +40,14 @@ export function HouseholdInvitation({
       </h2>
       {invitation === undefined ? (
         <p className="text-fg-muted" aria-busy={list.isPending}>
-          {list.isPending ? t('invitations.loading') : list.isError ? t('household.invitationUnavailable') : t('household.noInvitation')}
+          {list.isPending ? t('invitations.loading') : list.isError ? t('household.invitationUnavailable') : solo ? t('household.soloNoInvitation') : t('household.noInvitation')}
         </p>
       ) : (
         <>
           <LinksDeadNotice />
           <div className="flex flex-wrap items-center gap-2">
             <InvitationStateBadge state={invitation.displayState} />
-            {!invitation.hasContactEmail && invitation.displayState !== 'REVOKED' && <span className="text-sm">{t('household.invitationNoEmail')}</span>}
+            {!invitation.hasContactEmail && invitation.displayState !== 'REVOKED' && <span className="text-sm">{solo ? t('household.soloInvitationNoEmail') : t('household.invitationNoEmail')}</span>}
           </div>
           <FailureNote
             invitation={invitation}

@@ -9,6 +9,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -462,6 +463,28 @@ public class GuestSql {
                 .list();
     }
 
+    /**
+     * How many members each of the households has now, erased members excluded (D-84), for the
+     * guest list's {@code householdMemberCount} (D-112). Households without a live member are absent.
+     */
+    public Map<UUID, Integer> memberCounts(UUID wedding, Collection<UUID> households) {
+        Map<UUID, Integer> out = new HashMap<>();
+        if (households.isEmpty()) {
+            return out;
+        }
+        jdbc.sql("""
+                SELECT household_id, count(*) FROM guest.guest
+                 WHERE wedding_id = :wedding AND household_id = ANY (:households) AND anonymized_at IS NULL
+                 GROUP BY household_id
+                """)
+                .param("wedding", wedding)
+                .param("households", ids(households))
+                .query(rs -> {
+                    out.put(rs.getObject(1, UUID.class), rs.getInt(2));
+                });
+        return out;
+    }
+
     /** D-106: the members of several households, by household, last name, first name, id. */
     public List<GuestRow> membersOf(UUID wedding, Collection<UUID> households) {
         return jdbc.sql(GUEST_COLUMNS + GUEST_FROM
@@ -549,6 +572,23 @@ public class GuestSql {
         return jdbc.sql("SELECT 1 FROM guest.guest WHERE wedding_id = :wedding AND id = :guest FOR NO KEY UPDATE")
                 .param("wedding", wedding)
                 .param("guest", guest)
+                .query(Integer.class)
+                .optional()
+                .isPresent();
+    }
+
+    /**
+     * L4 {@code FOR NO KEY UPDATE} with the household re-check: a guest edit after L3 on its
+     * household (D-112). 0 rows while the guest exists = it moved in between.
+     */
+    public boolean lockGuestInHousehold(UUID wedding, UUID guest, UUID household) {
+        return jdbc.sql("""
+                SELECT 1 FROM guest.guest
+                 WHERE wedding_id = :wedding AND id = :guest AND household_id = :household FOR NO KEY UPDATE
+                """)
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .param("household", household)
                 .query(Integer.class)
                 .optional()
                 .isPresent();

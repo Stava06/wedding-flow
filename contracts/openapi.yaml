@@ -2049,7 +2049,10 @@ paths:
       - temporarily-unavailable
       - internal-error
     post:
-      description: Creates the household's invitation in the same transaction (INV-1).
+      description: "Creates the household's invitation in the same transaction (INV-1).\
+        \ \"Add guest\" (D-112) is this call with one guest and no displayName: the\
+        \ household is named after the guest, and household, guest and invitation\
+        \ are created atomically."
       operationId: createHousehold
       parameters:
       - in: path
@@ -8424,7 +8427,12 @@ components:
           - "null"
           pattern: "^\\+[1-9][0-9]{1,14}$"
         displayName:
-          type: string
+          type:
+          - string
+          - "null"
+          description: "Required, except with exactly one guest: absent or blank,\
+            \ the household is named after that guest, \"First Last\" (a solo guest,\
+            \ D-112)"
           maxLength: 200
         guests:
           type: array
@@ -8442,8 +8450,6 @@ components:
           default: 0
           maximum: 10
           minimum: 0
-      required:
-      - displayName
     CreateMealOptionRequest:
       type: object
       properties:
@@ -9088,6 +9094,11 @@ components:
         householdId:
           type: string
           format: uuid
+        householdMemberCount:
+          type: integer
+          format: int32
+          description: "Members of the guest's household now, erased members excluded\
+            \ (D-84); 1 = a solo guest, shown without household wording (D-112)"
         householdName:
           type: string
         id:
@@ -9165,6 +9176,7 @@ components:
       - email
       - firstName
       - householdId
+      - householdMemberCount
       - householdName
       - id
       - lastName

@@ -40,7 +40,7 @@ beforeEach(() => {
   api.routes.set(`GET ${BASE}/tags`, () => json([{ id: '0190a1b2-0000-7000-8000-0000000000t1', name: 'Family', guestCount: 1, version: 1 }]));
   api.routes.set(`GET ${BASE}/guests`, () =>
     json({
-      items: [{ ...member, householdName: 'The Levi family', rsvpStatus: 'ATTENDING', seating: 'SEATED', mealOptionId: null, tableId: null, tableName: 'Table 4' }],
+      items: [{ ...member, householdName: 'The Levi family', householdMemberCount: 2, rsvpStatus: 'ATTENDING', seating: 'SEATED', mealOptionId: null, tableId: null, tableName: 'Table 4' }],
       page: 0,
       size: 50,
       totalItems: 1,
@@ -78,7 +78,7 @@ beforeEach(() => {
 describe('slice 7.3 accessibility (axe-core)', () => {
   it.each([
     [`/weddings/${WEDDING_ID}/guests`, 'Guests', 'Ruth'],
-    [`/weddings/${WEDDING_ID}/households/new`, 'New household', 'Member 1'],
+    [`/weddings/${WEDDING_ID}/households/new`, 'Add family / group', 'Member 1'],
     [`/weddings/${WEDDING_ID}/households/${H1}`, 'The Levi family', 'Ruth'],
     [`/weddings/${WEDDING_ID}/import`, 'Import guests', 'Columns'],
     [`/weddings/${WEDDING_ID}/import/${IMPORT_ID}`, 'Import preview', 'Row 1 excluded'],

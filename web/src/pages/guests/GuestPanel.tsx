@@ -43,6 +43,7 @@ export function GuestPanel({
   householdId,
   defaultLastName,
   guest,
+  solo = false,
   tags,
   onClose,
 }: {
@@ -50,6 +51,11 @@ export function GuestPanel({
   defaultLastName: string;
   /** Undefined: a new member. */
   guest: HouseholdMemberDetail | undefined;
+  /**
+   * The household is one person (D-112): a new member is "a family member", and the person's own
+   * panel has no "Delete member…" (the page's "Delete guest…" deletes them with their invitation).
+   */
+  solo?: boolean;
   tags: readonly Tag[];
   onClose: () => void;
 }) {
@@ -181,7 +187,7 @@ export function GuestPanel({
     }
   };
 
-  const title = guest === undefined ? t('guest.addTitle') : editable ? t('guest.editTitle', { name }) : name;
+  const title = guest === undefined ? (solo ? t('guest.addFamilyTitle') : t('guest.addTitle')) : editable ? t('guest.editTitle', { name }) : name;
 
   return (
     <ModalOverlay
@@ -256,7 +262,7 @@ export function GuestPanel({
                   {t('guest.erase')}
                 </Button>
               )}
-              {permissions.canEdit && (
+              {permissions.canEdit && !solo && (
                 <Button
                   onPress={() => {
                     setConfirm('delete');
@@ -278,7 +284,7 @@ export function GuestPanel({
             onConfirm={() => void runConfirmed()}
             pending={confirmPending}
           >
-            <p>{confirm === 'erase' ? t('guest.eraseBody') : t('guest.deleteBody')}</p>
+            <p>{confirm === 'erase' ? (solo ? t('guest.eraseBodySolo') : t('guest.eraseBody')) : t('guest.deleteBody')}</p>
           </ConfirmDialog>
         </Dialog>
       </Modal>

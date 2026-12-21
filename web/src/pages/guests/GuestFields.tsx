@@ -46,6 +46,7 @@ export function HouseholdFields({
   onChange,
   conflicts = {},
   onResolve,
+  solo = false,
 }: {
   form: string;
   values: HouseholdValues;
@@ -53,6 +54,8 @@ export function HouseholdFields({
   onChange: (field: HouseholdField, value: string) => void;
   conflicts?: Partial<Record<HouseholdField, string>>;
   onResolve?: (field: HouseholdField, useTheirs: boolean) => void;
+  /** One person (D-112): the invitation's fields, without "household" wording. */
+  solo?: boolean;
 }) {
   const { t } = useI18n();
   const fieldError = useFieldError();
@@ -74,11 +77,25 @@ export function HouseholdFields({
   );
   return (
     <div className="flex flex-col gap-4">
-      <TextInput {...props('displayName')} label={t('household.displayName')} maxLength={DISPLAY_NAME_MAX} required />
+      <TextInput
+        {...props('displayName')}
+        label={solo ? t('household.soloDisplayName') : t('household.displayName')}
+        maxLength={DISPLAY_NAME_MAX}
+        help={solo ? t('household.soloDisplayNameHelp') : undefined}
+        required
+      />
       {conflict('displayName')}
-      <TextInput {...props('contactEmail')} label={t('household.contactEmail')} type="email" inputMode="email" dir="ltr" maxLength={EMAIL_MAX} help={t('household.contactEmailHelp')} />
+      <TextInput
+        {...props('contactEmail')}
+        label={solo ? t('household.soloContactEmail') : t('household.contactEmail')}
+        type="email"
+        inputMode="email"
+        dir="ltr"
+        maxLength={EMAIL_MAX}
+        help={t('household.contactEmailHelp')}
+      />
       {conflict('contactEmail')}
-      <TextInput {...props('contactPhone')} label={t('household.contactPhone')} dir="ltr" help={t('form.phoneHelp')} autoComplete="off" />
+      <TextInput {...props('contactPhone')} label={solo ? t('household.soloContactPhone') : t('household.contactPhone')} dir="ltr" help={t('form.phoneHelp')} autoComplete="off" />
       {conflict('contactPhone')}
       <TextInput {...props('plusOneAllowance')} label={t('household.plusOneAllowance')} type="number" inputMode="numeric" help={t('household.plusOneAllowanceHelp')} required />
       {conflict('plusOneAllowance')}
@@ -88,13 +105,13 @@ export function HouseholdFields({
   );
 }
 
-export function HouseholdReadOnly({ values }: { values: HouseholdValues }) {
+export function HouseholdReadOnly({ values, solo = false }: { values: HouseholdValues; solo?: boolean }) {
   const { t } = useI18n();
   return (
     <dl className="flex flex-col gap-3">
-      <ReadOnlyValue label={t('household.displayName')} value={values.displayName} />
-      <ReadOnlyValue label={t('household.contactEmail')} value={values.contactEmail} dir="ltr" />
-      <ReadOnlyValue label={t('household.contactPhone')} value={values.contactPhone} dir="ltr" />
+      <ReadOnlyValue label={solo ? t('household.soloDisplayName') : t('household.displayName')} value={values.displayName} />
+      <ReadOnlyValue label={solo ? t('household.soloContactEmail') : t('household.contactEmail')} value={values.contactEmail} dir="ltr" />
+      <ReadOnlyValue label={solo ? t('household.soloContactPhone') : t('household.contactPhone')} value={values.contactPhone} dir="ltr" />
       <ReadOnlyValue label={t('household.plusOneAllowance')} value={values.plusOneAllowance} />
       <ReadOnlyValue label={t('household.notes')} value={values.notes} />
     </dl>
@@ -114,6 +131,7 @@ export function GuestFields({
   compact = false,
   conflicts = {},
   onResolve,
+  emailHelp,
 }: {
   form: string;
   values: GuestValues;
@@ -121,6 +139,8 @@ export function GuestFields({
   onChange: (next: GuestValues) => void;
   tags?: readonly Tag[];
   compact?: boolean;
+  /** "Add guest" (D-112): the person's email is where the invitation goes. */
+  emailHelp?: string;
   conflicts?: Partial<Record<GuestField, string>>;
   onResolve?: (field: GuestField, useTheirs: boolean) => void;
 }) {
@@ -182,7 +202,7 @@ export function GuestFields({
           {errors.needsSeat !== undefined && <p className="text-sm text-danger-fg">{fieldError(errors.needsSeat)}</p>}
         </div>
       )}
-      <TextInput {...props('email')} label={t('guest.email')} type="email" inputMode="email" dir="ltr" maxLength={EMAIL_MAX} />
+      <TextInput {...props('email')} label={t('guest.email')} type="email" inputMode="email" dir="ltr" maxLength={EMAIL_MAX} help={emailHelp} />
       {conflict('email')}
       <TextInput {...props('phone')} label={t('guest.phone')} dir="ltr" help={t('form.phoneHelp')} />
       {conflict('phone')}

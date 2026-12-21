@@ -2,7 +2,6 @@ package com.weddingflow.invitation.internal.app;
 
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
-import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -15,7 +14,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
 
 import com.weddingflow.guest.GuestQueries;
-import com.weddingflow.guest.GuestQueries.HouseholdContact;
+import com.weddingflow.guest.GuestRsvp;
+import com.weddingflow.guest.GuestRsvp.RsvpHousehold;
 import com.weddingflow.invitation.internal.persistence.InvitationSql;
 import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql;
 import com.weddingflow.shared.GuestId;
@@ -37,7 +37,8 @@ import com.weddingflow.wedding.WeddingQueries;
  * ({@code INVITATION_GONE}), its link was revoked ({@code LINK_REVOKED}) or regenerated after the
  * email was queued ({@code LINK_REGENERATED}, CONCURRENCY §16), the wedding left {@code PLANNING}
  * ({@code WEDDING_NOT_PLANNING}, INV-7), or the stored link can't be decrypted
- * ({@code LINK_UNREADABLE}). Called by the email worker in a transaction bound to the message's
+ * ({@code LINK_UNREADABLE}). An invitation for one person (a solo guest, D-112) speaks to them
+ * and never says "household". Called by the email worker in a transaction bound to the message's
  * wedding ({@code MANDATORY}).
  *
  * <p>D-106: when {@code contentRef} is a personal invitation, the email is addressed to that one
@@ -58,16 +59,18 @@ class InvitationEmailContent implements EmailContentProvider {
     private final PersonalInvitationSql personal;
     private final WeddingQueries weddings;
     private final GuestQueries guests;
+    private final GuestRsvp households;
     private final TokenCodec tokens;
     private final String appBaseUrl;
 
     InvitationEmailContent(InvitationSql sql, PersonalInvitationSql personal, WeddingQueries weddings,
-                           GuestQueries guests, TokenCodec tokens,
+                           GuestQueries guests, GuestRsvp households, TokenCodec tokens,
                            @Value("${weddingflow.app.base-url}") String appBaseUrl) {
         this.sql = sql;
         this.personal = personal;
         this.weddings = weddings;
         this.guests = guests;
+        this.households = households;
         this.tokens = tokens;
         this.appBaseUrl = InvitationService.stripSlash(appBaseUrl);
     }
@@ -102,10 +105,12 @@ class InvitationEmailContent implements EmailContentProvider {
             return new RenderOutcome.Cancel(WEDDING_NOT_PLANNING);
         }
         HouseholdId householdId = HouseholdId.of(invitation.get().householdId());
-        HouseholdContact household = guests.contactsOf(wedding, List.of(householdId)).get(householdId);
-        if (household == null) {
+        Optional<RsvpHousehold> found = households.household(wedding, householdId);
+        if (found.isEmpty()) {
             return new RenderOutcome.Cancel(INVITATION_GONE);
         }
+        RsvpHousehold household = found.get();
+        Audience audience = household.solo() ? Audience.SOLO : Audience.HOUSEHOLD;
         Optional<TokenCodec.RawToken> token = tokens.open(sealed.get().keyId(), sealed.get().ciphertext(),
                 wedding.value(), request.contentRef());
         if (token.isEmpty()) {
@@ -114,8 +119,20 @@ class InvitationEmailContent implements EmailContentProvider {
         String link = appBaseUrl + "/rsvp#" + token.get().encoded();
         Optional<String> replyTo = weddings.guestReplyTo(wedding);   // A-09, D-85
         return "he".equals(request.locale().getLanguage())
-                ? hebrew(details.get(), household.displayName(), link, replyTo, false)
-                : english(details.get(), household.displayName(), link, replyTo, false);
+                ? hebrew(details.get(), household.displayName(), link, replyTo, audience)
+                : english(details.get(), household.displayName(), link, replyTo, audience);
+    }
+
+    /**
+     * Who the email speaks to: a household (plural), one invited person on the household link (a
+     * solo guest, D-112), or one adult on their own link (D-106).
+     */
+    enum Audience {
+        HOUSEHOLD, SOLO, PERSONAL;
+
+        boolean onePerson() {
+            return this != HOUSEHOLD;
+        }
     }
 
     /** D-106: one adult's own link, addressed to them by name. */
@@ -150,15 +167,17 @@ class InvitationEmailContent implements EmailContentProvider {
         Optional<String> replyTo = weddings.guestReplyTo(wedding);
         String name = member.get().firstName();
         return "he".equals(request.locale().getLanguage())
-                ? hebrew(details.get(), name, link, replyTo, true)
-                : english(details.get(), name, link, replyTo, true);
+                ? hebrew(details.get(), name, link, replyTo, Audience.PERSONAL)
+                : english(details.get(), name, link, replyTo, Audience.PERSONAL);
     }
 
     private static RenderOutcome.Render english(PublicWeddingDetails w, String household, String link,
-                                                Optional<String> replyTo, boolean personal) {
-        String personalLine = personal
-                ? "This link is personal to you: it answers for you and your own guests. Please don't forward it."
-                : "This link is personal to your household. Please don't forward it.";
+                                                Optional<String> replyTo, Audience audience) {
+        String personalLine = switch (audience) {
+            case PERSONAL -> "This link is personal to you: it answers for you and your own guests. Please don't forward it.";
+            case SOLO -> "This link is personal to you. Please don't forward it.";
+            case HOUSEHOLD -> "This link is personal to your household. Please don't forward it.";
+        };
         String couple = couple(w, " & ");
         String when = date(w, Locale.ENGLISH) + w.startTime().map(t -> " at " + t).orElse("");
         String where = venue(w);
@@ -187,11 +206,14 @@ class InvitationEmailContent implements EmailContentProvider {
     }
 
     private static RenderOutcome.Render hebrew(PublicWeddingDetails w, String household, String link,
-                                               Optional<String> replyTo, boolean personal) {
-        // Draft Hebrew (proofread later). The personal greeting is gender-neutral ("שלום").
-        String personalLine = personal
-                ? "הקישור אישי לך: הוא עונה עבורך ועבור האורחים שלך. אנא אל תעביר/י אותו הלאה."
-                : "הקישור אישי למשק הבית שלכם. אנא אל תעבירו אותו הלאה.";
+                                               Optional<String> replyTo, Audience audience) {
+        // Draft Hebrew (proofread later). The one-person greeting is gender-neutral ("שלום").
+        boolean personal = audience.onePerson();
+        String personalLine = switch (audience) {
+            case PERSONAL -> "הקישור אישי לך: הוא עונה עבורך ועבור האורחים שלך. אנא אל תעביר/י אותו הלאה.";
+            case SOLO -> "הקישור אישי עבורך. אנא אל תעביר/י אותו הלאה.";
+            case HOUSEHOLD -> "הקישור אישי למשק הבית שלכם. אנא אל תעבירו אותו הלאה.";
+        };
         String couple = couple(w, " ו");
         String when = date(w, Locale.forLanguageTag("he")) + w.startTime().map(t -> " בשעה " + t).orElse("");
         String where = venue(w);
