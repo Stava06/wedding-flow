@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.weddingflow.guest.GuestSeating;
+import com.weddingflow.guest.internal.persistence.GuestRelationSql;
 import com.weddingflow.guest.internal.persistence.GuestSeatingSql;
 import com.weddingflow.guest.internal.persistence.GuestSql;
 import com.weddingflow.shared.GuestId;
@@ -27,10 +28,12 @@ class GuestSeatingService implements GuestSeating {
 
     private final GuestSeatingSql sql;
     private final GuestSql guests;
+    private final GuestRelationSql relations;
 
-    GuestSeatingService(GuestSeatingSql sql, GuestSql guests) {
+    GuestSeatingService(GuestSeatingSql sql, GuestSql guests, GuestRelationSql relations) {
         this.sql = sql;
         this.guests = guests;
+        this.relations = relations;
     }
 
     @Override
@@ -60,7 +63,8 @@ class GuestSeatingService implements GuestSeating {
                     Optional.ofNullable(r.lastName()), HouseholdId.of(r.householdId()), r.householdName(),
                     r.ageGroup(), r.needsSeat(), tags.getOrDefault(r.id(), List.of()).stream()
                     .map(t -> new TagRef(t.id(), t.name())).toList(),
-                    Optional.ofNullable(r.broughtByGuestId()).map(GuestId::of), Optional.ofNullable(r.broughtByName())));
+                    Optional.ofNullable(r.broughtByGuestId()).map(GuestId::of), Optional.ofNullable(r.broughtByName()),
+                    new Relations(r.side(), r.relation(), r.relationTypeId(), r.closeness())));
         }
         return out;
     }
@@ -139,6 +143,19 @@ class GuestSeatingService implements GuestSeating {
         sql.householdNames(wedding.value(), households.stream().map(HouseholdId::value).distinct().toList())
                 .forEach((id, name) -> out.put(HouseholdId.of(id), name));
         return out;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public List<GuestLink> linksAmong(WeddingId wedding, Collection<GuestId> ids) {
+        return relations.linksAmong(wedding.value(), ids.stream().map(GuestId::value).distinct().toList()).stream()
+                .map(pair -> new GuestLink(GuestId.of(pair[0]), GuestId.of(pair[1]))).toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public Map<UUID, String> relationTypeNames(WeddingId wedding, Collection<UUID> types) {
+        return sql.relationTypeNames(wedding.value(), types.stream().distinct().toList());
     }
 
     @Override

@@ -62,7 +62,8 @@ public class GuestListService {
                         .collect(Collectors.toSet()), null));
         GuestFilter filter = new GuestFilter(query.householdIds(), query.tagIds(), query.ageGroups(), query.origins(),
                 query.term().map(t -> t.key()).orElse(""), selection.include(),
-                selection.include() ? selection.ids() : Set.of(), selection.include() ? Set.of() : selection.ids());
+                selection.include() ? selection.ids() : Set.of(), selection.include() ? Set.of() : selection.ids(),
+                query.sides(), query.relations(), query.relationTypeIds());
         List<GuestRow> rows = sql.guests(wedding.value(), filter, query.sort(), query.page().size(),
                 query.page().offset());
         long total = sql.countGuests(wedding.value(), filter);

@@ -13,7 +13,13 @@ class GuestConstraintProblems implements ConstraintProblemMap {
 
     @Override
     public Map<String, ConstraintProblem> problems() {
-        return Map.of("uq_tag_name", new ConstraintProblem(ProblemType.NAME_TAKEN,
-                "A tag with this name already exists.", Map.of("field", "name")));
+        return Map.of(
+                "uq_tag_name", new ConstraintProblem(ProblemType.NAME_TAKEN,
+                        "A tag with this name already exists.", Map.of("field", "name")),
+                // D-116
+                "uq_relation_type_name", new ConstraintProblem(ProblemType.NAME_TAKEN,
+                        "A relation type with this name already exists.", Map.of("field", "name")),
+                "uq_guest_link_pair", new ConstraintProblem(ProblemType.CONFLICT,
+                        "These two guests are already linked.", Map.of("code", "LINK_EXISTS")));
     }
 }

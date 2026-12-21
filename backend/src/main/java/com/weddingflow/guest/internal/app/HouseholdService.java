@@ -70,19 +70,21 @@ public class HouseholdService {
     private final HouseholdRepository households;
     private final GuestRepository guests;
     private final GuestTagging tagging;
+    private final GuestRelating relating;
     private final ObjectProvider<GuestAnswerProvider> answers;
     private final ApplicationEventPublisher events;
     private final GuestAudit audit;
     private final Clock clock;
 
     HouseholdService(WeddingAccess access, GuestSql sql, HouseholdRepository households, GuestRepository guests,
-                     GuestTagging tagging, ObjectProvider<GuestAnswerProvider> answers,
+                     GuestTagging tagging, GuestRelating relating, ObjectProvider<GuestAnswerProvider> answers,
                      ApplicationEventPublisher events, GuestAudit audit, Clock clock) {
         this.access = access;
         this.sql = sql;
         this.households = households;
         this.guests = guests;
         this.tagging = tagging;
+        this.relating = relating;
         this.answers = answers;
         this.events = events;
         this.audit = audit;
@@ -136,8 +138,12 @@ public class HouseholdService {
         events.publishEvent(new HouseholdCreated(wedding, HouseholdId.of(id), now));
         for (int i = 0; i < memberFields.size(); i++) {
             UUID guestId = Ids.newId();
-            guests.saveAndFlush(Guest.create(guestId, wedding.value(), id, memberFields.get(i), GuestOrigin.MANUAL,
-                    allowances.get(i), null, now));
+            Guest guest = Guest.create(guestId, wedding.value(), id, memberFields.get(i), GuestOrigin.MANUAL,
+                    allowances.get(i), null, now);
+            if (members.get(i).relations() != null) {                                            // D-116
+                guest.updateRelations(relating.require(wedding, members.get(i).relations()), now);
+            }
+            guests.saveAndFlush(guest);
             sql.addTags(wedding.value(), List.of(guestId), tagIds(members.get(i)));
         }
         return detail(wedding, id, ctx.role());

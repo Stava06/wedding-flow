@@ -31,6 +31,8 @@ public enum FieldErrorCode {
     TOO_MANY_PLUS_ONES,
     /** D-106: only an adult who isn't a plus-one may bring plus-ones. */
     ADULTS_ONLY,
+    /** D-116: a built-in relation and a relation type at once; a guest has at most one. */
+    MUTUALLY_EXCLUSIVE,
     MEAL_NOT_ACTIVE,
     ONLY_WHEN_ATTENDING,
     VERSION_REQUIRED,

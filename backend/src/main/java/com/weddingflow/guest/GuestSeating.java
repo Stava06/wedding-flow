@@ -63,6 +63,15 @@ public interface GuestSeating {
      */
     Map<HouseholdId, String> householdNames(WeddingId wedding, Collection<HouseholdId> households);
 
+    /**
+     * D-116 (d): the guest links among the listed guests (both ends listed), unlocked, each pair
+     * once with the lower id first. Labels are left out: seating only needs the pairs.
+     */
+    List<GuestLink> linksAmong(WeddingId wedding, Collection<GuestId> guests);
+
+    /** D-116: the listed relation types' current names; types that are gone are absent. */
+    Map<UUID, String> relationTypeNames(WeddingId wedding, Collection<UUID> types);
+
     /** Every live guest who takes a seat (D-19), unlocked: the table suggestion's head count (D-95). */
     Set<GuestId> seatTakingGuestIds(WeddingId wedding);
 
@@ -92,6 +101,19 @@ public interface GuestSeating {
     record FamilyMember(GuestId guest, boolean infant) {
     }
 
+    /** D-116: two linked guests, {@code a} the lower id. */
+    record GuestLink(GuestId a, GuestId b) {
+    }
+
+    /**
+     * D-116: a guest's side, effective relation (the built-in one or the type's category), the
+     * owner-defined type if any, and closeness; every part may be null (not set).
+     */
+    record Relations(GuestSide side, RelationCategory relation, UUID relationTypeId, Closeness closeness) {
+
+        public static final Relations NONE = new Relations(null, null, null, null);
+    }
+
     record TaggedGuests(String tagName, Map<GuestId, HouseholdId> guests) {
 
         public TaggedGuests {
@@ -102,14 +124,23 @@ public interface GuestSeating {
     /**
      * A guest as the seating canvas shows them (API.md §B9 {@code SeatingGuest}). PII: never logged.
      * {@code broughtBy} and {@code broughtByName}: D-106, a plus-one's bringer ("Dana Levi +1").
+     * {@code relations}: D-116.
      */
     record SeatingGuest(GuestId id, String firstName, Optional<String> lastName, HouseholdId householdId,
                         String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags,
-                        Optional<GuestId> broughtBy, Optional<String> broughtByName) {
+                        Optional<GuestId> broughtBy, Optional<String> broughtByName, Relations relations) {
 
         public SeatingGuest {
             Objects.requireNonNull(id, "id");
             tags = List.copyOf(tags);
+            relations = relations == null ? Relations.NONE : relations;
+        }
+
+        public SeatingGuest(GuestId id, String firstName, Optional<String> lastName, HouseholdId householdId,
+                            String householdName, AgeGroup ageGroup, boolean needsSeat, List<TagRef> tags,
+                            Optional<GuestId> broughtBy, Optional<String> broughtByName) {
+            this(id, firstName, lastName, householdId, householdName, ageGroup, needsSeat, tags, broughtBy,
+                    broughtByName, Relations.NONE);
         }
 
         public SeatingGuest(GuestId id, String firstName, Optional<String> lastName, HouseholdId householdId,

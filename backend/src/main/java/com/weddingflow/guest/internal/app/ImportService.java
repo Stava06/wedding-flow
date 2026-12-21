@@ -24,8 +24,11 @@ import tools.jackson.databind.json.JsonMapper;
 import com.weddingflow.audit.AuditAction;
 import com.weddingflow.guest.GuestOrigin;
 import com.weddingflow.guest.HouseholdCreated;
+import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.guest.internal.domain.Guest;
 import com.weddingflow.guest.internal.domain.Household;
+import com.weddingflow.guest.internal.domain.GuestRelations;
+import com.weddingflow.guest.internal.domain.RelationType;
 import com.weddingflow.guest.internal.domain.Tag;
 import com.weddingflow.guest.internal.importing.ImportCsv;
 import com.weddingflow.guest.internal.importing.ImportPlan;
@@ -38,6 +41,8 @@ import com.weddingflow.guest.internal.persistence.GuestImportSql.BatchRow;
 import com.weddingflow.guest.internal.persistence.GuestImportSql.Name;
 import com.weddingflow.guest.internal.persistence.GuestRepository;
 import com.weddingflow.guest.internal.persistence.HouseholdRepository;
+import com.weddingflow.guest.internal.persistence.GuestRelationSql;
+import com.weddingflow.guest.internal.persistence.RelationTypeRepository;
 import com.weddingflow.guest.internal.persistence.TagRepository;
 import com.weddingflow.platform.idempotency.IdempotencyKey;
 import com.weddingflow.platform.idempotency.IdempotentExecutor;
@@ -100,6 +105,8 @@ public class ImportService {
     private final HouseholdRepository households;
     private final GuestRepository guests;
     private final TagRepository tags;
+    private final RelationTypeRepository relationTypes;
+    private final GuestRelationSql relationSql;
     private final IdempotentExecutor idempotency;
     private final ApplicationEventPublisher events;
     private final GuestAudit audit;
@@ -108,13 +115,16 @@ public class ImportService {
     private final RateLimiter limits;
 
     ImportService(WeddingAccess access, GuestImportSql sql, HouseholdRepository households, GuestRepository guests,
-                  TagRepository tags, IdempotentExecutor idempotency, ApplicationEventPublisher events,
+                  TagRepository tags, RelationTypeRepository relationTypes, GuestRelationSql relationSql,
+                  IdempotentExecutor idempotency, ApplicationEventPublisher events,
                   GuestAudit audit, JsonMapper json, Clock clock, RateLimiter limits) {
         this.access = access;
         this.sql = sql;
         this.households = households;
         this.guests = guests;
         this.tags = tags;
+        this.relationTypes = relationTypes;
+        this.relationSql = relationSql;
         this.idempotency = idempotency;
         this.events = events;
         this.audit = audit;
@@ -261,6 +271,8 @@ public class ImportService {
             tagsCreated = created.size();
         }
 
+        Map<String, UUID> typeIds = relationTypes(ctx, plan.relationTypeNames(), !plan.tagNames().isEmpty(), now);
+
         List<Household> newHouseholds = new ArrayList<>();
         List<Guest> newGuests = new ArrayList<>();
         List<UUID> linkGuests = new ArrayList<>();
@@ -270,7 +282,10 @@ public class ImportService {
             newHouseholds.add(Household.create(householdId, wedding, planned.fields(), now));
             for (ImportedGuest g : planned.guests()) {
                 UUID guestId = Ids.newId();
-                newGuests.add(Guest.create(guestId, wedding, householdId, g.guest(), GuestOrigin.IMPORT, now));
+                Guest guest = Guest.create(guestId, wedding, householdId, g.guest(), GuestOrigin.IMPORT, now);
+                guest.updateRelations(new GuestRelations(g.side(), g.relation(), g.relationTypeName() == null ? null
+                        : typeIds.get(ImportRowValidator.tagKey(g.relationTypeName())), g.closeness()), now);
+                newGuests.add(guest);
                 for (String tag : g.tags()) {
                     linkGuests.add(guestId);
                     linkTags.add(tagIds.get(ImportRowValidator.tagKey(tag)));
@@ -294,6 +309,40 @@ public class ImportService {
                         "tags", result.tagsCreated(), "rowsImported", result.rowsImported(),
                         "rowsExcluded", result.rowsExcluded()));
         return result;
+    }
+
+    /**
+     * D-116: the relation types the rows name, by lower-cased name: existing ones held
+     * {@code FOR KEY SHARE}, missing ones created with the category {@code OTHER} (the couple can
+     * change it), counted against the cap under L1 like tags (taken here unless the tags took it).
+     */
+    private Map<String, UUID> relationTypes(WeddingContext ctx, Set<String> names, boolean underL1, Instant now) {
+        Map<String, UUID> ids = new HashMap<>();
+        if (names.isEmpty()) {
+            return ids;
+        }
+        UUID wedding = ctx.weddingId().value();
+        if (!underL1) {
+            access.requireUnderWeddingLock(ctx.weddingId(), WeddingRole.EDITOR, AccessIntent.WRITE);   // L1
+        }
+        ids.putAll(relationSql.keyShareRelationTypesByName(wedding, names));
+        List<RelationType> created = new ArrayList<>();
+        for (String name : names) {
+            String key = ImportRowValidator.tagKey(name);
+            if (!ids.containsKey(key)) {
+                UUID typeId = Ids.newId();
+                created.add(RelationType.create(typeId, wedding, name, RelationCategory.OTHER, now));
+                ids.put(key, typeId);
+            }
+        }
+        if (!created.isEmpty()
+                && relationTypes.countInWedding(wedding) + created.size() > RelationType.MAX_PER_WEDDING) {
+            throw FieldErrors.single("", FieldErrorCode.LIMIT_REACHED,
+                    "A wedding can have at most " + RelationType.MAX_PER_WEDDING + " relation types.");
+        }
+        relationTypes.saveAll(created);
+        relationTypes.flush();
+        return ids;
     }
 
     /** {@code excludedRows}: row numbers 1–2,000; duplicates are ignored. Sorted for the fingerprint. */

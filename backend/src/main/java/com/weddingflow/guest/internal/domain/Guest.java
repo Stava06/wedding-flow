@@ -12,7 +12,10 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.Closeness;
 import com.weddingflow.guest.GuestOrigin;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 
 /**
  * A guest (GST-2, D-19): belongs to one household of the same wedding (composite FK), may take a
@@ -82,6 +85,24 @@ public class Guest {
     @Column(name = "brought_by_guest_id", updatable = false)
     private UUID broughtByGuestId;
 
+    /** D-116: whose guest (V19); null = not set. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "side", columnDefinition = "text")
+    private GuestSide side;
+
+    /** D-116: a built-in relation; null when not set or when {@link #relationTypeId} is set. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "relation", columnDefinition = "text")
+    private RelationCategory relation;
+
+    /** D-116: an owner-defined relation type of the same wedding (composite FK). */
+    @Column(name = "relation_type_id")
+    private UUID relationTypeId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "closeness", columnDefinition = "text")
+    private Closeness closeness;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;   // null until persisted: Spring Data's isNew() then persists instead of merging
@@ -134,6 +155,23 @@ public class Guest {
         plusOneAllowance = (short) allowance;
         updatedAt = now;
         return true;
+    }
+
+    /** D-116: sets side, relation and closeness; {@code true} when anything changed. */
+    public boolean updateRelations(GuestRelations relations, Instant now) {
+        if (relations.equals(relations())) {
+            return false;
+        }
+        side = relations.side();
+        relation = relations.relation();
+        relationTypeId = relations.relationTypeId();
+        closeness = relations.closeness();
+        updatedAt = now;
+        return true;
+    }
+
+    public GuestRelations relations() {
+        return new GuestRelations(side, relation, relationTypeId, closeness);
     }
 
     public int plusOneAllowance() {

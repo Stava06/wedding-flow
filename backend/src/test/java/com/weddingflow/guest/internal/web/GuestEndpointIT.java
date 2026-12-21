@@ -783,7 +783,7 @@ class GuestEndpointIT extends AbstractPostgresIT {
                 .isEqualTo("attachment; filename=\"guests-" + today + ".csv\"");
         String csv = new String(export.raw().getContentAsByteArray(), StandardCharsets.UTF_8);
         assertThat(csv).startsWith("\uFEFFhousehold,first_name,last_name,age_group,needs_seat,email,phone,tags,");
-        assertThat(csv).contains("\"'=HYPERLINK(\"\"x\"\")\",Dana,Levi,ADULT,,,'+972521234567,VIP,,'+972501234567,0,,"
+        assertThat(csv).contains("\"'=HYPERLINK(\"\"x\"\")\",Dana,Levi,ADULT,,,'+972521234567,VIP,,'+972501234567,0,,,,,"
                 + "NO_ANSWER,,,,MANUAL");
         assertThat(auditActions(wedding)).containsExactly("GUESTS_EXPORTED");
 

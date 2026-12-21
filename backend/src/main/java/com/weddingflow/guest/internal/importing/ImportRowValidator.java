@@ -9,6 +9,9 @@ import java.util.Map;
 import java.util.Set;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.Closeness;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.guest.internal.domain.Fields;
 import com.weddingflow.guest.internal.domain.GuestFields;
 import com.weddingflow.guest.internal.importing.ImportCsv.RawRow;
@@ -33,7 +36,14 @@ public final class ImportRowValidator {
      * fields it carries, and the guest.
      */
     public record ImportedGuest(int rowNo, String household, String householdEmail, String householdPhone,
-                                Integer plusOneAllowance, GuestFields guest, List<String> tags) {
+                                Integer plusOneAllowance, GuestFields guest, List<String> tags, GuestSide side,
+                                RelationCategory relation, String relationTypeName, Closeness closeness) {
+
+        public ImportedGuest(int rowNo, String household, String householdEmail, String householdPhone,
+                             Integer plusOneAllowance, GuestFields guest, List<String> tags) {
+            this(rowNo, household, householdEmail, householdPhone, plusOneAllowance, guest, tags, null, null, null,
+                    null);
+        }
     }
 
     /** Exactly one of {@code guest} (valid) or a non-empty {@code errors} (invalid). */
@@ -62,13 +72,48 @@ public final class ImportRowValidator {
         String phone = Fields.phone(row.get("phone"), "phone", errors);
         String notes = Fields.optional(row.get("notes"), "notes", Fields.NOTES_MAX, true, errors);
         List<String> tags = tags(row.get("tags"), errors);
+        // D-116: side and closeness are codes; relation is a built-in code or a relation type's name.
+        GuestSide side = code(GuestSide.class, row.get("side"), "side", errors);
+        Closeness closeness = code(Closeness.class, row.get("closeness"), "closeness", errors);
+        String relationRaw = row.get("relation") == null ? null : row.get("relation").strip();
+        RelationCategory relation = null;
+        String relationTypeName = null;
+        if (relationRaw != null && !relationRaw.isEmpty()) {
+            relation = builtIn(relationRaw);
+            if (relation == null) {
+                relationTypeName = Fields.tagName(relationRaw, "relation", errors);
+            }
+        }
 
         if (!errors.isEmpty()) {
             return new Validated(row.rowNo(), cellErrors(errors), null);
         }
         GuestFields guest = new GuestFields(firstName, lastName, ageGroup, needsSeat, email, phone, notes);
         return new Validated(row.rowNo(), List.of(), new ImportedGuest(row.rowNo(), household, householdEmail,
-                householdPhone, allowance, guest, tags));
+                householdPhone, allowance, guest, tags, side, relation, relationTypeName, closeness));
+    }
+
+    private static <E extends Enum<E>> E code(Class<E> type, String raw, String column, FieldErrors errors) {
+        String value = raw == null ? null : raw.strip();
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return Enum.valueOf(type, value.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            errors.add(column, FieldErrorCode.UNKNOWN_VALUE);
+            return null;
+        }
+    }
+
+    /** A built-in relation code, case-insensitively; {@code null} for anything else (a relation type's name). */
+    public static RelationCategory builtIn(String value) {
+        for (RelationCategory c : RelationCategory.values()) {
+            if (c.name().equals(value.strip().toUpperCase(Locale.ROOT))) {
+                return c;
+            }
+        }
+        return null;
     }
 
     private static Integer allowance(String raw, FieldErrors errors) {

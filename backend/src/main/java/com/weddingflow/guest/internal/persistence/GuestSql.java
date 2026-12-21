@@ -21,8 +21,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.Closeness;
 import com.weddingflow.guest.GuestOrigin;
 import com.weddingflow.guest.GuestQueries;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 
 /**
  * Every hand-written statement of the {@code guest} schema (LLD §1.2): lists and searches, the
@@ -356,12 +359,16 @@ public class GuestSql {
     /**
      * {@code plusOneAllowance}, {@code broughtByGuestId} and {@code broughtByName} (the bringer's
      * full name, "Dana Levi" for "Dana Levi +1") are D-106's; the name is {@code null} without a
-     * bringer.
+     * bringer. D-116: {@code relation} is the effective category (the built-in relation, or the
+     * relation type's category); {@code relationTypeId} and {@code relationTypeName} are the
+     * owner-defined type, if any.
      */
     public record GuestRow(UUID id, UUID householdId, String householdName, String firstName, String lastName,
                            AgeGroup ageGroup, boolean needsSeat, String email, String phone, String notes,
                            GuestOrigin origin, boolean anonymized, long version, Instant createdAt,
-                           Instant updatedAt, int plusOneAllowance, UUID broughtByGuestId, String broughtByName) {
+                           Instant updatedAt, int plusOneAllowance, UUID broughtByGuestId, String broughtByName,
+                           GuestSide side, RelationCategory relation, UUID relationTypeId, String relationTypeName,
+                           Closeness closeness) {
     }
 
     public enum GuestSort {
@@ -369,22 +376,30 @@ public class GuestSql {
         HOUSEHOLD_NAME_ASC, HOUSEHOLD_NAME_DESC, CREATED_AT_ASC, CREATED_AT_DESC
     }
 
-    /** The guest list's filters (API.md §B4); empty arrays and an empty {@code q} mean "no filter". */
+    /**
+     * The guest list's filters (API.md §B4); empty arrays and an empty {@code q} mean "no filter".
+     * D-116: {@code sides} and {@code relations} hold enum names or {@code NONE} (not set);
+     * {@code relations} match the effective category.
+     */
     public record GuestFilter(Set<UUID> households, Set<UUID> tags, Set<AgeGroup> ageGroups,
                               Set<GuestOrigin> origins, String nameKeyPart, boolean restrict,
-                              Set<UUID> include, Set<UUID> exclude) {
+                              Set<UUID> include, Set<UUID> exclude, Set<String> sides, Set<String> relations,
+                              Set<UUID> relationTypes) {
     }
 
     private static final String GUEST_COLUMNS = """
             SELECT g.id, g.household_id, h.display_name AS household_name, g.first_name, g.last_name, g.age_group,
                    g.needs_seat, g.email, g.phone, g.notes, g.origin, g.anonymized_at, g.version, g.created_at,
                    g.updated_at, g.plus_one_allowance, g.brought_by_guest_id,
-                   CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END AS brought_by_name
+                   CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END AS brought_by_name,
+                   g.side, coalesce(g.relation, rt.category) AS relation, g.relation_type_id,
+                   rt.name AS relation_type_name, g.closeness
             """;
     private static final String GUEST_FROM = """
               FROM guest.guest g
               JOIN guest.household h ON h.wedding_id = g.wedding_id AND h.id = g.household_id
               LEFT JOIN guest.guest b ON b.wedding_id = g.wedding_id AND b.id = g.brought_by_guest_id
+              LEFT JOIN guest.relation_type rt ON rt.wedding_id = g.wedding_id AND rt.id = g.relation_type_id
              WHERE g.wedding_id = :wedding
             """;
     private static final String GUEST_FILTER = """
@@ -397,6 +412,9 @@ public class GuestSql {
                AND (:q = '' OR strpos(g.name_key, :q) > 0)
                AND (NOT :restrict OR g.id = ANY (:include))
                AND g.id <> ALL (:exclude)
+               AND (cardinality(:sides) = 0 OR coalesce(g.side, 'NONE') = ANY (:sides))
+               AND (cardinality(:relations) = 0 OR coalesce(g.relation, rt.category, 'NONE') = ANY (:relations))
+               AND (cardinality(:relationTypes) = 0 OR g.relation_type_id = ANY (:relationTypes))
             """;
     private static final String GUEST_LIST = GUEST_COLUMNS + GUEST_FROM + GUEST_FILTER;
 
@@ -440,7 +458,10 @@ public class GuestSql {
                 .param("q", f.nameKeyPart())
                 .param("restrict", f.restrict())
                 .param("include", ids(f.include()))
-                .param("exclude", ids(f.exclude()));
+                .param("exclude", ids(f.exclude()))
+                .param("sides", f.sides().stream().sorted().toArray(String[]::new))
+                .param("relations", f.relations().stream().sorted().toArray(String[]::new))
+                .param("relationTypes", ids(f.relationTypes()));
     }
 
     /** Guests by id, in ascending id order (responses after a write; members of a household). */
@@ -859,6 +880,24 @@ public class GuestSql {
                 .update();
     }
 
+    /** D-116: an erased guest's links go (their labels are couple-authored text about the person). */
+    public int deleteLinksOf(UUID wedding, UUID guest) {
+        return jdbc.sql("""
+                DELETE FROM guest.guest_link
+                 WHERE wedding_id = :wedding AND (guest_a_id = :guest OR guest_b_id = :guest)
+                """)
+                .param("wedding", wedding)
+                .param("guest", guest)
+                .update();
+    }
+
+    /** D-116, PRV-2 retention: every link of the wedding. */
+    public int deleteAllLinks(UUID wedding) {
+        return jdbc.sql("DELETE FROM guest.guest_link WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .update();
+    }
+
     public int anonymizeHousehold(UUID wedding, UUID household, Instant now) {
         return jdbc.sql("""
                 UPDATE guest.household
@@ -920,6 +959,7 @@ public class GuestSql {
         jdbc.sql("DELETE FROM guest.guest WHERE wedding_id = :wedding").param("wedding", wedding).update();
         jdbc.sql("DELETE FROM guest.household WHERE wedding_id = :wedding").param("wedding", wedding).update();
         jdbc.sql("DELETE FROM guest.tag WHERE wedding_id = :wedding").param("wedding", wedding).update();
+        jdbc.sql("DELETE FROM guest.relation_type WHERE wedding_id = :wedding").param("wedding", wedding).update();
         deleteImportBatches(wedding);
     }
 
@@ -928,7 +968,8 @@ public class GuestSql {
     public record ExportRow(UUID guestId, UUID householdId, String household, String firstName, String lastName,
                             AgeGroup ageGroup, boolean needsSeat, String email, String phone, List<String> tags,
                             String householdEmail, String householdPhone, int plusOneAllowance, String notes,
-                            GuestOrigin origin, int guestPlusOneAllowance, String broughtByName) {
+                            GuestOrigin origin, int guestPlusOneAllowance, String broughtByName, GuestSide side,
+                            RelationCategory relation, String relationTypeName, Closeness closeness) {
     }
 
     public List<ExportRow> exportRows(UUID wedding) {
@@ -941,10 +982,12 @@ public class GuestSql {
                               ORDER BY lower(t.name), t.id) AS tags,
                        h.contact_email, h.contact_phone, h.plus_one_allowance, g.notes, g.origin,
                        g.plus_one_allowance AS guest_plus_one_allowance,
-                       CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END AS brought_by_name
+                       CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END AS brought_by_name,
+                       g.side, g.relation, rt.name, g.closeness
                   FROM guest.guest g
                   JOIN guest.household h ON h.wedding_id = g.wedding_id AND h.id = g.household_id
                   LEFT JOIN guest.guest b ON b.wedding_id = g.wedding_id AND b.id = g.brought_by_guest_id
+                  LEFT JOIN guest.relation_type rt ON rt.wedding_id = g.wedding_id AND rt.id = g.relation_type_id
                  WHERE g.wedding_id = :wedding
                  ORDER BY lower(h.display_name), h.id, lower(g.last_name) NULLS LAST, lower(g.first_name), g.id
                 """)
@@ -953,7 +996,9 @@ public class GuestSql {
                         rs.getString(3), rs.getString(4), rs.getString(5), AgeGroup.valueOf(rs.getString(6)),
                         rs.getBoolean(7), rs.getString(8), rs.getString(9), strings(rs.getArray(10)),
                         rs.getString(11), rs.getString(12), rs.getInt(13), rs.getString(14),
-                        GuestOrigin.valueOf(rs.getString(15)), rs.getInt(16), rs.getString(17)))
+                        GuestOrigin.valueOf(rs.getString(15)), rs.getInt(16), rs.getString(17),
+                        enumOf(GuestSide.class, rs.getString(18)), enumOf(RelationCategory.class, rs.getString(19)),
+                        rs.getString(20), enumOf(Closeness.class, rs.getString(21))))
                 .list();
     }
 
@@ -973,7 +1018,13 @@ public class GuestSql {
                 rs.getString("phone"), rs.getString("notes"), GuestOrigin.valueOf(rs.getString("origin")),
                 rs.getObject("anonymized_at") != null, rs.getLong("version"), instant(rs, "created_at"),
                 instant(rs, "updated_at"), rs.getInt("plus_one_allowance"), rs.getObject("brought_by_guest_id", UUID.class),
-                rs.getString("brought_by_name"));
+                rs.getString("brought_by_name"), enumOf(GuestSide.class, rs.getString("side")),
+                enumOf(RelationCategory.class, rs.getString("relation")), rs.getObject("relation_type_id", UUID.class),
+                rs.getString("relation_type_name"), enumOf(Closeness.class, rs.getString("closeness")));
+    }
+
+    static <E extends Enum<E>> E enumOf(Class<E> type, String value) {
+        return value == null ? null : Enum.valueOf(type, value);
     }
 
     private static List<String> strings(Array array) throws SQLException {

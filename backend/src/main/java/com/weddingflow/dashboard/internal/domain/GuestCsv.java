@@ -24,7 +24,7 @@ public final class GuestCsv {
 
     public static final List<String> COLUMNS = List.of("household", "first_name", "last_name", "age_group",
             "needs_seat", "email", "phone", "tags", "household_email", "household_phone", "plus_one_allowance",
-            "notes", "rsvp_status", "meal", "dietary_notes", "table", "origin", "guest_plus_one_allowance",
+            "notes", "side", "relation", "closeness", "rsvp_status", "meal", "dietary_notes", "table", "origin", "guest_plus_one_allowance",
             "brought_by");
 
     /**
@@ -83,6 +83,10 @@ public final class GuestCsv {
                     cell(row.householdPhone().orElse("")),
                     Integer.toString(row.plusOneAllowance()),
                     cell(row.notes().orElse("")),
+                    // D-116: a built-in relation's code, or the couple's relation type name.
+                    row.side().map(Enum::name).orElse(""),
+                    cell(row.relation().orElse("")),
+                    row.closeness().map(Enum::name).orElse(""),
                     answer.rsvpStatus(),
                     cell(answer.meal()),
                     cell(answer.dietaryNotes()),
