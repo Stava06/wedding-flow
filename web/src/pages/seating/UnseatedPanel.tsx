@@ -28,7 +28,8 @@ function SeatTogether({ householdName, members, waiting }: { householdName: stri
   const label = t('seating.household.seatTogetherFor', { household: householdName });
   return (
     <MenuTrigger isOpen={open} onOpenChange={setOpen}>
-      <Button aria-label={label} className={rowButton}>
+      {/* The name starts with the visible text (2.5.3 Label in Name): "Seat together… Cohen family". */}
+      <Button aria-label={t('seating.household.seatTogetherLabel', { household: householdName })} className={rowButton}>
         {t('seating.household.seatTogether')}
       </Button>
       <Popover placement="bottom end" className={popover}>

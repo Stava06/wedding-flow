@@ -251,7 +251,7 @@ describe('seating follow-ups', () => {
       return json({ ...body, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
     });
     const { queryClient } = renderApp(PAGE);
-    const triggers = await screen.findAllByRole('button', { name: isolated('Seat The Cohen family together…') });
+    const triggers = await screen.findAllByRole('button', { name: isolated('Seat together… The Cohen family') });
     expect(triggers).toHaveLength(2);
     const second = triggers[1];
     if (second === undefined) throw new Error('no second household');
@@ -294,10 +294,10 @@ describe('seating follow-ups', () => {
     // A household whose attending members are all seated still shows who is waiting, with no seat actions.
     const levis = within(panel).getByRole('list', { name: isolated('Unseated in The Levi family') });
     expect(levis).toHaveTextContent(isolated('Moshe Levi · Waiting for RSVP'));
-    expect(within(panel).queryByRole('button', { name: isolated('Seat The Levi family together…') })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: isolated('Seat together… The Levi family') })).toBeNull();
     expect(within(panel).queryByRole('checkbox', { name: isolated('Select The Levi family') })).toBeNull();
 
-    await user.click(within(panel).getByRole('button', { name: isolated('Seat The Cohen family together…') }));
+    await user.click(within(panel).getByRole('button', { name: isolated('Seat together… The Cohen family') }));
     expect(await screen.findByText(isolated('Seat The Cohen family (2 guests; 1 waiting for RSVP) at…'))).toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
     await waitFor(() => {
@@ -315,7 +315,7 @@ describe('seating follow-ups', () => {
     expect(within(panel).queryByRole('list', { name: isolated('Unseated in Dana Levi') })).toBeNull();
     // The person's own chip, and "New table for Dana Levi".
     expect(within(panel).getAllByRole('button', { name: isolated('Dana Levi') })).toHaveLength(2);
-    expect(within(panel).queryByRole('button', { name: isolated('Seat Dana Levi together…') })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: isolated('Seat together… Dana Levi') })).toBeNull();
     expect(within(panel).getByRole('button', { name: isolated('New table for Dana Levi') })).toBeInTheDocument();
   });
 

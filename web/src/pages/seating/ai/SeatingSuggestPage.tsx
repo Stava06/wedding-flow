@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
+import { Button } from 'react-aria-components';
 import { Link } from 'react-router';
 import {
   getGetSeatingPlanQueryKey,
@@ -8,37 +9,38 @@ import {
   getSeatingPreferences,
 } from '../../../api/generated/endpoints/seating/seating';
 import { getListTagsQueryKey, listTags } from '../../../api/generated/endpoints/guest/guest';
+import type { SeatingPlan, SeatingPreferences, SeatingTable, Tag } from '../../../api/generated/model';
 import { sortTables } from '../../../api/seating';
-import { linkClass } from '../../../components/buttons';
+import { isActive, type SuggestionMode } from '../../../api/seatingAi';
+import { linkClass, secondaryButton } from '../../../components/buttons';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { ErrorPanel } from '../../../shell/ErrorPanel';
 import { Page } from '../../../shell/Page';
 import { useCurrentWedding } from '../../../shell/WeddingContext';
+import { CreateStep } from './CreateStep';
+import { HistoryDisclosure } from './HistoryDisclosure';
 import { PreferencesSection } from './PreferencesSection';
-import { SuggestSection } from './SuggestSection';
-
-/** Editing needs 768 px or more, as on the seating page (PRD §6). */
-const EDIT_MIN_WIDTH = '(min-width: 48rem)';
-
-function useWide(): boolean {
-  return typeof window.matchMedia === 'function' ? window.matchMedia(EDIT_MIN_WIDTH).matches : true;
-}
+import { hasPreferences, preferencesSummary } from './preferencesSummary';
+import { ReviewStep } from './ReviewStep';
+import { AWAY, StepSection, type StepState } from './StepSection';
+import { useSuggestionFlow } from './useSuggestionFlow';
 
 /**
  * The AI seating assistant (`/weddings/:wid/seating/suggest`, UX.md §6.10a, SEAT-18…22,
- * D-101…D-104). Owner request, 2026-12-21: "I want AI agent that suggest the first seating by all
- * data he has from owners. then, they can change and work on his suggestion." Two parts, side by
- * side at 1024 px and wider: the couple's **preferences** (rules, pins, instructions) and
- * **suggest** (mode, progress, the draft's preview, apply or discard, recent runs). Nothing is
- * written to the seating plan before "Apply" (D-103). Guest names come from the plan, never from
- * the suggestion (D-102). VIEWERs see everything read-only.
+ * D-101…D-104), laid out as a guided flow after the owner's feedback (D-114, 2026-12-21: "its hard
+ * to understand how to use this page"): a one-sentence header, then three numbered steps, one of
+ * them current: **1 Tell it what matters** (optional, closed by default, with a summary line),
+ * **2 Create a draft** (the mode as two radio cards and the one primary button; progress; failure),
+ * **3 Review and apply** (the draft as table cards, Apply and Discard in a sticky bar, the result),
+ * and the history closed at the bottom. Nothing is written to the seating plan before "Apply"
+ * (D-103). Guest names come from the plan, never from the suggestion (D-102). VIEWERs see
+ * everything read-only. No drag and drop here, so editors can use it at any width.
  */
 export function SeatingSuggestPage() {
   const { t, locale } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
   const queryClient = useQueryClient();
-  const wide = useWide();
-  const canEdit = permissions.canEdit && wide;
+  const canEdit = permissions.canEdit;
   const plan = useQuery({ queryKey: getGetSeatingPlanQueryKey(wedding.id), queryFn: ({ signal }) => getSeatingPlan(wedding.id, { signal }) });
   const preferences = useQuery({
     queryKey: getGetSeatingPreferencesQueryKey(wedding.id),
@@ -62,6 +64,7 @@ export function SeatingSuggestPage() {
     () => queryClient.invalidateQueries({ queryKey: getGetSeatingPreferencesQueryKey(wedding.id) }),
     [queryClient, wedding.id],
   );
+  const flow = useSuggestionFlow(refetchSeating);
 
   const failed = (plan.isError && plan.data === undefined) || (preferences.isError && preferences.data === undefined);
   if (failed) {
@@ -86,32 +89,116 @@ export function SeatingSuggestPage() {
       </Page>
     );
   }
-
   return (
     <Page titleKey="seatingAi.title">
-      <p>
-        <Link to={`/weddings/${wedding.id}/seating`} className={linkClass}>
-          {t('seatingSetup.back')}
-        </Link>
-      </p>
-      <p className="max-w-content">{t('seatingAi.intro')}</p>
-      <div className="grid gap-8 lg:grid-cols-[minmax(18rem,26rem)_1fr]">
-        <PreferencesSection
-          preferences={preferences.data}
-          plan={plan.data}
-          tables={tables}
-          tags={tags.data ?? []}
-          canEdit={canEdit}
-          refetch={refetchPreferences}
-        />
-        <SuggestSection
-          available={preferences.data.aiSuggestionsAvailable}
-          plan={plan.data}
-          tables={tables}
-          canEdit={canEdit}
-          refetchSeating={refetchSeating}
-        />
-      </div>
+      <Steps
+        flow={flow}
+        plan={plan.data}
+        preferences={preferences.data}
+        tables={tables}
+        tags={tags.data ?? []}
+        canEdit={canEdit}
+        refetchPreferences={refetchPreferences}
+        refetchSeating={refetchSeating}
+      />
     </Page>
+  );
+}
+
+function Steps({
+  flow,
+  plan,
+  preferences,
+  tables,
+  tags,
+  canEdit,
+  refetchPreferences,
+  refetchSeating,
+}: {
+  flow: ReturnType<typeof useSuggestionFlow>;
+  plan: SeatingPlan;
+  preferences: SeatingPreferences;
+  tables: readonly SeatingTable[];
+  tags: readonly Tag[];
+  canEdit: boolean;
+  refetchPreferences: () => Promise<unknown>;
+  refetchSeating: () => Promise<unknown>;
+}) {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  const panelId = useId();
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  // Fill empty seats when someone is already seated, Start over when no one is.
+  const [mode, setMode] = useState<SuggestionMode>(() => (plan.guests.some((guest) => guest.tableId !== null) ? 'FILL_EMPTY' : 'START_OVER'));
+  const available = preferences.aiSuggestionsAvailable;
+  const running = flow.current !== undefined && isActive(flow.current.status);
+  // Step 1 is current only while it's open and nothing is running or waiting for review.
+  const current: 1 | 2 | 3 = flow.step === 3 ? 3 : prefsOpen && !running ? 1 : 2;
+  const state = (step: 1 | 2 | 3): StepState => {
+    if (step === current) return 'current';
+    if (step === 1) return hasPreferences(preferences) ? 'done' : 'upcoming';
+    return step < current ? 'done' : 'upcoming';
+  };
+  // Focus follows the flow: to step 3 when a draft is ready, to step 2 when a run starts, ends
+  // without a draft (failed, cancelled) or the draft is discarded.
+  // Loading the suggestion of a reload or a link moves nothing.
+  const focus2 = flow.loading ? null : flow.step === 2 ? (running ? 'running' : 'idle') : AWAY;
+  const focus3 = flow.loading ? null : flow.step === 3 ? 'here' : AWAY;
+  const summary = preferencesSummary(t, preferences);
+
+  return (
+    <>
+      <div className="flex max-w-content flex-col gap-1">
+        <p className="sm:text-lg">
+          {t('seatingAi.intro')} <strong className="font-semibold">{t('seatingAi.safe')}</strong>
+        </p>
+        <p className="text-sm">
+          <Link to={`/weddings/${wedding.id}/seating`} className={linkClass}>
+            {t('seatingSetup.back')}
+          </Link>
+        </p>
+      </div>
+      {flow.gone && (
+        <p role="alert" className="rounded-md border border-warning-fg bg-warning-subtle p-3 text-warning-fg">
+          {t('seatingAi.gone')}
+        </p>
+      )}
+      <ol aria-label={t('seatingAi.steps')} className="flex flex-col gap-4">
+        <StepSection
+          number={1}
+          title={t('seatingAi.prefs.heading')}
+          state={state(1)}
+          optional
+          aside={
+            <Button
+              aria-expanded={prefsOpen}
+              aria-controls={panelId}
+              onPress={() => {
+                setPrefsOpen((open) => !open);
+              }}
+              className={secondaryButton}
+            >
+              {prefsOpen ? t('seatingAi.prefs.hide') : canEdit ? t('seatingAi.prefs.show') : t('seatingAi.prefs.showReadOnly')}
+            </Button>
+          }
+        >
+          {!prefsOpen && (
+            <p data-prefs-summary className="text-fg-muted">
+              {summary}
+            </p>
+          )}
+          <div id={panelId} hidden={!prefsOpen}>
+            <PreferencesSection preferences={preferences} plan={plan} tables={tables} tags={tags} canEdit={canEdit} refetch={refetchPreferences} />
+          </div>
+        </StepSection>
+        <StepSection number={2} title={t('seatingAi.create.heading')} state={state(2)} focusKey={focus2}>
+          <CreateStep flow={flow} available={available} canEdit={canEdit} mode={mode} onMode={setMode} />
+        </StepSection>
+        <StepSection number={3} title={t('seatingAi.review.heading')} state={state(3)} focusKey={focus3}>
+          <ReviewStep flow={flow} plan={plan} tables={tables} canEdit={canEdit} refetchSeating={refetchSeating} />
+        </StepSection>
+      </ol>
+      <HistoryDisclosure items={flow.history} currentId={flow.current?.id ?? null} onOpen={flow.show} />
+    </>
   );
 }

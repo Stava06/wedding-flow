@@ -24,10 +24,27 @@ import { useTableLabels } from '../tableLabels';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
-/** "Cohen family (household)"; a deleted subject reads "(deleted)" (D-104). */
+/** A rule's or pin's subject by name ("Cohen family"); a deleted one reads "(deleted)" (D-104). */
 function subjectText(t: Translate, subject: SeatingSubject): string {
-  if (subject.label === null) return t('seatingAi.subject.deleted');
-  return t('seatingAi.subject.labelled', { name: subject.label, type: t(`seatingAi.subject.type.${subject.type}`) });
+  return subject.label ?? t('seatingAi.subject.deleted');
+}
+
+/** "Keep Dana and Avi together" / "Keep Dana and Avi apart". */
+function ruleText(t: Translate, kind: SeatingRule['kind'], first: string, second: string): string {
+  return t(kind === 'TOGETHER' ? 'seatingAi.rule.together' : 'seatingAi.rule.apart', { first, second });
+}
+
+const rowClass = 'flex flex-wrap items-center gap-2 rounded-md border border-line-subtle bg-surface px-3 py-2';
+
+/** The sentence a rule or pin form adds, shown under its fields once they're filled in. */
+function Preview({ text }: { text: string | undefined }) {
+  const { t } = useI18n();
+  if (text === undefined) return null;
+  return (
+    <p className="rounded-md bg-surface p-3">
+      <span className="font-medium">{t('seatingAi.preview')}</span> <bdi>{text}</bdi>
+    </p>
+  );
 }
 
 function hasFieldCode(error: unknown, code: string): boolean {
@@ -35,9 +52,10 @@ function hasFieldCode(error: unknown, code: string): boolean {
 }
 
 /**
- * The couple's inputs for the AI (UX.md §6.10a, D-104, SEAT-19): keep-together / keep-apart rules,
- * pins ("seat at / near"), and the free-text instructions with the privacy hint (D-102). Each rule
- * and pin is saved on its own; the instructions with "Save". VIEWERs see them read-only.
+ * Step 1, "Tell it what matters" (UX.md §6.10a, D-104, SEAT-19): keep-together / keep-apart rules,
+ * table choices (pins: "seat at / near"), and the free-text instructions with the privacy hint
+ * (D-102). Each rule and pin is saved on its own; the instructions with "Save". VIEWERs see them
+ * read-only. The step's heading and its open/closed toggle are the page's.
  */
 export function PreferencesSection({
   preferences,
@@ -55,19 +73,17 @@ export function PreferencesSection({
   refetch: () => Promise<unknown>;
 }) {
   const { t, locale } = useI18n();
-  const headingId = useId();
   const personName = usePersonName();
   const choices = useMemo(() => subjectChoices(plan, tags, (guest) => personName(guest), locale), [plan, tags, personName, locale]);
   // Kept here, not in the box: a stale save remounts the box with the server's text (keyed by version).
   const [instructionsNotice, setInstructionsNotice] = useState<string>();
   return (
-    <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-4">
-      <h2 id={headingId} className="text-xl font-semibold">
-        {t('seatingAi.prefs.heading')}
-      </h2>
-      <p className="text-sm text-fg-muted">{t('seatingAi.prefs.intro')}</p>
-      <RulesList rules={preferences.rules} choices={choices} canEdit={canEdit} refetch={refetch} />
-      <PinsList pins={preferences.pins} plan={plan} tables={tables} choices={choices} canEdit={canEdit} refetch={refetch} />
+    <div className="flex min-w-0 flex-col gap-6">
+      <p className="text-fg-muted">{t('seatingAi.prefs.intro')}</p>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <RulesList rules={preferences.rules} choices={choices} canEdit={canEdit} refetch={refetch} />
+        <PinsList pins={preferences.pins} plan={plan} tables={tables} choices={choices} canEdit={canEdit} refetch={refetch} />
+      </div>
       {/* Keyed by the plan's version: someone else's save restarts the box from the server's text. */}
       <InstructionsBox
         key={preferences.version}
@@ -77,7 +93,7 @@ export function PreferencesSection({
         notice={instructionsNotice}
         setNotice={setInstructionsNotice}
       />
-    </section>
+    </div>
   );
 }
 
@@ -94,11 +110,11 @@ function RulesList({ rules, choices, canEdit, refetch }: { rules: SeatingRule[];
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string>();
   const text = (rule: SeatingRule) =>
-    t(rule.kind === 'TOGETHER' ? 'seatingAi.rule.together' : 'seatingAi.rule.apart', { first: subjectText(t, rule.a), second: subjectText(t, rule.b) });
+    ruleText(t, rule.kind, subjectText(t, rule.a), subjectText(t, rule.b));
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
       <h3 id={headingId} className="text-lg font-semibold">
-        {t('seatingAi.rule.heading', { count: rules.length })}
+        {t('seatingAi.rule.heading')}
       </h3>
       {rules.length === 0 ? (
         <p className="text-sm text-fg-muted">{t('seatingAi.rule.none')}</p>
@@ -107,7 +123,7 @@ function RulesList({ rules, choices, canEdit, refetch }: { rules: SeatingRule[];
           {rules.map((rule) => {
             const dead = rule.a.label === null || rule.b.label === null;
             return (
-              <li key={rule.id} className="flex flex-wrap items-center gap-2">
+              <li key={rule.id} className={rowClass}>
                 <span className={`min-w-0 flex-1 ${dead ? 'text-fg-muted' : ''}`}>
                   <bdi>{text(rule)}</bdi>
                   {dead && <span className="block text-sm">{t('seatingAi.subject.deletedHint')}</span>}
@@ -175,6 +191,9 @@ function AddRuleDialog({ choices, atLimit, onClose, onSaved }: { choices: readon
   const [errors, setErrors] = useState<{ a?: string; b?: string; form?: string }>({});
   const [pending, setPending] = useState(false);
   const options = subjectOptions(t, choices);
+  const name = (key: string) => choices.find((choice) => choice.id === key)?.name;
+  const firstName = name(a);
+  const secondName = name(b);
   return (
     <FormDialog
       isOpen
@@ -212,6 +231,7 @@ function AddRuleDialog({ choices, atLimit, onClose, onSaved }: { choices: readon
           });
       }}
     >
+      <SearchableSelect id="rule-a" label={t('seatingAi.rule.first')} value={a} onChange={setA} options={options} error={errors.a} help={t('seatingAi.pick.help')} required dir="auto" />
       <RadioChoice
         id="rule-kind"
         label={t('seatingAi.rule.kind')}
@@ -224,8 +244,8 @@ function AddRuleDialog({ choices, atLimit, onClose, onSaved }: { choices: readon
           { id: 'APART', label: t('seatingAi.rule.kindApart') },
         ]}
       />
-      <SearchableSelect id="rule-a" label={t('seatingAi.rule.first')} value={a} onChange={setA} options={options} error={errors.a} help={t('seatingAi.pick.help')} required dir="auto" />
       <SearchableSelect id="rule-b" label={t('seatingAi.rule.second')} value={b} onChange={setB} options={options} error={errors.b} required dir="auto" />
+      <Preview text={firstName !== undefined && secondName !== undefined ? ruleText(t, kind, firstName, secondName) : undefined} />
     </FormDialog>
   );
 }
@@ -265,14 +285,14 @@ function PinsList({
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
       <h3 id={headingId} className="text-lg font-semibold">
-        {t('seatingAi.pin.heading', { count: pins.length })}
+        {t('seatingAi.pin.heading')}
       </h3>
       {pins.length === 0 ? (
         <p className="text-sm text-fg-muted">{t('seatingAi.pin.none')}</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {pins.map((pin) => (
-            <li key={pin.id} className="flex flex-wrap items-center gap-2">
+            <li key={pin.id} className={rowClass}>
               <span className={`min-w-0 flex-1 ${pin.subject.label === null ? 'text-fg-muted' : ''}`}>
                 <bdi>{text(pin)}</bdi>
                 {pin.subject.label === null && <span className="block text-sm">{t('seatingAi.subject.deletedHint')}</span>}
@@ -363,6 +383,12 @@ function AddPinDialog({
       label: t('seatingAi.pin.nearOption', { item: item.label ?? t(`seating.venue.kind.${item.kind}`) }),
     })),
   ];
+  const who = choices.find((choice) => choice.id === subject)?.name;
+  const table = tables.find((candidate) => `table:${candidate.id}` === place);
+  const item = plan.venueItems.find((candidate) => `item:${candidate.id}` === place);
+  let preview: string | undefined;
+  if (who !== undefined && table !== undefined) preview = t('seatingAi.pin.at', { subject: who, target: labels.label(table) });
+  else if (who !== undefined && item !== undefined) preview = t('seatingAi.pin.near', { subject: who, target: item.label ?? t(`seating.venue.kind.${item.kind}`) });
   return (
     <FormDialog
       isOpen
@@ -410,6 +436,7 @@ function AddPinDialog({
         dir="auto"
       />
       <SearchableSelect id="pin-place" label={t('seatingAi.pin.place')} value={place} onChange={setPlace} options={places} error={errors.place} required dir="auto" />
+      <Preview text={preview} />
     </FormDialog>
   );
 }
@@ -457,8 +484,9 @@ function InstructionsBox({
             maxLength={INSTRUCTIONS_MAX}
             error={error}
             help={t('seatingAi.instructions.privacy')}
+            placeholder={t('seatingAi.instructions.placeholder')}
           />
-          <p className="text-sm text-fg-muted">{t('seatingAi.instructions.example')}</p>
+          {value !== saved && <p className="text-sm text-warning-fg">{t('seatingAi.instructions.unsaved')}</p>}
           {notice !== undefined && (
             <p role="alert" className="text-warning-fg">
               {notice}

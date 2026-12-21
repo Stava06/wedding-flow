@@ -163,6 +163,9 @@ const SAMPLE_VALUES = {
   moved: 3,
   unplaced: 4,
   repaired: 5,
+  setting: 'WF_SEATING_AI_PROVIDER',
+  claude: 'claude',
+  ollama: 'ollama',
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */
