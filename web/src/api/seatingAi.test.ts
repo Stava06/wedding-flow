@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import type { SeatingGuest, SeatingPlan, SeatingSuggestion, SeatingTable } from './generated/model';
+import { draftPreview, failureKey, parseSubjectKey, pollInterval, subjectChoices, subjectKey } from './seatingAi';
+
+function table(id: string, number: number, extra: Partial<SeatingTable> = {}): SeatingTable {
+  return { id, number, name: `Table ${String(number)}`, nameSource: 'NUMBER', nameGroups: [], coupleTable: false, capacity: 4, shape: 'ROUND', posX: 0, posY: 0, seatsTaken: 0, version: 1, assignments: [], ...extra };
+}
+
+function guest(guestId: string, householdId: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {
+  return { guestId, firstName: guestId, lastName: null, householdId, householdName: `House ${householdId}`, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], ...extra };
+}
+
+const seat = (guestId: string, tableId: string, needsAttention = false) => ({ guestId, tableId, tableNumber: 1, takesSeat: true, needsAttention, attentionReason: null, attentionSince: null });
+
+function suggestion(mode: SeatingSuggestion['mode'], assignments: SeatingSuggestion['assignments']): SeatingSuggestion {
+  return { id: 's', status: 'READY', mode, errorCode: null, summary: null, planChanged: false, assignments, unplaced: [], tableNotes: [{ tableId: 't1', tableNumber: 1, note: 'Family' }], repaired: 0, createdAt: '', finishedAt: null, appliedAt: null };
+}
+
+/** a seated at t1, b seated at t2 (flagged: declined after seating), c and an infant d unseated, e declined at t2. */
+function plan(): SeatingPlan {
+  return {
+    planId: 'p',
+    defaultTableCapacity: 4,
+    planVersion: 1,
+    tables: [table('t1', 1, { seatsTaken: 1, assignments: [seat('a', 't1')] }), table('t2', 2, { seatsTaken: 2, assignments: [seat('b', 't2', true), seat('e', 't2')] })],
+    guests: [
+      guest('a', 'h1', { tableId: 't1' }),
+      guest('b', 'h2', { tableId: 't2', rsvpStatus: 'ATTENDING' }),
+      guest('c', 'h1'),
+      guest('d', 'h1', { ageGroup: 'INFANT', needsSeat: false }),
+      guest('e', 'h3', { tableId: 't2', rsvpStatus: 'DECLINED' }),
+    ],
+    venueItems: [],
+  };
+}
+
+describe('draftPreview (API.md §B9a modes)', () => {
+  it('FILL_EMPTY keeps every seat and adds the draft: new seats counted, infants without a seat not counted', () => {
+    const current = plan();
+    const preview = draftPreview(current, current.tables, suggestion('FILL_EMPTY', [
+      { guestId: 'c', tableId: 't1', tableNumber: 1, currentTableId: null },
+      { guestId: 'd', tableId: 't1', tableNumber: 1, currentTableId: null },
+    ]));
+    const [one, two] = preview.tables;
+    expect(one?.seats.map((entry) => [entry.guestId, entry.change])).toEqual([['a', 'kept'], ['c', 'new'], ['d', 'new']]);
+    expect(one?.table.seatsTaken).toBe(2);
+    expect(one?.newCount).toBe(2);
+    expect(one?.note).toBe('Family');
+    expect(two?.seats.map((entry) => entry.guestId)).toEqual(['b', 'e']);
+    expect(preview).toMatchObject({ newSeats: 2, moves: 0, unseated: [], seatedAfter: 5 });
+  });
+
+  it('START_OVER keeps flagged and non-attending seats, moves the rest, and lists who loses a seat', () => {
+    const current = plan();
+    const preview = draftPreview(current, current.tables, suggestion('START_OVER', [{ guestId: 'c', tableId: 't2', tableNumber: 2, currentTableId: null }]));
+    expect(preview.tables[0]?.seats).toEqual([]);
+    expect(preview.tables[1]?.seats.map((entry) => [entry.guestId, entry.change])).toEqual([['b', 'kept'], ['e', 'kept'], ['c', 'new']]);
+    expect(preview.unseated).toEqual(['a']);
+
+    const moved = draftPreview(current, current.tables, suggestion('START_OVER', [{ guestId: 'a', tableId: 't2', tableNumber: 2, currentTableId: 't1' }]));
+    expect(moved.tables[1]?.seats.find((entry) => entry.guestId === 'a')).toMatchObject({ change: 'moved', fromTableId: 't1' });
+    expect(moved.moves).toBe(1);
+    expect(moved.unseated).toEqual([]);
+  });
+});
+
+describe('the picker and the job', () => {
+  it('lists households, then tags, then guests, each by name, with typed keys that parse back', () => {
+    const current = plan();
+    const choices = subjectChoices(current, [{ id: 'tag1', name: 'Army', guestCount: 1, version: 1 }], (g) => g.firstName, 'en');
+    expect(choices.map((choice) => choice.id)).toEqual(['HOUSEHOLD:h1', 'HOUSEHOLD:h2', 'HOUSEHOLD:h3', 'TAG:tag1', 'GUEST:a', 'GUEST:b', 'GUEST:c', 'GUEST:d', 'GUEST:e']);
+    expect(parseSubjectKey(subjectKey({ type: 'TAG', id: 'tag1' }))).toEqual({ type: 'TAG', id: 'tag1' });
+    expect(parseSubjectKey('')).toBeUndefined();
+    expect(parseSubjectKey('TABLE:x')).toBeUndefined();
+  });
+
+  it('polls every 2 s, then every 3 s after 30 s (UX.md §6.10a)', () => {
+    expect(pollInterval(0)).toBe(2000);
+    expect(pollInterval(29_999)).toBe(2000);
+    expect(pollInterval(30_000)).toBe(3000);
+  });
+
+  it('maps the failure codes of PROBLEM_TYPES §6a to plain texts', () => {
+    expect(failureKey('NO_TABLES')).toBe('seatingAi.failed.NO_TABLES');
+    expect(failureKey('AI_REFUSED')).toBe('seatingAi.failed.aiOutput');
+    expect(failureKey('TIMED_OUT')).toBe('seatingAi.failed.aiUnavailable');
+    expect(failureKey('SOMETHING_NEW')).toBe('seatingAi.failed.internal');
+  });
+});

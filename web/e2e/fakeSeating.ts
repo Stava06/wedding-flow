@@ -27,6 +27,7 @@ import type {
   VenueItem,
 } from '../src/api/generated/model';
 import { invalidBody, newId, problem, type Reply, type Shape } from './fakeBff';
+import { FakeSeatingAi } from './fakeSeatingAi';
 
 const CREATE: Shape<CreateTableRequest> = { name: 'optional', capacity: 'required', shape: 'optional', posX: 'optional', posY: 'optional', number: 'optional', coupleTable: 'optional' };
 const UPDATE: Shape<UpdateTableRequest> = { name: 'optional', number: 'optional', capacity: 'optional', shape: 'optional', posX: 'optional', posY: 'optional', coupleTable: 'optional', version: 'required' };
@@ -77,6 +78,8 @@ export class FakeSeating {
   planVersion = 0;
   /** Guests with the tag who haven't answered (not in the plan's guests): counted in the suggestion. */
   awaiting = 0;
+  /** The AI seating suggestion's preferences and runs (API.md §B9a). */
+  readonly ai = new FakeSeatingAi(this);
 
   addGuest(firstName: string, lastName: string | null, householdName: string, overrides: Partial<SeatingGuest> = {}): string {
     const guestId = newId();
@@ -269,6 +272,7 @@ export class FakeSeating {
 
   handle(context: SeatingRequestContext): Reply | undefined {
     const { method, rest, body } = context;
+    if (/^seating\/(preferences|rules|pins|suggestions)(\/|$)/.test(rest)) return this.ai.handle(context);
     if (rest === 'seating' && method === 'GET') return { status: 200, body: this.plan() };
     if (rest === 'seating/attention' && method === 'GET') return { status: 200, body: this.attention() };
     if (rest === 'seating/suggestion' && method === 'GET') return { status: 200, body: this.suggestion() };
