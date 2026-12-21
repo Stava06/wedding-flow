@@ -166,8 +166,9 @@ public class InvitationService {
     /**
      * {@code sendInvitations} (INV-4, CONCURRENCY §8, LLD §6.3): L0 idempotency row, then L2 on the
      * invitations ascending, then per invitation {@code SENDING} and one queued email keyed
-     * {@code inv:{id}:{requestId}} (L8). Revoked invitations, households without a contact email and
-     * invitations already {@code SENDING} are skipped and reported. The emails go out
+     * {@code inv:{id}:{requestId}} (L8). Revoked invitations, invitations failed with
+     * {@code LINK_UNREADABLE} (D-86: they need a regenerate, not a re-send), households without a
+     * contact email and invitations already {@code SENDING} are skipped and reported. The emails go out
      * asynchronously; their outcome moves the invitation to {@code SENT} or {@code FAILED}.
      */
     @RetryOnTransientDbError
@@ -202,6 +203,8 @@ public class InvitationService {
                     .flatMap(HouseholdContact::email);
             if (row.linkDead()) {
                 skipped.add(new Skipped(row.id(), SkipReason.REVOKED));
+            } else if (row.linkUnreadable()) {
+                skipped.add(new Skipped(row.id(), SkipReason.LINK_UNREADABLE));
             } else if (email.isEmpty()) {
                 skipped.add(new Skipped(row.id(), SkipReason.NO_CONTACT_EMAIL));
             } else if (row.deliveryStatus().equals("SENDING")) {
