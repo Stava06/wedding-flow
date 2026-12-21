@@ -176,6 +176,7 @@ Re-importing the whole file means dropping the realm in the admin console and re
 | `WF_MANAGEMENT_PORT` | Port of the Actuator management server (health only, D-65). Bound to `127.0.0.1` in the `local` profile; all interfaces otherwise, for container health checks | no (`8081`) |
 | `WF_APP_BASE_URL` | Public origin of the SPA, for emailed links such as `<base>/invite#<token>` (API.md §B2; the token stays in the fragment) | no (`http://localhost:5173`) |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | SMTP server of the email worker (Boot's `spring.mail.*`); set by the `local` profile to Mailpit, by the environment for the demo's provider (Q-08) | for sending (no host = no transport) |
+| `ANTHROPIC_API_KEY` | Claude API key for the AI seating suggestion (D-101; `weddingflow.seating.ai.api-key`). Paid; environment only, never committed or logged. Unset = the feature is off (`aiSuggestionsAvailable: false`). Tests never call the API (a fake advisor). The model, effort, max tokens, timeout, concurrency and stale-after are `weddingflow.seating.ai.*` in `application.yml` | no (empty: off) |
 
 Scheduled jobs (LLD §4.5) run in every instance; `weddingflow.scheduling.enabled=false` turns off
 every `@Scheduled`/`SchedulingConfigurer` task (all of the jobs below). It does not cover Spring

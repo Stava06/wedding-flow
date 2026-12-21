@@ -19,11 +19,11 @@ import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.WeddingId;
 
 /**
- * D-111 (PRD SEAT-18) for every seating write path: an infant sits only where a non-infant member
- * of its household sits ({@link FamilySeating}). The one place assign, move, unassign and group
- * seating ask; later bulk paths (reset/undo, AI seating) should ask here too. Reads the household
- * through {@code guest}'s public {@link GuestSeating} and the seats from {@code seating} itself; the
- * caller holds L6 on every table the answer is about (CONCURRENCY §2a).
+ * D-111 (PRD SEAT-24) for every seating write path: an infant sits only where a non-infant member
+ * of its household sits ({@link FamilySeating}). The one place assign, move, unassign, group
+ * seating and the AI suggestion's apply ask; later bulk paths (reset/undo) should ask here too.
+ * Reads the household through {@code guest}'s public {@link GuestSeating} and the seats from
+ * {@code seating} itself; the caller holds L6 on every table the answer is about (CONCURRENCY §2a).
  */
 @Component
 public class FamilyRule {

@@ -9,7 +9,7 @@ import com.weddingflow.guest.GuestSeating.FamilyMember;
 import com.weddingflow.shared.GuestId;
 
 /**
- * D-111, an infant sits with its family (PRD SEAT-18): an infant may only be seated at a table
+ * D-111, an infant sits with its family (PRD SEAT-24): an infant may only be seated at a table
  * where at least one non-infant member of its household is seated. A household made only of
  * infants has no family to keep them with and is exempt. When the last non-infant member of the
  * household leaves a table (moved or unseated), the household's infants at that table leave with

@@ -145,6 +145,9 @@ Sizing tokens tied to accessibility:
 |---|---|---|
 | `size.target.min` | 24 px | WCAG 2.5.8 floor (AA) for dense desktop controls (row checkboxes, icon buttons in tables) |
 | `size.target.comfortable` | 44 px | Every control on the RSVP page and on screens < 768 px (above the floor; matches common platform touch guidance) |
+| `size.target.row` | 32 px | Small inline actions in list rows and cards (row menus, view toggles); above the 24 px floor on desktop. Phones still owe 44 px here: open for the design pass |
+| `size.field.min` | 16 rem | Least width of a toolbar's search field before the buttons beside it wrap to the next line |
+| `size.label.min` | 10 rem | Least width of a row's name (an unseated household, a member, an invite) before the actions beside it wrap |
 | `size.control.md` | 40 px | Default button/input height on desktop |
 | `size.sidebar` | 15 rem | Couple portal side navigation |
 | `size.content.max` | 72 rem | Max content width; RSVP page uses `size.content.narrow` 36 rem |

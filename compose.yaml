@@ -120,6 +120,8 @@ services:
       # X-Forwarded-* are trusted from Caddy's fixed address only (HLD §9.2, TM-S6). The /32 is
       # required: Tomcat reads a value without "/" as a regex, not as an address.
       WF_TRUSTED_PROXIES: ${WF_CADDY_IP:-10.231.88.10}/32
+      # Optional, paid (D-101): the AI seating suggestion is off when this is empty.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     networks:
       default: {}
       edge: {}

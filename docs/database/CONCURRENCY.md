@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-21 (L5b and §4d: the AI seating suggestion, D-101…D-104) |
 | Requirements | IAM-3/US-01, SEAT-4/5/6/7/8, D-15, D-19, RSVP-4/5/6/9, INV-4/6, GST-5/9, WED-2/3/4, PRV-2, PRD §6 Concurrency, PRD §8.4 |
 | Resolves | HLD §13 items 5, 11 (lock order, plus-one removal, `40P01`/`40001` retry) |
 
@@ -34,6 +34,7 @@ Every transaction that takes more than one row lock takes them **in this order**
 | L4 | `guest.guest` | `FOR SHARE` (seating reads `needs_seat`) / `FOR NO KEY UPDATE` (edits) / `FOR UPDATE` (delete) |
 | L5 | `invitation.rsvp_response`, `invitation.rsvp_submission` | row writes |
 | L5a | `seating.seating_plan` (one per wedding) | `FOR NO KEY UPDATE` (table numbering, the plan's caps, group seating; seating v2, D-95…D-99, §4a–§4c) |
+| L5b | `seating.seating_suggestion` | `FOR UPDATE` (applying a suggestion, §4d) / conditional `UPDATE` (the run's state changes) |
 | L6 | `seating.seating_table` | `FOR NO KEY UPDATE` (capacity, renumbering) / `FOR UPDATE` (batch delete, §4c) |
 | L7 | `seating.seat_assignment` | row writes |
 | L8 | `notification.email_message` | insert / coalescing upsert |
@@ -111,7 +112,7 @@ Every concurrency test also asserts that **no `40P01` was raised** (from a SQLST
 - **Retry:** generic (`40P01`/`40001`; `55P03` → 503, D-36). The domain 409s aren't retried.
 - **Tests:** (a) US-06 #1 as above, 100 iterations: exactly one 201 and one `capacity-exceeded`, final count 10; (b) a full table plus an infant with `needs_seat = false` → 201, count unchanged; (c) the same infant with `needs_seat = true` → 409; (d) 10 threads filling a table of 5 → exactly 5 succeed.
 
-## 2a. An infant sits with its family (SEAT-18, D-111)
+## 2a. An infant sits with its family (SEAT-24, D-111)
 
 - **Invariant:** every seated `INFANT` guest whose household has a non-infant member sits at a table where a non-infant member of its household also sits. (Exempt: a household made only of infants. Not maintained by the guest edits listed at the end.)
 - **Where it is checked:** `FamilyRule` in `seating` (the one place every seating write path asks; it reads the household through `GuestSeating.families`, unlocked, and the seats from `seating`).
@@ -119,6 +120,7 @@ Every concurrency test also asserts that **no `40P01` was raised** (from a SQLST
   - *assign or move an infant to T*: after L6 on T (§2 step 4 / §4), read the seats of the household's non-infant members; none at T → 409 `infant-without-family`.
   - *move a non-infant member from S to T* (§4): L4 `FOR SHARE` on the mover **and the household's infants** together, ascending (their `needs_seat` decides the destination's count); L6 on **S and T**, ascending; then, if no other non-infant member of the household stays at S, the household's infants at S are the followers: the count at T must hold the mover and the seat-taking followers (else 409 `capacity-exceeded`, nothing moves), and each follower's row is moved with the same conditional `UPDATE … WHERE table_id = :from` (L7). A follower whose L4 isn't held (it joined the household or became an infant after the unlocked read) re-runs the transaction (`ConcurrentMoveDetected`).
   - *unassign a non-infant member at S* when the household has infants: L6 on S, re-read the guest's seat (moved meanwhile → re-run), delete it and, if no other non-infant member stays at S, the household's infants at S (L7).
+  - *apply an AI seating suggestion* (§4d): under L6 on every table, after the checker, a placed infant whose household's non-infant members neither keep a seat nor are placed at the same table is left out (`RULE_CONFLICT`); the checker's "households together" covers the rest.
 - **Why L6 on the source:** an infant being seated at S and its last parent leaving S both hold L6 on S, so one sees the other's committed result: either the parent has left and the infant is refused, or the infant is seated and moves (or is unseated) with the parent. Taking two L6 rows in ascending id order keeps §0.2's order; crossing moves (A: T1→T2, B: T2→T1) now serialize on the lower id instead of running in parallel, which is acceptable for a page edited by a couple.
 - **Not maintained (documented, owner decision pending):** a seated guest's age group changed to `INFANT`, a parent moved to another household (GST-8, D-100) or deleted while seated, leave an infant without family at the table; the rule applies again at the next move.
 - **Tests:** `InfantSeatingIT` (alone → refused; with a parent → seated; split → refused; move to another table with family; last parent moves → infants follow; destination too small → whole move refused; unseat last parent → infants unseated; infants-only household; another wedding's ids → 404; group tables) and `FamilySeatingTest`.
@@ -174,6 +176,23 @@ Every concurrency test also asserts that **no `40P01` was raised** (from a SQLST
 - **Invariant:** the batch delete (`POST …/tables/bulk-delete`) never deletes a table with a guest seated at it; it deletes all listed tables or none.
 - **Protocol:** **L6** `FOR UPDATE` on every listed table in ascending id (a delete would take `FOR UPDATE` anyway), then count the assignments of each; any non-zero → 409 `table-not-empty` listing them, nothing deleted. Otherwise one `DELETE`.
 - **Why it is safe:** an assignment or move *to* one of the tables holds its L6 `FOR NO KEY UPDATE` until commit, which conflicts with `FOR UPDATE`. Either the assignment commits first, and the count sees it, or the delete commits first, and the assignment then finds no table (404). The single-table `deleteTable` stays as before: it cascades the seats away by design (SEAT-3), so it needs no count.
+
+## 4d. Applying an AI seating suggestion (SEAT-22, D-103) (V14)
+
+- **Invariant:** everything of §2 and §3 holds for every seat the apply writes (attending, one seat per guest, capacity counted with `takes_seat`), households stay together, the couple's rules and pins hold, a suggestion is applied at most once, and the operation is all or nothing.
+- **Transaction:** `POST …/seating/suggestions/{id}/apply`, one transaction. The AI call itself never runs inside a transaction: the run reads the plan in one short transaction (`PENDING → RUNNING`), calls the AI with no connection held, and stores the draft in a second (`RUNNING → READY` by a conditional `UPDATE … WHERE status = 'RUNNING' AND created_at >= <stale cutoff>`, so a discarded or timed-out run writes nothing).
+- **Protocol (L2 → L4 → L5a → L5b → L6 → L7):**
+  1. `WeddingAccess.require(w, EDITOR)`; an unlocked read of the suggestion (must be `READY`, else 409 `suggestion-not-ready`), its draft, and the candidate guests: the draft's guests, plus for `START_OVER` every seated guest; their households (unlocked).
+  2. **L2** `lockAttendanceForSeating(households, guests)`: `FOR SHARE` on the invitations in ascending id, then the answers.
+  3. **L4** `lockSeatRequirements(guests)`: `FOR SHARE` in ascending id; a household that changed since step 1 → `ConcurrentMoveDetected`, the whole transaction re-runs (§2 step 3).
+  4. **L5a** the plan, `FOR NO KEY UPDATE`.
+  5. **L5b** the suggestion, `SELECT … FOR UPDATE`, and `READY` checked again: two applies of the same suggestion serialize here and the second sees `APPLIED` (409 `suggestion-not-ready`).
+  6. **L6** `FOR NO KEY UPDATE` on **every** table of the plan, ascending id (the draft may use any of them; the same lock every capacity-raising writer of §2, §4 and §4a holds).
+  7. The tables and seats are read under those locks and fingerprinted; a `START_OVER` draft whose fingerprint differs from the one it was made on → 409 `suggestion-outdated`, nothing written. Otherwise the model is rebuilt from the locked state (movable = attending guests that are unseated, plus for `START_OVER` the seated ones not flagged D-15) and `SeatingChecker.validate` keeps the draft seats that still hold; the rest are returned as `skipped`.
+  8. **L7** for `START_OVER` the movable guests' current seats are deleted, then one `seat_assignment` per kept seat. `23505` on `(plan_id, guest_id)` can't happen under the locks above (a concurrent `assignSeat` of the same guest holds or waits for the same L6); if it did, → 409 `guest-already-seated` and the transaction rolls back. Then the suggestion becomes `APPLIED` (conditional `UPDATE`) and the audit row is written.
+- **Why L5b sits between L5a and L6:** the suggestion row is only ever locked by apply, after the plan; the run's own updates are single-row conditional `UPDATE`s with no other lock held, so they can wait on L5b but never hold anything apply needs. Creating a suggestion inserts the row (the partial unique index `uq_seating_suggestion_active` serializes two creates; the loser gets 409 `suggestion-in-progress`) and takes no other lock than the plan insert of §4a step 4.
+- **Rules and pins** (`createSeatingRule`, `createSeatingPin`) take L5a for the 100-per-plan caps, then insert; the unique indexes answer duplicates (409 `seating-rule-exists`). Deleting a table cascades its pins (L6 → the pin rows); `GuestDeleted` deletes the guest's rules and pins after its L7 delete.
+- **Tests (`SeatingSuggestionIT`):** `applyRacingAManualAssignmentKeepsEverySeatingInvariant` (8 rounds: apply of a draft seating a guest at the last seat of a table against a concurrent `assignSeat` of another guest to that seat; exactly one gets it: either the apply skips its guest with `NO_ROOM` or the assignment gets 409 `capacity-exceeded`; the table never exceeds its capacity); the outdated and changed-plan cases; a second apply → `suggestion-not-ready`.
 
 ## 5. Household RSVP (RSVP-4/5/6/9, US-05)
 

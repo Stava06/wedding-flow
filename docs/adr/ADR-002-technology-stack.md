@@ -45,6 +45,7 @@ Sources were checked on 2026-12-16 on Maven Central metadata and POMs, npm regis
 | Spring Boot Mail | `spring-boot-starter-mail` (BOM) | SMTP `EmailTransport` of `notification` (NTF-1): Mailpit locally, a provider over SMTP for the demo. **Added in Phase 6 (D-69, 2026-12-17)** | spring-boot-dependencies-4.2.0.pom |
 | Mailpit | v1.35.1 | Local SMTP sink (NTF-1) | https://api.github.com/repos/axllent/mailpit/releases |
 | Reverse proxy | **Caddy 2.11.9** (2026-11-05) | Redacts `Authorization`/`Cookie` in access logs by default (HLD §9.2) | https://api.github.com/repos/caddyserver/caddy/releases/latest ; https://caddyserver.com/docs/caddyfile/directives/log |
+| Anthropic Java SDK | **3.25.0** (`com.anthropic:anthropic-java`, pinned in `backend/pom.xml`) | The AI seating suggestion (SEAT-18, **added 2026-12-21, D-101**: the owner's answer "AI + rule checker (Recommended)" is also the dependency and paid-service gate). Used only behind the `SeatingAdvisor` port; the feature is off without `ANTHROPIC_API_KEY`. It brings Jackson 2 (2.21.x, beside Boot's Jackson 3; separate packages, no conflict), OkHttp 4.12 and the Kotlin stdlib at runtime | https://repo1.maven.org/maven2/com/anthropic/anthropic-java/ |
 
 ## Alternatives considered
 | Choice | Alternative | Why not |

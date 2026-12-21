@@ -31,6 +31,8 @@ class RateLimiterTest {
         assertThat(RateLimit.W4.refillEvery().multipliedBy(RateLimit.W4.capacity())).isEqualTo(Duration.ofHours(1));
         assertThat(RateLimit.W5.refillEvery().multipliedBy(RateLimit.W5.capacity())).isEqualTo(Duration.ofHours(1));
         assertThat(RateLimit.W5.capacity()).isEqualTo(300);
+        assertThat(RateLimit.W6.refillEvery().multipliedBy(RateLimit.W6.capacity())).isEqualTo(Duration.ofDays(1));
+        assertThat(RateLimit.W6.capacity()).isEqualTo(10);
     }
 
     @Test

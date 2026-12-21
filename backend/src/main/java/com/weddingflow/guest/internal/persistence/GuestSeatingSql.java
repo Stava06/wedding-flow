@@ -186,6 +186,21 @@ public class GuestSeatingSql {
         return names;
     }
 
+    /** The listed households' display names (the AI seating rules' labels, SEAT-21); unknown ones are absent. */
+    public Map<UUID, String> householdNames(UUID wedding, Collection<UUID> households) {
+        Map<UUID, String> names = new HashMap<>();
+        if (households.isEmpty()) {
+            return names;
+        }
+        jdbc.sql("SELECT id, display_name FROM guest.household WHERE wedding_id = :wedding AND id = ANY (:households)")
+                .param("wedding", wedding)
+                .param("households", households.stream().sorted().toArray(UUID[]::new))
+                .query(rs -> {
+                    names.put(rs.getObject(1, UUID.class), rs.getString(2));
+                });
+        return names;
+    }
+
     /** Live guests who take a seat (D-19). */
     public List<UUID> seatTakingGuestIds(UUID wedding) {
         return jdbc.sql("""

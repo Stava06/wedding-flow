@@ -80,6 +80,9 @@
   /* Sizes (§3) */
   --wf-size-target-min: 24px;
   --wf-size-target-comfortable: 44px;
+  --wf-size-target-row: 32px;
+  --wf-size-field-min: 16rem;
+  --wf-size-label-min: 10rem;
   --wf-size-control-md: 40px;
   --wf-size-sidebar: 15rem;
   --wf-size-content-max: 72rem;

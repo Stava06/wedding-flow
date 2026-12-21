@@ -25,7 +25,7 @@ import com.weddingflow.support.WeddingApi.Response;
 import com.weddingflow.support.WeddingApi.User;
 
 /**
- * D-111 (PRD SEAT-18): an infant sits with its family. An infant is seated or moved only to a
+ * D-111 (PRD SEAT-24): an infant sits with its family. An infant is seated or moved only to a
  * table where a non-infant member of its household sits; when the last of them leaves the table
  * (moved or unseated) the household's infants there go along; an infants-only household is exempt;
  * group tables leave out infants whose family isn't seated with them. Also the owner's second
