@@ -20,13 +20,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Two kinds of jobs run in parallel, so the wall-clock time is the slowest job rather than the
-  # sum of all steps: `checks` (lint, typecheck, Vitest, build, CSP) and `e2e`, whose Playwright
+  # The jobs run in parallel, so the wall-clock time is the slowest job rather than the sum of all
+  # steps: `checks` (lint, typecheck, build, CSP), `unit` (Vitest) and `e2e`, whose Playwright
   # suite is split across shards. A private repository's runner has 2 vCPUs, so Playwright uses one
   # worker per job; sharding across runners is what parallelizes it. Setup (checkout, pnpm install
   # from the cache, api:generate) costs ~15 s a job.
   checks:
-    name: Web lint, typecheck, unit tests and build
+    name: Web lint, typecheck, build and CSP
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -65,9 +65,6 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Unit, component and accessibility tests
-        run: pnpm test
-
       - name: Build
         run: pnpm build
 
@@ -79,6 +76,43 @@ jobs:
       # as desktop Chrome and as emulated iOS WebKit (React Aria's hash-allowed styles, D-61).
       - name: CSP check (browser)
         run: pnpm check:csp:browser
+
+  unit:
+    name: Web unit, component and accessibility tests (Vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # pnpm version from web/package.json "packageManager" (corepack no longer ships with Node 25+).
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # Orval (D-51) from the committed contracts/openapi.yaml (fails if it's missing); a contract
+      # change that breaks the SPA then fails typecheck below (API.md §C3).
+      - name: Generate API client
+        run: pnpm api:generate
+
+      - name: Unit, component and accessibility tests
+        run: pnpm test
 
   # E2E (D-70): Playwright drives the built SPA under `vite preview` (production CSP), with every
   # BFF call answered by an in-memory fake (web/e2e/fakeBff.ts), plus axe on every slice route in
