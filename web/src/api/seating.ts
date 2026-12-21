@@ -32,21 +32,22 @@ export const VENUE_ITEM_KINDS = ['DANCE_FLOOR', 'STAGE', 'BAR', 'ENTRANCE'] as c
 export const LAYOUT_SNAP = 20;
 export const LAYOUT_BIG_STEP = 10;
 export const POSITION_LIMIT = 100_000;
-/** A table's footprint on the floor map, in plan units (tables are 200 apart on the default grid). */
 /**
  * A table's size on the floor map grows with its capacity in steps of 5 seats (owner, 2026-12-21:
- * "we can do it in jumps of 5"): 1–5 seats is size 1, 6–10 size 2, … 26–30 size 6. A round table's
- * diameter and a long table's length grow 30 px a step; a 10-seat table keeps its earlier size.
+ * "we can do it in jumps of 5"): 1–5 seats is step 1, 6–10 step 2, … 26–30 step 6.
  */
 export function tableSizeStep(capacity: number): number {
   return Math.min(6, Math.max(1, Math.ceil(capacity / 5)));
 }
 
+/**
+ * A table's footprint in plan units. Tables sit 200 apart on the default grid (`GRID_STEP`), so the
+ * largest footprint is 200: a round table's diameter and a long table's length grow 15 a step
+ * (125 at 1–5 seats, 140 at 6–10, 155 at 11–15 … 200 at 26–30), and no auto-placed tables overlap.
+ */
 export function tableFootprint(shape: SeatingTable['shape'], capacity: number): { width: number; height: number } {
-  const step = tableSizeStep(capacity);
-  if (shape === 'RECT') return { width: 120 + 30 * step, height: 120 };
-  const diameter = 90 + 30 * step;
-  return { width: diameter, height: diameter };
+  const size = 110 + 15 * tableSizeStep(capacity);
+  return shape === 'RECT' ? { width: size, height: 110 } : { width: size, height: size };
 }
 
 /** Adults and children always take a seat; infants only with `needsSeat` (D-19). */
