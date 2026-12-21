@@ -21,6 +21,7 @@ import com.weddingflow.guest.HouseholdAnonymized;
 import com.weddingflow.guest.HouseholdCreated;
 import com.weddingflow.guest.HouseholdDeleted;
 import com.weddingflow.invitation.internal.persistence.InvitationSql;
+import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql;
 import com.weddingflow.invitation.internal.persistence.RsvpSql;
 import com.weddingflow.notification.EmailKind;
 import com.weddingflow.notification.OutboundEmails;
@@ -29,6 +30,7 @@ import com.weddingflow.platform.tx.EndOfTransaction;
 import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.Ids;
 import com.weddingflow.shared.TenantContext;
+import com.weddingflow.shared.WeddingId;
 import com.weddingflow.wedding.WeddingDeleted;
 import com.weddingflow.wedding.WeddingRetentionDue;
 
@@ -37,6 +39,11 @@ import com.weddingflow.wedding.WeddingRetentionDue;
  * versioned when guests move (D-27; the answers go with the guests, D-100), deleted with the
  * household or the wedding (D-35), and its token destroyed by retention (PRV-2). All in-transaction listeners run in the producer's
  * transaction; locks follow CONCURRENCY §0.2 (L2 before the producer's L3/L4).
+ *
+ * <p>D-106: the personal links follow their person. A deleted guest's link is deleted; an erased
+ * guest's, or an anonymized household's, stops for good; a moved guest's goes with them when the
+ * target household has personal links on, and is deleted otherwise. Their queued emails are
+ * cancelled in the end phase (L8 last).
  */
 @Component
 class InvitationGuestListeners {
@@ -56,6 +63,7 @@ class InvitationGuestListeners {
     static final int ERASURE_END_PHASE_ORDER = 1;
 
     private final InvitationSql sql;
+    private final PersonalInvitationSql personal;
     private final RsvpSql rsvp;
     private final TokenCodec tokens;
     private final OutboundEmails emails;
@@ -63,9 +71,11 @@ class InvitationGuestListeners {
     private final TenantContext tenant;
     private final Clock clock;
 
-    InvitationGuestListeners(InvitationSql sql, RsvpSql rsvp, TokenCodec tokens, OutboundEmails emails,
-                             EndOfTransaction endOfTransaction, TenantContext tenant, Clock clock) {
+    InvitationGuestListeners(InvitationSql sql, PersonalInvitationSql personal, RsvpSql rsvp, TokenCodec tokens,
+                             OutboundEmails emails, EndOfTransaction endOfTransaction, TenantContext tenant,
+                             Clock clock) {
         this.sql = sql;
+        this.personal = personal;
         this.rsvp = rsvp;
         this.tokens = tokens;
         this.emails = emails;
@@ -95,8 +105,10 @@ class InvitationGuestListeners {
         UUID wedding = event.weddingId().value();
         Optional<UUID> invitation = sql.lockForDeletion(wedding, event.householdId().value());    // L2
         invitation.ifPresent(id -> endOfTransaction.run(HouseholdDeleted.INVITATION_END_PHASE_ORDER, () -> {
+            List<UUID> links = personal.deleteOfHousehold(wedding, event.householdId().value());   // D-106
             emails.cancel(event.weddingId(), EmailKind.INVITATION, id);                          // L8
             emails.cancel(event.weddingId(), EmailKind.RSVP_CONFIRMATION, event.householdId().value());
+            cancelPersonal(event.weddingId(), links);
             sql.delete(wedding, id);                                     // cascades the history (L5)
         }));
     }
@@ -113,11 +125,27 @@ class InvitationGuestListeners {
         Set<UUID> households = new LinkedHashSet<>();
         households.add(event.targetHouseholdId().value());
         event.moves().forEach(m -> households.add(m.fromHouseholdId().value()));
-        sql.bumpRsvpVersions(event.weddingId().value(), households, event.occurredAt());       // L2
+        UUID wedding = event.weddingId().value();
+        UUID target = event.targetHouseholdId().value();
+        sql.bumpRsvpVersions(wedding, households, event.occurredAt());                          // L2
+        personal.bumpHouseholdVersions(wedding, households, event.occurredAt());                // D-106, §5a
         List<UUID> moved = event.moves().stream().map(m -> m.guestId().value()).toList();
-        endOfTransaction.run(GuestHouseholdChanged.INVITATION_END_PHASE_ORDER,
-                () -> rsvp.moveResponses(event.weddingId().value(), moved,
-                        event.targetHouseholdId().value(), event.occurredAt()));               // L5
+        // D-106: a personal link follows its person when the target answers per person, else it goes.
+        // Done now, under the L2 just taken (the FK to the guest is deferred), so a source household
+        // anonymized by this move (D-83) doesn't take the moved person's link with it.
+        boolean targetPersonal = sql.findByHousehold(wedding, target)
+                .map(InvitationSql.InvitationRow::personalLinks).orElse(false);
+        List<UUID> dropped = List.of();
+        if (targetPersonal) {
+            personal.moveTo(wedding, moved, target, event.occurredAt());
+        } else {
+            dropped = personal.deleteOfGuests(wedding, moved);
+        }
+        List<UUID> droppedLinks = dropped;
+        endOfTransaction.run(GuestHouseholdChanged.INVITATION_END_PHASE_ORDER, () -> {
+            rsvp.moveResponses(wedding, moved, target, event.occurredAt());                    // L5
+            cancelPersonal(event.weddingId(), droppedLinks);                                   // L8
+        });
     }
 
     /**
@@ -129,6 +157,9 @@ class InvitationGuestListeners {
     @Order(FIRST)
     void on(GuestDeleted event) {
         rsvp.deleteResponse(event.weddingId().value(), event.guestId().value());
+        personal.deleteOfGuest(event.weddingId().value(), event.guestId().value())               // D-106
+                .ifPresent(id -> endOfTransaction.run(ERASURE_END_PHASE_ORDER,
+                        () -> cancelPersonal(event.weddingId(), List.of(id))));                  // L8
     }
 
     /**
@@ -142,6 +173,9 @@ class InvitationGuestListeners {
         rsvp.clearNotes(wedding, event.guestId().value());                                       // L5
         sql.findByHousehold(wedding, event.householdId().value())
                 .ifPresent(i -> rsvp.scrubHistory(wedding, i.id(), event.occurredAt()));
+        personal.anonymizeOfGuest(wedding, event.guestId().value(), event.occurredAt())          // D-106
+                .ifPresent(id -> endOfTransaction.run(ERASURE_END_PHASE_ORDER,
+                        () -> cancelPersonal(event.weddingId(), List.of(id))));                  // L8
     }
 
     /** PRV-3, D-77: L2 on the household's invitation before {@code guest} takes L3 (the link may be revoked below). */
@@ -171,6 +205,10 @@ class InvitationGuestListeners {
     void on(HouseholdAnonymized event) {
         UUID wedding = event.weddingId().value();
         UUID household = event.householdId().value();
+        List<UUID> links = personal.anonymizeOfHousehold(wedding, household, event.occurredAt());   // D-106
+        if (!links.isEmpty()) {
+            endOfTransaction.run(ERASURE_END_PHASE_ORDER, () -> cancelPersonal(event.weddingId(), links));
+        }
         sql.anonymize(wedding, household, event.occurredAt())
                 .ifPresent(id -> endOfTransaction.run(ERASURE_END_PHASE_ORDER, () -> {
                     rsvp.scrubHistory(wedding, id, event.occurredAt());                          // L5
@@ -199,8 +237,17 @@ class InvitationGuestListeners {
     void on(WeddingRetentionDue event) {
         tenant.callAs(event.weddingId(), () -> {
             int anonymized = sql.anonymizeAll(event.weddingId().value(), clock.instant());       // L2
+            personal.anonymizeAll(event.weddingId().value(), clock.instant());                   // D-106
             rsvp.retain(event.weddingId().value());                                              // L5
             return anonymized;
         });
+    }
+
+    /** D-106: a personal link's queued invitation and coalesced confirmation emails (L8). */
+    private void cancelPersonal(WeddingId wedding, List<UUID> links) {
+        for (UUID id : links) {
+            emails.cancel(wedding, EmailKind.INVITATION, id);
+            emails.cancel(wedding, EmailKind.RSVP_CONFIRMATION, id);
+        }
     }
 }

@@ -24,7 +24,8 @@ public final class GuestCsv {
 
     public static final List<String> COLUMNS = List.of("household", "first_name", "last_name", "age_group",
             "needs_seat", "email", "phone", "tags", "household_email", "household_phone", "plus_one_allowance",
-            "notes", "rsvp_status", "meal", "dietary_notes", "table", "origin");
+            "notes", "rsvp_status", "meal", "dietary_notes", "table", "origin", "guest_plus_one_allowance",
+            "brought_by");
 
     /**
      * The read-only columns other modules own (GST-7): {@code rsvp_status} ({@code ATTENDING},
@@ -86,7 +87,10 @@ public final class GuestCsv {
                     cell(answer.meal()),
                     cell(answer.dietaryNotes()),
                     cell(answer.table()),
-                    row.origin().name()));
+                    row.origin().name(),
+                    // D-106: the person's own allowance, and a plus-one's bringer ("Dana Levi" for "Dana Levi +1").
+                    Integer.toString(row.guestPlusOneAllowance()),
+                    cell(row.broughtBy().orElse(""))));
         }
     }
 

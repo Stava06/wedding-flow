@@ -343,6 +343,9 @@ function EmptyGuests() {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <p>{t('guests.empty')}</p>
+      <Link to={weddingPath(wedding.id, 'guests/new')} className={secondaryLink}>
+        {t('dashboard.addGuest')}
+      </Link>
       <Link to={weddingPath(wedding.id, 'households/new')} className={secondaryLink}>
         {t('dashboard.addHousehold')}
       </Link>

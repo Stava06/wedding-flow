@@ -55,6 +55,8 @@ function plan(seated: boolean, seatsTaken = seated ? 1 : 0): SeatingPlan {
         tableId: seated ? T2 : null,
         tableNumber: seated ? 2 : null,
         tags: [],
+        broughtByGuestId: null,
+        broughtByName: null,
       },
     ],
   };
@@ -152,7 +154,7 @@ const T4 = '0190a1b2-0000-7000-8000-0000000000t4';
 const DAN = '0190a1b2-0000-7000-8000-0000000000g2';
 
 function guest(guestId: string, firstName: string, lastName: string, householdId: string, householdName: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {
-  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], ...extra };
+  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], broughtByGuestId: null, broughtByName: null, ...extra };
 }
 
 /** Table 2 (posX 0) and Table 4 (posX 200), with `guests`; a guest with a `tableId` is seated there. */
@@ -300,6 +302,19 @@ describe('seating follow-ups', () => {
       expect(seated).toHaveLength(2);
     });
     expect(seated.sort()).toEqual(['a1', 'a2']);
+  });
+
+  it('lists a solo guest as just the person, without a group heading or "Seat together" (D-112)', async () => {
+    current = twoTables([guest('s1', 'Dana', 'Levi', 'hs', 'Dana Levi'), guest('a1', 'Ruth', 'Cohen', 'ha', 'The Cohen family'), guest('a2', 'Avi', 'Cohen', 'ha', 'The Cohen family')]);
+    renderApp(PAGE);
+    const panel = await screen.findByRole('region', { name: /^Unseated/ });
+    await within(panel).findByRole('heading', { name: isolated('The Cohen family') });
+    expect(within(panel).queryByRole('heading', { name: isolated('Dana Levi') })).toBeNull();
+    expect(within(panel).queryByRole('list', { name: isolated('Unseated in Dana Levi') })).toBeNull();
+    // The person's own chip, and "New table for Dana Levi".
+    expect(within(panel).getAllByRole('button', { name: isolated('Dana Levi') })).toHaveLength(2);
+    expect(within(panel).queryByRole('button', { name: isolated('Seat Dana Levi together…') })).toBeNull();
+    expect(within(panel).getByRole('button', { name: isolated('New table for Dana Levi') })).toBeInTheDocument();
   });
 
   it('does not list a declined guest as unseated after "Unseat" in needs attention', async () => {

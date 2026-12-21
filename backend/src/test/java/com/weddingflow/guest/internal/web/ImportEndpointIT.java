@@ -236,6 +236,49 @@ class ImportEndpointIT extends AbstractPostgresIT {
 
     // ---- commit -----------------------------------------------------------------------------------
 
+    /**
+     * D-112: a row without a household value is a solo guest: a household of its own named after
+     * the guest, its contact email and phone falling back to the guest's. A file may leave the
+     * household column out altogether.
+     */
+    @Test
+    void rowsWithoutAHouseholdBecomeSoloGuests() throws Exception {
+        String csv = HEADER
+                + ",Dana,Levi,,,dana@example.test,'+972521234567,,,,1,\n"
+                + "The Cohens,Noa,Cohen,,,,,,,,,\n"
+                + ",Ron,,,,,,,ron.home@example.test,,,\n"
+                + "The Cohens,Avi,Cohen,,,,,,,,,\n"
+                + ",Dana,Levi,,,,,,,,,\n";
+        Response created = api.upload(editor, path + "/imports", bytes(csv));
+        assertThat(created.body().get("validCount").asInt()).as(String.valueOf(created.body())).isEqualTo(5);
+
+        Response committed = commit(editor, created.id(), 0, List.of(), "solo-1");
+
+        assertThat(committed.status()).as(String.valueOf(committed.body())).isEqualTo(200);
+        assertThat(committed.body().get("householdsCreated").asInt()).isEqualTo(4);
+        assertThat(rows("""
+                SELECT h.display_name, h.contact_email, h.contact_phone, h.plus_one_allowance::text AS a,
+                       (SELECT count(*) FROM guest.guest g WHERE g.household_id = h.id)::text AS members
+                  FROM guest.household h WHERE h.wedding_id = ? ORDER BY h.display_name, h.contact_email""", wedding))
+                .containsExactly(
+                        Map.of("display_name", "Dana Levi", "contact_email", "dana@example.test",
+                                "contact_phone", "+972521234567", "a", "1", "members", "1"),
+                        row("display_name", "Dana Levi", "contact_email", null, "contact_phone", null, "a", "0",
+                                "members", "1"),
+                        row("display_name", "Ron", "contact_email", "ron.home@example.test", "contact_phone", null,
+                                "a", "0", "members", "1"),
+                        row("display_name", "The Cohens", "contact_email", null, "contact_phone", null, "a", "0",
+                                "members", "2"));
+        assertThat(count("SELECT count(*) FROM invitation.invitation WHERE wedding_id = ?", wedding)).isEqualTo(4);
+
+        Response noColumn = api.upload(editor, path + "/imports",
+                bytes("first_name,last_name,email\nMaya,Golan,maya@example.test\n"));
+        assertThat(noColumn.status()).as(String.valueOf(noColumn.body())).isEqualTo(201);
+        assertThat(commit(editor, noColumn.id(), 0, List.of(), "solo-2").status()).isEqualTo(200);
+        assertThat(rows("SELECT contact_email FROM guest.household WHERE wedding_id = ? AND display_name = 'Maya Golan'",
+                wedding)).containsExactly(Map.of("contact_email", "maya@example.test"));
+    }
+
     @Test
     void commitCreatesHouseholdsGuestsTagsAndInvitationsInOneTransaction() throws Exception {
         api.postJson(owner, path + "/tags", Map.of("name", "Family"));

@@ -20,8 +20,18 @@ public record RsvpSubmission(Long rsvpVersion, List<AnswerInput> answers, List<P
         }
     }
 
+    /**
+     * {@code broughtByGuestId} (D-106): the member who brings a new plus-one (absent = the
+     * household's pool on the household link, the link's own person on a personal link); for an
+     * existing plus-one it may only repeat its current bringer.
+     */
     public record PlusOneInput(UUID existingId, String firstName, String lastName, AgeGroup ageGroup,
-                               Boolean attending, UUID mealOptionId, String dietaryNotes) {
+                               Boolean attending, UUID mealOptionId, String dietaryNotes, UUID broughtByGuestId) {
+
+        public PlusOneInput(UUID existingId, String firstName, String lastName, AgeGroup ageGroup, Boolean attending,
+                            UUID mealOptionId, String dietaryNotes) {
+            this(existingId, firstName, lastName, ageGroup, attending, mealOptionId, dietaryNotes, null);
+        }
 
         @Override
         public String toString() {

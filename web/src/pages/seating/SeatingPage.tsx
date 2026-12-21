@@ -17,7 +17,7 @@ import {
 import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingTable, VenueItem } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
-import { applyPlacement, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
+import { applyPlacement, infantsFollowing, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
 import { primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -184,6 +184,7 @@ function groupResultText(t: ReturnType<typeof useI18n>['t'], labels: TableLabels
   const parts = [t('seating.group.result', { count: result.tables.length, tableList: tables, seated: result.seatedGuestIds.length })];
   if (result.skippedNotAttending > 0) parts.push(t('seating.group.skippedNotAttending', { count: result.skippedNotAttending }));
   if (result.skippedAlreadySeated > 0) parts.push(t('seating.group.skippedSeated', { count: result.skippedAlreadySeated }));
+  if (result.skippedInfantsWithoutFamily > 0) parts.push(t('seating.group.skippedInfants', { count: result.skippedInfantsWithoutFamily }));
   return parts.join(' ');
 }
 
@@ -282,6 +283,9 @@ export function SeatingPage() {
         const found = current.tables.find((table) => table.id === id);
         return found === undefined ? undefined : labels.label(found);
       };
+      const householdName = (id: string) => current.guests.find((candidate) => candidate.householdId === id)?.householdName;
+      // D-111: the household's infants who leave the table with this guest (moved along or unseated).
+      const followers = infantsFollowing(current, guestId, from).map((follower) => personName(follower));
       await queryClient.cancelQueries({ queryKey: planKey });
       const optimistic = applyPlacement(current, guestId, tableId);
       queryClient.setQueryData(planKey, optimistic);
@@ -295,7 +299,11 @@ export function SeatingPage() {
           const table = optimistic.tables.find((candidate) => candidate.id === (tableId ?? from));
           if (table !== undefined) {
             const values = { guest: name, table: labels.label(table), taken: table.seatsTaken, capacity: table.capacity };
-            announce(tableId === null ? t('seating.unseatedResult', values) : t('seating.assigned', values));
+            const along =
+              followers.length === 0
+                ? ''
+                : ` ${t(tableId === null ? 'seating.unseatedAlong' : 'seating.movedAlong', { names: new Intl.ListFormat(locale, { type: 'conjunction' }).format(followers), count: followers.length })}`;
+            announce((tableId === null ? t('seating.unseatedResult', values) : t('seating.assigned', values)) + along);
           }
         }
         return true;
@@ -303,7 +311,7 @@ export function SeatingPage() {
         // Snap back (UX.md §10.5): the refetch below replaces the optimistic plan.
         queryClient.setQueryData(planKey, current);
         // A move whose guest is no longer seated (404, or 409 `seat-changed`): the seat changed meanwhile.
-        const reason = placementRejection(error, name, tableName, from !== null && tableId !== null);
+        const reason = placementRejection(error, name, tableName, from !== null && tableId !== null, householdName);
         if (reason !== undefined) setRejection(t(reason.key, reason.values));
         else onActionError(error);
         return false;
@@ -312,7 +320,7 @@ export function SeatingPage() {
         void refetchSeating();
       }
     },
-    [queryClient, planKey, personName, labels, wedding.id, announce, t, onActionError, refetchSeating],
+    [queryClient, planKey, personName, labels, wedding.id, announce, t, locale, onActionError, refetchSeating],
   );
 
   const place = useCallback(
@@ -326,7 +334,11 @@ export function SeatingPage() {
     (guestIds: readonly string[], tableId: string) => {
       void (async () => {
         let seated = 0;
-        for (const guestId of guestIds) {
+        // D-111: the family first, so each infant finds someone from the household at the table.
+        const plan = queryClient.getQueryData<SeatingPlan>(planKey);
+        const infant = (id: string) => plan?.guests.find((guest) => guest.guestId === id)?.ageGroup === 'INFANT';
+        const ordered = [...guestIds.filter((id) => !infant(id)), ...guestIds.filter((id) => infant(id))];
+        for (const guestId of ordered) {
           if (!(await placeOne(guestId, tableId, true))) break;
           seated += 1;
         }
@@ -348,14 +360,17 @@ export function SeatingPage() {
    * PATCH; `stale-version` (someone changed it meanwhile) snaps it back with an explanation. Saves
    * of one node run one after another, and each reads the node's version from the cache when it
    * starts, where the previous save's response has put it, so quick moves never collide with
-   * themselves.
+   * themselves. While later moves of the node are queued, a save's response updates only the
+   * version and no refetch runs: the newest optimistic position stays, so the next move builds on
+   * it. The last save of the run applies the server's position and refetches.
    */
   const [positionSaves] = useState(() => new Map<string, Promise<void>>());
+  const [queuedSaves] = useState(() => new Map<string, number>());
   const savePosition = useCallback(
     (
       key: string,
       patch: (plan: SeatingPlan) => SeatingPlan,
-      save: (plan: SeatingPlan) => Promise<(plan: SeatingPlan) => SeatingPlan>,
+      save: (plan: SeatingPlan) => Promise<(plan: SeatingPlan, keepPosition: boolean) => SeatingPlan>,
       name: string,
     ): Promise<void> => {
       // Optimistic at once (a queued move must already count for the next one), saved in turn.
@@ -365,12 +380,14 @@ export function SeatingPage() {
       queryClient.setQueryData(planKey, patch(before));
       setRejection(undefined);
       setInFlight((count) => count + 1);
+      queuedSaves.set(key, (queuedSaves.get(key) ?? 0) + 1);
       const run = async () => {
         try {
           const current = queryClient.getQueryData<SeatingPlan>(planKey) ?? before;
           const saved = await save(current);
           const latest = queryClient.getQueryData<SeatingPlan>(planKey);
-          if (latest !== undefined) queryClient.setQueryData(planKey, saved(latest));
+          const moreQueued = (queuedSaves.get(key) ?? 1) > 1;
+          if (latest !== undefined) queryClient.setQueryData(planKey, saved(latest, moreQueued));
         } catch (error) {
           // Snap back: the refetch below brings the server's position.
           if (error instanceof ApiProblemError && (error.code === 'STALE_VERSION' || error.code === 'NOT_FOUND')) {
@@ -379,8 +396,12 @@ export function SeatingPage() {
             onActionError(error);
           }
         } finally {
+          const left = (queuedSaves.get(key) ?? 1) - 1;
+          if (left > 0) queuedSaves.set(key, left);
+          else queuedSaves.delete(key);
           setInFlight((count) => count - 1);
-          void refetchSeating();
+          // A refetch now would bring back the server's older position under the queued moves.
+          if (left === 0) void refetchSeating();
         }
       };
       const next = (positionSaves.get(key) ?? Promise.resolve()).then(run);
@@ -390,7 +411,7 @@ export function SeatingPage() {
       });
       return next;
     },
-    [positionSaves, queryClient, planKey, t, onActionError, refetchSeating],
+    [positionSaves, queuedSaves, queryClient, planKey, t, onActionError, refetchSeating],
   );
 
   /** One "Add venue item" at a time: a double activation must not create two items. */
@@ -418,10 +439,14 @@ export function SeatingPage() {
                 async (current) => {
                   const version = current.tables.find((candidate) => candidate.id === table.id)?.version ?? table.version;
                   const saved = await updateTable(wedding.id, table.id, { version, ...position });
-                  return (latest) => ({
+                  return (latest, keepPosition) => ({
                     ...latest,
                     tables: latest.tables.map((candidate) =>
-                      candidate.id === saved.id ? { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY } : candidate,
+                      candidate.id !== saved.id
+                        ? candidate
+                        : keepPosition
+                          ? { ...candidate, version: saved.version }
+                          : { ...candidate, version: saved.version, posX: saved.posX, posY: saved.posY },
                     ),
                   });
                 },
@@ -434,9 +459,11 @@ export function SeatingPage() {
                 async (current) => {
                   const version = current.venueItems.find((candidate) => candidate.id === item.id)?.version ?? item.version;
                   const saved = await updateVenueItem(wedding.id, item.id, { version, ...position });
-                  return (latest) => ({
+                  return (latest, keepPosition) => ({
                     ...latest,
-                    venueItems: latest.venueItems.map((candidate) => (candidate.id === saved.id ? saved : candidate)),
+                    venueItems: latest.venueItems.map((candidate) =>
+                      candidate.id !== saved.id ? candidate : keepPosition ? { ...saved, posX: candidate.posX, posY: candidate.posY } : saved,
+                    ),
                   });
                 },
                 item.label ?? t(`seating.venue.kind.${item.kind}`),

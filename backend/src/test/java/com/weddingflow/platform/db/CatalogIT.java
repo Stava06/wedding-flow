@@ -84,6 +84,8 @@ class CatalogIT extends AbstractPostgresIT {
             // V9 (slice 7.5, RSVP).
             Map.entry("invitation.rsvp_response", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             Map.entry("invitation.rsvp_submission", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            // V16 (D-106, personal links).
+            Map.entry("invitation.personal_invitation", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             // V10 (slice 7.8).
             Map.entry("seating.seating_plan", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             Map.entry("seating.seating_table", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
@@ -120,7 +122,9 @@ class CatalogIT extends AbstractPostgresIT {
             Map.entry("wedding.weddings_in_my_personal_workspace()", Set.of("wf_app")),
             Map.entry("wedding.co_owner_personal_workspace_id(uuid,uuid)", Set.of("wf_app")),
             Map.entry("guest.purge_expired_import_batches()", Set.of("wf_app")),
-            Map.entry("invitation.resolve_invitation_token(bytea)", Set.of("wf_app")));
+            Map.entry("invitation.resolve_invitation_token(bytea)", Set.of("wf_app")),
+            // V16 (D-106)
+            Map.entry("invitation.resolve_personal_invitation_token(bytea)", Set.of("wf_app")));
 
     // ---------------------------------------------------------------------------------------
     // T4: role attributes (D-21) and ownership
@@ -356,7 +360,8 @@ class CatalogIT extends AbstractPostgresIT {
                     "wedding.weddings_in_my_personal_workspace()",
                     "wedding.co_owner_personal_workspace_id(uuid,uuid)",
                     "guest.purge_expired_import_batches()",
-                    "invitation.resolve_invitation_token(bytea)");
+                    "invitation.resolve_invitation_token(bytea)",
+                    "invitation.resolve_personal_invitation_token(bytea)");
 
             assertThat(strings(c, """
                     SELECT p.oid::regprocedure::text

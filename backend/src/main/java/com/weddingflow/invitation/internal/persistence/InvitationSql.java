@@ -172,9 +172,11 @@ public class InvitationSql {
     // ---- slice 7.4: list, send, reveal, revoke, regenerate, delivery outcome ------------------
 
     /** The facts behind {@code Invitation} (API.md §B6); no token material. */
+    /** {@code personalLinks}: the household's switch "each adult answers separately" (D-106). */
     public record InvitationRow(UUID id, UUID householdId, String deliveryStatus, Instant lastSentAt,
                                 String lastFailureCode, Instant firstOpenedAt, Instant lastRespondedAt,
-                                Instant revokedAt, Instant anonymizedAt, int tokenGeneration, long rsvpVersion) {
+                                Instant revokedAt, Instant anonymizedAt, int tokenGeneration, long rsvpVersion,
+                                boolean personalLinks) {
 
         /** INV-6, PRV-2: the link is dead (revoked, or anonymized for good). */
         public boolean linkDead() {
@@ -192,7 +194,7 @@ public class InvitationSql {
 
     private static final String ROW = """
             SELECT id, household_id, delivery_status, last_sent_at, last_failure_code, first_opened_at,
-                   last_responded_at, revoked_at, anonymized_at, token_generation, rsvp_version
+                   last_responded_at, revoked_at, anonymized_at, token_generation, rsvp_version, personal_links
               FROM invitation.invitation
             """;
 
@@ -481,11 +483,47 @@ public class InvitationSql {
                 .single();
     }
 
+    // ---- D-106: personal links ------------------------------------------------------------------
+
+    /** The household's switch "each adult answers separately", under L2 (CONCURRENCY §5a). */
+    public void setPersonalLinks(UUID wedding, UUID id, boolean enabled, Instant now) {
+        jdbc.sql("""
+                UPDATE invitation.invitation SET personal_links = :enabled, updated_at = :now
+                 WHERE wedding_id = :wedding AND id = :id
+                """)
+                .param("enabled", enabled)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("id", id)
+                .update();
+    }
+
+    /**
+     * CONCURRENCY §5a, under L2: a personal link answered for one member, so the household form is
+     * stale ({@code rsvp_version + 1}) and the household counts as answered
+     * ({@code last_responded_at}, D-44 as built for D-106). {@code first_opened_at} is left alone:
+     * the household's own link wasn't opened.
+     */
+    public long recordMemberResponse(UUID wedding, UUID id, Instant now) {
+        return jdbc.sql("""
+                UPDATE invitation.invitation
+                   SET rsvp_version = rsvp_version + 1, last_responded_at = :now, updated_at = :now
+                 WHERE wedding_id = :wedding AND id = :id
+                RETURNING rsvp_version
+                """)
+                .param("now", utc(now))
+                .param("wedding", wedding)
+                .param("id", id)
+                .query(Long.class)
+                .single();
+    }
+
     private static InvitationRow row(ResultSet rs) throws SQLException {
         return new InvitationRow(rs.getObject("id", UUID.class), rs.getObject("household_id", UUID.class),
                 rs.getString("delivery_status"), instant(rs, "last_sent_at"), rs.getString("last_failure_code"),
                 instant(rs, "first_opened_at"), instant(rs, "last_responded_at"), instant(rs, "revoked_at"),
-                instant(rs, "anonymized_at"), rs.getInt("token_generation"), rs.getLong("rsvp_version"));
+                instant(rs, "anonymized_at"), rs.getInt("token_generation"), rs.getLong("rsvp_version"),
+                rs.getBoolean("personal_links"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

@@ -23,6 +23,7 @@ import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { BulkDeleteDialog, BulkMoveDialog, BulkTagDialog } from './BulkDialogs';
 import { RsvpBadge, SeatingBadge } from './guestBadges';
+import { isSolo } from './guestForms';
 
 /** The facet filters of UX.md §6.5: query-string names are the API's (enum values and ids only, §12). */
 const FILTERS = [
@@ -63,7 +64,9 @@ const FILTER_PARAMS = [...FILTERS.map((filter) => filter.param), 'tagId', 'house
 /**
  * The guest list (UX.md §6.5, GST-3, GST-8): name search (POST body, never in a URL: G-4, §12),
  * facet filters and sort in the query string, 50 per page, polling every 15 s while visible and no
- * dialog is open. EDITOR+ get Add household, Import, bulk actions; Export is EDITOR+ on every status.
+ * dialog is open. EDITOR+ get Add guest (one person, D-112), Add family / group, Import and the bulk
+ * actions; Export is EDITOR+ on every status. A solo guest's row says "On their own" instead of a
+ * household name (D-112).
  */
 export function GuestListPage() {
   const { t } = useI18n();
@@ -195,7 +198,10 @@ export function GuestListPage() {
         </div>
         {permissions.canEdit && (
           <>
-            <Link to={weddingPath(wedding.id, 'households/new')} className={primaryLink}>
+            <Link to={weddingPath(wedding.id, 'guests/new')} className={primaryLink}>
+              {t('guests.addGuest')}
+            </Link>
+            <Link to={weddingPath(wedding.id, 'households/new')} className={secondaryLink}>
               {t('guests.addHousehold')}
             </Link>
             <Link to={weddingPath(wedding.id, 'import')} className={secondaryLink}>
@@ -400,9 +406,20 @@ export function GuestListPage() {
                         <span dir="auto">{name}</span>
                       </th>
                       <td className="p-2">
-                        <Link to={weddingPath(wedding.id, `households/${guest.householdId}`)} className={linkClass}>
-                          <span dir="auto">{guest.householdName}</span>
-                        </Link>
+                        {isSolo(guest.householdMemberCount) ? (
+                          // The visible text starts the accessible name (2.5.3); the name says whose page opens.
+                          <Link
+                            to={weddingPath(wedding.id, `households/${guest.householdId}`)}
+                            aria-label={t('guests.soloLabel', { name })}
+                            className={linkClass}
+                          >
+                            {t('guests.solo')}
+                          </Link>
+                        ) : (
+                          <Link to={weddingPath(wedding.id, `households/${guest.householdId}`)} className={linkClass}>
+                            <span dir="auto">{guest.householdName}</span>
+                          </Link>
+                        )}
                       </td>
                       <td className="p-2">
                         <RsvpBadge status={guest.rsvpStatus} />

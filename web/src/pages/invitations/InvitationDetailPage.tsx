@@ -17,6 +17,7 @@ import { Page } from '../../shell/Page';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { NotFoundPage } from '../NotFoundPage';
 import { FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, useInvitationActions } from './InvitationActions';
+import { isSolo } from '../guests/guestForms';
 
 const HISTORY_PAGE_SIZE = 20;
 
@@ -86,7 +87,7 @@ export function InvitationDetailPage() {
             </dl>
             <p>
               <Link to={weddingPath(wedding.id, `households/${data.householdId}`)} className={linkClass}>
-                {t('invitations.action.household')}
+                {isSolo(data.memberCount) ? t('invitations.action.guest') : t('invitations.action.household')}
               </Link>
             </p>
           </section>

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -34,6 +35,8 @@ import com.weddingflow.invitation.internal.app.SendSummary.SkipReason;
 import com.weddingflow.invitation.internal.app.SendSummary.Skipped;
 import com.weddingflow.invitation.internal.persistence.InvitationSql;
 import com.weddingflow.invitation.internal.persistence.InvitationSql.InvitationRow;
+import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql;
+import com.weddingflow.invitation.internal.persistence.PersonalInvitationSql.PersonalRow;
 import com.weddingflow.invitation.internal.persistence.RsvpSql;
 import com.weddingflow.notification.EmailKind;
 import com.weddingflow.notification.EmailRequest;
@@ -45,11 +48,13 @@ import com.weddingflow.platform.idempotency.IdempotentExecutor.StoredResponse;
 import com.weddingflow.platform.idempotency.RequestFingerprint;
 import com.weddingflow.platform.ratelimit.RateLimit;
 import com.weddingflow.platform.ratelimit.RateLimiter;
+import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
 import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.DomainProblem;
 import com.weddingflow.shared.FieldErrorCode;
 import com.weddingflow.shared.FieldErrors;
+import com.weddingflow.shared.GuestId;
 import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.Ids;
 import com.weddingflow.shared.Page;
@@ -75,6 +80,7 @@ public class InvitationService {
     static final int MAX_SEND = 500;
     static final String SEND_ROUTE = "/api/v1/weddings/{weddingId}/invitations/send";
     static final String INVITATION = "INVITATION";
+    static final String PERSONAL_INVITATION = "PERSONAL_INVITATION";
 
     private final WeddingAccess access;
     private final WeddingQueries weddings;
@@ -89,12 +95,20 @@ public class InvitationService {
     private final Clock clock;
     private final String appBaseUrl;
     private final RateLimiter limits;
+    private final PersonalInvitationSql personal;
+    private final PersonalLinkReads personalReads;
+    private final PersonalInvitationService personalLinks;
 
     InvitationService(WeddingAccess access, WeddingQueries weddings, GuestQueries guests, InvitationSql sql,
                       RsvpSql rsvp, JsonMapper json, OutboundEmails emails, IdempotentExecutor idempotency,
                       TokenCodec tokens, AuditLog audit, Clock clock,
-                      @Value("${weddingflow.app.base-url}") String appBaseUrl, RateLimiter limits) {
+                      @Value("${weddingflow.app.base-url}") String appBaseUrl, RateLimiter limits,
+                      PersonalInvitationSql personal, PersonalLinkReads personalReads,
+                      PersonalInvitationService personalLinks) {
         this.limits = limits;
+        this.personal = personal;
+        this.personalReads = personalReads;
+        this.personalLinks = personalLinks;
         this.access = access;
         this.weddings = weddings;
         this.guests = guests;
@@ -120,11 +134,15 @@ public class InvitationService {
         Map<UUID, HouseholdSummary> households = guests.householdSummaries(wedding, query.nameQuery()).stream()
                 .collect(Collectors.toMap(h -> h.id().value(), Function.identity()));
         Map<UUID, Integer> attending = attendingCounts(wedding);
-        List<InvitationView> matching = sql.all(wedding.value()).stream()
+        List<InvitationRow> rows = sql.all(wedding.value()).stream()
                 .filter(r -> households.containsKey(r.householdId()))
                 .filter(r -> query.householdId().map(r.householdId()::equals).orElse(true))
+                .toList();
+        Map<UUID, List<PersonalInvitationView>> personalViews = personalReads.views(wedding, rows);   // D-106
+        List<InvitationView> matching = rows.stream()
                 .map(r -> InvitationView.of(r, households.get(r.householdId()),
-                        attending.getOrDefault(r.householdId(), 0)))
+                        attending.getOrDefault(r.householdId(), 0),
+                        personalViews.getOrDefault(r.householdId(), List.of())))
                 .filter(v -> query.states().isEmpty() || query.states().contains(v.displayState()))
                 .sorted(comparator(sort))
                 .toList();
@@ -141,7 +159,9 @@ public class InvitationService {
     }
 
     /** One RSVP history entry (RSVP-9); {@code changes} is empty once scrubbed (PRV-3). */
-    public record SubmissionView(UUID id, Instant submittedAt, int tokenGeneration, Optional<List<Change>> changes) {
+    /** {@code personalGuestId}: D-106, whose personal link answered; empty = the household link. */
+    public record SubmissionView(UUID id, Instant submittedAt, int tokenGeneration, Optional<List<Change>> changes,
+                                 Optional<UUID> personalGuestId) {
     }
 
     public record Change(UUID guestId, String field, String from, String to) {
@@ -158,7 +178,8 @@ public class InvitationService {
         boolean notes = ctx.role() != WeddingRole.VIEWER;
         List<SubmissionView> items = rsvp.submissions(wedding.value(), id, notes, size, (long) page * size).stream()
                 .map(r -> new SubmissionView(r.id(), r.submittedAt(), r.tokenGeneration(),
-                        Optional.ofNullable(r.changesJson()).map(this::changes)))
+                        Optional.ofNullable(r.changesJson()).map(this::changes),
+                        Optional.ofNullable(r.personalGuestId())))
                 .toList();
         return new Page<>(items, page, size, rsvp.countSubmissions(wedding.value(), id));
     }
@@ -180,23 +201,51 @@ public class InvitationService {
     @RetryOnTransientDbError
     @Transactional
     public SendSummary send(WeddingId wedding, IdempotencyKey key, List<UUID> invitationIds) {
+        return send(wedding, key, invitationIds, null);
+    }
+
+    /**
+     * As {@link #send(WeddingId, IdempotencyKey, List)}, plus personal links (D-106) by guest id: the
+     * households' L2 for both kinds in one ascending pass, then the personal rows (issued now for a
+     * person who never had one) {@code FOR UPDATE} ascending (CONCURRENCY §5a, §8). A person whose
+     * household's switch is off, or who isn't an un-erased adult who isn't a plus-one, is skipped as
+     * {@code NOT_ELIGIBLE}; one without an email address as {@code NO_CONTACT_EMAIL}. The email goes
+     * to the person, as kind {@code INVITATION} with the personal invitation's id.
+     */
+    @RetryOnTransientDbError
+    @Transactional
+    public SendSummary send(WeddingId wedding, IdempotencyKey key, List<UUID> invitationIds, List<UUID> guestIds) {
         WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
-        Set<UUID> ids = validateSendIds(invitationIds);
-        String canonical = "invitationIds=" + ids.stream().sorted().toList();
+        Set<UUID> ids = new HashSet<>();
+        Set<UUID> people = new HashSet<>();
+        validateSendIds(invitationIds, guestIds, ids, people);
+        String canonical = "invitationIds=" + ids.stream().sorted().toList()
+                + (people.isEmpty() ? "" : ";guestIds=" + people.stream().sorted().toList());
         return idempotency.execute(wedding, key, "POST " + SEND_ROUTE,
                         RequestFingerprint.of("POST", SEND_ROUTE, canonical), SendSummary.class,
-                        () -> new StoredResponse<>(202, doSend(ctx, ids)))
+                        () -> new StoredResponse<>(202, doSend(ctx, ids, people)))
                 .response().body();
     }
 
-    private SendSummary doSend(WeddingContext ctx, Set<UUID> ids) {
+    private SendSummary doSend(WeddingContext ctx, Set<UUID> ids, Set<UUID> people) {
         requirePlanning(ctx);
         limits.consume(RateLimit.W2, ctx.weddingId().value().toString());
         WeddingId wedding = ctx.weddingId();
-        List<InvitationRow> locked = sql.lockForSend(wedding.value(), ids);                      // L2 asc
-        if (locked.size() != ids.size()) {
+        // D-106: the people's households (unlocked; re-checked under L2 below) and their invitations.
+        Map<UUID, UUID> personalInvitationOf = new HashMap<>();
+        for (UUID guest : people) {
+            UUID household = guests.member(wedding, GuestId.of(guest)).map(m -> m.householdId().value())
+                    .orElseThrow(InvitationService::notFound);
+            personalInvitationOf.put(guest, sql.findByHousehold(wedding.value(), household)
+                    .map(InvitationRow::id).orElseThrow(InvitationService::notFound));
+        }
+        Set<UUID> toLock = new HashSet<>(ids);
+        toLock.addAll(personalInvitationOf.values());
+        List<InvitationRow> allLocked = sql.lockForSend(wedding.value(), toLock);                 // L2 asc
+        if (allLocked.size() != toLock.size()) {
             throw notFound();
         }
+        List<InvitationRow> locked = allLocked.stream().filter(r -> ids.contains(r.id())).toList();
         Map<HouseholdId, HouseholdContact> contacts = guests.contactsOf(wedding,
                 locked.stream().map(r -> HouseholdId.of(r.householdId())).toList());
         Locale locale = weddings.publicDetails(wedding).map(PublicWeddingDetails::locale)
@@ -224,7 +273,54 @@ public class InvitationService {
                 queued.add(row.id());
             }
         }
-        return new SendSummary(requestId, queued, skipped);
+        List<UUID> queuedGuests = people.isEmpty() ? List.of()
+                : sendPersonal(wedding, allLocked, personalInvitationOf, locale, requestId, now, skipped);
+        return new SendSummary(requestId, queued, skipped, queuedGuests);
+    }
+
+    /** D-106: the personal half of {@link #doSend}; the households' L2 is held. */
+    private List<UUID> sendPersonal(WeddingId wedding, List<InvitationRow> locked, Map<UUID, UUID> invitationOf,
+                                    Locale locale, UUID requestId, Instant now, List<Skipped> skipped) {
+        Map<UUID, InvitationRow> byId = locked.stream().collect(Collectors.toMap(InvitationRow::id, r -> r));
+        Map<UUID, GuestQueries.Member> eligible = new HashMap<>();
+        for (UUID guest : new java.util.TreeSet<>(invitationOf.keySet())) {
+            InvitationRow household = byId.get(invitationOf.get(guest));
+            GuestQueries.Member member = guests.member(wedding, GuestId.of(guest))
+                    .orElseThrow(InvitationService::notFound);
+            if (!member.householdId().value().equals(household.householdId())) {
+                throw new ConcurrentMoveDetected();          // moved before our L2: the retry reads it again
+            }
+            if (!household.personalLinks() || !member.personalLinkEligible()) {
+                skipped.add(new Skipped(household.id(), SkipReason.NOT_ELIGIBLE, guest));
+                continue;
+            }
+            if (personal.findByGuest(wedding.value(), guest).isEmpty()) {
+                personalLinks.issue(wedding, household, guest);                       // a new row, ours
+            }
+            eligible.put(guest, member);
+        }
+        List<UUID> queued = new ArrayList<>();
+        for (PersonalRow row : personal.lockForSend(wedding.value(), eligible.keySet())) {          // asc
+            GuestQueries.Member member = eligible.get(row.guestId());
+            UUID invitation = invitationOf.get(row.guestId());
+            if (row.linkDead()) {
+                skipped.add(new Skipped(invitation, SkipReason.REVOKED, row.guestId()));
+            } else if (row.linkUnreadable()) {
+                skipped.add(new Skipped(invitation, SkipReason.LINK_UNREADABLE, row.guestId()));
+            } else if (member.email().isEmpty()) {
+                skipped.add(new Skipped(invitation, SkipReason.NO_CONTACT_EMAIL, row.guestId()));
+            } else if (row.deliveryStatus().equals("SENDING")) {
+                skipped.add(new Skipped(invitation, SkipReason.ALREADY_SENDING, row.guestId()));
+            } else {
+                personal.markSending(wedding.value(), row.id(), requestId, now);
+                emails.enqueue(new EmailRequest.Keyed(wedding, EmailKind.INVITATION, row.id(),
+                        member.email().get(), locale, "inv:" + row.id() + ":" + requestId,
+                        OptionalLong.of(row.tokenGeneration()), Optional.of(requestId)));            // L8
+                queued.add(row.guestId());
+            }
+        }
+        queued.sort(null);
+        return queued;
     }
 
     /** The household's link, decrypted in memory (INV-5): never stored, logged or cached. */
@@ -303,12 +399,46 @@ public class InvitationService {
         return view(wedding, sql.find(wedding.value(), id).orElseThrow());
     }
 
+    /**
+     * {@code setPersonalLinks} (D-106): the household's switch "each adult answers separately",
+     * under L2 ({@code FOR UPDATE}, CONCURRENCY §5a). On: the household's adults can be given
+     * personal links (issued lazily by reveal, send or regenerate); the wedding must be in planning.
+     * Off: every personal link of the household is deleted, so it stops working at once, and its
+     * queued emails are cancelled (L8); answers already given stay. The household link is untouched
+     * either way. Audited ({@code PERSONAL_LINKS_ENABLED}/{@code DISABLED}); no change → as it is.
+     * An anonymized household → 409 {@code conflict} ({@code ANONYMIZED}).
+     */
+    @RetryOnTransientDbError
+    @Transactional
+    public InvitationView setPersonalLinks(WeddingId wedding, UUID id, boolean enabled) {
+        WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        InvitationRow row = sql.lock(wedding.value(), id).orElseThrow(InvitationService::notFound);    // L2
+        if (row.personalLinks() == enabled) {
+            return view(wedding, row);
+        }
+        if (enabled) {
+            requirePlanning(ctx);
+            if (row.anonymizedAt() != null) {
+                throw new DomainProblem(ProblemType.CONFLICT,
+                        "This household's links were removed for good.", Map.of("code", "ANONYMIZED"));
+            }
+        }
+        sql.setPersonalLinks(wedding.value(), id, enabled, clock.instant());
+        if (!enabled) {
+            personal.deleteOfHousehold(wedding.value(), row.householdId())
+                    .forEach(p -> emails.cancel(wedding, EmailKind.INVITATION, p));                    // L8
+        }
+        record(ctx, enabled ? AuditAction.PERSONAL_LINKS_ENABLED : AuditAction.PERSONAL_LINKS_DISABLED, row);
+        return view(wedding, sql.find(wedding.value(), id).orElseThrow());
+    }
+
     // ---- helpers ------------------------------------------------------------------------------
 
     private InvitationView view(WeddingId wedding, InvitationRow row) {
         HouseholdSummary household = guests.householdSummary(wedding, HouseholdId.of(row.householdId()))
                 .orElseThrow(InvitationService::notFound);
-        return InvitationView.of(row, household, attendingCounts(wedding).getOrDefault(row.householdId(), 0));
+        return InvitationView.of(row, household, attendingCounts(wedding).getOrDefault(row.householdId(), 0),
+                personalReads.views(wedding, List.of(row)).getOrDefault(row.householdId(), List.of()));
     }
 
     /** G-5: per household, the un-erased members answered attending (D-84). */
@@ -331,30 +461,41 @@ public class InvitationService {
         }
     }
 
-    private static Set<UUID> validateSendIds(List<UUID> invitationIds) {
-        if (invitationIds == null) {
+    /**
+     * 1–500 ids in all, distinct within each list. {@code invitationIds} is required unless
+     * {@code guestIds} (D-106) has an item, so a pre-D-106 client's errors are unchanged.
+     */
+    private static void validateSendIds(List<UUID> invitationIds, List<UUID> guestIds, Set<UUID> ids,
+                                        Set<UUID> people) {
+        boolean anyGuests = guestIds != null && !guestIds.isEmpty();
+        if (invitationIds == null && !anyGuests) {
             throw FieldErrors.single("/invitationIds", FieldErrorCode.REQUIRED, "Required.");
         }
-        if (invitationIds.isEmpty()) {
+        List<UUID> invitations = invitationIds == null ? List.of() : invitationIds;
+        List<UUID> guestList = guestIds == null ? List.of() : guestIds;
+        if (invitations.isEmpty() && !anyGuests) {
             throw FieldErrors.single("/invitationIds", FieldErrorCode.TOO_FEW_ITEMS,
                     "At least one invitation is required.");
         }
-        if (invitationIds.size() > MAX_SEND) {
-            throw FieldErrors.single("/invitationIds", FieldErrorCode.TOO_MANY_ITEMS,
-                    "At most 500 invitations per request.");
+        if (invitations.size() + guestList.size() > MAX_SEND) {
+            throw FieldErrors.single(invitations.size() > MAX_SEND || guestList.isEmpty() ? "/invitationIds"
+                    : "/guestIds", FieldErrorCode.TOO_MANY_ITEMS, "At most 500 invitations per request.");
         }
-        Set<UUID> ids = new HashSet<>();
         FieldErrors errors = new FieldErrors();
-        for (int i = 0; i < invitationIds.size(); i++) {
-            UUID id = invitationIds.get(i);
+        collect(invitations, "/invitationIds/", ids, errors);
+        collect(guestList, "/guestIds/", people, errors);
+        errors.throwIfAny();
+    }
+
+    private static void collect(List<UUID> raw, String pointer, Set<UUID> into, FieldErrors errors) {
+        for (int i = 0; i < raw.size(); i++) {
+            UUID id = raw.get(i);
             if (id == null) {
-                errors.add("/invitationIds/" + i, FieldErrorCode.REQUIRED);
-            } else if (!ids.add(id)) {
-                errors.add("/invitationIds/" + i, FieldErrorCode.DUPLICATE_VALUE);
+                errors.add(pointer + i, FieldErrorCode.REQUIRED);
+            } else if (!into.add(id)) {
+                errors.add(pointer + i, FieldErrorCode.DUPLICATE_VALUE);
             }
         }
-        errors.throwIfAny();
-        return ids;
     }
 
     private static Comparator<InvitationView> comparator(InvitationSort sort) {
@@ -378,7 +519,7 @@ public class InvitationService {
         return Comparator.comparing(key, Comparator.nullsLast(order));
     }
 
-    private static DomainProblem notFound() {
+    static DomainProblem notFound() {
         return new DomainProblem(ProblemType.NOT_FOUND, "Not found.");
     }
 

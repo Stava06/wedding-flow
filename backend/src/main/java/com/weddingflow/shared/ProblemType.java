@@ -44,6 +44,7 @@ public enum ProblemType {
     SUGGESTION_IN_PROGRESS("suggestion-in-progress", 409, "A seating suggestion is already running"),
     SUGGESTION_NOT_READY("suggestion-not-ready", 409, "The suggestion can't be applied"),
     SUGGESTION_OUTDATED("suggestion-outdated", 409, "The seating changed since the suggestion"),
+    INFANT_WITHOUT_FAMILY("infant-without-family", 409, "An infant sits with their family"),
     INVITE_PENDING("invite-pending", 409, "An invite is already pending"),
     INVITATION_REVOKED("invitation-revoked", 409, "Link was revoked"),
     CONFLICT("conflict", 409, "Request conflicts with current state"),

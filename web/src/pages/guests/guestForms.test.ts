@@ -5,12 +5,16 @@ import {
   guestPatch,
   guestValues,
   householdPatch,
+  isSolo,
   mapHouseholdErrors,
+  mapSoloErrors,
   mergeValues,
   GUEST_FIELDS,
   tagNameCode,
   toCreateHousehold,
+  toCreateSoloGuest,
   validateGuest,
+  validateSoloGuest,
   validateHousehold,
   withAgeGroup,
 } from './guestForms';
@@ -104,5 +108,39 @@ describe('tag names (D-73)', () => {
     expect(tagNameCode('Family;Friends')).toBe('INVALID_CHARACTERS');
     expect(tagNameCode('Tab\there')).toBe('INVALID_CHARACTERS');
     expect(tagNameCode('University')).toBeUndefined();
+  });
+});
+
+describe('solo guests (D-112)', () => {
+  it('sends one guest without a display name; their email and phone are the contact details', () => {
+    const guest = { ...emptyGuest(), firstName: ' Dana ', lastName: 'Levi', email: 'dana@example.test', phone: '+44 7700 900123' };
+    expect(toCreateSoloGuest(guest, '2')).toEqual({
+      plusOneAllowance: 2,
+      contactEmail: 'dana@example.test',
+      contactPhone: '+447700900123',
+      guests: [{ firstName: 'Dana', lastName: 'Levi', ageGroup: 'ADULT', needsSeat: true, email: 'dana@example.test', phone: '+447700900123' }],
+    });
+    expect(toCreateSoloGuest({ ...emptyGuest(), firstName: 'Ron' }, '0')).toEqual({ plusOneAllowance: 0, guests: [{ firstName: 'Ron', ageGroup: 'ADULT', needsSeat: true }] });
+  });
+
+  it('validates the person and the allowance, and maps the server\'s pointers to the person', () => {
+    expect(validateSoloGuest(emptyGuest(), '11')).toEqual({ firstName: 'REQUIRED', plusOneAllowance: 'OUT_OF_RANGE' });
+    expect(
+      mapSoloErrors([
+        { pointer: '/guests/0/email', code: 'INVALID_EMAIL' },
+        { pointer: '/contactPhone', code: 'INVALID_PHONE' },
+        { pointer: '/plusOneAllowance', code: 'OUT_OF_RANGE' },
+        { pointer: '/displayName', code: 'TOO_LONG' },
+      ]),
+    ).toEqual({
+      fields: { email: 'INVALID_EMAIL', phone: 'INVALID_PHONE', plusOneAllowance: 'OUT_OF_RANGE' },
+      other: [{ pointer: '/displayName', code: 'TOO_LONG' }],
+    });
+  });
+
+  it('a group of exactly one is solo', () => {
+    expect(isSolo(1)).toBe(true);
+    expect(isSolo(0)).toBe(false);
+    expect(isSolo(2)).toBe(false);
   });
 });

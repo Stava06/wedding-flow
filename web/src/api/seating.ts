@@ -91,11 +91,31 @@ export function nextGridSpot(tables: readonly Pick<SeatingTable, 'posX' | 'posY'
 }
 
 /**
- * The plan after a placement, applied before the server answers (UX.md §10.5): the guest moves to
- * `tableId` (or out, `null`), assignments and `seatsTaken` follow. Every rejection refetches the
- * plan, so a wrong guess lasts at most one round trip.
+ * D-111: whether an infant may sit at `tableId`. A non-infant may sit anywhere. An infant needs a
+ * non-infant member of its household at the table, unless the plan shows no non-infant member of
+ * the household at all (an infants-only household is exempt; the server, which also knows the
+ * members who declined, has the last word).
  */
-export function applyPlacement(plan: SeatingPlan, guestId: string, tableId: string | null): SeatingPlan {
+export function familyAt(plan: Pick<SeatingPlan, 'guests'>, guest: Pick<SeatingGuest, 'guestId' | 'householdId' | 'ageGroup'>, tableId: string): boolean {
+  if (guest.ageGroup !== 'INFANT') return true;
+  const family = plan.guests.filter((candidate) => candidate.householdId === guest.householdId && candidate.ageGroup !== 'INFANT');
+  return family.length === 0 || family.some((member) => member.tableId === tableId);
+}
+
+/**
+ * D-111: the household's infants who leave `fromTableId` with `guestId`, because no other
+ * non-infant member of the household stays there. They move along (or are unseated) with them.
+ */
+export function infantsFollowing(plan: Pick<SeatingPlan, 'guests'>, guestId: string, fromTableId: string | null): SeatingGuest[] {
+  const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
+  if (guest === undefined || fromTableId === null || guest.ageGroup === 'INFANT') return [];
+  const household = plan.guests.filter((candidate) => candidate.householdId === guest.householdId);
+  if (household.some((member) => member.guestId !== guestId && member.ageGroup !== 'INFANT' && member.tableId === fromTableId)) return [];
+  return household.filter((member) => member.ageGroup === 'INFANT' && member.tableId === fromTableId);
+}
+
+/** One guest to `tableId` (or out, `null`): assignments and `seatsTaken` follow. */
+function moveOne(plan: SeatingPlan, guestId: string, tableId: string | null): SeatingPlan {
   const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
   if (guest === undefined) return plan;
   const seat = takesSeat(guest) ? 1 : 0;
@@ -127,6 +147,19 @@ export function applyPlacement(plan: SeatingPlan, guestId: string, tableId: stri
   ) };
 }
 
+/**
+ * The plan after a placement, applied before the server answers (UX.md §10.5): the guest moves to
+ * `tableId` (or out, `null`), assignments and `seatsTaken` follow, and so do the household's
+ * infants who leave with them (D-111). Every rejection refetches the plan, so a wrong guess lasts
+ * at most one round trip.
+ */
+export function applyPlacement(plan: SeatingPlan, guestId: string, tableId: string | null): SeatingPlan {
+  const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
+  if (guest === undefined) return plan;
+  const followers = infantsFollowing(plan, guestId, guest.tableId);
+  return [guestId, ...followers.map((follower) => follower.guestId)].reduce((next, id) => moveOne(next, id, tableId), plan);
+}
+
 export interface Rejection {
   key: MessageKey;
   values?: MessageValues;
@@ -134,7 +167,7 @@ export interface Rejection {
 
 /**
  * The text of a rejected placement (UX.md §7: `capacity-exceeded`, `guest-already-seated`,
- * `guest-not-attending`, `seat-changed`, `stale-version`). `undefined`: not a seating rejection,
+ * `guest-not-attending`, `seat-changed`, `stale-version`, `infant-without-family`). `undefined`: not a seating rejection,
  * the generic action error applies.
  */
 export function placementRejection(
@@ -142,6 +175,7 @@ export function placementRejection(
   guestName: string,
   tableName: (id: string) => string | undefined,
   isMove = false,
+  householdName: (id: string) => string | undefined = () => undefined,
 ): Rejection | undefined {
   if (!(error instanceof ApiProblemError)) return undefined;
   // A move of a guest who isn't seated any more (PR #62: 409 `seat-changed`; a 404 means the same).
@@ -166,6 +200,17 @@ export function placementRejection(
       return { key: 'seating.error.seatChanged', values: { guest: guestName } };
     case 'STALE_VERSION':
       return { key: 'seating.error.householdChanged', values: { guest: guestName } };
+    case 'INFANT_WITHOUT_FAMILY': {
+      // D-111: "Seat Dana with their family: no one from The Cohens is at Table 4."
+      const tableId = extension('tableId');
+      const householdId = extension('householdId');
+      const table = typeof tableId === 'string' ? tableName(tableId) : undefined;
+      const household = typeof householdId === 'string' ? householdName(householdId) : undefined;
+      if (table !== undefined && household !== undefined) {
+        return { key: 'seating.error.infantWithoutFamily', values: { guest: guestName, household, table } };
+      }
+      return { key: 'seating.error.infantWithoutFamilyUnknown', values: { guest: guestName } };
+    }
     default:
       return undefined;
   }

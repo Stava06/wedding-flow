@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,12 +32,15 @@ import com.weddingflow.invitation.internal.app.DisplayState;
 import com.weddingflow.invitation.internal.app.InvitationService;
 import com.weddingflow.invitation.internal.app.InvitationService.ListQuery;
 import com.weddingflow.invitation.internal.app.InvitationSort;
+import com.weddingflow.invitation.internal.app.PersonalInvitationService;
 import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationLinkResponse;
 import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationPage;
 import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationResponse;
+import com.weddingflow.invitation.internal.web.InvitationDtos.PersonalInvitationResponse;
 import com.weddingflow.invitation.internal.web.InvitationDtos.SearchRequest;
 import com.weddingflow.invitation.internal.web.InvitationDtos.SendInvitationsRequest;
 import com.weddingflow.invitation.internal.web.InvitationDtos.SendInvitationsResponse;
+import com.weddingflow.invitation.internal.web.InvitationDtos.SetPersonalLinksRequest;
 import com.weddingflow.invitation.internal.web.InvitationDtos.SubmissionPage;
 import com.weddingflow.platform.idempotency.IdempotencyKey;
 import com.weddingflow.platform.web.ProblemTypes;
@@ -61,9 +65,11 @@ class InvitationController {
             new InvitationSort[] {InvitationSort.LAST_RESPONDED_AT_ASC, InvitationSort.LAST_RESPONDED_AT_DESC});
 
     private final InvitationService invitations;
+    private final PersonalInvitationService personal;
 
-    InvitationController(InvitationService invitations) {
+    InvitationController(InvitationService invitations, PersonalInvitationService personal) {
         this.invitations = invitations;
+        this.personal = personal;
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
@@ -128,11 +134,14 @@ class InvitationController {
     @PostMapping(path = "/send", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
-    @Operation(operationId = "sendInvitations", summary = "Queue invitation emails for the selected households",
+    @Operation(operationId = "sendInvitations",
+            summary = "Queue invitation emails for the selected households and personal links",
             description = "Asynchronous (INV-4): each queued invitation is SENDING until its email's outcome moves "
                     + "it to SENT or FAILED. Revoked invitations, invitations FAILED with LINK_UNREADABLE (they need a "
                     + "regenerate, D-86), households without a contact email and invitations already SENDING are "
-                    + "skipped and reported, not errors. Idempotency-Key is required (D-33): a "
+                    + "skipped and reported, not errors. D-106: guestIds sends personal links to the persons' own "
+                    + "email addresses (issued now when never issued); a person whose household has personal links "
+                    + "off, or who isn't an un-erased adult who isn't a plus-one, is skipped as NOT_ELIGIBLE. Idempotency-Key is required (D-33): a "
                     + "retry with the same key and body replays the first response without sending again; the same "
                     + "key with another body → 422. Keys expire after 24 h; a key reused after that is a new request, "
                     + "which re-sends SENT and FAILED invitations. At most 30 requests an hour per wedding (API.md "
@@ -149,7 +158,7 @@ class InvitationController {
                                             @RequestBody SendInvitationsRequest request) {
         IdempotencyKey idempotencyKey = IdempotencyKey.parse(key);
         return SendInvitationsResponse.of(invitations.send(WeddingId.of(weddingId), idempotencyKey,
-                request.invitationIds()));
+                request.invitationIds(), request.guestIds()));
     }
 
     @PostMapping(path = "/{invitationId}/link", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -190,6 +199,77 @@ class InvitationController {
             ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     InvitationResponse revokeInvitationLink(@PathVariable UUID weddingId, @PathVariable UUID invitationId) {
         return InvitationResponse.of(invitations.revoke(WeddingId.of(weddingId), invitationId));
+    }
+
+    // ---- D-106: personal links -------------------------------------------------------------------
+
+    @PutMapping(path = "/{invitationId}/personal-links", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "setPersonalLinks", summary = "Switch \"each adult answers separately\" on or off",
+            description = "D-106. On: every adult of the household who isn't a plus-one can get a personal link "
+                    + "that answers only for them and their own plus-ones (copy, send or regenerate issues it). Off: "
+                    + "every personal link of the household stops working at once and its queued email is "
+                    + "cancelled; answers stay. The household link always answers for everyone. Turning it on "
+                    + "needs a wedding in planning. Audited (PERSONAL_LINKS_ENABLED / PERSONAL_LINKS_DISABLED).")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.WEDDING_NOT_PLANNING, ProblemType.CONFLICT, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
+    InvitationResponse setPersonalLinks(@PathVariable UUID weddingId, @PathVariable UUID invitationId,
+                                        @RequestBody SetPersonalLinksRequest request) {
+        if (request.enabled() == null) {
+            throw FieldErrors.single("/enabled", FieldErrorCode.REQUIRED, "Required.");
+        }
+        return InvitationResponse.of(invitations.setPersonalLinks(WeddingId.of(weddingId), invitationId,
+                request.enabled()));
+    }
+
+    @PostMapping(path = "/{invitationId}/personal/{guestId}/link", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "revealPersonalInvitationLink", summary = "Copy one adult's personal link (D-106)",
+            description = "EDITOR or OWNER, as revealInvitationLink: issued now when never issued, decrypted on "
+                    + "demand, no-store, audited (LINK_REVEALED), at most 300 an hour per user (W5). Personal links "
+                    + "off → 409 conflict (code PERSONAL_LINKS_OFF); a child, an infant, a plus-one or an erased "
+                    + "member → 409 conflict (code NOT_ELIGIBLE).")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.WEDDING_NOT_PLANNING, ProblemType.INVITATION_REVOKED,
+            ProblemType.CONFLICT, ProblemType.RATE_LIMITED, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
+    ResponseEntity<InvitationLinkResponse> revealPersonalInvitationLink(@PathVariable UUID weddingId,
+                                                                        @PathVariable UUID invitationId,
+                                                                        @PathVariable UUID guestId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(InvitationLinkResponse.of(
+                personal.revealLink(WeddingId.of(weddingId), invitationId, guestId)));
+    }
+
+    @PostMapping(path = "/{invitationId}/personal/{guestId}/regenerate", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "regeneratePersonalInvitationLink",
+            summary = "Replace one adult's personal link with a new one (D-106)",
+            description = "As regenerateInvitationLink: the previous link stops at once (INV-6), a queued email is "
+                    + "cancelled, audited (LINK_REGENERATED); issues the first link when never issued. Removed for "
+                    + "good → 409 conflict (code ANONYMIZED); personal links off or not eligible → 409 conflict "
+                    + "(PERSONAL_LINKS_OFF, NOT_ELIGIBLE).")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.WEDDING_NOT_PLANNING, ProblemType.CONFLICT,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    PersonalInvitationResponse regeneratePersonalInvitationLink(@PathVariable UUID weddingId,
+                                                                @PathVariable UUID invitationId,
+                                                                @PathVariable UUID guestId) {
+        return PersonalInvitationResponse.of(personal.regenerate(WeddingId.of(weddingId), invitationId, guestId));
+    }
+
+    @PostMapping(path = "/{invitationId}/personal/{guestId}/revoke", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "revokePersonalInvitationLink", summary = "Revoke one adult's personal link (D-106)",
+            description = "As revokeInvitationLink: the link stops at once (INV-6), a queued email is cancelled, "
+                    + "audited (LINK_REVOKED). Also 200 when never issued or already revoked.")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND,
+            ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    PersonalInvitationResponse revokePersonalInvitationLink(@PathVariable UUID weddingId,
+                                                            @PathVariable UUID invitationId,
+                                                            @PathVariable UUID guestId) {
+        return PersonalInvitationResponse.of(personal.revoke(WeddingId.of(weddingId), invitationId, guestId));
     }
 
     // ---- helpers ------------------------------------------------------------------------------

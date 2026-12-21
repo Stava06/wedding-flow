@@ -32,6 +32,8 @@ const INVITATION: Invitation = {
   memberCount: 2,
   attendingCount: 1,
   anonymized: false,
+  personalLinks: false,
+  personalInvitations: [],
 };
 
 function member(id: string, firstName: string): HouseholdMemberDetail {
@@ -49,6 +51,9 @@ function member(id: string, firstName: string): HouseholdMemberDetail {
     origin: 'MANUAL',
     rsvp: null,
     tags: [],
+    plusOneAllowance: 0,
+    broughtByGuestId: null,
+    broughtByName: null,
     version: 1,
     createdAt: '2026-12-01T10:00:00Z',
     updatedAt: '2026-12-01T10:00:00Z',
