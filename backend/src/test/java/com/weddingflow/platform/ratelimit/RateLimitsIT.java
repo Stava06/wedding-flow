@@ -4,9 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.OptionalLong;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -17,7 +24,17 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import tools.jackson.databind.json.JsonMapper;
+
+import com.weddingflow.notification.EmailContentProvider;
+import com.weddingflow.notification.EmailKind;
+import com.weddingflow.notification.RenderOutcome;
+import com.weddingflow.notification.RenderRequest;
+import com.weddingflow.shared.TenantContext;
+import com.weddingflow.shared.WeddingId;
 
 import com.weddingflow.support.AbstractPostgresIT;
 import com.weddingflow.support.WeddingApi;
@@ -41,6 +58,15 @@ class RateLimitsIT extends AbstractPostgresIT {
 
     @Autowired
     RateLimiter limiter;
+
+    @Autowired
+    List<EmailContentProvider> providers;
+
+    @Autowired
+    TenantContext tenant;
+
+    @Autowired
+    PlatformTransactionManager transactions;
 
     WeddingApi api;
     User owner;
@@ -135,6 +161,65 @@ class RateLimitsIT extends AbstractPostgresIT {
                 .as("another user on another address").isEqualTo(404);
     }
 
+    /**
+     * U2 under concurrency: 30 simultaneous failing attempts from one user and address. Every
+     * attempt reserves its token atomically, so exactly 10 get the 404 and the rest 429.
+     */
+    @Test
+    void concurrentAcceptanceFailuresNeverExceedTheBudget() throws Exception {
+        User guesser = api.signIn("racer");
+        int attempts = 30;
+        CyclicBarrier start = new CyclicBarrier(attempts);
+        ExecutorService pool = Executors.newFixedThreadPool(attempts);
+        List<Integer> statuses = new ArrayList<>();
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < attempts; i++) {
+                String token = "C".repeat(41) + String.format("%02d", i);
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return accept(guesser, ip, token).status();
+                }));
+            }
+            for (Future<Integer> result : results) {
+                statuses.add(result.get());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(statuses).filteredOn(s -> s == 404).hasSize(10);
+        assertThat(statuses).filteredOn(s -> s == 429).hasSize(attempts - 10);
+    }
+
+    /** U2: a successful acceptance gives its reserved token back. */
+    @Test
+    void aSuccessfulAcceptanceCostsNoFailureToken() throws Exception {
+        User partner = api.signIn("partner");
+        Response invite = invite(path, partner.email());
+        assertThat(invite.status()).isEqualTo(201);
+        drain(RateLimit.U2, "user:" + partner.id(), 9);
+        assertThat(accept(partner, ip, inviteToken(invite.id())).status()).isEqualTo(200);
+        assertThat(limiter.peek(RateLimit.U2, "user:" + partner.id()).allowed()).as("still one left").isTrue();
+    }
+
+    /**
+     * U1: 600 requests per user, ten back per second, on every authenticated /api/v1/** request.
+     * The bucket refills while the test runs, so it is drained to empty right before each try.
+     */
+    @Test
+    void requestsPerUser() throws Exception {
+        User busy = api.signIn("busy");
+        Response refused = null;
+        for (int attempt = 0; attempt < 5 && (refused == null || refused.status() != 429); attempt++) {
+            while (limiter.tryConsume(RateLimit.U1, busy.id().toString()).allowed()) {
+                // drain
+            }
+            refused = api.get(busy, "/api/v1/users/me");
+        }
+        assertRateLimited(refused, 1);
+        assertThat(api.get(owner, "/api/v1/users/me").status()).as("another user").isEqualTo(200);
+    }
+
     /** L1: 20 login starts per IP. */
     @Test
     void loginStartsPerAddress() throws Exception {
@@ -203,5 +288,19 @@ class RateLimitsIT extends AbstractPostgresIT {
             r.setRemoteAddr(address);
             return r;
         })).andReturn().getResponse();
+    }
+
+    /** The invite's token, from its rendered email (as DocumentedStatusIT does). */
+    private String inviteToken(UUID invite) {
+        EmailContentProvider provider = providers.stream().filter(p -> p.kinds().contains(EmailKind.MEMBER_INVITE))
+                .findFirst().orElseThrow();
+        TransactionTemplate tx = new TransactionTemplate(transactions);
+        tx.setReadOnly(true);
+        RenderOutcome outcome = tenant.callAs(WeddingId.of(wedding), () -> tx.execute(status -> provider.render(
+                new RenderRequest(WeddingId.of(wedding), EmailKind.MEMBER_INVITE, invite, OptionalLong.empty(),
+                        Locale.ENGLISH))));
+        String text = ((RenderOutcome.Render) outcome).text();
+        int at = text.indexOf("/invite#") + "/invite#".length();
+        return text.substring(at, at + 43);
     }
 }

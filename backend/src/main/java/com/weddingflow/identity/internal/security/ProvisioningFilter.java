@@ -17,6 +17,9 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.weddingflow.identity.internal.app.UserProvisioning;
+import com.weddingflow.platform.ratelimit.RateLimit;
+import com.weddingflow.platform.ratelimit.RateLimiter;
+import com.weddingflow.platform.ratelimit.TokenBuckets.Decision;
 import com.weddingflow.platform.web.ProblemResponseWriter;
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.TenantContext;
@@ -28,16 +31,25 @@ import com.weddingflow.shared.UserId;
  * binds the user id as tenant context ({@code app.user_id}, LLD §8.2) for the rest of the request,
  * clearing it afterwards. This merges LLD §9.1's {@code tenantUserFilter} into the provisioning
  * filter, because only {@code identity} knows how the session maps to a user.
+ *
+ * <p>It also enforces U1 (API.md §A8): every {@code /api/v1/**} request of a signed-in user takes
+ * a token from the user's bucket (600, ten back per second, keyed by {@code app_user.id}); none
+ * left → 429 {@code rate-limited} with {@code Retry-After}, before the tenant is bound or any
+ * controller runs. Far above the SPA's polling (A-11); it stops a runaway client.
  */
 final class ProvisioningFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(ProvisioningFilter.class);
+    private static final String API = "/api/v1/";
 
     private final UserProvisioning provisioning;
     private final TenantContext tenantContext;
     private final ProblemResponseWriter problems;
+    private final RateLimiter limits;
 
-    ProvisioningFilter(UserProvisioning provisioning, TenantContext tenantContext, ProblemResponseWriter problems) {
+    ProvisioningFilter(UserProvisioning provisioning, TenantContext tenantContext, ProblemResponseWriter problems,
+                       RateLimiter limits) {
+        this.limits = limits;
         this.provisioning = provisioning;
         this.tenantContext = tenantContext;
         this.problems = problems;
@@ -65,6 +77,13 @@ final class ProvisioningFilter extends OncePerRequestFilter {
                 return;
             }
             session.setAttribute(SessionAttributes.USER_ID, userId.value().toString());
+        }
+        if (request.getRequestURI().startsWith(API)) {
+            Decision decision = limits.tryConsume(RateLimit.U1, userId.value().toString());
+            if (!decision.allowed()) {
+                problems.writeRateLimited(request, response, decision.retryAfterSeconds());
+                return;
+            }
         }
         tenantContext.bindUser(userId);
         try {

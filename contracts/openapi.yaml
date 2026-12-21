@@ -262,6 +262,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Sign-in required
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -279,6 +293,7 @@ paths:
       - wedding
       x-problem-types:
       - unauthenticated
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings:
@@ -329,6 +344,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -349,6 +378,7 @@ paths:
       - unauthenticated
       - forbidden
       - unsupported-media-type
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}:
@@ -380,6 +410,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -398,6 +442,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     patch:
@@ -458,6 +503,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -481,6 +540,7 @@ paths:
       - unsupported-media-type
       - stale-version
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/cancellation:
@@ -545,6 +605,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -569,6 +643,7 @@ paths:
       - stale-version
       - wedding-archived
       - wedding-not-planning
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/dashboard:
@@ -603,6 +678,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -622,6 +711,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/deletion:
@@ -675,6 +765,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -696,6 +800,7 @@ paths:
       - forbidden
       - not-found
       - unsupported-media-type
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/exports/guests.csv:
@@ -897,6 +1002,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -916,6 +1035,7 @@ paths:
       - validation-failed
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     post:
@@ -984,6 +1104,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1007,6 +1141,7 @@ paths:
       - unsupported-media-type
       - wedding-archived
       - conflict
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/guests/bulk-delete:
@@ -1068,6 +1203,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1090,6 +1239,7 @@ paths:
       - not-found
       - unsupported-media-type
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/guests/bulk-tag:
@@ -1151,6 +1301,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1173,6 +1337,7 @@ paths:
       - not-found
       - unsupported-media-type
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/guests/move:
@@ -1239,6 +1404,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1263,6 +1442,7 @@ paths:
       - stale-version
       - wedding-archived
       - conflict
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/guests/search:
@@ -1405,6 +1585,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1426,6 +1620,7 @@ paths:
       - forbidden
       - not-found
       - unsupported-media-type
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/guests/{guestId}:
@@ -1471,6 +1666,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1491,6 +1700,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     get:
@@ -1527,6 +1737,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1545,6 +1769,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     patch:
@@ -1614,6 +1839,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1639,6 +1878,7 @@ paths:
       - wedding-archived
       - capacity-exceeded
       - conflict
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/guests/{guestId}/erasure:
@@ -1684,6 +1924,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1703,6 +1957,7 @@ paths:
       - unauthenticated
       - forbidden
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/households:
@@ -1757,6 +2012,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1776,6 +2045,7 @@ paths:
       - validation-failed
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     post:
@@ -1844,6 +2114,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1866,6 +2150,7 @@ paths:
       - not-found
       - unsupported-media-type
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/households/search:
@@ -1940,6 +2225,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -1961,6 +2260,7 @@ paths:
       - forbidden
       - not-found
       - unsupported-media-type
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/households/{householdId}:
@@ -2006,6 +2306,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2026,6 +2340,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     get:
@@ -2063,6 +2378,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2081,6 +2410,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     patch:
@@ -2151,6 +2481,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2175,6 +2519,7 @@ paths:
       - stale-version
       - wedding-archived
       - conflict
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/imports:
@@ -2341,6 +2686,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Import can no longer be committed; Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2362,6 +2721,7 @@ paths:
       - not-found
       - import-not-committable
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     get:
@@ -2404,6 +2764,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2423,6 +2797,7 @@ paths:
       - unauthenticated
       - forbidden
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/imports/{importId}/commit:
@@ -2507,6 +2882,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Idempotency key already used
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2532,6 +2921,7 @@ paths:
       - import-not-committable
       - wedding-archived
       - idempotency-key-reused
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/imports/{importId}/rows:
@@ -2610,6 +3000,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Import can no longer be committed
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2631,6 +3035,7 @@ paths:
       - forbidden
       - not-found
       - import-not-committable
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/invitations:
@@ -2708,6 +3113,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2728,6 +3147,7 @@ paths:
       - validation-failed
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/invitations/search:
@@ -2823,6 +3243,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -2844,6 +3278,7 @@ paths:
       - forbidden
       - not-found
       - unsupported-media-type
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/invitations/send:
@@ -3004,6 +3439,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3022,6 +3471,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/invitations/{invitationId}/link:
@@ -3166,6 +3616,20 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only; Wedding is no longer in planning; Request
             conflicts with current state
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3188,6 +3652,7 @@ paths:
       - wedding-archived
       - wedding-not-planning
       - conflict
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/invitations/{invitationId}/revoke:
@@ -3240,6 +3705,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3260,6 +3739,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/invitations/{invitationId}/submissions:
@@ -3318,6 +3798,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3337,6 +3831,7 @@ paths:
       - validation-failed
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/meal-options:
@@ -3376,6 +3871,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3394,6 +3903,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     post:
@@ -3462,6 +3972,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3486,6 +4010,7 @@ paths:
       - wedding-archived
       - name-taken
       - conflict
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/meal-options/{mealOptionId}:
@@ -3531,6 +4056,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3551,6 +4090,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     patch:
@@ -3618,6 +4158,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3642,6 +4196,7 @@ paths:
       - stale-version
       - wedding-archived
       - name-taken
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/member-invites:
@@ -3681,6 +4236,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3700,6 +4269,7 @@ paths:
       - unauthenticated
       - forbidden
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     post:
@@ -3854,6 +4424,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3874,6 +4458,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/members:
@@ -3907,6 +4492,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3925,6 +4524,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/members/{userId}:
@@ -3971,6 +4571,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: A wedding needs an owner
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -3991,6 +4605,7 @@ paths:
       - forbidden
       - not-found
       - last-owner
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     patch:
@@ -4059,6 +4674,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4082,6 +4711,7 @@ paths:
       - unsupported-media-type
       - stale-version
       - last-owner
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/seating:
@@ -4114,6 +4744,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4133,6 +4777,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/seating/assignments:
@@ -4204,6 +4849,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4229,6 +4888,7 @@ paths:
       - guest-not-attending
       - capacity-exceeded
       - guest-already-seated
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/seating/assignments/{guestId}:
@@ -4274,6 +4934,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4294,6 +4968,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     put:
@@ -4362,6 +5037,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4387,6 +5076,7 @@ paths:
       - seat-changed
       - capacity-exceeded
       - guest-not-attending
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/seating/attention:
@@ -4420,6 +5110,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4439,6 +5143,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/seating/tables:
@@ -4507,6 +5212,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4530,6 +5249,7 @@ paths:
       - unsupported-media-type
       - wedding-archived
       - name-taken
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/seating/tables/{tableId}:
@@ -4575,6 +5295,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4595,6 +5329,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     patch:
@@ -4664,6 +5399,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4689,6 +5438,7 @@ paths:
       - wedding-archived
       - capacity-below-assigned
       - name-taken
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/tags:
@@ -4722,6 +5472,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4740,6 +5504,7 @@ paths:
       x-problem-types:
       - unauthenticated
       - not-found
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     post:
@@ -4807,6 +5572,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4830,6 +5609,7 @@ paths:
       - unsupported-media-type
       - wedding-archived
       - name-taken
+      - rate-limited
       - temporarily-unavailable
       - internal-error
   /api/v1/weddings/{weddingId}/tags/{tagId}:
@@ -4875,6 +5655,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4895,6 +5689,7 @@ paths:
       - forbidden
       - not-found
       - wedding-archived
+      - rate-limited
       - temporarily-unavailable
       - internal-error
     patch:
@@ -4962,6 +5757,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
           description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "500":
           content:
             application/problem+json:
@@ -4986,6 +5795,7 @@ paths:
       - stale-version
       - wedding-archived
       - name-taken
+      - rate-limited
       - temporarily-unavailable
       - internal-error
 components:
