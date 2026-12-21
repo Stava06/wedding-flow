@@ -86,13 +86,16 @@ class RsvpConfirmationEmailContent implements EmailContentProvider {
         String date = w.eventDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
                 .withLocale(hebrew ? Locale.forLanguageTag("he") : Locale.ENGLISH));
         String name = household.get().displayName();
+        boolean solo = household.get().solo();   // D-112: speak to the one person, never "household"
         StringBuilder text = new StringBuilder();
         StringBuilder html = new StringBuilder(hebrew ? "<div dir=\"rtl\" lang=\"he\">\n" : "");
         if (hebrew) {
-            text.append(name).append(" היקרים,\n\nתודה! אלה התשובות שלכם לחתונה של ").append(couple).append(" (")
-                    .append(date).append("):\n\n");
-            html.append("<p>").append(bdi(name)).append(" היקרים,</p>\n<p>תודה! אלה התשובות שלכם לחתונה של ")
-                    .append(bdi(couple)).append(" (").append(escape(date)).append("):</p>\n<ul>\n");
+            String yours = solo ? "תודה! אלה התשובות שלך לחתונה של " : "תודה! אלה התשובות שלכם לחתונה של ";
+            text.append(solo ? "שלום " + name + "," : name + " היקרים,").append("\n\n").append(yours).append(couple)
+                    .append(" (").append(date).append("):\n\n");
+            html.append(solo ? "<p>שלום " + bdi(name) + ",</p>\n" : "<p>" + bdi(name) + " היקרים,</p>\n")
+                    .append("<p>").append(yours).append(bdi(couple)).append(" (").append(escape(date))
+                    .append("):</p>\n<ul>\n");
         } else {
             text.append("Dear ").append(name).append(",\n\nThank you! These are your answers for the wedding of ")
                     .append(couple).append(" (").append(date).append("):\n\n");
@@ -118,7 +121,8 @@ class RsvpConfirmationEmailContent implements EmailContentProvider {
                 : "You can change your answers until the RSVP deadline through the link in your invitation.";
         text.append('\n').append(outro).append('\n');
         html.append("</ul>\n<p>").append(escape(outro)).append("</p>\n").append(hebrew ? "</div>\n" : "");
-        String subject = (hebrew ? "התשובות שלכם לחתונה של " : "Your RSVP for the wedding of ")
+        String subject = (hebrew ? (solo ? "התשובות שלך לחתונה של " : "התשובות שלכם לחתונה של ")
+                : "Your RSVP for the wedding of ")
                 + couple.replaceAll("[\\r\\n]+", " ");
         return new RenderOutcome.Render(subject, text.toString(), html.toString(),
                 weddings.guestReplyTo(request.weddingId()));   // A-09, D-85

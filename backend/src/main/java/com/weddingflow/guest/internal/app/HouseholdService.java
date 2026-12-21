@@ -112,7 +112,7 @@ public class HouseholdService {
     public HouseholdDetailView create(WeddingId wedding, HouseholdInput input, List<GuestInput> members) {
         WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
         FieldErrors errors = new FieldErrors();
-        HouseholdFields fields = fields(input, errors);
+        HouseholdFields fields = fields(soloName(input, members), errors);
         List<GuestFields> memberFields = new ArrayList<>();
         if (members.size() > MAX_NEW_MEMBERS) {
             errors.add("/guests", FieldErrorCode.TOO_MANY_ITEMS);
@@ -216,6 +216,21 @@ public class HouseholdService {
                         Optional.ofNullable(found.get(GuestId.of(r.id()))), !notes))
                 .toList();
         return new HouseholdDetailView(household, members);
+    }
+
+    /**
+     * D-112, "Add guest": a household created for exactly one guest without a display name (blank
+     * or absent) is named after that guest ({@link HouseholdFields#nameFor}). Otherwise the input
+     * is unchanged, and a missing name stays a {@code REQUIRED} error.
+     */
+    static HouseholdInput soloName(HouseholdInput input, List<GuestInput> members) {
+        boolean blank = input.displayName() == null || input.displayName().isBlank();
+        if (!blank || members.size() != 1 || members.getFirst() == null) {
+            return input;
+        }
+        GuestInput only = members.getFirst();
+        return new HouseholdInput(HouseholdFields.nameFor(only.firstName(), only.lastName()), input.contactEmail(),
+                input.contactPhone(), input.plusOneAllowance(), input.notes());
     }
 
     static HouseholdFields fields(HouseholdInput input, FieldErrors errors) {

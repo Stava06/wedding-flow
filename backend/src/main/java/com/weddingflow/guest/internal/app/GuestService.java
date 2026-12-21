@@ -25,7 +25,10 @@ import com.weddingflow.guest.GuestSeatRequirementChanged;
 import com.weddingflow.guest.internal.app.Views.GuestView;
 import com.weddingflow.guest.internal.domain.Guest;
 import com.weddingflow.guest.internal.domain.GuestFields;
+import com.weddingflow.guest.internal.domain.Household;
+import com.weddingflow.guest.internal.domain.HouseholdFields;
 import com.weddingflow.guest.internal.persistence.GuestRepository;
+import com.weddingflow.guest.internal.persistence.HouseholdRepository;
 import com.weddingflow.guest.internal.persistence.GuestSql;
 import com.weddingflow.guest.internal.persistence.GuestSql.GuestRow;
 import com.weddingflow.guest.internal.persistence.GuestSql.MoveCandidate;
@@ -57,18 +60,20 @@ public class GuestService {
     private final WeddingAccess access;
     private final GuestSql sql;
     private final GuestRepository guests;
+    private final HouseholdRepository households;
     private final GuestTagging tagging;
     private final HouseholdAnonymization anonymization;
     private final ApplicationEventPublisher events;
     private final GuestAudit audit;
     private final Clock clock;
 
-    GuestService(WeddingAccess access, GuestSql sql, GuestRepository guests, GuestTagging tagging,
-                 HouseholdAnonymization anonymization, ApplicationEventPublisher events, GuestAudit audit,
-                 Clock clock) {
+    GuestService(WeddingAccess access, GuestSql sql, GuestRepository guests, HouseholdRepository households,
+                 GuestTagging tagging, HouseholdAnonymization anonymization, ApplicationEventPublisher events,
+                 GuestAudit audit, Clock clock) {
         this.access = access;
         this.sql = sql;
         this.guests = guests;
+        this.households = households;
         this.tagging = tagging;
         this.anonymization = anonymization;
         this.events = events;
@@ -110,13 +115,18 @@ public class GuestService {
      * {@link GuestSeatRequirementChanged} when {@code needsSeat} changes (CONCURRENCY §13; the
      * seating listener arrives with slice 7.8). {@code tagIds} replaces the guest's tags; a tag
      * change moves the guest's version too.
+     * <p>
+     * D-112: L3 on the guest's household comes first (read unlocked, then re-checked under L4, as
+     * a deletion does), because a renamed solo guest renames the household too ({@link #followName}).
      */
     @RetryOnTransientDbError
     @Transactional
     public GuestView update(WeddingId wedding, GuestId id, UnaryOperator<GuestInput> patch, long version) {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
-        if (!sql.lockGuest(wedding.value(), id.value())) {                                  // L4
-            throw GuestProblems.notFound();
+        UUID household = sql.householdOf(wedding.value(), id.value()).orElseThrow(GuestProblems::notFound);
+        if (!sql.lockHousehold(wedding.value(), household)                                   // L3
+                || !sql.lockGuestInHousehold(wedding.value(), id.value(), household)) {      // L4
+            throw new ConcurrentMoveDetected();   // moved or deleted in between: the retry sees which
         }
         Guest guest = guests.findInWedding(wedding.value(), id.value()).orElseThrow(GuestProblems::notFound);
         GuestProblems.requireVersion(version, guest.version());
@@ -143,8 +153,32 @@ public class GuestService {
         }
         if (changed) {
             guests.saveAndFlush(guest);
+            followName(wedding, household, current, fields, now);
         }
         return view(wedding, id.value());
+    }
+
+    /**
+     * D-112: a solo guest's household carries the guest's name ({@link HouseholdFields#nameFor})
+     * until the couple names it otherwise or it gains a member. Derived, not stored: while this
+     * guest is the household's only member and the household's name is still the guest's previous
+     * automatic name, renaming the guest renames the household too. Under L3 (taken by
+     * {@link #update}) no member can be added, moved in or out, or erased meanwhile.
+     */
+    private void followName(WeddingId wedding, UUID householdId, GuestFields before, GuestFields after,
+                            Instant now) {
+        String previous = HouseholdFields.nameFor(before.firstName(), before.lastName());
+        String next = HouseholdFields.nameFor(after.firstName(), after.lastName());
+        if (previous == null || next == null || previous.equals(next)
+                || sql.members(wedding.value(), householdId).size() != 1) {
+            return;
+        }
+        Household household = households.findInWedding(wedding.value(), householdId)
+                .orElseThrow(GuestProblems::notFound);
+        if (!household.anonymized() && previous.equals(household.fields().displayName())
+                && household.update(household.fields().withDisplayName(next), now)) {
+            households.saveAndFlush(household);
+        }
     }
 
     /**

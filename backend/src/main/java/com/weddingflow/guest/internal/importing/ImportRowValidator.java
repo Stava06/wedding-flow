@@ -28,7 +28,10 @@ public final class ImportRowValidator {
     public record CellError(String column, String code) {
     }
 
-    /** A valid row: the household it names, the household fields it carries, and the guest. */
+    /**
+     * A valid row: the household it names ({@code null} for a solo guest, D-112), the household
+     * fields it carries, and the guest.
+     */
     public record ImportedGuest(int rowNo, String household, String householdEmail, String householdPhone,
                                 Integer plusOneAllowance, GuestFields guest, List<String> tags) {
     }
@@ -43,7 +46,9 @@ public final class ImportRowValidator {
 
     public static Validated validate(RawRow row) {
         FieldErrors errors = new FieldErrors();
-        String household = Fields.required(row.get("household"), "household", Fields.HOUSEHOLD_NAME_MAX, errors);
+        // D-112: an empty household makes the row a solo guest, in a household of its own.
+        String household = Fields.optional(row.get("household"), "household", Fields.HOUSEHOLD_NAME_MAX, false,
+                errors);
         String householdEmail = Fields.email(row.get("household_email"), "household_email", errors);
         String householdPhone = Fields.phone(row.get("household_phone"), "household_phone", errors);
         Integer allowance = allowance(row.get("plus_one_allowance"), errors);
