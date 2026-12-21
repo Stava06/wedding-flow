@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import { Button, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover } from 'react-aria-components';
 import type { SeatingGuest } from '../../api/generated/model';
 import { normalizeSearch } from '../../api/seating';
-import { rowButton } from '../../components/buttons';
+import { rowButton, secondaryButton } from '../../components/buttons';
 import { TextInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
 import { GuestChip, menuHeader, menuItem, popover, useTableChoice } from './GuestChip';
@@ -69,10 +69,11 @@ function SeatTogether({ householdName, members }: { householdName: string; membe
  */
 export function UnseatedPanel() {
   const { t, locale } = useI18n();
-  const { plan, canEdit, guestName, place } = useSeating();
+  const { plan, canEdit, guestName, place, openGroup } = useSeating();
   const headingId = useId();
   const [query, setQuery] = useState('');
   const [tagId, setTagId] = useState('');
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const { ref, dropProps, isDropTarget } = useGuestDrop<HTMLElement>((guestId) => {
     if (plan.guests.find((guest) => guest.guestId === guestId)?.tableId != null) place(guestId, null);
   }, !canEdit);
@@ -102,6 +103,10 @@ export function UnseatedPanel() {
   const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
   const groups = [...households].sort((a, b) => collator.compare(a[1].name, b[1].name));
   const filtered = needle !== '' || tagId !== '';
+  // Selected households that still have unseated guests (others were seated meanwhile).
+  const unseatedHouseholds = new Map(unseated.map((guest) => [guest.householdId, guest.householdName]));
+  const selected = [...picked].filter((id) => unseatedHouseholds.has(id)).map((id) => ({ id, name: unseatedHouseholds.get(id) ?? '' }));
+  const tagName = tags.find(([id]) => id === tagId)?.[1];
 
   return (
     <section
@@ -133,6 +138,36 @@ export function UnseatedPanel() {
           </select>
         </label>
       )}
+      {canEdit && tagName !== undefined && (
+        <Button
+          onPress={() => {
+            openGroup({ kind: 'tag', tag: { id: tagId, name: tagName } });
+          }}
+          className={`${secondaryButton} self-start`}
+        >
+          {t('seating.group.forTag', { tag: tagName })}
+        </Button>
+      )}
+      {canEdit && selected.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md bg-selected p-2">
+          <Button
+            onPress={() => {
+              openGroup({ kind: 'households', households: selected });
+            }}
+            className={secondaryButton}
+          >
+            {t('seating.group.forSelected', { count: selected.length })}
+          </Button>
+          <Button
+            onPress={() => {
+              setPicked(new Set());
+            }}
+            className={rowButton}
+          >
+            {t('seating.group.clearSelection')}
+          </Button>
+        </div>
+      )}
       {filtered && (
         <p className="text-sm text-fg-muted" aria-live="polite">
           {t('seating.unseated.shown', { count: shown.length })}
@@ -145,10 +180,38 @@ export function UnseatedPanel() {
           {groups.map(([householdId, { name, members }]) => (
             <li key={householdId} className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
+                {canEdit && (
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-accent"
+                    aria-label={t('seating.group.select', { household: name })}
+                    checked={picked.has(householdId)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setPicked((current) => {
+                        const next = new Set(current);
+                        if (checked) next.add(householdId);
+                        else next.delete(householdId);
+                        return next;
+                      });
+                    }}
+                  />
+                )}
                 <h3 className="min-w-0 flex-1 text-sm font-semibold">
                   <bdi>{name}</bdi>
                 </h3>
                 {canEdit && members.length > 1 && <SeatTogether householdName={name} members={members} />}
+                {canEdit && (
+                  <Button
+                    aria-label={t('seating.group.forHouseholdLabel', { household: name })}
+                    onPress={() => {
+                      openGroup({ kind: 'households', households: [{ id: householdId, name }] });
+                    }}
+                    className={rowButton}
+                  >
+                    {t('seating.group.forHousehold')}
+                  </Button>
+                )}
               </div>
               <ul className="flex flex-wrap gap-1" aria-label={t('seating.unseated.householdLabel', { household: name })}>
                 {members.map((guest) => (

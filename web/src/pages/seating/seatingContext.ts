@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { SeatingGuest, SeatingPlan, SeatingTable } from '../../api/generated/model';
+import type { GroupRequest } from './GroupTablesDialog';
 
 /** The drag type of a guest chip (React Aria `useDrag`/`useDrop`); the value is the guest id. */
 export const GUEST_DRAG_TYPE = 'application/x-weddingflow-guest';
@@ -9,7 +10,7 @@ export type ReleasePause = () => void;
 
 export interface SeatingContextValue {
   plan: SeatingPlan;
-  /** Tables sorted by name (the focus order, not the spatial one; ACCESSIBILITY_AND_I18N §2.7). */
+  /** Tables sorted by number (the focus order, not the spatial one; ACCESSIBILITY_AND_I18N §2.7, D-98). */
   tables: SeatingTable[];
   /** EDITOR+ on a writable wedding, at 768 px and wider (UX.md §6.10). */
   canEdit: boolean;
@@ -23,6 +24,8 @@ export interface SeatingContextValue {
    * release; components use {@link usePollingPause}, which also releases on unmount.
    */
   pause: () => ReleasePause;
+  /** Opens "New table for…" for households or a tag (D-96). */
+  openGroup: (request: GroupRequest) => void;
   /** Focus entered (`true`) or left a table card: the table whose remote changes are announced (UX.md §6.10). */
   trackFocus: (tableId: string, focused: boolean) => void;
 }
