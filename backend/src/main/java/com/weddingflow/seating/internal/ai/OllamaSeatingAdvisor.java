@@ -55,6 +55,12 @@ final class OllamaSeatingAdvisor implements SeatingAdvisor {
         return true;
     }
 
+    /** One attempt, no retry, bounded by the client's timeout. */
+    @Override
+    public java.time.Duration maxCallTime() {
+        return settings.timeout();
+    }
+
     @Override
     public AdvisorReply propose(AdvisorRequest request) {
         String body;

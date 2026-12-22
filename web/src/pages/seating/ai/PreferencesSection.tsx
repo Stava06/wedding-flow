@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useId, useMemo, useState } from 'react';
-import { Button } from 'react-aria-components';
+import { Button, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import {
   createSeatingPin,
   createSeatingRule,
@@ -14,13 +14,14 @@ import { ApiProblemError } from '../../../api/http/problem';
 import { usePersonName } from '../../../api/guests';
 import { INSTRUCTIONS_MAX, parseSubjectKey, PINS_MAX, RULES_MAX, subjectChoices, type SubjectChoice } from '../../../api/seatingAi';
 import { rowButton, secondaryButton } from '../../../components/buttons';
-import { RadioChoice, SearchableSelect, TextAreaInput, type Choice } from '../../../components/fields';
+import { TextAreaInput } from '../../../components/fields';
 import { FormDialog } from '../../../components/FormDialog';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { useAnnounce } from '../../../shell/LiveRegions';
 import { useActionError } from '../../../shell/useActionError';
 import { useCurrentWedding } from '../../../shell/WeddingContext';
 import { useTableLabels } from '../tableLabels';
+import { SubjectPicker, type PickerGroup } from './SubjectPicker';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
@@ -97,9 +98,16 @@ export function PreferencesSection({
   );
 }
 
-function subjectOptions(t: Translate, choices: readonly SubjectChoice[]): Choice[] {
-  return choices.map((choice) => ({ id: choice.id, label: t('seatingAi.subject.labelled', { name: choice.name, type: t(`seatingAi.subject.type.${choice.type}`) }) }));
+/** The pickers' groups (households, tags, guests), each without the subject picked in the other blank. */
+function subjectGroups(t: Translate, choices: readonly SubjectChoice[], exclude: string): PickerGroup[] {
+  return SUBJECT_TYPES.map((type) => ({
+    id: type,
+    heading: (count: number) => t(`seatingAi.pick.group.${type}`, { count }),
+    items: choices.filter((choice) => choice.type === type && choice.id !== exclude),
+  }));
 }
+
+const SUBJECT_TYPES = ['HOUSEHOLD', 'TAG', 'GUEST'] as const;
 
 function RulesList({ rules, choices, canEdit, refetch }: { rules: SeatingRule[]; choices: readonly SubjectChoice[]; canEdit: boolean; refetch: () => Promise<unknown> }) {
   const { t } = useI18n();
@@ -190,7 +198,6 @@ function AddRuleDialog({ choices, atLimit, onClose, onSaved }: { choices: readon
   const [b, setB] = useState('');
   const [errors, setErrors] = useState<{ a?: string; b?: string; form?: string }>({});
   const [pending, setPending] = useState(false);
-  const options = subjectOptions(t, choices);
   const name = (key: string) => choices.find((choice) => choice.id === key)?.name;
   const firstName = name(a);
   const secondName = name(b);
@@ -231,20 +238,55 @@ function AddRuleDialog({ choices, atLimit, onClose, onSaved }: { choices: readon
           });
       }}
     >
-      <SearchableSelect id="rule-a" label={t('seatingAi.rule.first')} value={a} onChange={setA} options={options} error={errors.a} help={t('seatingAi.pick.help')} required dir="auto" />
-      <RadioChoice
-        id="rule-kind"
-        label={t('seatingAi.rule.kind')}
+      <RadioGroup
         value={kind}
         onChange={(value) => {
           setKind(value === 'APART' ? 'APART' : 'TOGETHER');
         }}
-        choices={[
-          { id: 'TOGETHER', label: t('seatingAi.rule.kindTogether') },
-          { id: 'APART', label: t('seatingAi.rule.kindApart') },
-        ]}
+        className="flex flex-col gap-2"
+      >
+        <Label className="font-medium">{t('seatingAi.rule.kind')}</Label>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {(['TOGETHER', 'APART'] as const).map((value) => (
+            <RadioField
+              key={value}
+              value={value}
+              className="flex flex-col gap-1 rounded-md border-2 border-line-strong p-3 has-checked:border-accent has-checked:bg-selected"
+            >
+              <RadioButton className="group flex min-h-target-min cursor-default items-center gap-3 text-lg font-semibold">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-line-strong bg-canvas group-data-selected:border-accent"
+                >
+                  <span className="hidden size-2 rounded-full bg-accent group-data-selected:inline-block" />
+                </span>
+                {t(value === 'TOGETHER' ? 'seatingAi.rule.kindTogether' : 'seatingAi.rule.kindApart')}
+              </RadioButton>
+              <Text slot="description" className="ps-8 text-sm text-fg-muted">
+                {t(value === 'TOGETHER' ? 'seatingAi.rule.kindTogetherExample' : 'seatingAi.rule.kindApartExample')}
+              </Text>
+            </RadioField>
+          ))}
+        </div>
+      </RadioGroup>
+      <SubjectPicker
+        label={t('seatingAi.rule.first')}
+        help={t('seatingAi.pick.oneSubject')}
+        placeholder={t('seatingAi.pick.search')}
+        groups={subjectGroups(t, choices, b)}
+        value={a}
+        onChange={setA}
+        error={errors.a}
       />
-      <SearchableSelect id="rule-b" label={t('seatingAi.rule.second')} value={b} onChange={setB} options={options} error={errors.b} required dir="auto" />
+      <SubjectPicker
+        label={t(kind === 'TOGETHER' ? 'seatingAi.rule.secondTogether' : 'seatingAi.rule.secondApart')}
+        help={t('seatingAi.pick.oneSubject')}
+        placeholder={t('seatingAi.pick.search')}
+        groups={subjectGroups(t, choices, a)}
+        value={b}
+        onChange={setB}
+        error={errors.b}
+      />
       <Preview text={firstName !== undefined && secondName !== undefined ? ruleText(t, kind, firstName, secondName) : undefined} />
     </FormDialog>
   );
@@ -375,13 +417,14 @@ function AddPinDialog({
   const [place, setPlace] = useState('');
   const [errors, setErrors] = useState<{ subject?: string; place?: string; form?: string }>({});
   const [pending, setPending] = useState(false);
-  // Tables by number ("Table 3 · Family"), then the venue items ("Near: Dance floor").
-  const places: Choice[] = [
-    ...tables.map((table) => ({ id: `table:${table.id}`, label: labels.label(table) })),
-    ...plan.venueItems.map((item) => ({
-      id: `item:${item.id}`,
-      label: t('seatingAi.pin.nearOption', { item: item.label ?? t(`seating.venue.kind.${item.kind}`) }),
-    })),
+  // Tables by number ("Table 3 · Family"), then the venue items to sit near.
+  const places: PickerGroup[] = [
+    { id: 'tables', heading: (count: number) => t('seatingAi.pick.group.TABLE', { count }), items: tables.map((table) => ({ id: `table:${table.id}`, name: labels.label(table) })) },
+    {
+      id: 'items',
+      heading: (count: number) => t('seatingAi.pick.group.ITEM', { count }),
+      items: plan.venueItems.map((item) => ({ id: `item:${item.id}`, name: item.label ?? t(`seating.venue.kind.${item.kind}`) })),
+    },
   ];
   const who = choices.find((choice) => choice.id === subject)?.name;
   const table = tables.find((candidate) => `table:${candidate.id}` === place);
@@ -424,18 +467,24 @@ function AddPinDialog({
           });
       }}
     >
-      <SearchableSelect
-        id="pin-subject"
+      <SubjectPicker
         label={t('seatingAi.pin.subject')}
+        help={t('seatingAi.pick.oneSubject')}
+        placeholder={t('seatingAi.pick.search')}
+        groups={subjectGroups(t, choices, '')}
         value={subject}
         onChange={setSubject}
-        options={subjectOptions(t, choices)}
         error={errors.subject}
-        help={t('seatingAi.pick.help')}
-        required
-        dir="auto"
       />
-      <SearchableSelect id="pin-place" label={t('seatingAi.pin.place')} value={place} onChange={setPlace} options={places} error={errors.place} required dir="auto" />
+      <SubjectPicker
+        label={t('seatingAi.pin.place')}
+        help={t('seatingAi.pin.placeHelp')}
+        placeholder={t('seatingAi.pin.placeSearch')}
+        groups={places}
+        value={place}
+        onChange={setPlace}
+        error={errors.place}
+      />
       <Preview text={preview} />
     </FormDialog>
   );

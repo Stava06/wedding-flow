@@ -264,7 +264,8 @@ final class GuestDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID mealOptionId,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid") UUID tableId,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
-                    description = "The table's effective name (D-97)") String tableName,
+                    description = "The table's effective name (D-97); null when it is named by its number only "
+                            + "(the SPA shows \"Table <number>\" in the user's language)") String tableName,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, format = "int32",
                     description = "The table's number (D-98)") Integer tableNumber,
             @Schema(requiredMode = RequiredMode.REQUIRED,

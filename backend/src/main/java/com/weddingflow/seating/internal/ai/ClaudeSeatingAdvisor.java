@@ -1,7 +1,15 @@
 package com.weddingflow.seating.internal.ai;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,6 +48,10 @@ import tools.jackson.databind.json.JsonMapper;
  *       {@code fallbacks: "default"}, so a refusal by a safety classifier is re-run on the
  *       recommended model instead of failing the suggestion.</li>
  * </ul>
+ * <b>Wall-clock bound.</b> The SDK's {@code timeout} bounds each attempt's reads, not a stream that
+ * keeps trickling data. The whole call (every retry included) therefore runs on its own virtual
+ * thread under a deadline, {@code timeout × (max-retries + 1)}: past it the stream is closed and the
+ * suggestion fails as AI_UNAVAILABLE, before {@code stale-after} would drop the answer (#84 review).
  * {@code stop_reason} is checked before any content is read: {@code refusal} → AI_REFUSED,
  * {@code max_tokens} or a full context window → AI_INCOMPLETE. Every API error (after the SDK's
  * own retries) → AI_UNAVAILABLE. Logs carry the suggestion's counts and token usage only: never
@@ -52,11 +64,20 @@ final class ClaudeSeatingAdvisor implements SeatingAdvisor {
     private final AnthropicClient client;
     private final SeatingAiProperties properties;
     private final JsonMapper json;
+    private final Duration deadline;
+    private final ExecutorService calls = Executors.newVirtualThreadPerTaskExecutor();
 
-    ClaudeSeatingAdvisor(AnthropicClient client, SeatingAiProperties properties, JsonMapper json) {
+    /** @param deadline the wall-clock bound of one {@link #propose} call, retries included */
+    ClaudeSeatingAdvisor(AnthropicClient client, SeatingAiProperties properties, JsonMapper json, Duration deadline) {
         this.client = client;
         this.properties = properties;
         this.json = json;
+        this.deadline = deadline;
+    }
+
+    @Override
+    public Duration maxCallTime() {
+        return deadline;
     }
 
     @Override
@@ -67,19 +88,7 @@ final class ClaudeSeatingAdvisor implements SeatingAdvisor {
     @Override
     public AdvisorReply propose(AdvisorRequest request) {
         MessageCreateParams params = params(request, properties);
-        BetaMessage message;
-        try (StreamResponse<BetaRawMessageStreamEvent> stream = client.beta().messages().createStreaming(params)) {
-            BetaMessageAccumulator accumulator = BetaMessageAccumulator.create();
-            stream.stream().forEach(accumulator::accumulate);
-            message = accumulator.message();
-        } catch (AnthropicServiceException e) {
-            log.warn("seating suggestion: Claude API error status={} type={}", e.statusCode(),
-                    e.type().map(Object::toString).orElse("unknown"));
-            throw new AdvisorException(AdvisorFailure.AI_UNAVAILABLE, AdvisorReply.Usage.NONE);
-        } catch (AnthropicException e) {
-            log.warn("seating suggestion: Claude API call failed: {}", e.getClass().getSimpleName());
-            throw new AdvisorException(AdvisorFailure.AI_UNAVAILABLE, AdvisorReply.Usage.NONE);
-        }
+        BetaMessage message = streamWithin(params);
         AdvisorReply.Usage usage = usage(message);
         BetaStopReason stop = message.stopReason().orElse(null);
         if (BetaStopReason.REFUSAL.equals(stop)) {
@@ -91,6 +100,46 @@ final class ClaudeSeatingAdvisor implements SeatingAdvisor {
         StringBuilder text = new StringBuilder();
         message.content().forEach(block -> block.text().ifPresent(t -> text.append(t.text())));
         return ReplyJson.parse(text.toString(), usage, json);
+    }
+
+    /** The streamed call on its own thread, abandoned (and its stream closed) at the deadline. */
+    private BetaMessage streamWithin(MessageCreateParams params) {
+        AtomicReference<StreamResponse<BetaRawMessageStreamEvent>> open = new AtomicReference<>();
+        CompletableFuture<BetaMessage> call = CompletableFuture.supplyAsync(() -> {
+            try (StreamResponse<BetaRawMessageStreamEvent> stream = client.beta().messages().createStreaming(params)) {
+                open.set(stream);
+                BetaMessageAccumulator accumulator = BetaMessageAccumulator.create();
+                stream.stream().forEach(accumulator::accumulate);
+                return accumulator.message();
+            }
+        }, calls);
+        try {
+            return call.get(deadline.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            call.cancel(true);
+            StreamResponse<BetaRawMessageStreamEvent> stream = open.get();
+            if (stream != null) {
+                calls.execute(stream::close);           // never block the run on a stuck connection
+            }
+            log.warn("seating suggestion: Claude API call ran past its {} s deadline", deadline.toSeconds());
+            throw new AdvisorException(AdvisorFailure.AI_UNAVAILABLE, AdvisorReply.Usage.NONE);
+        } catch (InterruptedException e) {
+            call.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new AdvisorException(AdvisorFailure.AI_UNAVAILABLE, AdvisorReply.Usage.NONE);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof AnthropicServiceException service) {
+                log.warn("seating suggestion: Claude API error status={} type={}", service.statusCode(),
+                        service.type().map(Object::toString).orElse("unknown"));
+            } else if (e.getCause() instanceof AnthropicException) {
+                log.warn("seating suggestion: Claude API call failed: {}", e.getCause().getClass().getSimpleName());
+            } else if (e.getCause() instanceof RuntimeException unexpected) {
+                throw unexpected;                       // the runner records INTERNAL_ERROR
+            } else {
+                throw new IllegalStateException(e.getCause());
+            }
+            throw new AdvisorException(AdvisorFailure.AI_UNAVAILABLE, AdvisorReply.Usage.NONE);
+        }
     }
 
     /** The Messages request; package-visible so a unit test can check every setting without a call. */

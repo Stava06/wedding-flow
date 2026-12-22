@@ -16,9 +16,10 @@ import { useI18n } from '../../../i18n/I18nProvider';
 import { useAnnounce } from '../../../shell/LiveRegions';
 import { useActionError } from '../../../shell/useActionError';
 import { useCurrentWedding } from '../../../shell/WeddingContext';
+import type { SeatingCommand } from '../history';
 
 /** What the page shows next to a draft that could not be applied or was applied. */
-export type Outcome = { kind: 'applied'; result: AppliedSeatingSuggestion } | { kind: 'outdated' } | { kind: 'gone' };
+export type Outcome = { kind: 'applied'; result: AppliedSeatingSuggestion; command?: SeatingCommand | undefined } | { kind: 'outdated' } | { kind: 'gone' };
 
 /** The guided flow's steps (UX.md §6.10a): 1 preferences (optional), 2 create a draft, 3 review and apply. */
 export type Step = 1 | 2 | 3;

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -35,9 +36,11 @@ import com.weddingflow.platform.ratelimit.RateLimit;
 import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.tx.ConcurrentMoveDetected;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
+import com.weddingflow.seating.internal.ai.NoteText;
 import com.weddingflow.seating.internal.ai.SeatingAdvisor;
 import com.weddingflow.seating.internal.ai.SeatingAiProperties;
 import com.weddingflow.seating.internal.domain.FamilySeating;
+import com.weddingflow.seating.internal.domain.FloorSpots;
 import com.weddingflow.seating.internal.domain.SeatingTable;
 import com.weddingflow.seating.internal.domain.TableFields;
 import com.weddingflow.seating.internal.domain.TableNames;
@@ -127,14 +130,18 @@ public class SeatingSuggestionService {
      *
      * @param tableNumbers     every table's number: the plan's, then the draft's added ones (D-115)
      * @param addedTableNames  the added tables' automatic names (D-97), from the draft's guests there
+     * @param text             the AI's stored text (notes, summary) for the couple, its references
+     *                         resolved to names and table numbers ({@link NoteText}), capped
      */
     public record SuggestionView(SuggestionRow row, Status status, String errorCode, Optional<SuggestionDraft> draft,
                                  Map<UUID, Integer> tableNumbers, Map<UUID, UUID> currentTables,
-                                 boolean planChanged, Map<UUID, TableNames.Name> addedTableNames) {
+                                 boolean planChanged, Map<UUID, TableNames.Name> addedTableNames,
+                                 java.util.function.BiFunction<String, Integer, String> text) {
 
         public SuggestionView(SuggestionRow row, Status status, String errorCode, Optional<SuggestionDraft> draft,
                               Map<UUID, Integer> tableNumbers, Map<UUID, UUID> currentTables, boolean planChanged) {
-            this(row, status, errorCode, draft, tableNumbers, currentTables, planChanged, Map.of());
+            this(row, status, errorCode, draft, tableNumbers, currentTables, planChanged, Map.of(),
+                    (stored, max) -> NoteText.resolve(stored, kind -> id -> null, max));
         }
     }
 
@@ -150,10 +157,23 @@ public class SeatingSuggestionService {
      */
     public record ApplyResult(UUID suggestionId, int seated, int unseated, List<SeatingChecker.Unplaced> skipped,
                               boolean planChanged, List<AddedTableResult> addedTables, List<TableRow> removedTables,
-                              List<SuggestionDraft.CapacityChange> capacityChanges) {
+                              List<RaisedCapacity> capacityChanges, List<SeatChange> seatChanges) {
     }
 
-    public record AddedTableResult(UUID tableId, int number, int capacity) {
+    /** A table the apply created, where it was placed (D-99: a cell taken meanwhile moves it). */
+    public record AddedTableResult(UUID tableId, int number, int capacity, com.weddingflow.seating.internal.domain.TableShape shape,
+                                   int posX, int posY) {
+    }
+
+    /**
+     * A raised capacity; {@code version} is the table's version after the raise, empty for a table the
+     * apply created (D-110: the undo lowers it back with that version).
+     */
+    public record RaisedCapacity(UUID tableId, int from, int to, Optional<Long> version) {
+    }
+
+    /** A seat the apply changed: seated ({@code from} null), moved, or unseated ({@code to} null). */
+    public record SeatChange(UUID guestId, UUID fromTableId, UUID toTableId) {
     }
 
     public boolean available() {
@@ -221,8 +241,7 @@ public class SeatingSuggestionService {
     }
 
     private Optional<SuggestionRow> active(WeddingId wedding) {
-        return suggestions.suggestions(wedding.value(), LIST_LIMIT).stream()
-                .filter(r -> r.status() == Status.PENDING || r.status() == Status.RUNNING).findFirst();
+        return suggestions.activeSuggestion(wedding.value());
     }
 
     private static DomainProblem inProgress(SuggestionRow running) {
@@ -254,7 +273,42 @@ public class SeatingSuggestionService {
         boolean changed = row.status() == Status.READY
                 && !SuggestionModels.revision(tables, seats).equals(row.baseRevision());
         return new SuggestionView(row, row.status(), row.errorCode(), Optional.of(draft), numbers, current, changed,
-                addedNames(wedding, draft));
+                addedNames(wedding, draft), names(wedding, row, draft, numbers));
+    }
+
+    /**
+     * The resolver of the AI's stored text (owner, 2026-12-22: the notes were unreadable): each
+     * guest reference reads as the guest's name, each household as its name, each table as its
+     * number now ("Table 4"; an added table's draft number). Names are read here, for the couple,
+     * and never stored in the draft or sent to the AI (D-102).
+     */
+    private java.util.function.BiFunction<String, Integer, String> names(WeddingId wedding, SuggestionRow row,
+                                                                         SuggestionDraft draft,
+                                                                         Map<UUID, Integer> numbers) {
+        List<String> texts = new ArrayList<>();
+        texts.add(row.summary());
+        draft.tableNotes().forEach(n -> texts.add(n.note()));
+        draft.unplaced().forEach(u -> texts.add(u.note()));
+        Set<GuestId> guestIds = new LinkedHashSet<>();
+        Set<HouseholdId> householdIds = new LinkedHashSet<>();
+        for (String text : texts) {
+            NoteText.ids(text, NoteText.Kind.GUEST).forEach(g -> guestIds.add(GuestId.of(g)));
+            NoteText.ids(text, NoteText.Kind.HOUSEHOLD).forEach(h -> householdIds.add(HouseholdId.of(h)));
+        }
+        Map<UUID, String> guestNames = new HashMap<>();
+        if (!guestIds.isEmpty()) {
+            guests.seatingGuests(wedding, guestIds).forEach((id, g) -> guestNames.put(id.value(),
+                    g.lastName().map(last -> g.firstName() + " " + last).orElse(g.firstName())));
+        }
+        Map<UUID, String> householdNames = new HashMap<>();
+        if (!householdIds.isEmpty()) {
+            guests.householdNames(wedding, householdIds).forEach((id, name) -> householdNames.put(id.value(), name));
+        }
+        return (stored, max) -> NoteText.resolve(stored, kind -> switch (kind) {
+            case GUEST -> guestNames::get;
+            case HOUSEHOLD -> householdNames::get;
+            case TABLE -> id -> numbers.containsKey(id) ? "Table " + numbers.get(id) : null;
+        }, max);
     }
 
     /** D-115, D-97: the added tables' automatic names from the draft's guests at them (computed, never stored). */
@@ -343,7 +397,9 @@ public class SeatingSuggestionService {
                 continue;
             }
             AssignmentRow seat = seatOf.get(r.guest().value());
-            if (seat == null || (startOver && !seat.needsAttention())) {
+            // D-111: a lone infant moves only where the draft puts it (with its family; withFamilies checks).
+            if (seat == null || (startOver && !seat.needsAttention())
+                    || (startOver && SuggestionModels.loneInfant(seat) && proposed.containsKey(seat.guestId()))) {
                 movable.put(r.guest().value(), r.needsSeat());
             }
         }
@@ -353,8 +409,9 @@ public class SeatingSuggestionService {
         fixedGuests.removeAll(details.keySet());
         Map<GuestId, SeatingGuest> all = new LinkedHashMap<>(details);
         all.putAll(guests.seatingGuests(wedding, fixedGuests));
-        List<SeatingModel.Table> slots = slotsFor(draft, tables);
-        SeatingModel model = SuggestionModels.build(tables, sql.venueItems(wedding.value()), all, movable, fixed,
+        List<SeatingSql.VenueItemRow> items = sql.venueItems(wedding.value());
+        List<SeatingModel.Table> slots = slotsFor(draft, tables, items);
+        SeatingModel model = SuggestionModels.build(tables, items, all, movable, fixed,
                 suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots);
         Map<UUID, Integer> capacities = new LinkedHashMap<>();
         draft.capacityChanges().forEach(c -> capacities.put(c.tableId(), c.to()));
@@ -363,11 +420,14 @@ public class SeatingSuggestionService {
         SeatingChecker.Outcome outcome = withFamilies(wedding, model, SeatingChecker.validate(model, proposal), fixed,
                 all);
 
-        suggestions.deleteAssignments(wedding.value(), unseat);                                    // L7
+        // A lone infant the family rule kept out of the draft keeps its flagged seat (D-111), not none.
+        List<UUID> unseatNow = unseat.stream().filter(g -> outcome.placed().containsKey(g)
+                || !SuggestionModels.loneInfant(seatOf.get(g))).toList();
+        suggestions.deleteAssignments(wedding.value(), unseatNow);                                 // L7
         // D-115: the table changes, under the L6 locks of every table taken above (CONCURRENCY §4d).
         List<TableRow> removedTables = tables.stream().filter(t -> outcome.removed().contains(t.id())).toList();
         if (suggestions.deleteEmptyTables(wedding.value(), outcome.removed()) != removedTables.size()) {
-            throw new IllegalStateException("a table to remove wasn't empty under its lock");
+            throw new ConcurrentMoveDetected();     // can't happen under L6; retried, never a 500 (#100 review)
         }
         List<AddedTableResult> added = new ArrayList<>();
         List<SeatingTable> created = new ArrayList<>();
@@ -375,16 +435,19 @@ public class SeatingSuggestionService {
             int capacity = outcome.capacityOf(model, slot.id());
             created.add(SeatingTable.create(slot.id(), wedding.value(), plan.id(), slot.number(),
                     new TableFields(null, capacity, slot.shape(), slot.x(), slot.y(), false, 0), now));
-            added.add(new AddedTableResult(slot.id(), slot.number(), capacity));
+            added.add(new AddedTableResult(slot.id(), slot.number(), capacity, slot.shape(), slot.x(), slot.y()));
         }
         tableRepository.saveAllAndFlush(created);                                                  // new L6 rows
-        List<SuggestionDraft.CapacityChange> raised = new ArrayList<>();
+        List<RaisedCapacity> raised = new ArrayList<>();
         for (SeatingChecker.CapacityChange c : outcome.raised()) {
-            raised.add(new SuggestionDraft.CapacityChange(c.table(), c.from(), c.to(), c.reason()));
-            if (model.table(c.table()) != null
-                    && suggestions.raiseCapacity(wedding.value(), c.table(), c.from(), c.to(), now) == 0) {
-                throw new IllegalStateException("a capacity changed under its lock");
+            Optional<Long> version = Optional.empty();
+            if (model.table(c.table()) != null) {
+                version = suggestions.raiseCapacity(wedding.value(), c.table(), c.from(), c.to(), now);
+                if (version.isEmpty()) {
+                    throw new ConcurrentMoveDetected(); // can't happen under L6; retried, never a 500 (#100 review)
+                }
             }
+            raised.add(new RaisedCapacity(c.table(), c.from(), c.to(), version));
         }
         for (Map.Entry<UUID, UUID> seat : outcome.placed().entrySet()) {
             try {
@@ -401,26 +464,49 @@ public class SeatingSuggestionService {
         if (suggestions.markApplied(wedding.value(), id, ctx.userId().value(), now) == 0) {
             throw notReady(row.status());
         }
-        int unseated = (int) unseat.stream().filter(g -> !outcome.placed().containsKey(g)).count();
+        Set<UUID> keptInPlace = new HashSet<>(unseat);
+        keptInPlace.removeAll(unseatNow);
+        List<SeatingChecker.Unplaced> skipped = outcome.unplaced().stream()
+                .filter(u -> !keptInPlace.contains(u.guest())).toList();
+        int unseated = (int) unseatNow.stream().filter(g -> !outcome.placed().containsKey(g)).count();
         audit.record(new AuditEntry(Optional.of(wedding), new Actor.User(ctx.userId()),
                 AuditAction.SEATING_SUGGESTION_APPLIED, Optional.of(new TargetRef("SEATING_SUGGESTION", id)),
                 new AuditDetails(Map.of("planId", plan.id()), Map.of("seated", outcome.placed().size(),
-                        "skipped", outcome.unplaced().size(), "unseated", unseated,
+                        "skipped", skipped.size(), "unseated", unseated,
                         "tablesAdded", added.size(), "tablesRemoved", removedTables.size(),
                         "capacitiesRaised", raised.size()))));
-        return new ApplyResult(id, outcome.placed().size(), unseated, outcome.unplaced(), changed, added,
-                removedTables, raised);
+        List<SeatChange> seatChanges = new ArrayList<>();
+        for (UUID guest : unseatNow) {
+            UUID to = outcome.placed().get(guest);
+            UUID from = seatOf.get(guest).tableId();
+            if (!from.equals(to)) {
+                seatChanges.add(new SeatChange(guest, from, to));
+            }
+        }
+        outcome.placed().forEach((guest, to) -> {
+            if (!seatOf.containsKey(guest)) {
+                seatChanges.add(new SeatChange(guest, null, to));
+            }
+        });
+        return new ApplyResult(id, outcome.placed().size(), unseated, skipped, changed, added,
+                removedTables, raised, seatChanges);
     }
 
     /**
-     * D-115: the draft's added tables as the slots apply may open, under L5a: each keeps its number
-     * unless a table took it meanwhile (then the smallest free one), and no more of them than the
-     * venue's table limit leaves room for now ({@link TableService#MAX_TABLES}); the rest are left
-     * out, so their guests are skipped ({@code TABLE_GONE}).
+     * D-115: the draft's added tables as the slots apply may open, under L5a and every table's L6:
+     * each keeps its number unless a table took it meanwhile (then the smallest free one, D-98), and
+     * its floor-map cell unless a table or venue item covers it now (then the next free cell, D-99;
+     * #100 review), and no more of them than the venue's table limit leaves room for now
+     * ({@link TableService#MAX_TABLES}); the rest are left out, so their guests are skipped
+     * ({@code TABLE_GONE}).
      */
-    private static List<SeatingModel.Table> slotsFor(SuggestionDraft draft, List<TableRow> tables) {
+    static List<SeatingModel.Table> slotsFor(SuggestionDraft draft, List<TableRow> tables,
+                                             List<SeatingSql.VenueItemRow> items) {
         int room = Math.max(0, TableService.MAX_TABLES - tables.size());
         Set<Integer> used = new HashSet<>(tables.stream().map(TableRow::number).toList());
+        List<FloorSpots.Box> occupied = new ArrayList<>();
+        tables.forEach(t -> occupied.add(FloorSpots.Box.table(t.posX(), t.posY())));
+        items.forEach(i -> occupied.add(new FloorSpots.Box(i.posX(), i.posY(), i.width(), i.height(), i.rotation())));
         List<SeatingModel.Table> out = new ArrayList<>();
         for (SuggestionDraft.AddedTable t : draft.addedTables()) {
             if (out.size() >= room) {
@@ -428,7 +514,15 @@ public class SeatingSuggestionService {
             }
             int number = used.contains(t.number()) ? TableNumbers.free(used, 1).getFirst() : t.number();
             used.add(number);
-            out.add(new SeatingModel.Table(t.id(), number, t.capacity(), t.shape(), t.posX(), t.posY(), false));
+            FloorSpots.Box cell = FloorSpots.Box.table(t.posX(), t.posY());
+            if (!FloorSpots.isFree(occupied, cell)) {
+                List<FloorSpots.Spot> spot = FloorSpots.free(occupied, 1);
+                if (!spot.isEmpty()) {
+                    cell = FloorSpots.Box.table(spot.getFirst().x(), spot.getFirst().y());
+                }
+            }
+            occupied.add(cell);
+            out.add(new SeatingModel.Table(t.id(), number, t.capacity(), t.shape(), cell.x(), cell.y(), false));
         }
         return out;
     }

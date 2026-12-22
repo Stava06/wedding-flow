@@ -328,7 +328,7 @@ describe('seating follow-ups', () => {
   it('does not list a declined guest as unseated after "Unseat" in needs attention', async () => {
     const user = userEvent.setup();
     current = twoTables([guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T2 })], [DAN]);
-    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2 };
+    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2, tableNameSource: 'NUMBER', tableNameGroups: [] };
     api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
     // The unassign stays pending: the optimistic plan (Dan without a table) is what's on screen.
     api.routes.set(`DELETE ${BASE}/seating/assignments/${DAN}`, () => new Promise<Response>(() => undefined));
@@ -345,7 +345,7 @@ describe('seating follow-ups', () => {
     const user = userEvent.setup();
     const ruth = guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family');
     current = twoTables([ruth, guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T2 })], [DAN]);
-    let flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2 };
+    let flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2, tableNameSource: 'NUMBER', tableNameGroups: [] };
     api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
     api.routes.set(`POST ${BASE}/seating/assignments`, () => json({ guestId: RUTH, tableId: T4, tableNumber: 4, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201));
     const { queryClient } = renderApp(PAGE);
@@ -368,7 +368,7 @@ describe('seating follow-ups', () => {
     current = twoTables([ruth, baby], [DAN]);
     const seat = current.tables[0]?.assignments[0];
     if (seat !== undefined) seat.attentionReason = 'INFANT_WITHOUT_FAMILY';
-    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Noa', lastName: 'Levi' }, reason: 'INFANT_WITHOUT_FAMILY', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2 };
+    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Noa', lastName: 'Levi' }, reason: 'INFANT_WITHOUT_FAMILY', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2, tableNameSource: 'NUMBER', tableNameGroups: [] };
     api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
     let moved: unknown = null;
     api.routes.set(`PUT ${BASE}/seating/assignments/${DAN}`, ({ init }) => {
@@ -390,7 +390,7 @@ describe('seating follow-ups', () => {
   it('offers no move when the infant\'s family is not seated elsewhere', async () => {
     const baby = guest(DAN, 'Noa', 'Levi', 'h1', 'The Levi family', { ageGroup: 'INFANT', needsSeat: false, tableId: T2 });
     current = twoTables([guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T4 }), baby], [DAN]);
-    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Noa', lastName: 'Levi' }, reason: 'INFANT_WITHOUT_FAMILY', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2 };
+    const flag: AttentionItem = { guestId: DAN, guestName: { firstName: 'Noa', lastName: 'Levi' }, reason: 'INFANT_WITHOUT_FAMILY', since: '2027-06-05T09:00:00Z', tableId: T2, tableName: 'Table 2', tableNumber: 2, tableNameSource: 'NUMBER', tableNameGroups: [] };
     api.routes.set(`GET ${BASE}/seating/attention`, () => json([flag]));
     renderApp(PAGE);
     const section = await screen.findByRole('region', { name: /Needs attention/ });

@@ -4,10 +4,12 @@
 // aria-current); rule and pin CRUD with their conflicts, the instructions with the privacy hint and
 // a stale save, create → poll → ready → apply with skipped seats, a failed run, a START_OVER apply
 // refused as outdated, discard, the daily limit, the AI-off state, the read-only view, and no
-// "ready" announcement for a past draft opened during a run.
+// "ready" announcement for a past draft opened during a run; the D-115 table changes (added tables
+// with no plan table at all, removed and enlarged ones, the map, the confirm text) and the undo of
+// an apply, on the page and through the seating page's shared history.
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SeatingGuest, SeatingPlan, SeatingPreferences, SeatingSuggestion, SeatingTable } from '../api/generated/model';
 import { api, callsTo, json, problem, WEDDING_ID, WEDDING_PATH, weddingDetail } from './api';
 import { renderApp } from './renderApp';
@@ -89,12 +91,15 @@ async function openPreferences(user: ReturnType<typeof userEvent.setup>) {
   return step;
 }
 
-/** Picks an option in one of the subject or place comboboxes. */
-async function pick(user: ReturnType<typeof userEvent.setup>, scope: HTMLElement, label: RegExp, option: string) {
-  const box = within(scope).getByRole('combobox', { name: label });
+/** Picks an option in one blank of a rule or table-choice dialog: search, then the option in its group. */
+async function pick(user: ReturnType<typeof userEvent.setup>, scope: HTMLElement, label: string, option: string) {
+  const blank = within(scope).getByRole('group', { name: label });
+  const box = within(blank).getByRole('searchbox');
   await user.clear(box);
   await user.type(box, option.slice(0, 3));
-  await user.click(await screen.findByRole('option', { name: isolated(option) }));
+  await user.click(within(blank).getByRole('option', { name: isolated(option) }));
+  // The pick becomes a chip with "Change", which takes focus.
+  expect(within(scope).getByRole('group', { name: label })).toHaveTextContent(isolated(option));
 }
 
 describe('the toolbar entry (owner: "I dont see any option for AI assistent yet")', () => {
@@ -152,8 +157,20 @@ describe('preferences (D-104)', () => {
     await openPreferences(user);
     await user.click(await screen.findByRole('button', { name: 'Add rule' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a rule' });
-    await pick(user, dialog, /^Keep/, 'The Levi family (household)');
-    await pick(user, dialog, /^And/, 'Avi Cohen (guest)');
+    // A sentence filled in from the top: together or apart, who, with whom (one each).
+    expect(within(dialog).getByRole('radio', { name: 'Keep together' })).toBeChecked();
+    expect(within(dialog).getByText('For example, a couple, or best friends.')).toBeInTheDocument();
+    const who = within(dialog).getByRole('group', { name: 'Who' });
+    const list = within(who).getByRole('listbox');
+    expect(within(list).getByText('Households (2)')).toBeInTheDocument();
+    expect(within(list).getByText('Guests (3)')).toBeInTheDocument();
+    expect(within(list).queryByText(/\(guest\)|\(household\)/)).toBeNull();
+    await user.type(within(who).getByRole('searchbox'), 'levi');
+    expect(within(list).getByText('Households (1)')).toBeInTheDocument();
+    expect(within(list).getByText('Guests (2)')).toBeInTheDocument();
+    await user.click(within(list).getByRole('option', { name: isolated('The Levi family') }));
+    expect(within(dialog).getByRole('button', { name: isolated('Change The Levi family') })).toHaveFocus();
+    await pick(user, dialog, 'With whom', 'Avi Cohen');
     expect(within(dialog).getByText(isolated('Keep The Levi family and Avi Cohen together'))).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Add rule' }));
     await waitFor(() => {
@@ -168,20 +185,28 @@ describe('preferences (D-104)', () => {
     expect(callsTo(`DELETE ${BASE}/seating/rules/${RULE}`)).toBe(1);
   });
 
-  it('explains an existing rule and the same subject twice, without a request for the latter', async () => {
+  it('asks for both blanks, never offers the same subject twice, changes a pick, and explains an existing rule', async () => {
     const user = userEvent.setup();
     api.routes.set(`POST ${BASE}/seating/rules`, () => problem(409, 'SEATING_RULE_EXISTS'));
     renderApp(PAGE);
     await openPreferences(user);
     await user.click(await screen.findByRole('button', { name: 'Add rule' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a rule' });
-    await user.click(within(dialog).getByRole('radio', { name: 'Apart' }));
-    await pick(user, dialog, /^Keep/, 'Ruth Levi (guest)');
-    await pick(user, dialog, /^And/, 'Ruth Levi (guest)');
+    // Nothing picked: each blank says so, and nothing is sent.
     await user.click(within(dialog).getByRole('button', { name: 'Add rule' }));
-    expect(await within(dialog).findByText('Pick two different guests or groups.')).toBeInTheDocument();
+    expect(within(within(dialog).getByRole('group', { name: 'Who' })).getByText('Choose one from the list.')).toBeInTheDocument();
     expect(callsTo(`POST ${BASE}/seating/rules`)).toBe(0);
-    await pick(user, dialog, /^And/, 'Dan Levi (guest)');
+    await user.click(within(dialog).getByRole('radio', { name: 'Keep apart' }));
+    await pick(user, dialog, 'Who', 'Ruth Levi');
+    // The second blank (now "Away from whom") doesn't offer the guest picked in the first.
+    const second = within(dialog).getByRole('group', { name: 'Away from whom' });
+    expect(within(second).queryByRole('option', { name: isolated('Ruth Levi') })).toBeNull();
+    await pick(user, dialog, 'Away from whom', 'Dan Levi');
+    expect(within(dialog).getByText(isolated('Keep Ruth Levi and Dan Levi apart'))).toBeInTheDocument();
+    // "Change" empties the blank again and puts focus in its search field.
+    await user.click(within(dialog).getByRole('button', { name: isolated('Change Dan Levi') }));
+    expect(within(within(dialog).getByRole('group', { name: 'Away from whom' })).getByRole('searchbox')).toHaveFocus();
+    await pick(user, dialog, 'Away from whom', 'Dan Levi');
     await user.click(within(dialog).getByRole('button', { name: 'Add rule' }));
     expect(await within(dialog).findByText('These two already have a rule.')).toBeInTheDocument();
   });
@@ -211,8 +236,10 @@ describe('preferences (D-104)', () => {
     expect(await screen.findByText('Its guest or group was deleted, so this does nothing.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add table choice' }));
     const dialog = await screen.findByRole('dialog', { name: 'Choose where someone sits' });
-    await pick(user, dialog, /^Seat/, 'Ruth Levi (guest)');
-    await pick(user, dialog, /^At a table/, 'Table 1');
+    await pick(user, dialog, 'Who', 'Ruth Levi');
+    const where = within(dialog).getByRole('group', { name: 'Where' });
+    expect(within(where).getByText('Tables (2)')).toBeInTheDocument();
+    await pick(user, dialog, 'Where', 'Table 1');
     expect(within(dialog).getByText(isolated('Seat Ruth Levi at Table 1'))).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
     await waitFor(() => {
@@ -292,7 +319,7 @@ describe('suggest, review and apply (D-103)', () => {
         }),
       );
     });
-    api.routes.set(`POST ${BASE}/seating/suggestions/${S1}/apply`, () => json({ suggestionId: S1, seated: 1, unseated: 0, skipped: [{ guestId: DAN, reason: 'NO_ROOM' }], planChanged: true, addedTables: [], removedTables: [], capacityChanges: [] }));
+    api.routes.set(`POST ${BASE}/seating/suggestions/${S1}/apply`, () => json({ suggestionId: S1, seated: 1, unseated: 0, skipped: [{ guestId: DAN, reason: 'NO_ROOM' }], planChanged: true, addedTables: [], removedTables: [], capacityChanges: [], seatChanges: [{ guestId: RUTH, fromTableId: null, toTableId: T1 }] }));
     const { router } = renderApp(PAGE);
     expect(await screen.findByRole('radio', { name: 'Fill empty seats' })).toBeChecked();
     expect(screen.getByRole('heading', { name: /Create a draft/ }).closest('li')).toHaveAttribute('aria-current', 'step');
@@ -474,5 +501,187 @@ describe('the guided steps (D-114)', () => {
     };
     renderApp(PAGE);
     expect(await screen.findByText('1 rule · 1 table choice · other wishes written')).toBeInTheDocument();
+  });
+});
+
+describe('table changes in the draft (D-115)', () => {
+  const NOA = '0190a1b2-0000-7000-8000-0000000000b4';
+  const N1 = '0190a1b2-0000-7000-8000-0000000000e1';
+  const showMaps = () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  };
+  const added = (tableId: string, number: number, capacity = 10) => ({
+    tableId,
+    number,
+    name: `Table ${String(number)}`,
+    nameSource: 'NUMBER' as const,
+    nameGroups: [],
+    capacity,
+    shape: 'ROUND' as const,
+    posX: (number - 1) * 200,
+    posY: 0,
+  });
+
+  it('seats everyone at added tables when the plan has none (owner: "it didnt created anything")', async () => {
+    showMaps();
+    const user = userEvent.setup();
+    // The owner's case: no table at all, 18 attending guests, a START_OVER draft on 4 new tables.
+    const people = Array.from({ length: 18 }, (_, index) => {
+      const id = `0190a1b2-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`;
+      return guest(id, `Guest${String(index)}`, 'Test', `h-${String(index % 6)}`, `House ${String(index % 6)}`);
+    });
+    const ids = ['0190a1b2-0000-7000-8000-0000000000f1', '0190a1b2-0000-7000-8000-0000000000f2', '0190a1b2-0000-7000-8000-0000000000f3', '0190a1b2-0000-7000-8000-0000000000f4'];
+    api.routes.set(`GET ${BASE}/seating`, () => json({ ...seatingPlan(), tables: [], guests: people }));
+    api.routes.set(`GET ${BASE}/seating/suggestions/${S1}`, () =>
+      json(
+        suggestion({
+          mode: 'START_OVER',
+          summary: 'Four tables for everyone.',
+          assignments: people.map((person, index) => ({ guestId: person.guestId, tableId: ids[Math.floor(index / 5)] ?? '', tableNumber: Math.floor(index / 5) + 1, currentTableId: null })),
+          tableNotes: [{ tableId: ids[0] ?? '', tableNumber: 1, note: 'Guest0 Test and House 0 at Table 1.' }],
+          addedTables: ids.map((id, index) => added(id, index + 1)),
+        }),
+      ),
+    );
+    renderApp(`${PAGE}?suggestion=${S1}`);
+    const draft = await screen.findByRole('region', { name: /Review and apply/ });
+    await waitFor(() => {
+      expect(draft).toHaveTextContent('Seats 18 of 18 guests');
+    });
+    expect(draft).toHaveTextContent(isolated('“Start over” · 18 newly seated · 0 moves · adds 4 tables'));
+    const one = within(draft).getByRole('region', { name: isolated('Table 1, new table') });
+    expect(one).toHaveTextContent('New');
+    expect(one).toHaveTextContent('+5 new');
+    expect(within(one).getByText(isolated('Guest0 Test'), { selector: 'bdi' }).closest('li')).toHaveAttribute('data-change', 'new');
+    expect(one).toHaveTextContent('Guest0 Test and House 0 at Table 1.');
+    expect(within(draft).getByRole('region', { name: isolated('Table 4, new table') })).toHaveTextContent('+3 new');
+    expect(within(draft).getByText('A table the draft adds')).toBeInTheDocument();
+    // The floor map draws the four new tables, each marked in text.
+    await user.click(within(draft).getByRole('button', { name: 'Show on the floor map' }));
+    const map = within(draft).getByRole('region', { name: 'Floor map of the draft' });
+    expect(map.querySelectorAll('[data-mark="new"]')).toHaveLength(4);
+    expect(map).toHaveTextContent(isolated('Table 1, 5 of 10 seats taken (New)'));
+  });
+
+  it('lists removed and enlarged tables, states them before applying, and undoes the apply', async () => {
+    showMaps();
+    const user = userEvent.setup();
+    const base = seatingPlan();
+    const planNow: SeatingPlan = { ...base, guests: [...base.guests, guest(NOA, 'Noa', 'Peretz', 'h-peretz', 'The Peretz family')] };
+    api.routes.set(`GET ${BASE}/seating`, () => json(planNow));
+    api.routes.set(`GET ${BASE}/seating/suggestions/${S1}`, () =>
+      json(
+        suggestion({
+          mode: 'START_OVER',
+          assignments: [
+            { guestId: RUTH, tableId: T2, tableNumber: 2, currentTableId: null },
+            { guestId: DAN, tableId: T2, tableNumber: 2, currentTableId: null },
+            { guestId: AVI, tableId: T2, tableNumber: 2, currentTableId: T2 },
+            { guestId: NOA, tableId: N1, tableNumber: 3, currentTableId: null },
+          ],
+          tableNotes: [],
+          addedTables: [added(N1, 3, 8)],
+          removedTableIds: [T1],
+          capacityChanges: [{ tableId: T2, tableNumber: 2, from: 10, to: 12, reason: 'HOUSEHOLD_TOGETHER' }],
+        }),
+      ),
+    );
+    api.routes.set(`POST ${BASE}/seating/suggestions/${S1}/apply`, () =>
+      json({
+        suggestionId: S1,
+        seated: 3,
+        unseated: 0,
+        skipped: [],
+        planChanged: true,
+        addedTables: [{ tableId: N1, number: 3, capacity: 8, shape: 'ROUND', posX: 400, posY: 0 }],
+        removedTables: [{ id: T1, number: 1, capacity: 10, shape: 'ROUND', posX: 0, posY: 0, rotation: 0, groupTagId: null, groupIndex: null }],
+        capacityChanges: [{ tableId: T2, from: 10, to: 12, version: 2 }],
+        seatChanges: [
+          { guestId: RUTH, fromTableId: null, toTableId: T2 },
+          { guestId: DAN, fromTableId: null, toTableId: T2 },
+          { guestId: NOA, fromTableId: null, toTableId: N1 },
+        ],
+      }),
+    );
+    renderApp(`${PAGE}?suggestion=${S1}`);
+    const draft = await screen.findByRole('region', { name: /Review and apply/ });
+    await waitFor(() => {
+      expect(draft).toHaveTextContent(isolated('“Start over” · 3 newly seated · 0 moves · adds 1 table · removes 1 table · enlarges 1 table'));
+    });
+    expect(within(draft).getByRole('region', { name: isolated('Table 3, new table') })).toHaveTextContent(isolated('Noa Peretz'));
+    const two = within(draft).getByRole('region', { name: isolated('Table 2') });
+    expect(two).toHaveTextContent(isolated('10 → 12 seats'));
+    expect(two).toHaveTextContent('More seats so a family can sit together');
+    expect(within(draft).getByRole('heading', { name: 'The table this draft removes' })).toBeInTheDocument();
+    expect(within(draft).getByLabelText(isolated('Table 1, will be removed'))).toHaveTextContent('Will be removed');
+    expect(within(draft).queryByRole('region', { name: isolated('Table 1') })).toBeNull();
+    for (const legend of ['A table the draft adds', "Will be removed (it's empty)", 'Gets more seats']) expect(within(draft).getByText(legend)).toBeInTheDocument();
+    expect(draft).toHaveTextContent('Applying adds and removes these tables');
+    await user.click(within(draft).getByRole('button', { name: 'Show on the floor map' }));
+    const map = within(draft).getByRole('region', { name: 'Floor map of the draft' });
+    expect([...map.querySelectorAll('[data-mark]')].map((node) => node.getAttribute('data-mark')).sort()).toEqual(['enlarged', 'new', 'removed']);
+
+    await user.click(within(draft).getByRole('button', { name: 'Apply draft' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Replace the current seating?' });
+    expect(confirm).toHaveTextContent(isolated('Adds 1 table: Table 3.'));
+    expect(confirm).toHaveTextContent(isolated('Removes 1 empty table: Table 1.'));
+    expect(confirm).toHaveTextContent(isolated('Gives more seats to Table 2 (10 → 12).'));
+    expect(confirm).toHaveTextContent('You can undo it afterwards.');
+    await user.click(within(confirm).getByRole('button', { name: 'Apply draft' }));
+    expect(await screen.findByText(isolated('3 guests seated. 1 table added. 1 table removed. 1 table enlarged.'), { selector: 'p' })).toBeInTheDocument();
+
+    // Undo: unseat what the apply wrote, delete the new table, put the removed one back, lower the raise.
+    const order: string[] = [];
+    for (const guestId of [RUTH, DAN, NOA]) {
+      api.routes.set(`DELETE ${BASE}/seating/assignments/${guestId}`, () => {
+        order.push('unassign');
+        return new Response(null, { status: 204 });
+      });
+    }
+    let deleted: unknown;
+    api.routes.set(`POST ${BASE}/seating/tables/bulk-delete`, ({ init }) => {
+      order.push('bulk-delete');
+      deleted = bodyOf(init).tableIds;
+      return new Response(null, { status: 204 });
+    });
+    let restored: Record<string, unknown> | undefined;
+    api.routes.set(`POST ${BASE}/seating/restore`, ({ init }) => {
+      order.push('restore');
+      restored = bodyOf(init);
+      return json({ tables: [table(T1, 1)], tableIds: [{ ref: T1, id: T1 }], seatedGuestIds: [], skipped: [], renumbered: [], coupleTableDropped: false });
+    });
+    let patched: Record<string, unknown> | undefined;
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T2}`, ({ init }) => {
+      order.push('patch');
+      patched = bodyOf(init);
+      return json(table(T2, 2, { version: 3 }));
+    });
+    await user.click(screen.getByRole('button', { name: 'Undo this apply' }));
+    expect(await screen.findByText('The apply was undone. The seating and the tables are back as they were.', { selector: 'p' })).toBeInTheDocument();
+    expect(order).toEqual(['unassign', 'unassign', 'unassign', 'bulk-delete', 'restore', 'patch']);
+    const unassigned = api.fetch.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([input]) => (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url));
+    expect(unassigned).toEqual([
+      expect.stringContaining(`/assignments/${RUTH}?fromTableId=${T2}`),
+      expect.stringContaining(`/assignments/${DAN}?fromTableId=${T2}`),
+      expect.stringContaining(`/assignments/${NOA}?fromTableId=${N1}`),
+    ]);
+    expect(deleted).toEqual([N1]);
+    expect(restored).toEqual({ tables: [{ id: T1, number: 1, name: null, capacity: 10, shape: 'ROUND', posX: 0, posY: 0, rotation: 0, coupleTable: false, groupTagId: null, groupIndex: null }], assignments: [] });
+    // The apply's own version of the raised table (2), not a stale one.
+    expect(patched).toEqual({ capacity: 10, version: 2 });
+    expect(screen.queryByRole('button', { name: 'Undo this apply' })).toBeNull();
+  }, 10_000);
+
+  it('makes the apply one step of the seating page\'s history, so Back undoes it there', async () => {
+    const user = userEvent.setup();
+    api.routes.set(`GET ${BASE}/seating/suggestions/${S1}`, () => json(suggestion()));
+    api.routes.set(`POST ${BASE}/seating/suggestions/${S1}/apply`, () =>
+      json({ suggestionId: S1, seated: 1, unseated: 0, skipped: [], planChanged: true, addedTables: [], removedTables: [], capacityChanges: [], seatChanges: [{ guestId: RUTH, fromTableId: null, toTableId: T1 }] }),
+    );
+    renderApp(`${PAGE}?suggestion=${S1}`);
+    await user.click(await screen.findByRole('button', { name: 'Apply draft' }));
+    expect(await screen.findByRole('button', { name: 'Undo this apply' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Go to the seating plan' }));
+    expect(await screen.findByRole('button', { name: 'Back (undo: apply the AI draft)' })).toBeEnabled();
   });
 });

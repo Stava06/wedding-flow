@@ -3,6 +3,7 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { topLevelNavigation } from '../api/session';
 import { intlErrorsInTests } from '../i18n/I18nProvider';
+import { resetSeatingHistories } from '../pages/seating/historyStore';
 import { api, installMockApi } from './api';
 
 beforeEach(() => {
@@ -13,6 +14,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // The seating undo history lives across pages (historyStore.ts); a test never sees another's steps.
+  resetSeatingHistories();
   localStorage.clear();
   sessionStorage.clear();
   document.documentElement.removeAttribute('data-theme');
