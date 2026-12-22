@@ -73,7 +73,7 @@ test('the landing page fits a phone in both languages', async ({ page, bff }) =>
   await expectNoHorizontalOverflow(page);
 });
 
-test('the phone menu opens, says its state, and closes on Escape and on a row', async ({ page, bff }) => {
+test('the phone menu opens, says its state, keeps Tab out of the page behind it, and closes on Escape and on a row', async ({ page, bff }) => {
   bff.signedIn = false;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
@@ -83,9 +83,16 @@ test('the phone menu opens, says its state, and closes on Escape and on a row', 
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const sheet = page.locator('#landing-menu');
   await expect(sheet.getByRole('link', { name: 'Create your wedding' })).toBeVisible();
+  // The page behind the full-screen sheet is inert: Tab only ever lands in the header or the sheet.
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement?.closest('header') !== null || document.activeElement === document.body)).toBe(true);
+  }
   await page.keyboard.press('Escape');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(sheet).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await expect(page.locator('main')).toHaveJSProperty('inert', false);
 
   await toggle.click();
   await sheet.getByRole('link', { name: 'Seating' }).click();

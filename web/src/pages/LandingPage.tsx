@@ -436,19 +436,31 @@ function collageSets(shots: Shots, t: ReturnType<typeof useI18n>['t']) {
 /**
  * The fixed header: the name on the left line, four section words in the middle, Sign in and the main
  * action on the right line. Under 1024px a menu button opens a full-screen sheet (any tap on a row
- * closes it); under 640px the main action moves into the sheet.
+ * closes it); under 640px the main action moves into the sheet. While the sheet is open, the page
+ * behind it is `inert` (Tab stays in the header and the sheet), and Escape closes it and puts focus
+ * back on the menu button.
  */
 function LandingNav() {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const header = useRef<HTMLElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      toggle.current?.focus();
     };
     window.addEventListener('keydown', onKey);
+    // The content the full-screen sheet covers: the header's siblings that aren't inert already.
+    const behind = Array.from(header.current?.parentElement?.children ?? []).filter(
+      (element): element is HTMLElement => element instanceof HTMLElement && element !== header.current && !element.inert,
+    );
+    for (const element of behind) element.inert = true;
     return () => {
       window.removeEventListener('keydown', onKey);
+      for (const element of behind) element.inert = false;
     };
   }, [open]);
   const close = () => {
@@ -456,7 +468,7 @@ function LandingNav() {
   };
 
   return (
-    <header className="nav">
+    <header ref={header} className="nav">
       <div className="wrap">
         <SkipLink />
         <a className="nav__brand" href={`#${MAIN_ID}`}>
@@ -482,6 +494,7 @@ function LandingNav() {
             {t('landing.create')}
           </a>
           <button
+            ref={toggle}
             type="button"
             className="nav__toggle"
             aria-expanded={open}
