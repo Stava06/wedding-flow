@@ -20,7 +20,8 @@
     "check:csp": "node scripts/check-csp.mjs",
     "check:csp:browser": "node scripts/check-csp-browser.mjs",
     "test:e2e": "playwright test -c e2e/playwright.config.ts",
-    "test:stack": "playwright test -c e2e-stack/playwright.config.ts"
+    "test:stack": "playwright test -c e2e-stack/playwright.config.ts",
+    "seed:demo": "node scripts/seed-demo.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",
