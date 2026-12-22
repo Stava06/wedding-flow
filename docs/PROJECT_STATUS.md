@@ -110,7 +110,7 @@ Open PRs waiting for the owner's merge (each has a `## Verdict: READY TO MERGE` 
 Done since: forwarded headers trusted only from Caddy's fixed address (PR #40); the Actuator management port (D-65, PR #37); readiness includes the database while liveness doesn't (PR #73, the orchestrator's call on the open readiness question); the bulk-send `LINK_UNREADABLE` skip and the export's RSVP columns (PR #73); rate limits W1–W5, U1, U2, L1, L2 and the PR #60 hardening (PR #74, PR #75; P2 serves valid links from a throttled address, AT-04 amended).
 
 ## Recent decisions
-See D-01…D-118 and D-121 in [OPEN_QUESTIONS](OPEN_QUESTIONS.md#resolved); D-95…D-99 are decided and merged (PR #77). Index of D-100…D-118 (2026-12-21; details in the OPEN_QUESTIONS rows):
+See D-01…D-118, D-120 and D-121 in [OPEN_QUESTIONS](OPEN_QUESTIONS.md#resolved); D-95…D-99 are decided and merged (PR #77). Index of D-100…D-118 (2026-12-21; details in the OPEN_QUESTIONS rows):
 - D-100: a guest moved to another household keeps the RSVP answer (amends D-27; PR #79).
 - D-101…D-104: the AI seating suggestion: AI + rule checker (D-101), IDs only, no names (D-102), a draft the couple applies (D-103), together/apart rules, pins and free-text instructions (D-104) (PR #84).
 - D-105 and D-107 have no rows. D-107 is cited in the docs for tables over capacity after late attendees (the designed `FIX_WARNINGS` mode, SEAT-23).
