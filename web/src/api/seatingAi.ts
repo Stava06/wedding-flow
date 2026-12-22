@@ -152,6 +152,18 @@ export interface DraftPreview {
 }
 
 /** An added table (D-115) as the seating page's `SeatingTable`, before it exists. */
+/**
+ * D-120: a plan table as the draft would leave it named. An automatic name (D-97) is computed by the
+ * server from the seats after the apply (`tableNames`), so the review never shows a table under the
+ * name of the guests who are leaving it; a name the couple typed stays as is.
+ */
+function afterName(table: SeatingTable, suggestion: SeatingSuggestion): SeatingTable {
+  if (table.nameSource === 'CUSTOM') return table;
+  const after = suggestion.tableNames.find((entry) => entry.tableId === table.id);
+  if (after === undefined) return table;
+  return { ...table, name: after.name, nameSource: after.nameSource, nameGroups: after.nameGroups };
+}
+
 function addedTable(added: SeatingSuggestionAddedTable): SeatingTable {
   return {
     id: added.tableId,
@@ -195,7 +207,7 @@ export function draftPreview(plan: SeatingPlan, tables: readonly SeatingTable[],
   const raises = new Map(suggestion.capacityChanges.map((change) => [change.tableId, { from: change.from, to: change.to, reason: change.reason }]));
   const removedIds = new Set(suggestion.removedTableIds);
   const all: { table: SeatingTable; change: DraftTableChange }[] = [
-    ...tables.map((table) => ({ table, change: removedIds.has(table.id) ? ('removed' as const) : ('kept' as const) })),
+    ...tables.map((table) => ({ table: removedIds.has(table.id) ? table : afterName(table, suggestion), change: removedIds.has(table.id) ? ('removed' as const) : ('kept' as const) })),
     ...suggestion.addedTables.map((added) => ({ table: addedTable(added), change: 'added' as const })),
   ];
   let newSeats = 0;

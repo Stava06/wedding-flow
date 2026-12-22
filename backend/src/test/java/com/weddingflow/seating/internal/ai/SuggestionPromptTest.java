@@ -259,6 +259,27 @@ class SuggestionPromptTest {
     }
 
     @Test
+    void a_new_table_s_shape_maps_back_and_an_unknown_shape_or_alias_is_ignored() {
+        UUID s1 = UUID.randomUUID();
+        UUID s2 = UUID.randomUUID();
+        SuggestionPrompt prompt = SuggestionPrompt.build(modelWithSlots(s1, s2), SuggestionMode.START_OVER,
+                Map.of(tag, "School friends"), null, json);
+        AdvisorReply reply = ReplyJson.parse("""
+                {"assignments":[],"unplaced":[],"tableNotes":[],"summary":"s",
+                 "newTables":[{"table":"N1","shape":"RECT"},{"table":"N2","shape":"OVAL"},{"table":"N9","shape":"RECT"}],
+                 "removeTables":[],"capacityChanges":[]}
+                """, AdvisorReply.Usage.NONE, json);
+
+        SuggestionPrompt.Mapped mapped = prompt.map(reply);
+
+        assertThat(reply.newTables()).containsExactly("N1", "N2", "N9");
+        assertThat(mapped.newTables()).containsExactly(s1, s2);
+        assertThat(mapped.shapes()).containsExactly(entry(s1, TableShape.RECT));
+        assertThat(prompt.request().systemPrompt()).contains("RECT", "sized to fit",
+                "never claim a shape, a size or a seat your answer doesn't set");
+    }
+
+    @Test
     void ai_text_is_cleaned_and_capped() {
         SuggestionPrompt prompt = prompt();
 
@@ -278,7 +299,8 @@ class SuggestionPromptTest {
                 .containsExactly("assignments", "capacityChanges", "newTables", "removeTables", "summary",
                         "tableNotes", "unplaced");
         String text = json.writeValueAsString(schema);
-        assertThat(text.split("\"additionalProperties\":false", -1)).hasSize(6);   // root + 4 item objects
+        assertThat(text.split("\"additionalProperties\":false", -1)).hasSize(7);   // root + 5 item objects
+        assertThat(text).contains("\"enum\":[\"ROUND\",\"RECT\"]");                 // D-120 (c): a new table's shape
     }
 
     @Test

@@ -170,8 +170,10 @@ final class SuggestionDtos {
     }
 
     @Schema(name = "SeatingSuggestionAddedTable",
-            description = "D-115: a table the draft adds, at the plan's default size unless raised (then also in "
-                    + "capacityChanges); automatically named. Its tableId becomes the real table's id on apply")
+            description = "D-115: a table the draft adds, automatically named; D-120: sized to fit its guests (the "
+                    + "smallest step of 5 that holds them, at least 5, never above the plan's default size unless "
+                    + "raised, then also in capacityChanges) and shaped as the AI set it (ROUND unless the couple "
+                    + "asked otherwise). Its tableId becomes the real table's id on apply")
     record AddedTableResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "The number it gets on apply, unless "
@@ -181,10 +183,23 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, allowableValues = {"GROUPS", "NUMBER"}) String nameSource,
             @Schema(requiredMode = RequiredMode.REQUIRED) List<String> nameGroups,
             @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30",
-                    description = "Seats after any raise") int capacity,
+                    description = "Its final size, after any raise") int capacity,
             @Schema(requiredMode = RequiredMode.REQUIRED) TableShape shape,
             @Schema(requiredMode = RequiredMode.REQUIRED) int posX,
             @Schema(requiredMode = RequiredMode.REQUIRED) int posY) {
+    }
+
+    @Schema(name = "SeatingSuggestionTableName",
+            description = "D-120: a table's name as the draft would leave it: an automatic name (D-97) computed "
+                    + "from the seats after the apply, the same way a table read computes it; a custom name as typed")
+    record TableNameResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "A plan table the draft keeps, or an added one")
+            UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String name,
+            @Schema(requiredMode = RequiredMode.REQUIRED) TableNames.Source nameSource,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Group labels in display order when nameSource is GROUPS, else empty")
+            List<String> nameGroups) {
     }
 
     @Schema(name = "SeatingSuggestionCapacityChange",
@@ -229,6 +244,9 @@ final class SuggestionDtos {
             List<UUID> removedTableIds,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-115: capacities the draft raises")
             List<CapacityChangeResponse> capacityChanges,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-120: every table's name after the "
+                    + "apply (the plan's tables the draft keeps and the added ones)")
+            List<TableNameResponse> tableNames,
             @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant finishedAt,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant appliedAt) {
@@ -252,7 +270,7 @@ final class SuggestionDtos {
             }
             List<AddedTableResponse> added = draft == null ? List.of() : draft.addedTables().stream()
                     .map(t -> {
-                        TableNames.Name name = v.addedTableNames().getOrDefault(t.id(),
+                        TableNames.Name name = v.tableNames().getOrDefault(t.id(),
                                 new TableNames.Name("Table " + t.number(), TableNames.Source.NUMBER, List.of()));
                         return new AddedTableResponse(t.id(), t.number(), name.display(), name.source().name(),
                                 name.groups(), raisedTo.getOrDefault(t.id(), t.capacity()), t.shape(), t.posX(),
@@ -262,9 +280,15 @@ final class SuggestionDtos {
                     .map(c -> new CapacityChangeResponse(c.tableId(), v.tableNumbers().get(c.tableId()), c.from(),
                             c.to(), c.reason()))
                     .toList();
+            List<TableNameResponse> names = draft == null ? List.of() : v.tableNames().entrySet().stream()
+                    .sorted(java.util.Comparator.comparing((Map.Entry<UUID, TableNames.Name> e) ->
+                            v.tableNumbers().getOrDefault(e.getKey(), Integer.MAX_VALUE)).thenComparing(Map.Entry::getKey))
+                    .map(e -> new TableNameResponse(e.getKey(), e.getValue().display(), e.getValue().source(),
+                            e.getValue().groups()))
+                    .toList();
             return new SeatingSuggestionResponse(v.row().id(), v.status().name(), v.row().mode(), v.errorCode(),
                     v.text().apply(v.row().summary(), SuggestionPrompt.SUMMARY_MAX), v.planChanged(), seats, unplaced, notes, draft == null ? 0 : draft.repaired(),
-                    added, draft == null ? List.of() : draft.removedTableIds(), raised,
+                    added, draft == null ? List.of() : draft.removedTableIds(), raised, names,
                     v.row().createdAt(), v.row().finishedAt(), v.row().appliedAt());
         }
     }
