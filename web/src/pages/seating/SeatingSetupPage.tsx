@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { sectionCardClass } from '../../components/surfaces';
+import { BackLink } from '../../components/BackLink';
 import { useId, useState } from 'react';
 import { Button, Form } from 'react-aria-components';
-import { Link } from 'react-router';
 import {
   createTables,
   deleteEmptyTables,
@@ -25,7 +26,7 @@ import {
   tableLimit,
   type InventoryGroup,
 } from '../../api/seating';
-import { linkClass, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
+import { primaryButton, rowButton, secondaryButton } from '../../components/buttons';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { TextInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -92,14 +93,14 @@ export function SeatingSetupPage() {
 
   if (plan.isError && plan.data === undefined) {
     return (
-      <Page titleKey="seatingSetup.title">
+      <Page titleKey="seatingSetup.title" back={<BackLink to={`/weddings/${wedding.id}/seating`}>{t('seatingSetup.back')}</BackLink>}>
         <ErrorPanel error={plan.error} onRetry={() => void plan.refetch()} />
       </Page>
     );
   }
   if (plan.data === undefined) {
     return (
-      <Page titleKey="seatingSetup.title">
+      <Page titleKey="seatingSetup.title" back={<BackLink to={`/weddings/${wedding.id}/seating`}>{t('seatingSetup.back')}</BackLink>}>
         <p aria-busy="true" className="text-fg-muted">
           {t('seating.loading')}
         </p>
@@ -108,14 +109,11 @@ export function SeatingSetupPage() {
   }
 
   return (
-    <Page titleKey="seatingSetup.title">
-      <p>
-        <Link to={`/weddings/${wedding.id}/seating`} className={linkClass}>
-          {t('seatingSetup.back')}
-        </Link>
-      </p>
-      {canEdit && <DefaultSizeSection key={`${String(plan.data.planVersion)}-${String(plan.data.defaultTableCapacity)}`} plan={plan.data} onSaved={refetch} />}
-      <HallLimitSection key={`${String(plan.data.planVersion)}-${String(plan.data.maxTables)}`} plan={plan.data} canEdit={canEdit} onSaved={refetch} />
+    <Page titleKey="seatingSetup.title" back={<BackLink to={`/weddings/${wedding.id}/seating`}>{t('seatingSetup.back')}</BackLink>}>
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        {canEdit && <DefaultSizeSection key={`${String(plan.data.planVersion)}-${String(plan.data.defaultTableCapacity)}`} plan={plan.data} onSaved={refetch} />}
+        <HallLimitSection key={`${String(plan.data.planVersion)}-${String(plan.data.maxTables)}`} plan={plan.data} canEdit={canEdit} onSaved={refetch} />
+      </div>
       <SuggestionSection suggestion={suggestion.data} />
       <InventorySection plan={plan.data} canEdit={canEdit} onChanged={refetch} />
       {/* Keyed by the default size: a new default restarts the draft rows at that size. */}
@@ -136,7 +134,7 @@ function DefaultSizeSection({ plan, onSaved }: { plan: SeatingPlan; onSaved: () 
   const [formError, setFormError] = useState<string>();
   const [pending, setPending] = useState(false);
   return (
-    <section aria-labelledby={headingId} className="flex max-w-narrow flex-col gap-3">
+    <section aria-labelledby={headingId} className={sectionCardClass}>
       <h2 id={headingId} className="text-lg font-semibold">
         {t('seatingSetup.size.heading')}
       </h2>
@@ -218,7 +216,7 @@ function HallLimitSection({ plan, canEdit, onSaved }: { plan: SeatingPlan; canEd
   const used = plan.maxTables === null ? undefined : <p className="text-sm text-fg-muted">{t('seatingSetup.hall.used', { tables, max: plan.maxTables })}</p>;
   if (!canEdit) {
     return plan.maxTables === null ? null : (
-      <section aria-labelledby={headingId} className="flex flex-col gap-1">
+      <section aria-labelledby={headingId} className={sectionCardClass}>
         <h2 id={headingId} className="text-lg font-semibold">
           {t('seatingSetup.hall.heading')}
         </h2>
@@ -227,7 +225,7 @@ function HallLimitSection({ plan, canEdit, onSaved }: { plan: SeatingPlan; canEd
     );
   }
   return (
-    <section aria-labelledby={headingId} className="flex max-w-narrow flex-col gap-3">
+    <section aria-labelledby={headingId} className={sectionCardClass}>
       <h2 id={headingId} className="text-lg font-semibold">
         {t('seatingSetup.hall.heading')}
       </h2>
@@ -306,7 +304,7 @@ function SuggestionSection({ suggestion }: { suggestion: TableSuggestion | undef
   const { t } = useI18n();
   const headingId = useId();
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2 rounded-md border border-line-subtle bg-surface p-3">
+    <section aria-labelledby={headingId} className="flex flex-col gap-2 rounded-lg bg-surface p-4 sm:p-6">
       <h2 id={headingId} className="text-lg font-semibold">
         {t('seatingSetup.suggestion.heading')}
       </h2>
@@ -357,7 +355,7 @@ function InventorySection({ plan, canEdit, onChanged }: { plan: SeatingPlan; can
   const groups = inventoryGroups(plan.tables);
   const seats = plan.tables.reduce((sum, table) => sum + table.capacity, 0);
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2">
+    <section aria-labelledby={headingId} className={sectionCardClass}>
       <h2 id={headingId} className="text-lg font-semibold">
         {t('seatingSetup.inventory.heading')}
       </h2>
@@ -566,7 +564,7 @@ function WizardSection({ plan, suggestion, onCreated }: { plan: SeatingPlan; sug
   };
 
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+    <section aria-labelledby={headingId} className={sectionCardClass}>
       <h2 id={headingId} className="text-lg font-semibold">
         {plan.tables.length === 0 ? t('seatingSetup.wizard.headingFirst') : t('seatingSetup.wizard.headingMore')}
       </h2>

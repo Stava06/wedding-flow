@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { useI18n } from '../../../i18n/I18nProvider';
+import { CheckIcon } from '../../../shell/icons';
 
 /** A `focusKey` for a step the flow isn't at. */
 export const AWAY = 'away';
@@ -56,19 +57,19 @@ export function StepSection({
       aria-current={current ? 'step' : undefined}
       data-step={number}
       data-state={state}
-      className={`flex min-w-0 flex-col gap-3 rounded-lg border-2 bg-canvas p-3 sm:gap-4 sm:p-5 ${current ? 'border-accent shadow-1' : 'border-line-subtle'}`}
+      className={`flex min-w-0 flex-col gap-3 rounded-lg border bg-canvas p-4 sm:gap-4 sm:p-6 ${current ? 'border-accent shadow-2' : 'border-line-subtle shadow-1'}`}
     >
       <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-3 sm:gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <span
             aria-hidden="true"
-            className={`inline-flex size-control shrink-0 items-center justify-center rounded-full text-lg font-semibold ${
-              current ? 'bg-accent text-on-accent' : state === 'done' ? 'border-2 border-success-fg text-success-fg' : 'border-2 border-line-strong text-fg-muted'
+            className={`inline-flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
+              current ? 'bg-accent text-on-accent' : state === 'done' ? 'bg-success-subtle text-success-fg' : 'border border-line-strong text-fg-muted'
             }`}
           >
-            {state === 'done' ? '✓' : number}
+            {state === 'done' ? <CheckIcon /> : number}
           </span>
-          <h2 ref={heading} id={headingId} tabIndex={-1} className="min-w-0 flex-1 text-xl font-semibold">
+          <h2 ref={heading} id={headingId} tabIndex={-1} className="min-w-0 flex-1 text-lg font-semibold">
             <span className="sr-only">{t('seatingAi.step.number', { number })} </span>
             {title}
             {optional && <span className="ms-2 text-sm font-medium text-fg-muted">{t('seatingAi.step.optional')}</span>}
