@@ -150,9 +150,24 @@ public class GuestService {
         // L3 then L4, always (D-112: a solo household's name may follow the guest's), which also
         // serializes a D-106 allowance change against an RSVP adding a plus-one (CONCURRENCY §5a).
         UUID household = sql.householdOf(wedding.value(), id.value()).orElseThrow(GuestProblems::notFound);
-        if (!sql.lockHousehold(wedding.value(), household)                                   // L3
-                || !sql.lockGuestInHousehold(wedding.value(), id.value(), household)) {      // L4
-            throw new ConcurrentMoveDetected();   // moved or deleted in between: the retry sees which
+        if (!sql.lockHousehold(wedding.value(), household)) {                                // L3
+            throw new ConcurrentMoveDetected();
+        }
+        // D-122: the plus-ones this guest brought follow its relations. Final under L3, so the
+        // guest and they are locked together, ascending (CONCURRENCY §7a).
+        Map<UUID, UUID> plusOnes = relating.plusOnesOf(wedding, List.of(id.value()));
+        Map<UUID, Boolean> followers = Map.of();
+        if (plusOnes.isEmpty()) {
+            if (!sql.lockGuestInHousehold(wedding.value(), id.value(), household)) {         // L4
+                throw new ConcurrentMoveDetected();   // moved or deleted in between: the retry sees which
+            }
+        } else {
+            Map<UUID, UUID> lock = new LinkedHashMap<>(plusOnes);
+            lock.put(id.value(), household);
+            followers = new LinkedHashMap<>(relating.lockForEdit(wedding, lock));              // L4 ascending
+            if (followers.remove(id.value()) == null || followers.size() != plusOnes.size()) {
+                throw new ConcurrentMoveDetected();
+            }
         }
         Guest guest = guests.findInWedding(wedding.value(), id.value()).orElseThrow(GuestProblems::notFound);
         GuestProblems.requireVersion(version, guest.version());
@@ -180,7 +195,15 @@ public class GuestService {
         boolean changed = guest.update(fields, now);
         changed |= guest.updatePlusOneAllowance(allowance, now);
         if (patched.relations() != null) {                                                       // D-116
-            changed |= guest.updateRelations(relating.require(wedding, patched.relations()), now);
+            GuestRelations before = guest.relations();
+            GuestRelations after = relating.require(wedding, patched.relations());
+            if (guest.updateRelations(after, now)) {
+                changed = true;
+                // D-122: the parts that changed go to the un-erased plus-ones this guest brought.
+                List<UUID> live = followers.entrySet().stream().filter(e -> !e.getValue()).map(Map.Entry::getKey)
+                        .toList();
+                relating.followHost(wedding, live, GuestRelating.Parts.changed(before, after), after, now);
+            }
         }
         if (patched.tagIds() != null) {
             Set<UUID> tags = tagging.requireTags(wedding, patched.tagIds());

@@ -95,3 +95,29 @@ test('relations and a link group the new tables: one side and relation together,
   for (const name of ['Ruth Levi', 'Dan Levi', 'Noa Peretz', 'Gil Peretz', 'Lior Biton']) await expect(first).toContainText(isolated(name));
   for (const name of ['Avi Cohen', 'Tamar Cohen', 'Yael Mizrahi', 'Omer Mizrahi']) await expect(second).toContainText(isolated(name));
 });
+
+// D-122 (b): the household page's Relation section sets every member at once; a mixed part asks first.
+test('the household page sets the relation of every member at once', async ({ page, bff }) => {
+  bff.addWedding();
+  const guests = bff.guests.get(WEDDING_ID) as FakeGuests;
+  const household = guests.addHousehold('The Levis', [
+    { firstName: 'Ruth', lastName: 'Levi' },
+    { firstName: 'Dan', lastName: 'Levi' },
+  ]);
+  const [ruth = '', dan = ''] = guests.memberIds(household);
+  guests.setRelation(ruth, { side: 'BRIDE', relation: 'FAMILY' });
+  guests.setRelation(dan, { side: 'GROOM', relation: 'FAMILY' });
+
+  await page.goto(`${BASE}/households/${household}`);
+  const section = page.getByRole('region', { name: 'Relation' });
+  await expect(section.getByRole('radio', { name: 'Mixed' })).toBeChecked();
+  await section.getByRole('radio', { name: 'Both sides' }).check({ force: true });
+  await section.getByRole('button', { name: 'Save relation' }).click();
+  const confirm = page.getByRole('alertdialog', { name: "Replace the members' relation?" });
+  await expect(confirm).toContainText('This replaces the relation of 2 members.');
+  await confirm.getByRole('button', { name: 'Save relation' }).click();
+  await expect(page.getByRole('row', { name: isolated('Ruth Levi') })).toContainText('Both sides · Family');
+  await expect(page.getByRole('row', { name: isolated('Dan Levi') })).toContainText('Both sides · Family');
+  expect(bff.calls('POST', `${API}/guests/bulk-relations`)[0]?.body).toEqual({ guestIds: [ruth, dan], side: 'BOTH' });
+  await expect(section.getByRole('radio', { name: 'Mixed' })).toHaveCount(0);
+});
