@@ -400,6 +400,12 @@ export class FakeBff {
       this.meals.set(weddingId, meals.map((m) => (m.id === option.id ? updated : m)));
       return { status: 200, body: updated };
     }
+    if (rest === 'exports/seating.csv' && method === 'GET') {
+      // SEAT-10: EDITOR+ like the guest export (D-42); allowed on every status (D-37).
+      const seating = this.seating.get(weddingId) ?? new FakeSeating(this.guests.get(weddingId));
+      this.seating.set(weddingId, seating);
+      return requireRole('EDITOR') ?? seating.exportCsv();
+    }
     if (/^(guests|households|tags|imports|exports|relation-types|guest-links)(\/|$)/.test(rest)) {
       const store = this.guests.get(weddingId) ?? new FakeGuests();
       this.guests.set(weddingId, store);

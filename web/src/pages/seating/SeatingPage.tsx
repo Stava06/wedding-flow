@@ -21,6 +21,7 @@ import { usePersonName } from '../../api/guests';
 import {
   applyHouseholdPlacement,
   applyPlacement,
+  downloadSeatingExport,
   familyTableFor,
   fits,
   householdMovers,
@@ -35,7 +36,7 @@ import {
   type HouseholdRefusal,
 } from '../../api/seating';
 import { ghostButton, ghostLink, primaryButton, primaryLink, rowButton, secondaryButton, secondaryLink, segmentedGroup, segmentedItem } from '../../components/buttons';
-import { PlusIcon, TableIcon } from '../../shell/icons';
+import { ExportIcon, PlusIcon, TableIcon } from '../../shell/icons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
@@ -293,6 +294,7 @@ export function SeatingPage() {
   const [dragging, setDragging] = useState<DraggedHousehold | null>(null);
   const [groupResult, setGroupResult] = useState<string>();
   const [resetPending, setResetPending] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const instructionsId = useId();
   // The undo/redo history (D-110): per wedding, shared with the AI assistant page, lost on reload.
   const history = useSeatingHistory(wedding.id);
@@ -852,6 +854,19 @@ export function SeatingPage() {
     return queryClient.getQueryData<SeatingPlan>(planKey)?.tables ?? [];
   };
 
+  // SEAT-10: the caterer's CSV (EDITOR+, D-42: it carries dietary notes), at any width.
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      await downloadSeatingExport(wedding.id, wedding.timeZone);
+      announce(t('seating.export.done'));
+    } catch (error) {
+      onActionError(error);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <Page
       titleKey="seating.title"
@@ -883,6 +898,12 @@ export function SeatingPage() {
             <Link to={`${base}/print`} className={ghostLink}>
               {t('seating.print.link')}
             </Link>
+          )}
+          {permissions.canExport && tables.length > 0 && (
+            <Button onPress={() => void exportCsv()} isPending={exporting} className={ghostButton}>
+              <ExportIcon />
+              {exporting ? t('seating.export.preparing') : t('seating.export.button')}
+            </Button>
           )}
           {canEdit && tables.length > 1 && (
             <Button

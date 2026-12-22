@@ -150,6 +150,45 @@ describe('seating /seating (UX.md §6.10)', () => {
     expect(screen.queryByRole('button', { name: isolated('Ruth Levi') })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add table' })).toBeNull();
     expect(screen.queryByRole('button', { name: isolated('Actions for Table 2') })).toBeNull();
+    // SEAT-10: the caterer's CSV carries dietary notes, so a VIEWER doesn't get it (D-42, D-57).
+    expect(screen.queryByRole('button', { name: 'Download for caterer (CSV)' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Print map' })).toBeInTheDocument();
+  });
+
+  it('downloads the caterer CSV next to the print link and announces it (SEAT-10)', async () => {
+    const user = userEvent.setup();
+    current = plan(true);
+    api.routes.set(
+      `GET ${BASE}/exports/seating.csv`,
+      () => new Response('\uFEFFtable_number,table_name\r\n2,Table 2\r\n', { headers: { 'Content-Type': 'text/csv;charset=UTF-8' } }),
+    );
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob: Blob | MediaSource) => (blobs.push(blob as Blob), 'blob:x'));
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    try {
+      renderApp(PAGE);
+      await screen.findByRole('region', { name: isolated('Table 2') });
+      await user.click(screen.getByRole('button', { name: 'Download for caterer (CSV)' }));
+      await waitFor(() => {
+        expect(click).toHaveBeenCalled();
+      });
+      expect(callsTo(`GET ${BASE}/exports/seating.csv`)).toBe(1);
+      expect((click.mock.contexts[0] as HTMLAnchorElement).download).toMatch(/^seating-\d{4}-\d{2}-\d{2}\.csv$/);
+      const [blob] = blobs;
+      if (blob === undefined) throw new Error('no download');
+      expect([...new Uint8Array(await blob.arrayBuffer()).slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+      expect(await screen.findByText('The seating chart for the caterer was downloaded.')).toBeInTheDocument();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('shows no caterer CSV before there are tables', async () => {
+    current = { ...plan(false), tables: [] };
+    renderApp(PAGE);
+    await screen.findByRole('heading', { name: 'Unseated (1)' });
+    expect(screen.queryByRole('button', { name: 'Download for caterer (CSV)' })).toBeNull();
   });
 });
 

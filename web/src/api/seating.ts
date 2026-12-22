@@ -3,7 +3,10 @@
 // free grid spot for a new table, and the 409 texts of a rejected placement.
 import type { MessageKey } from '../i18n/locale';
 import type { MessageValues } from '../i18n/richTags';
+import { todayIn } from '../i18n/format';
+import { exportSeating } from './generated/endpoints/dashboard/dashboard';
 import type { SeatingGuest, SeatingPlan, SeatingTable } from './generated/model';
+import { saveTextFile } from './guests';
 import { ApiProblemError } from './http/problem';
 
 /** Polling interval of the seating screen (UX.md §4, A-11, SEAT-9). */
@@ -457,4 +460,16 @@ export function packedTableCount(householdSeats: readonly number[], capacity: nu
     else free.push(Math.max(capacity, seats) - seats);
   }
   return free.length;
+}
+
+/**
+ * SEAT-10: the seating chart as CSV for the caterer or venue (API.md §B5; EDITOR+ like the guest
+ * export, D-42, since it carries dietary notes). Fetched through apiFetch so 401/429/503 get the
+ * normal Problem handling, then saved as `seating-<yyyy-mm-dd>.csv` (the server's name).
+ */
+export async function downloadSeatingExport(weddingId: string, timeZone: string): Promise<void> {
+  const csv = await exportSeating(weddingId, { headers: { Accept: 'text/csv, application/problem+json' } });
+  // A non-string means the generated client parsed the body (a wrong Content-Type): a bug to surface.
+  if (typeof csv !== 'string') throw new TypeError(`Seating export: expected CSV text, got ${typeof csv}`);
+  saveTextFile(csv, `seating-${todayIn(timeZone)}.csv`);
 }
