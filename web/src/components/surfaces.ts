@@ -42,3 +42,28 @@ export const chipClass =
 export const tabListClass = 'flex gap-1 overflow-x-auto border-b border-line-subtle';
 export const tabClass =
   '-mb-px min-h-target cursor-default rounded-t-sm border-b-2 border-transparent px-4 py-2 font-medium text-fg-muted data-focus-visible:-outline-offset-2 data-hovered:text-fg data-selected:border-accent data-selected:text-fg';
+
+// Design part B: page sections, toolbars and data tables, so every signed-in page draws them the same way.
+
+/** A titled section of a page, on its own card (a household's details, members, invitation). */
+export const sectionCardClass = `${cardClass} flex flex-col gap-4 p-4 sm:p-6`;
+/** The `<h2>` of a page section. */
+export const sectionTitleClass = 'text-lg font-semibold text-balance';
+/** The one-line description under a section title. */
+export const sectionHelpClass = 'max-w-measure text-sm text-fg-muted text-pretty';
+
+/** A toolbar row above a list: search and filters at the start, list actions at the end. */
+export const toolbarClass = 'flex flex-wrap items-center gap-2';
+
+/** A data table inside a card: quiet header, hairline rows, comfortable cells. */
+export const tableWrapClass = `${cardClass} relative overflow-x-auto`;
+export const tableClass = 'w-full border-collapse text-start';
+export const tableHeadRowClass = 'border-b border-line text-start text-xs font-medium text-fg-muted';
+export const tableHeadCellClass = 'h-10 px-3 text-start align-middle font-medium whitespace-nowrap first:ps-4 last:pe-4';
+export const tableCellClass = 'px-3 py-2 align-middle first:ps-4 last:pe-4';
+
+/**
+ * A page's main form on its own card, at a readable width (add guest, add a family, import). On a phone
+ * the card falls away and the form uses the full width: nested panels would otherwise squeeze the fields.
+ */
+export const formCardClass = `${cardClass} flex w-full max-w-[42rem] flex-col gap-6 p-6 max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none`;

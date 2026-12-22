@@ -22,7 +22,7 @@ import {
   TextField,
 } from 'react-aria-components';
 import { useI18n } from '../i18n/I18nProvider';
-import { CheckIcon, ChevronDownIcon } from '../shell/icons';
+import { CheckIcon, ChevronDownIcon, SearchIcon } from '../shell/icons';
 import { useAnnounce } from '../shell/LiveRegions';
 
 export const fieldId = (form: string, name: string) => `${form}-${name}`;
@@ -114,6 +114,50 @@ export function TextInput({
         </Text>
       )}
       <FieldError className={errorClass}>{error}</FieldError>
+    </TextField>
+  );
+}
+
+/**
+ * A list toolbar's search box (design part B): a magnifier inside the field and the label as the
+ * placeholder, so it sits on one line with the filters. The label is still the accessible name (it
+ * is visually hidden, not removed), and the help text (e.g. "Type at least 2 letters") shows below.
+ * The one documented exception to "a visible label above the field" (ACCESSIBILITY_AND_I18N §2.2):
+ * the magnifier and the placeholder say what the field is, the pattern every search box uses.
+ */
+export function SearchInput({
+  id,
+  label,
+  value,
+  onChange,
+  help,
+  maxLength,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  help?: ReactNode;
+  maxLength?: number;
+}) {
+  return (
+    <TextField id={id} value={value} onChange={onChange} className="relative flex min-w-0 flex-col gap-1">
+      <Label className="sr-only">{label}</Label>
+      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 start-3 flex h-control items-center text-fg-muted">
+        <SearchIcon />
+      </span>
+      <Input
+        dir="auto"
+        placeholder={label}
+        autoComplete="off"
+        className={`${inputClass} ps-[2.25rem]`}
+        {...(maxLength === undefined ? {} : { maxLength })}
+      />
+      {help !== undefined && (
+        <Text slot="description" className={helpClass}>
+          {help}
+        </Text>
+      )}
     </TextField>
   );
 }

@@ -1,4 +1,5 @@
 import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
+import { tableCellClass, tableClass, tableHeadCellClass, tableHeadRowClass, tableWrapClass } from '../../components/surfaces';
 import { useRef, useState } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -46,7 +47,7 @@ function ResultView({ result }: { result: ImportResult }) {
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <section aria-labelledby="import-result" className="flex flex-col gap-3">
-      <h2 id="import-result" ref={heading} tabIndex={-1} className="text-xl font-semibold">
+      <h2 id="import-result" ref={heading} tabIndex={-1} className="text-lg font-semibold">
         {t('import.result.title')}
       </h2>
       <p role="status">
@@ -221,29 +222,29 @@ function Preview({ batch }: { batch: ImportBatch }) {
       ) : rows.data.items.length === 0 ? (
         <p>{t('import.noRows')}</p>
       ) : (
-        <div className="relative overflow-x-auto">
-          <table className="w-full border-collapse [&_th]:whitespace-nowrap">
+        <div className={tableWrapClass}>
+          <table className={`${tableClass} [&_th]:whitespace-nowrap`}>
             <caption className="sr-only">{t('import.tableCaption')}</caption>
             <thead>
-              <tr className="border-b border-line-strong text-sm text-fg-muted">
-                <th scope="col" className="p-2 text-start">{t('import.col.row')}</th>
+              <tr className={tableHeadRowClass}>
+                <th scope="col" className={tableHeadCellClass}>{t('import.col.row')}</th>
                 {SHOWN_COLUMNS.map((column) => (
-                  <th key={column} scope="col" className="p-2 text-start">
+                  <th key={column} scope="col" className={tableHeadCellClass}>
                     {t(`import.col.${column}`)}
                   </th>
                 ))}
-                <th scope="col" className="p-2 text-start">{t('import.col.status')}</th>
-                <th scope="col" className="p-2 text-start">{t('import.col.exclude')}</th>
+                <th scope="col" className={tableHeadCellClass}>{t('import.col.status')}</th>
+                <th scope="col" className={tableHeadCellClass}>{t('import.col.exclude')}</th>
               </tr>
             </thead>
             <tbody>
               {rows.data.items.map((row) => (
-                <tr key={row.rowNo} className={`border-b border-line-subtle align-top ${row.status === 'ERROR' ? 'bg-danger-subtle' : ''}`}>
-                  <th scope="row" className="p-2 text-start font-medium">
+                <tr key={row.rowNo} className={`border-b border-line-subtle align-top last:border-b-0 ${row.status === 'ERROR' ? 'bg-danger-subtle' : ''}`}>
+                  <th scope="row" className={`${tableCellClass} text-start font-medium`}>
                     {row.rowNo}
                   </th>
                   {SHOWN_COLUMNS.map((column) => (
-                    <td key={column} className="p-2" dir={column === 'email' || column === 'phone' ? 'ltr' : 'auto'}>
+                    <td key={column} className={tableCellClass} dir={column === 'email' || column === 'phone' ? 'ltr' : 'auto'}>
                       {column === 'household' && (row.values.household ?? '') === '' ? (
                         // D-112: no household value = a solo guest, named after them.
                         <span className="text-fg-muted">{t('guests.solo')}</span>
@@ -252,10 +253,10 @@ function Preview({ batch }: { batch: ImportBatch }) {
                       )}
                     </td>
                   ))}
-                  <td className="p-2">
+                  <td className={tableCellClass}>
                     <RowStatus row={row} />
                   </td>
-                  <td className="p-2">
+                  <td className={tableCellClass}>
                     {row.status === 'ERROR' ? (
                       <CheckboxField label={t('import.excludedLocked', { row: row.rowNo })} checked disabled onChange={() => undefined} />
                     ) : (
@@ -379,14 +380,18 @@ export function ImportPreviewPage() {
   }
 
   return (
-    <Page titleKey="importResult.title">
-      <Breadcrumbs
-        items={[
-          { label: t('guests.title'), to: weddingPath(wedding.id, 'guests') },
-          { label: t('import.title'), to: weddingPath(wedding.id, 'import') },
-          { label: t('importResult.title') },
-        ]}
-      />
+    <Page
+      titleKey="importResult.title"
+      back={
+        <Breadcrumbs
+          items={[
+            { label: t('guests.title'), to: weddingPath(wedding.id, 'guests') },
+            { label: t('import.title'), to: weddingPath(wedding.id, 'import') },
+            { label: t('importResult.title') },
+          ]}
+        />
+      }
+    >
       {content}
     </Page>
   );

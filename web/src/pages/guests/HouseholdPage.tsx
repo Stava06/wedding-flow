@@ -18,8 +18,10 @@ import { ApiProblemError } from '../../api/http/problem';
 import { mapFieldErrors } from '../../api/problemMessages';
 import { useRefresh, weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
-import { dangerButton, linkClass, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
+import { dangerButton, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
+import { breadcrumbLinkClass, breadcrumbListClass } from '../../components/BackLink';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { sectionCardClass, sectionHelpClass, sectionTitleClass, tableCellClass, tableClass, tableHeadCellClass, tableHeadRowClass } from '../../components/surfaces';
 import { type SummaryItem, ErrorSummary } from '../../components/ErrorSummary';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
@@ -54,16 +56,20 @@ export function Breadcrumbs({ items }: { items: { label: string; to?: string }[]
   const { t } = useI18n();
   return (
     <nav aria-label={t('breadcrumbs')}>
-      <ol className="flex flex-wrap gap-2 text-sm">
+      <ol className={breadcrumbListClass}>
         {items.map((item, index) => (
-          <li key={`${item.label}-${String(index)}`} className="flex gap-2">
-            {index > 0 && <span aria-hidden="true">›</span>}
+          <li key={`${item.label}-${String(index)}`} className="flex min-w-0 items-center gap-2">
+            {index > 0 && (
+              <span aria-hidden="true" className="text-line-strong">
+                ›
+              </span>
+            )}
             {item.to === undefined ? (
-              <span aria-current="page" dir="auto">
+              <span aria-current="page" dir="auto" className="truncate text-fg">
                 {item.label}
               </span>
             ) : (
-              <Link to={item.to} className={linkClass}>
+              <Link to={item.to} className={breadcrumbLinkClass}>
                 <span dir="auto">{item.label}</span>
               </Link>
             )}
@@ -281,11 +287,13 @@ export function HouseholdPage() {
   };
 
   return (
-    <Page titleKey="household.title" title={displayName}>
-      <Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: displayName }]} />
-
-      <section aria-labelledby="household-details" className="flex flex-col gap-3">
-        <h2 id="household-details" className="text-xl font-semibold">
+    <Page
+      titleKey="household.title"
+      title={displayName}
+      back={<Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: displayName }]} />}
+    >
+      <section aria-labelledby="household-details" className={sectionCardClass}>
+        <h2 id="household-details" className={sectionTitleClass}>
           {solo ? t('household.soloDetails') : t('household.details')}
         </h2>
         {data.anonymized && <p className="rounded-md bg-surface p-3">{t('household.anonymizedNote')}</p>}
@@ -294,9 +302,9 @@ export function HouseholdPage() {
 
       {!solo && !data.anonymized && <HouseholdRelationSection members={data.members} relationTypes={relationTypes.data ?? []} editable={editable} />}
 
-      <section aria-labelledby="household-members" className="flex flex-col gap-3">
+      <section aria-labelledby="household-members" className={sectionCardClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="household-members" className="text-xl font-semibold">
+          <h2 id="household-members" className={sectionTitleClass}>
             {solo ? t('household.soloMember') : t('household.members', { count: data.members.length })}
           </h2>
           {editable && (
@@ -310,23 +318,24 @@ export function HouseholdPage() {
             </Button>
           )}
         </div>
-        {solo && editable && <p className="text-sm text-fg-muted">{t('household.soloHelp')}</p>}
+        {solo && editable && <p className={sectionHelpClass}>{t('household.soloHelp')}</p>}
         {data.members.length === 0 ? (
-          <p>{t('household.noMembers')}</p>
+          <p className="text-fg-muted">{t('household.noMembers')}</p>
         ) : (
-          <div className="relative overflow-x-auto">
-            <table className="w-full border-collapse [&_th]:whitespace-nowrap">
+          <div className="relative -mx-4 overflow-x-auto sm:-mx-6">
+            {/* The cells' outer padding matches the card's, so the table lines up with the section title. */}
+            <table className={`${tableClass} [&_th]:whitespace-nowrap sm:[&_tr>*:first-child]:ps-6 sm:[&_tr>*:last-child]:pe-6`}>
               <caption className="sr-only">{solo ? t('household.soloCaption', { name: displayName }) : t('household.membersCaption', { name: displayName })}</caption>
               <thead>
-                <tr className="border-b border-line-strong text-sm text-fg-muted">
-                  <th scope="col" className="p-2 text-start">{t('guests.col.name')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.ageGroup')}</th>
-                  <th scope="col" className="p-2 text-start">{t('household.col.seat')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.relation')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.rsvp')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.seating')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.origin')}</th>
-                  <th scope="col" className="p-2 text-start">
+                <tr className={tableHeadRowClass}>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.name')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.ageGroup')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('household.col.seat')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.relation')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.rsvp')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.seating')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.origin')}</th>
+                  <th scope="col" className={tableHeadCellClass}>
                     <span className="sr-only">{t('household.col.actions')}</span>
                   </th>
                 </tr>
@@ -337,22 +346,22 @@ export function HouseholdPage() {
                   const state = stateOf.get(member.id);
                   const rsvp = member.rsvp === null ? 'NO_ANSWER' : member.rsvp.attending ? 'ATTENDING' : 'DECLINED';
                   return (
-                    <tr key={member.id} className="border-b border-line-subtle">
-                      <th scope="row" className="p-2 text-start font-medium">
+                    <tr key={member.id} className="border-b border-line-subtle last:border-b-0">
+                      <th scope="row" className={`${tableCellClass} text-start font-medium`}>
                         <span dir="auto">{name}</span>
                         <BroughtBy name={member.broughtByName} />
                       </th>
-                      <td className="p-2">{enumLabel('ageGroup', member.ageGroup)}</td>
-                      <td className="p-2">{member.needsSeat ? t('form.yes') : t('form.no')}</td>
-                      <td className="p-2 text-sm">
+                      <td className={tableCellClass}>{enumLabel('ageGroup', member.ageGroup)}</td>
+                      <td className={tableCellClass}>{member.needsSeat ? t('form.yes') : t('form.no')}</td>
+                      <td className={`${tableCellClass} text-sm`}>
                         <span dir="auto">{relationText(member) || '—'}</span>
                       </td>
-                      <td className="p-2">
+                      <td className={tableCellClass}>
                         <RsvpBadge status={state?.rsvpStatus ?? rsvp} />
                       </td>
-                      <td className="p-2">{state === undefined ? '—' : <SeatingBadge seating={state.seating} tableName={state.tableName} tableNumber={state.tableNumber} />}</td>
-                      <td className="p-2 text-sm">{enumLabel('origin', member.origin)}</td>
-                      <td className="p-2">
+                      <td className={tableCellClass}>{state === undefined ? '—' : <SeatingBadge seating={state.seating} tableName={state.tableName} tableNumber={state.tableNumber} />}</td>
+                      <td className={`${tableCellClass} text-sm`}>{enumLabel('origin', member.origin)}</td>
+                      <td className={tableCellClass}>
                         <Button
                           aria-label={t(editable && !member.anonymized ? 'household.editMember' : 'household.viewMember', { name })}
                           onPress={() => {
@@ -384,8 +393,8 @@ export function HouseholdPage() {
       />
 
       {permissions.canEdit && (
-        <section aria-labelledby="household-more" className="flex flex-col items-start gap-2 border-t border-line-subtle pt-4">
-          <h2 id="household-more" className="text-xl font-semibold">
+        <section aria-labelledby="household-more" className="flex flex-col items-start gap-3 rounded-lg border border-line-subtle p-4 sm:p-6">
+          <h2 id="household-more" className={sectionTitleClass}>
             {t('household.more')}
           </h2>
           <Button

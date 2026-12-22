@@ -310,9 +310,11 @@ function Invitations({ dashboard }: { dashboard: Dashboard }) {
       ) : (
         <>
           <div aria-hidden="true" className="h-3 w-full overflow-hidden rounded-full bg-sunken">
+            {/* Each segment grows by its count (`flex: <count>`), so the 2 px gaps come out of the shared
+                width instead of pushing the last segment past the end (percent widths plus a gap overflow). */}
             <div className="wf-fill flex h-full w-full gap-[2px]">
               {shown.map((state) => (
-                <div key={state} className={`h-full ${STATE_SWATCH[state]}`} style={{ width: `${String(percentOf(counts[state], total))}%` }} />
+                <div key={state} className={`h-full min-w-[2px] ${STATE_SWATCH[state]}`} style={{ flex: `${String(counts[state])} 1 0%` }} />
               ))}
             </div>
           </div>

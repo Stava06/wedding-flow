@@ -13,7 +13,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import type { MessageKey } from '../i18n/locale';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { ErrorPanel } from './ErrorPanel';
-import { CalendarIcon, CloseIcon, EnvelopeIcon, GuestsIcon, HomeIcon, LockIcon, MenuIcon, SettingsIcon, TableIcon } from './icons';
+import { CalendarIcon, CloseIcon, EnvelopeIcon, GuestsIcon, HomeIcon, LockIcon, MenuIcon, RingsMark, SettingsIcon, TableIcon } from './icons';
 import { Page } from './Page';
 import { PortalMain } from './PortalMain';
 import { useToast } from './Toasts';
@@ -27,23 +27,38 @@ const NAV_ITEMS: readonly { path: string; label: MessageKey; icon: ReactNode; en
   { path: 'settings', label: 'shell.nav.settings', icon: <SettingsIcon /> },
 ];
 
+/**
+ * The wedding's place card (design part B): the couple's name in the display face and the date, on a
+ * small card with an inner hairline, like the place cards on the tables. It is the one decorative
+ * element of the app's chrome; everything around it stays quiet.
+ */
 function WeddingContextHeader({ wedding }: { wedding: Wedding | undefined }) {
   const { t, locale } = useI18n();
-  if (wedding === undefined) return <p className="px-3 font-display text-xl font-medium text-fg-muted">{t('shell.wedding.placeholder')}</p>;
   return (
-    <div className="flex flex-col gap-1 px-3">
-      <p dir="auto" className="font-display text-xl leading-snug font-medium tracking-tight text-balance">
-        {wedding.displayName}
-      </p>
-      <p className="flex items-center gap-1 text-sm text-fg-muted">
-        <CalendarIcon />
-        {formatLocalDate(locale, wedding.eventDate, 'medium')}
-      </p>
-      {wedding.status !== 'PLANNING' && (
-        <p>
-          <WeddingStatusBadge status={wedding.status} />
-        </p>
-      )}
+    <div className="rounded-lg border border-line-subtle bg-canvas p-1 shadow-1">
+      <div className="flex flex-col items-center gap-1 rounded-md border border-line-subtle px-3 py-4 text-center">
+        <span aria-hidden="true" className="text-fg-accent">
+          <RingsMark />
+        </span>
+        {wedding === undefined ? (
+          <p className="font-display text-lg font-medium text-fg-muted">{t('shell.wedding.placeholder')}</p>
+        ) : (
+          <>
+            <p dir="auto" className="font-display text-lg leading-snug font-medium tracking-tight text-balance break-words">
+              {wedding.displayName}
+            </p>
+            <p className="flex items-center gap-1 text-xs text-fg-muted">
+              <CalendarIcon />
+              {formatLocalDate(locale, wedding.eventDate, 'medium')}
+            </p>
+            {wedding.status !== 'PLANNING' && (
+              <p className="pt-1">
+                <WeddingStatusBadge status={wedding.status} />
+              </p>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -52,7 +67,7 @@ function WeddingNav({ weddingId, onNavigate }: { weddingId: string; onNavigate?:
   const { t } = useI18n();
   const wedding = useWeddingQuery(weddingId).data;
   return (
-    <nav aria-label={t('shell.nav.label')} className="flex flex-col gap-6">
+    <nav aria-label={t('shell.nav.label')} className="flex flex-col gap-5">
       {/* Wedding context (UX.md §3): display name, event date and the status badge when not PLANNING. */}
       <WeddingContextHeader wedding={wedding} />
       <ul className="flex flex-col gap-1">
@@ -64,7 +79,7 @@ function WeddingNav({ weddingId, onNavigate }: { weddingId: string; onNavigate?:
               onClick={onNavigate}
               className={({ isActive }) =>
                 `wf-press flex min-h-target items-center gap-3 rounded-md px-3 font-medium ${
-                  isActive ? 'bg-canvas text-fg-accent shadow-1' : 'text-fg-muted hover:bg-surface hover:text-fg'
+                  isActive ? 'bg-selected text-fg-accent' : 'text-fg-muted hover:bg-surface hover:text-fg'
                 }`
               }
             >
@@ -204,8 +219,10 @@ export function WeddingLayout() {
     <div className="flex flex-1 flex-col">
       {wedding !== undefined && <ReadOnlyBanner wedding={wedding} />}
       <div className="flex flex-1">
-        <aside className="sticky top-topbar hidden max-h-[calc(100dvh-var(--wf-size-topbar))] w-sidebar shrink-0 self-start overflow-y-auto px-3 py-8 lg:block">
-          <WeddingNav weddingId={weddingId} />
+        <aside className="hidden w-sidebar shrink-0 border-e border-line-subtle lg:block">
+          <div className="sticky top-topbar max-h-[calc(100dvh-var(--wf-size-topbar))] overflow-y-auto px-3 py-6">
+            <WeddingNav weddingId={weddingId} />
+          </div>
         </aside>
         <PortalMain>
           {current !== null ? (
@@ -217,9 +234,9 @@ export function WeddingLayout() {
               <ErrorPanel error={query.error} onRetry={() => void query.refetch()} />
             </Page>
           ) : (
-            <div aria-busy="true" className="flex max-w-narrow flex-col gap-4">
-              <p className="text-fg-muted">{t('wedding.loading')}</p>
-              <Skeleton lines={2} />
+            <div aria-busy="true" className="flex flex-col gap-6">
+              <p className="text-sm text-fg-muted">{t('wedding.loading')}</p>
+              <Skeleton lines={4} />
             </div>
           )}
         </PortalMain>

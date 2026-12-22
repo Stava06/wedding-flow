@@ -231,3 +231,93 @@ export function GripIcon() {
     </svg>
   );
 }
+
+// Toolbar and action icons (design part B): 16 px, the same 1.5 stroke as the status icons.
+
+/** Search: a magnifier (not mirrored: it is not directional). */
+export function SearchIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <circle cx="7" cy="7" r="4.25" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M10.25 10.25l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Add: a plus. */
+export function PlusIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Filters: three lines that narrow. */
+export function FilterIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M2.75 4.25h10.5M4.75 8h6.5M6.75 11.75h2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Import: an arrow into a tray. */
+export function ImportIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M8 2.75v7M5.25 7L8 9.75 10.75 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M2.75 10.5v1.75c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1V10.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Export: an arrow out of a tray. */
+export function ExportIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M8 9.75v-7M5.25 5.5L8 2.75l2.75 2.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M2.75 10.5v1.75c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1V10.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** A household or group: a house outline, smaller than the nav's. */
+export function HouseholdIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M2.75 7L8 2.75 13.25 7v5.75c0 .3-.2.5-.5.5H3.25c-.3 0-.5-.2-.5-.5V7z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M6.25 13.25V10h3.5v3.25" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Several at once: stacked lines with a plus. */
+export function ListPlusIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M2.75 4h7M2.75 8h7M2.75 12h4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M12 9.5v4M10 11.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Contacts: an address card. */
+export function ContactIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <rect x="2.25" y="3.25" width="11.5" height="9.5" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="6" cy="7" r="1.4" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M4 10.5c.4-1 1.1-1.5 2-1.5s1.6.5 2 1.5M9.75 6.5h2M9.75 9h2" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Back or up one level: a chevron that points to the start edge (mirrored in RTL). */
+export function ChevronStartIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none" data-mirror="">
+      <path d="M10 3.5L5.5 8l4.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}

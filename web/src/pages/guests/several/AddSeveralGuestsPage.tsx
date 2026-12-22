@@ -1,4 +1,5 @@
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { formCardClass } from '../../../components/surfaces';
 import { Button, Form } from 'react-aria-components';
 import { Navigate } from 'react-router';
 import { weddingPath } from '../../../api/weddings';
@@ -118,20 +119,18 @@ export function AddSeveralGuestsPage() {
   };
 
   return (
-    <Page titleKey="several.title">
-      <Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: t('several.title') }]} />
+    <Page titleKey="several.title" description={t('several.intro')} back={<Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: t('several.title') }]} />}>
       <Form
         validationBehavior="aria"
-        className="flex max-w-narrow flex-col gap-6"
+        className={formCardClass}
         onSubmit={(event) => {
           event.preventDefault();
           void add();
         }}
       >
-        <p className="text-fg-muted">{t('several.intro')}</p>
         <ErrorSummary ref={summaryRef} items={batch.summary} />
         <section aria-labelledby="several-people" className="flex flex-col gap-3">
-          <h2 id="several-people" className="text-xl font-semibold">
+          <h2 id="several-people" className="text-lg font-semibold">
             {t('several.people')}
           </h2>
           <p className="text-sm text-fg-muted">{t('several.help')}</p>

@@ -55,7 +55,7 @@ Testing (planned for `testing/TEST_STRATEGY.md`): axe-core checks in Playwright 
 - Disabled buttons are avoided for permission reasons: actions a role can't use are hidden (UX §5.1); actions temporarily blocked (e.g. "Commit" while rows load) stay focusable with `aria-disabled="true"` and an explanation, so screen-reader users can find out why.
 
 ### 2.2 Forms
-- Visible label above the field (no floating labels; they shrink below readable size and fight 1.4.12).
+- Visible label above the field (no floating labels; they shrink below readable size and fight 1.4.12). **One exception (design part B):** the search box in a list toolbar (`SearchInput`) shows a magnifier and its label as the placeholder; the label stays in the DOM, visually hidden, as the accessible name, and the help text ("Type at least 2 letters") still shows below it. Every other field keeps its visible label.
 - Help text and error text linked with `aria-describedby`; errors also set `aria-invalid="true"`.
 - On submit with errors: an error summary at the top of the form (`role="alert"` container, links to each field), focus moved to the summary heading. Inline errors appear on blur only after the first submit attempt, so typing isn't interrupted.
 - Required: `required` attribute + "(required)" in the label text.
