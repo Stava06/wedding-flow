@@ -303,6 +303,24 @@ describe('invitations list: personal rows (D-106, UX.md §6.9)', () => {
     api.routes.set(`POST ${BASE}/invitations/search`, () => json(page));
   }
 
+  it("a personal sub-row's Guests cell shows the person's answer, and nothing before one", async () => {
+    withList([
+      withPeople({
+        personalInvitations: [
+          person(DANA, 'Dana', { displayState: 'RESPONDED', attending: true }),
+          person(ALEX, 'Alex', { displayState: 'RESPONDED', attending: null }),
+        ],
+      }),
+    ]);
+    renderApp(LIST_PATH);
+    const dana = await screen.findByRole('row', { name: isolated('Dana Levi, personal link, The Levi family') });
+    expect(within(dana).getByText('Attending')).toBeInTheDocument();
+    // No answer recorded (null): never reported as a decline.
+    const alex = screen.getByRole('row', { name: isolated('Alex Levi, personal link, The Levi family') });
+    expect(within(alex).queryByText('Declined')).toBeNull();
+    expect(within(alex).queryByText('Attending')).toBeNull();
+  });
+
   it('shows a sub-row per adult and sends to people and households together', async () => {
     const user = userEvent.setup();
     withList([withPeople()]);
@@ -316,6 +334,8 @@ describe('invitations list: personal rows (D-106, UX.md §6.9)', () => {
     expect(within(household).getByText('Personal links')).toBeInTheDocument();
     const dana = screen.getByRole('row', { name: isolated('Dana Levi, personal link, The Levi family') });
     expect(within(dana).getByText('Not sent')).toBeInTheDocument();
+    // The sub-row says what it is, so an adult named like the household isn't read as a duplicate.
+    expect(within(dana).getByRole('rowheader')).toHaveTextContent(isolated('Personal link·Dana Levi'));
     expect(within(dana).getByRole('button', { name: isolated('Actions for Dana Levi') })).toBeInTheDocument();
 
     await user.click(within(household).getByRole('checkbox'));
