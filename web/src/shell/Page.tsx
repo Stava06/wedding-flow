@@ -9,21 +9,26 @@ import { useIsInitialLocation } from './navigation';
  * A page: sets `document.title` (2.4.2) and, after a client-side navigation, moves focus to the
  * `<h1>` and announces the title politely (ACCESSIBILITY_AND_I18N §1 "Route changes").
  *
- * The page header pattern (D-117): the title in the display face, an optional one-line description
- * and the page's main actions at the end of the header row. The title and the content rise in once
- * when the page mounts (`wf-enter`, styles/motion.css).
+ * The page header pattern (D-117, design part B): an optional way back (`back`: a breadcrumb or a
+ * "Back to …" link) above the title, the title in the display face, an optional one-line description,
+ * and the page's actions at the end of the header row, the primary one first (full width on a phone). A hairline separates the
+ * header from the content on every page, so each screen starts the same way. The title and the
+ * content rise in once when the page mounts (`wf-enter`, styles/motion.css).
  */
 export function Page({
   titleKey,
   title: titleText,
   description,
   actions,
+  back,
   children,
 }: {
   titleKey: MessageKey;
   title?: string | undefined;
   description?: ReactNode;
   actions?: ReactNode;
+  /** A breadcrumb or a back link, shown above the title. */
+  back?: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = useI18n();
@@ -47,15 +52,18 @@ export function Page({
   }, [pathname]);
 
   return (
-    <div className="wf-enter flex flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 ref={heading} tabIndex={-1} className="font-display text-2xl font-medium tracking-tight text-balance">
-            {title}
-          </h1>
-          {description !== undefined && <p className="max-w-measure text-fg-muted text-pretty">{description}</p>}
+    <div className="wf-enter flex flex-col gap-6">
+      <div className="flex flex-col gap-3 border-b border-line-subtle pb-5">
+        {back}
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h1 ref={heading} tabIndex={-1} className="font-display text-2xl font-medium tracking-tight text-balance sm:text-3xl">
+              {title}
+            </h1>
+            {description !== undefined && <p className="max-w-measure text-fg-muted text-pretty">{description}</p>}
+          </div>
+          {actions !== undefined && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{actions}</div>}
         </div>
-        {actions !== undefined && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {children}
     </div>
