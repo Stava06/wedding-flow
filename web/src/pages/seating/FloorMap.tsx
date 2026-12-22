@@ -25,6 +25,8 @@ import { TextInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
 import { useAnnounce } from '../../shell/LiveRegions';
 import { menuItem, popover } from './GuestChip';
+import type { TableHighlight } from './relationColours';
+import type { RelationGroup } from './relationGroups';
 import type { ReleasePause } from './seatingContext';
 import { useTableLabels } from './tableLabels';
 
@@ -76,6 +78,17 @@ export interface FloorMapEditing {
 export type TableMark = { kind: 'new' } | { kind: 'removed' } | { kind: 'enlarged'; from: number; to: number };
 
 /**
+ * The relation colours on the map (D-121): each table's seated groups named on hover (the shapes
+ * are too small for dots), and while groups are highlighted a ring (with the count in the table's
+ * name) or a dimmed table.
+ */
+export interface MapRelations {
+  groups: (table: SeatingTable) => readonly RelationGroup[];
+  label: (group: RelationGroup) => string;
+  highlight: (table: SeatingTable) => TableHighlight | undefined;
+}
+
+/**
  * The floor map (UX.md §6.10, D-99, SEAT-15…17): venue items drawn behind the tables, every table
  * with its number as the large label and its name and seats under it (D-98). A picture of the
  * hall, so it is never mirrored in RTL (`dir="ltr"`; each node's text follows the language).
@@ -99,6 +112,7 @@ export function FloorMap({
   scale = MAP_SCALE,
   label,
   marks,
+  relations,
 }: {
   tables: readonly SeatingTable[];
   venueItems: readonly VenueItem[];
@@ -106,6 +120,7 @@ export function FloorMap({
   scale?: number;
   label: string;
   marks?: ReadonlyMap<string, TableMark> | undefined;
+  relations?: MapRelations | undefined;
 }) {
   const { t, direction } = useI18n();
   const labels = useTableLabels();
@@ -337,6 +352,7 @@ export function FloorMap({
             const isSelected = selected === node.key;
             const mark = node.kind === 'table' ? marks?.get(node.table.id) : undefined;
             const markText = mark === undefined ? undefined : markLabel(t, mark);
+            const highlight = node.kind === 'table' ? relations?.highlight(node.table) : undefined;
             const content =
               node.kind === 'table' ? (
                 <TableNodeContent table={node.table} mark={markText} />
@@ -365,15 +381,21 @@ export function FloorMap({
             );
             const tableName =
               node.kind === 'table' ? t('seating.map.tableLabel', { table: nodeName(node), taken: node.table.seatsTaken, capacity: node.table.capacity }) : '';
+            const markedName = markText === undefined ? tableName : t('seatingAi.map.marked', { table: tableName, mark: markText });
             const accessibleName =
               node.kind === 'table'
-                ? markText === undefined
-                  ? tableName
-                  : t('seatingAi.map.marked', { table: tableName, mark: markText })
+                ? highlight?.state === 'hit'
+                  ? t('seatingRelations.mapHits', { table: markedName, count: highlight.count })
+                  : markedName
                 : t('seating.map.itemLabel', { item: nodeName(node) });
+            const seatedGroups = node.kind === 'table' && relations !== undefined ? relations.groups(node.table) : [];
+            const relationProps = {
+              ...(seatedGroups.length === 0 || relations === undefined ? {} : { title: seatedGroups.map((group) => relations.label(group)).join(', ') }),
+              ...(highlight === undefined ? {} : { 'data-relation-table': highlight.state, 'data-group-colour': highlight.state === 'hit' ? highlight.colour : undefined }),
+            };
             if (editing === undefined) {
               return (
-                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle} data-mark={mark?.kind}>
+                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle} data-mark={mark?.kind} {...relationProps}>
                   <span className="sr-only">{accessibleName}</span>
                   {label}
                 </div>
@@ -389,6 +411,7 @@ export function FloorMap({
                 aria-pressed={isSelected}
                 data-map-node={node.key}
                 data-rotation={angle}
+                {...relationProps}
                 className={`${common} touch-none ${dragging === node.key ? 'cursor-grabbing opacity-80' : 'cursor-grab'} ${
                   isSelected ? 'outline-2 outline-offset-2 outline-focus' : ''
                 }`}

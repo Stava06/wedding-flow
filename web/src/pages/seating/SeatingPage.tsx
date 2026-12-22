@@ -51,6 +51,7 @@ import {
 import { useSeatingHistory } from './historyStore';
 import { HistoryToolbar, ResetAllDialog, ResetByTagDialog, UndoSessionDialog, type ResetDialog } from './HistoryToolbar';
 import { DeleteVenueItemDialog, RenumberDialog, VenueItemDialog } from './LayoutDialogs';
+import { RelationColoursProvider, RelationLegend, useRelationColoursValue } from './relationColours';
 import { SeatingContext, usePauseTokens, useSeating, type SeatingContextValue } from './seatingContext';
 import { TableCard } from './TableCard';
 import { DeleteTableDialog, TableFormDialog, type TableDialog } from './TableDialogs';
@@ -498,6 +499,12 @@ export function SeatingPage() {
         : { plan: plan.data, tables, canEdit, guestName: personName, place, placeAll, pause, trackFocus, openGroup },
     [plan.data, tables, canEdit, personName, place, placeAll, pause, trackFocus, openGroup],
   );
+  // D-121: relation groups, their colours and the highlight (kept in `?highlight=`).
+  const relationColours = useRelationColoursValue(plan.data);
+  const mapRelations = useMemo(
+    () => (relationColours === null ? undefined : { groups: relationColours.tableGroups, label: relationColours.label, highlight: relationColours.tableHighlight }),
+    [relationColours],
+  );
 
   const venueItems = plan.data?.venueItems;
   const editing = useMemo<FloorMapEditing | undefined>(
@@ -701,6 +708,7 @@ export function SeatingPage() {
   return (
     <Page titleKey="seating.title">
       <SeatingContext value={value}>
+        <RelationColoursProvider value={relationColours}>
         <div className="flex flex-wrap items-center gap-3">
           <p className="min-w-64 flex-1" aria-live="polite">
             {t('seating.summary', { seated: seatedAttending, attending: attending.length, taken: seatsTaken, capacity })}
@@ -781,6 +789,7 @@ export function SeatingPage() {
             />
           )}
         </div>
+        <RelationLegend />
         {permissions.canEdit && !wide && <p className="rounded-md bg-info-subtle p-3 text-info-fg">{t('seating.viewOnlySmall')}</p>}
 
         {rejection !== undefined && (
@@ -817,7 +826,7 @@ export function SeatingPage() {
             <h2 className="text-lg font-semibold">
               {t('seating.map.heading', { count: tables.length })}
             </h2>
-            <FloorMap tables={tables} venueItems={value.plan.venueItems} editing={editing} label={t('seating.map.label')} />
+            <FloorMap tables={tables} venueItems={value.plan.venueItems} editing={editing} label={t('seating.map.label')} relations={mapRelations} />
           </div>
         ) : (
           <div className="grid gap-4 lg:grid-cols-[minmax(16rem,20rem)_1fr]">
@@ -1016,6 +1025,7 @@ export function SeatingPage() {
             onDeleted={() => void refetchSeating()}
           />
         )}
+        </RelationColoursProvider>
       </SeatingContext>
     </Page>
   );

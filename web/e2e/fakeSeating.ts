@@ -122,6 +122,9 @@ export class FakeSeating {
       tags: [],
       broughtByGuestId: null,
       broughtByName: null,
+      side: null,
+      relation: null,
+      relationType: null,
       ...overrides,
     });
     return guestId;

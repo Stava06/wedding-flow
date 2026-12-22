@@ -4,6 +4,7 @@ import type { SeatingTable } from '../../api/generated/model';
 import { rowButton } from '../../components/buttons';
 import { useI18n } from '../../i18n/I18nProvider';
 import { GuestChip, menuItem, popover } from './GuestChip';
+import { useRelationColours } from './relationColours';
 import { usePollingPause, useSeating } from './seatingContext';
 import type { TableDialog } from './TableDialogs';
 import { useTableLabels } from './tableLabels';
@@ -26,6 +27,8 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
     place(guestId, table.id);
   }, !canEdit);
   const full = table.seatsTaken >= table.capacity;
+  // D-121: a ring when highlighted groups sit here (with a count, not colour alone), dimmed otherwise.
+  const highlight = useRelationColours()?.tableHighlight(table);
   const guests = table.assignments
     .map((assignment) => ({ assignment, guest: plan.guests.find((guest) => guest.guestId === assignment.guestId) }))
     .filter((entry) => entry.guest !== undefined);
@@ -45,6 +48,9 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
       // The label, not the heading: "Table 7 · Cohen & Levi" whatever the heading's layout (D-98).
       aria-label={label}
       data-shape={table.shape}
+      // A drop target shows its own border, dimmed or not.
+      data-relation-table={isDropTarget ? undefined : highlight?.state}
+      data-group-colour={highlight?.state === 'hit' ? highlight.colour : undefined}
       className={`flex flex-col gap-2 border-2 bg-canvas p-3 ${table.shape === 'ROUND' ? 'rounded-lg' : 'rounded-sm'} ${
         isDropTarget ? 'border-accent bg-selected' : full ? 'border-warning-fg' : 'border-line-strong'
       }`}
@@ -99,6 +105,12 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
           <span className="rounded-full bg-surface px-2 text-sm font-medium">
             <span aria-hidden="true">♥ </span>
             {t('seating.table.coupleBadge')}
+          </span>
+        )}
+        {highlight?.state === 'hit' && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-(--wf-group) px-2 text-sm font-medium" data-relation-count>
+            <span aria-hidden="true" className="wf-group-dot" />
+            {t('seatingRelations.tableHits', { count: highlight.count })}
           </span>
         )}
         {full && <span className="rounded-full bg-warning-subtle px-2 text-sm font-medium text-warning-fg">{t('seating.table.full')}</span>}

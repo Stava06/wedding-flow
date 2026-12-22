@@ -39,7 +39,7 @@ function table(id: string, number: number, seated: string[] = []): SeatingTable 
 
 function guest(guestId: string, firstName: string, tableId: string | null, extra: Partial<SeatingGuest> = {}): SeatingGuest {
   const number = tableId === T1 ? 1 : tableId === T2 ? 2 : null;
-  return { guestId, firstName, lastName: 'Levi', householdId: `h-${guestId}`, householdName: 'The Levis', ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId, tableNumber: number, tags: [], broughtByGuestId: null, broughtByName: null, ...extra };
+  return { guestId, firstName, lastName: 'Levi', householdId: `h-${guestId}`, householdName: 'The Levis', ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId, tableNumber: number, tags: [], broughtByGuestId: null, broughtByName: null, side: null, relation: null, relationType: null, ...extra };
 }
 
 /** Ruth and Dan, seated where `seats` says. Dan has the tag "Work". */
