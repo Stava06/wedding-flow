@@ -10,9 +10,9 @@ import { useTableLabels } from './tableLabels';
 import { useGuestDrop } from './useGuestDrop';
 
 /**
- * A table card (UX.md §6.10): the number as the large label (D-98), the name under it, "7 / 10" seats taken, the shape's outline, the guests as chips,
+ * A table card (UX.md §6.10): the number as the large label (D-98), the name under it, "7 / 10" seats taken, the shape's outline, the guests as rows,
  * and "Full" with the warning border at capacity. A drop target for guest chips; the table's menu
- * (editors) edits or deletes it. In the list view (`list`) the guests are one per line. Focus inside
+ * (editors) edits or deletes it. In the list view (`list`) the rows flow into columns. Focus inside
  * the card (its menus included) makes it the table whose changes by others are announced.
  */
 export function TableCard({ table, openDialog, list = false }: { table: SeatingTable; openDialog: (dialog: TableDialog) => void; list?: boolean }) {
@@ -107,10 +107,14 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
       {guests.length === 0 ? (
         <p className="text-sm text-fg-muted">{canEdit ? t('seating.table.emptyEditable') : t('seating.table.empty')}</p>
       ) : (
-        <ul aria-label={t('seating.table.guestsAt', { table: label })} className={list ? 'flex flex-col items-start gap-1' : 'flex flex-wrap gap-1'}>
+        // One guest per row, as in the unseated panel; the wide list view flows the rows into columns.
+        <ul
+          aria-label={t('seating.table.guestsAt', { table: label })}
+          className={`-mx-1 ${list ? 'grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-2' : 'flex flex-col'}`}
+        >
           {guests.map(({ assignment, guest }) =>
             guest === undefined ? null : (
-              <li key={guest.guestId} className="max-w-full">
+              <li key={guest.guestId} className="flex min-w-0">
                 <GuestChip guest={guest} needsAttention={assignment.needsAttention} attentionReason={assignment.attentionReason} />
               </li>
             ),

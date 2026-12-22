@@ -67,7 +67,7 @@ test('seats by drag and drop and by the keyboard menu, moves and unseats', async
   await expect(page.getByRole('heading', { name: 'Unseated (3)' })).toBeVisible();
 
   // Seat household together.
-  await page.getByRole('button', { name: isolated('Seat together… The Levi family') }).click();
+  await page.getByRole('button', { name: isolated('Actions for The Levi family') }).click();
   await page.getByRole('menuitem', { name: isolated('Table 2 · Garden · 9 of 10 free') }).click();
   await expect(table(page, 'Garden')).toContainText('4 / 10');
   await expect(page.getByText('Everyone who said yes has a seat.')).toBeVisible();
@@ -258,7 +258,7 @@ test('household members waiting for an RSVP are listed greyed and not seated wit
   await expect(levis.getByRole('button', { name: isolated('Maya Levi'), exact: false })).toHaveCount(0);
   await expect(levis).not.toContainText('Yael');
 
-  await panel.getByRole('button', { name: isolated('Seat together… The Levi family') }).click();
+  await panel.getByRole('button', { name: isolated('Actions for The Levi family') }).click();
   await expect(page.getByText(isolated('Seat The Levi family (3 guests; 1 waiting for RSVP) at…'))).toBeVisible();
   await page.getByRole('menuitem', { name: /Garden/ }).click();
   await expect(panel.getByRole('heading', { name: 'Unseated (0)' })).toBeVisible();
@@ -266,7 +266,7 @@ test('household members waiting for an RSVP are listed greyed and not seated wit
   expect(seating.guests.get(maya)?.tableId).toBeNull();
   // Still listed while waiting, with no seat actions.
   await expect(levis).toContainText(isolated('Maya Levi · Waiting for RSVP'));
-  await expect(panel.getByRole('button', { name: isolated('Seat together… The Levi family') })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: isolated('Actions for The Levi family') })).toHaveCount(0);
 });
 
 test('the canvas lists tables by number in the reading direction, in Hebrew too (D-109)', async ({ page, bff }) => {

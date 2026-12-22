@@ -165,6 +165,16 @@
     animation: wf-arrive var(--wf-motion-duration-arrive) var(--wf-motion-easing-out) 60ms backwards;
   }
 
+  /*
+   * A bar that appears in place because of something the user did (the seating selection bar): a
+   * short fade and rise, @starting-style so it needs no mount effect and reverses if interrupted.
+   */
+  .wf-rise-in {
+    transition:
+      opacity var(--wf-motion-duration-fast) var(--wf-motion-easing-out),
+      transform var(--wf-motion-duration-fast) var(--wf-motion-easing-out);
+  }
+
   /* Skeleton loading: a slow, quiet pulse; still under reduced motion. */
   .wf-skeleton {
     border-radius: var(--wf-radius-md);
@@ -177,6 +187,13 @@
   .wf-toast {
     opacity: 0;
     transform: translateY(var(--wf-motion-toast-offset));
+  }
+}
+
+@starting-style {
+  .wf-rise-in {
+    opacity: 0;
+    transform: translateY(var(--wf-motion-rise));
   }
 }
 
