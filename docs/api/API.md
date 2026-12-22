@@ -534,11 +534,12 @@ Validation: `mealOptionId` and `dietaryNotes` only when `attending` (DB CHECKs),
 
 On the household link, `plusOnes[].broughtByGuestId` (optional, new plus-ones only) attributes a plus-one to a member, within that member's own allowance; unattributed plus-ones use the household's pool (`plusOneAllowance`, now the pool). A plus-one's bringer can't change (`UNKNOWN_VALUE`). The per-submission plus-one cap is 100.
 
-### B8. Dashboard (DSH-1…4, DSH-6)
+### B8. Dashboard (DSH-1…6)
 
 | operationId | Method and path | Role · intent | Success | Tx / notes | Req |
 |---|---|---|---|---|---|
 | `getDashboard` | `GET …/dashboard` | V · R | 200 `Dashboard` | Read-only tx; ~6 indexed aggregates via module query APIs (LLD §3.8); ≤ 500 ms | DSH-1…4, DSH-6 |
+| `getDashboardActivity` | `GET …/dashboard/activity?page&size` | V · R | 200 `Page<ActivityItem>` (newest first; default size 20, max 100) | 400 `validation-failed` (`/query/page`, `/query/size`) | Read-only `REPEATABLE READ` tx: invitation's `RsvpQueries.recentActivity` (the `(wedding_id, submitted_at DESC, id DESC)` index, V23), names through `GuestQueries`. Counts only, for every role (D-57, D-67); polled with the dashboard (D-58) | DSH-5, RSVP-9 |
 
 ```ts
 type Dashboard = {
@@ -553,6 +554,23 @@ type Dashboard = {
   seating: { attendingSeated: number; attendingUnseated: number; needsAttention: number;
              seatsTaken: number; totalCapacity: number };                                         // DSH-4
 };
+
+// DSH-5 (getDashboardActivity): one accepted RSVP submission (RSVP-9) of any household.
+type ActivityItem = {
+  submissionId: UUID;
+  invitationId: UUID;            // the household's invitation; its history (listRsvpSubmissions) has the details
+  householdId: UUID;
+  householdName: string | null;  // null only if the household is gone
+  personalGuestId: UUID | null;  // D-106: whose personal link answered; null = the household link
+  personName: string | null;     // that person's name; null for the household link or an erased person (PRV-3)
+  submittedAt: Instant;
+  changes: {                     // counts over the submission's diff; null once scrubbed (PRV-3)
+    attending: number;           // guests whose answer became attending (a first answer included)
+    declined: number;            // guests whose answer became declined
+    plusOnesAdded: number; plusOnesRemoved: number;
+    mealChanges: number;         // guests whose meal choice was set or changed
+  } | null;
+};
 ```
 "Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1).
 
@@ -562,7 +580,14 @@ type Dashboard = {
 - `meals` lists every meal option in display order, retired ones included and options nobody chose with `0`.
 - `daysUntilDeadline` counts from today in the wedding's zone.
 - The figures come from one `REPEATABLE READ`, read-only snapshot, so they agree with each other (LLD §3.8). There is no cache (§A13 `no-store`, DSH-6): the SPA polls every 15 s (UX §6.4).
-- Problems: 401, 404 (not a member, unknown wedding), 503, 500. Every role and every status may read it. Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4). Its response shape is **deferred** with DSH-5 (UX gap G-6, §B10).
+- Problems: 401, 404 (not a member, unknown wedding), 503, 500. Every role and every status may read it. Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity is `getDashboardActivity` (below).
+
+**`getDashboardActivity` (DSH-5, built 2026-12-22).** The wedding's RSVP submissions across every household, newest first (`submitted_at DESC, id DESC`), offset-paged like every list (§A3; default size 20 = PRD's "last 20 events", max 100). The SPA's "Show more" asks for a larger first page (`size` 20 → 40 … 100) rather than the next page, so a 15 s poll never shifts entries between pages as new answers arrive. Other notes:
+- **Counts only, for every role.** `changes` is computed in SQL from the stored diff (`attending` / `declined`: `attending` entries whose `to` is `true` / `false`; plus-ones added / removed: `firstName` entries from or to nothing, the diff's shape for a plus-one; `mealChanges`: `mealOptionId` entries with a `to`). No note text, plus-one name or meal id is read or returned, so a `VIEWER` sees the same feed as an `OWNER` and D-57/D-67 hold without a role branch. A no-op save and a dietary-notes-only edit both read all zero (as in the history, D-67). The details are one click away in the invitation's history (`listRsvpSubmissions`), which applies the role rules.
+- **Who answered** is the household (`GuestQueries.contactsOf`, one query for the page) and, for a personal link (D-106), the person (`GuestQueries.members` of those households; an erased person, or one moved to another household since, shows no name).
+- A scrubbed entry (erasure, anonymization, PRV-3) stays in the feed with `changes: null`; retention (PRV-2) deletes the history and so the feed.
+- Module boundaries: the invitation module's public `RsvpQueries.recentActivity` / `activityCount` (`MANDATORY`) return ids and counts; the dashboard module composes the names. No cross-module repository.
+- Problems: 400 (`page` < 0, `size` outside 1–100), 401, 404 (not a member), 503, 500. Every role, every status.
 
 ### B9. Seating (SEAT-1…9, SEAT-11…17, SEAT-25…27, SEAT-33…35, D-15, D-19, D-29, D-95…D-99, D-110, D-118, D-121, D-123)
 
@@ -787,7 +812,7 @@ The UX design ([UX.md §13](../ux/UX.md#13-api-gaps-found-by-the-ux-design)) fou
 | G-3 Portal language | No API change in the MVP: a browser-local preference overrides `Me.user.locale` (D-55). `PATCH /api/v1/users/me { locale }` comes with NTF-3 (post-MVP) | — | SPA shell (any slice) |
 | G-4 Guest names in request URIs | **D-66:** name search moves to a POST body: `searchGuests`, `searchHouseholds`, `searchInvitations`; the `GET` lists keep every other filter and lose `q` (§A3). Reasoning below | §A3, §B4, §B6; THREAT_MODEL TM-I14 | 7.3 (guests, households), 7.4 (invitations) |
 | G-5 Invitation member and answer counts | `Invitation.memberCount`, `Invitation.attendingCount` | §B6; LLD §3.3–§3.4 | 7.4 (`attendingCount` is 0 until 7.5 stores answers) |
-| G-6 DSH-5 activity shape | **Deferred** with DSH-5, a should-have outside the MVP scope (PRD §7). UX's proposed `ActivityItem = { invitationId, householdName, submittedAt, attending, declined }` is the starting point; when it is scheduled it must stay within what a `VIEWER` may read (no dietary notes, D-57) and adds the `(wedding_id, submitted_at DESC)` index (DBD §4.4). The dashboard slot stays hidden until then | §B8 | Not scheduled |
+| G-6 DSH-5 activity shape | **Resolved (2026-12-22).** `ActivityItem` grew from UX's proposal (`invitationId`, `householdName`, `submittedAt`, attending and declined counts) by the person of a personal link (D-106) and plus-one and meal counts; it stays within what a `VIEWER` may read (counts only, no dietary notes, D-57/D-67). Index `(wedding_id, submitted_at DESC, id DESC)` in V23 (DBD §4.4) | §B8 | DSH-5 PR |
 | G-7 Confirmation email flag | `RsvpPage.confirmationEmailSent: boolean \| null` | §B7; LLD §3.4 | 7.5 |
 | G-8 Names returned as ids only | `PersonName`; `GuestListItem.tableId`/`tableName`; `AttentionItem.guestName`/`tableName`; `ImportRow.duplicates[].matchedGuestName` | §B4, §B5, §B9; LLD §3.3, §3.5 | 7.3 (`matchedGuestName`), 7.8 (table and attention names; `tableId`/`tableName` stay `null` until seating exists) |
 

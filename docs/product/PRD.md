@@ -222,7 +222,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | DSH-2 | Meal totals among attending guests | M |
 | DSH-3 | Response rate and days until the RSVP deadline | M |
 | DSH-4 | Seating progress: attending guests seated vs unseated; seats that need attention | M |
-| DSH-5 | Recent RSVP activity (last 20 events) | S |
+| DSH-5 | Recent RSVP activity (last 20 events): who answered, when and what changed, newest first, with "Show more"; counts only, no dietary notes (built 2026-12-22: `getDashboardActivity`, V23) | S |
 | DSH-6 | Statistics are computed from the source tables with SQL aggregation. There is no separate copy of the data | M |
 
 ### 5.7 Manual seating (SEAT)
@@ -311,7 +311,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9…17 (GST-10…12 added by the owner on 2026-12-21, D-116; GST-13…15 and GST-17 on 2026-12-22, D-119; GST-16 on 2026-12-22, D-122), INV-1…8 and INV-10…13, RSVP-1…13 (INV-10…13 and RSVP-11…13 added by the owner on 2026-12-21, D-106), DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), SEAT-18…22 (the AI seating suggestion, added by the owner on 2026-12-21, D-101…D-104), SEAT-24 (an infant sits with their family, D-111), SEAT-25…27 (seating resets and undo, added by the owner on 2026-12-21, D-110), SEAT-29…32 (seating by relations, added by the owner on 2026-12-21, D-116), SEAT-33 (the hall's table limit, D-118), SEAT-34 (relation colours, added by the owner on 2026-12-22, D-121), SEAT-35 (a household moves as one, added by the owner on 2026-12-22, D-123), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
 
 ### "Should" items, in the MVP if time allows
-WED-6, GST-8, INV-9, DSH-5, SEAT-10, SEAT-23 (designed, a follow-up PR), NTF-3, PRV-4.
+WED-6, GST-8, INV-9, DSH-5 (built 2026-12-22), SEAT-10, SEAT-23 (designed, a follow-up PR), NTF-3, PRV-4.
 
 ### Explicitly deferred
 | Feature | Target phase |

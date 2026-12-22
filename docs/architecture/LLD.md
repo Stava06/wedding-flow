@@ -363,6 +363,9 @@ public interface RsvpQueries {
     RsvpTotals totals(WeddingId w);                                          // DSH-1/2/3 aggregates
     Set<GuestId> attendingGuestIds(WeddingId w);
     Map<GuestId, RsvpExportAnswer> answersForExport(WeddingId w);           // GST-7
+    /** DSH-5: submissions across the wedding, newest first; ids and counts of what changed, no names or notes. */
+    List<RsvpActivity> recentActivity(WeddingId w, int limit, long offset);  // index (wedding_id, submitted_at DESC, id DESC), V23
+    long activityCount(WeddingId w);
     Map<HouseholdId, Integer> attendingCounts(WeddingId w, Set<HouseholdId> hs);   // G-5 (index (wedding_id, household_id))
 }
 
