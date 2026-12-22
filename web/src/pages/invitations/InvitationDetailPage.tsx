@@ -10,6 +10,7 @@ import { INVITATION_POLL_MS } from '../../api/invitations';
 import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
 import { linkClass, rowButton } from '../../components/buttons';
+import { cardClass } from '../../components/surfaces';
 import { useI18n } from '../../i18n/I18nProvider';
 import { formatInstantDateTime } from '../../i18n/format';
 import { ErrorPanel } from '../../shell/ErrorPanel';
@@ -55,8 +56,8 @@ export function InvitationDetailPage() {
         </p>
       ) : (
         <>
-          <section aria-labelledby="invitation-state" className="flex flex-col gap-3">
-            <h2 id="invitation-state" className="text-xl font-semibold">
+          <section aria-labelledby="invitation-state" className={`${cardClass} flex flex-col gap-3 p-5`}>
+            <h2 id="invitation-state" className="text-lg font-medium">
               {t('invitation.timeline')}
             </h2>
             <LinksDeadNotice />
@@ -69,20 +70,20 @@ export function InvitationDetailPage() {
                 actions.open({ kind: 'regenerate', invitation: data });
               }}
             />
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-              <dt className="font-medium">{t('invitations.col.lastSent')}</dt>
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+              <dt className="text-fg-muted">{t('invitations.col.lastSent')}</dt>
               <dd>{instantDate(data.lastSentAt)}</dd>
-              <dt className="font-medium">{t('invitation.opened')}</dt>
+              <dt className="text-fg-muted">{t('invitation.opened')}</dt>
               <dd>{instantDate(data.firstOpenedAt)}</dd>
-              <dt className="font-medium">{t('invitations.col.responded')}</dt>
+              <dt className="text-fg-muted">{t('invitations.col.responded')}</dt>
               <dd>{instantDate(data.lastRespondedAt)}</dd>
               {data.revokedAt !== null && (
                 <>
-                  <dt className="font-medium">{t('invitation.revoked')}</dt>
+                  <dt className="text-fg-muted">{t('invitation.revoked')}</dt>
                   <dd>{instantDate(data.revokedAt)}</dd>
                 </>
               )}
-              <dt className="font-medium">{t('invitation.generation')}</dt>
+              <dt className="text-fg-muted">{t('invitation.generation')}</dt>
               <dd>{t('invitation.generationValue', { generation: data.tokenGeneration })}</dd>
             </dl>
             <p>
@@ -110,7 +111,7 @@ function RsvpHistory({ invitationId, householdId }: { invitationId: string; hous
 
   return (
     <section aria-labelledby="invitation-history" className="flex flex-col gap-3">
-      <h2 id="invitation-history" className="text-xl font-semibold">
+      <h2 id="invitation-history" className="text-lg font-medium">
         {t('invitation.history.title')}
       </h2>
       {history.isError && history.data === undefined ? (
@@ -123,7 +124,7 @@ function RsvpHistory({ invitationId, householdId }: { invitationId: string; hous
         <p>{t('invitation.history.empty')}</p>
       ) : (
         <>
-          <ol className="flex flex-col gap-3">
+          <ol className="ms-2 flex flex-col border-s border-line">
             {items.map((entry) => (
               <HistoryEntry key={entry.id} entry={entry} describe={describe} personName={personName} />
             ))}
@@ -157,7 +158,9 @@ function HistoryEntry({
   const { t, locale } = useI18n();
   const { wedding } = useCurrentWedding();
   return (
-    <li className="rounded-md border border-line-subtle p-3">
+    // A timeline: a dot on the line per saved answer, newest first.
+    <li className="relative flex flex-col gap-1 pb-5 ps-6 last:pb-0">
+      <span aria-hidden="true" className="absolute -start-[5px] top-[9px] size-[9px] rounded-full bg-accent ring-4 ring-app" />
       <p className="font-medium">
         {t('invitation.history.entry', { when: formatInstantDateTime(locale, entry.submittedAt, wedding.timeZone), generation: entry.tokenGeneration })}
       </p>
@@ -168,7 +171,7 @@ function HistoryEntry({
       ) : entry.changes.length === 0 ? (
         <p className="text-fg-muted">{t('invitation.history.noChanges')}</p>
       ) : (
-        <ul className="ms-5 list-disc">
+        <ul className="ms-5 list-disc text-fg-muted">
           {entry.changes.map((change, index) => (
             <li key={`${change.guestId}-${change.field}-${String(index)}`}>{describe(change)}</li>
           ))}
