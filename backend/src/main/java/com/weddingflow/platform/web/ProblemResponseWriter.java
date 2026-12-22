@@ -45,7 +45,15 @@ public class ProblemResponseWriter {
 
     public void write(HttpServletRequest request, HttpServletResponse response, ProblemType type, String detail,
                       Map<String, Object> extensions) throws IOException {
-        ProblemDetail problem = problems.of(type, detail, request.getRequestURI(), extensions);
+        write(response, problems.of(type, detail, request.getRequestURI(), extensions), type);
+    }
+
+    /** For an error dispatch, where the request's URI is the error page's, not the one that failed. */
+    public void writeAt(HttpServletResponse response, ProblemType type, String detail, String instance) throws IOException {
+        write(response, problems.of(type, detail, instance), type);
+    }
+
+    private void write(HttpServletResponse response, ProblemDetail problem, ProblemType type) throws IOException {
         response.setStatus(type.status());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
