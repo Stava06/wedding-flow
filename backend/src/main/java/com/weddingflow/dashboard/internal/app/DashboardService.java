@@ -5,8 +5,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -17,11 +21,15 @@ import com.weddingflow.guest.GuestQueries.GuestCounts;
 import com.weddingflow.invitation.InvitationQueries;
 import com.weddingflow.invitation.InvitationQueries.InvitationCounts;
 import com.weddingflow.invitation.RsvpQueries;
+import com.weddingflow.invitation.RsvpQueries.ActivitySummary;
+import com.weddingflow.invitation.RsvpQueries.RsvpActivity;
 import com.weddingflow.invitation.RsvpQueries.RsvpTotals;
 import com.weddingflow.seating.SeatingQueries;
 import com.weddingflow.seating.SeatingQueries.SeatingProgress;
 import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.GuestId;
+import com.weddingflow.shared.HouseholdId;
+import com.weddingflow.shared.Page;
 import com.weddingflow.shared.WeddingContext;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.shared.WeddingRole;
@@ -82,6 +90,46 @@ public class DashboardService {
             int invited = invitations.total();
             return invited == 0 ? 0 : (double) invitations.householdsResponded() / invited;
         }
+    }
+
+    /**
+     * One DSH-5 activity entry: who answered (the household, and for a personal link the person,
+     * D-106) and the counts of what changed. {@code householdName} is empty only if the household
+     * is gone; {@code personName} is empty for the household link and for an erased person (PRV-3).
+     */
+    public record ActivityEntry(UUID submissionId, UUID invitationId, UUID householdId, Optional<String> householdName,
+                                Optional<UUID> personalGuestId, Optional<String> personName, Instant submittedAt,
+                                Optional<ActivitySummary> summary) {
+    }
+
+    /**
+     * {@code getDashboardActivity} (DSH-5): the wedding's RSVP submissions, newest first, with the
+     * names resolved through the guest module's query API. {@code VIEWER}+ with {@code READ}
+     * intent: the entries carry no dietary notes (D-57, D-67), meal ids or plus-one names, only
+     * counts. One {@code REPEATABLE READ} snapshot, so the page and its total agree.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<ActivityEntry> activity(WeddingId wedding, int page, int size) {
+        access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
+        List<RsvpActivity> items = rsvp.recentActivity(wedding, size, (long) page * size);
+        long total = rsvp.activityCount(wedding);
+        Set<HouseholdId> households = items.stream().map(RsvpActivity::householdId).collect(Collectors.toSet());
+        Map<HouseholdId, String> names = guests.contactsOf(wedding, households).values().stream()
+                .collect(Collectors.toMap(GuestQueries.HouseholdContact::id, GuestQueries.HouseholdContact::displayName));
+        Set<HouseholdId> personal = items.stream().filter(a -> a.personalGuestId().isPresent())
+                .map(RsvpActivity::householdId).collect(Collectors.toSet());
+        Map<GuestId, GuestQueries.Member> people = personal.isEmpty() ? Map.of()
+                : guests.members(wedding, personal).stream()
+                        .collect(Collectors.toMap(GuestQueries.Member::id, Function.identity()));
+        List<ActivityEntry> entries = items.stream()
+                .map(a -> new ActivityEntry(a.submissionId(), a.invitationId(), a.householdId().value(),
+                        Optional.ofNullable(names.get(a.householdId())),
+                        a.personalGuestId().map(GuestId::value),
+                        a.personalGuestId().map(people::get).filter(m -> !m.erased())
+                                .map(GuestQueries.Member::fullName),
+                        a.submittedAt(), a.summary()))
+                .toList();
+        return new Page<>(entries, page, size, total);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

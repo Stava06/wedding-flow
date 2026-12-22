@@ -714,6 +714,94 @@ paths:
       - rate-limited
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/dashboard/activity:
+    get:
+      description: "Every member (VIEWER+), every wedding status. One entry per accepted\
+        \ RSVP submission (RSVP-9) of any household: who answered, when, and counts\
+        \ of what changed. No dietary notes, meal choices or plus-one names (D-57,\
+        \ D-67); the invitation's history has the details. Default size 20; polled\
+        \ every 15 s while visible (A-11)."
+      operationId: getDashboardActivity
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+      - in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageActivityItem"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Recent RSVP activity across the wedding, newest first (DSH-5)"
+      tags:
+      - dashboard
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/deletion:
     post:
       description: "confirmName must equal the wedding's displayName (trimmed, case-sensitive).\
@@ -9635,6 +9723,92 @@ components:
       required:
       - role
       - weddingId
+    ActivityChanges:
+      type: object
+      description: "Counts over one submission's diff; all zero when nothing visible\
+        \ changed (a no-op save or a dietary-notes-only edit look the same, D-67)"
+      properties:
+        attending:
+          type: integer
+          format: int32
+          description: Guests whose answer became attending (a first answer included)
+          minimum: 0
+        declined:
+          type: integer
+          format: int32
+          description: Guests whose answer became declined
+          minimum: 0
+        mealChanges:
+          type: integer
+          format: int32
+          description: Guests whose meal choice was set or changed
+          minimum: 0
+        plusOnesAdded:
+          type: integer
+          format: int32
+          minimum: 0
+        plusOnesRemoved:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+      - attending
+      - declined
+      - mealChanges
+      - plusOnesAdded
+      - plusOnesRemoved
+    ActivityItem:
+      type: object
+      description: "DSH-5: one accepted RSVP submission (RSVP-9) of any household"
+      properties:
+        changes:
+          type:
+          - object
+          - "null"
+          $ref: "#/components/schemas/ActivityChanges"
+          description: "What changed; null once the entry was scrubbed (erasure, anonymization,\
+            \ PRV-3)"
+        householdId:
+          type: string
+          format: uuid
+        householdName:
+          type:
+          - string
+          - "null"
+          description: The household's name; null only if the household is gone
+        invitationId:
+          type: string
+          format: uuid
+          description: The household's invitation; its history (listRsvpSubmissions)
+            has the details
+        personName:
+          type:
+          - string
+          - "null"
+          description: That person's name; null for the household link or an erased
+            person (PRV-3)
+        personalGuestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-106: the person whose personal link answered; null = the\
+            \ household link"
+        submissionId:
+          type: string
+          format: uuid
+        submittedAt:
+          type: string
+          format: date-time
+      required:
+      - changes
+      - householdId
+      - householdName
+      - invitationId
+      - personName
+      - personalGuestId
+      - submissionId
+      - submittedAt
     AppliedSeatingSuggestion:
       type: object
       properties:
@@ -12130,6 +12304,27 @@ components:
           maxItems: 200
       required:
       - firstName
+    PageActivityItem:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityItem"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalItems:
+          type: integer
+          format: int64
+      required:
+      - items
+      - page
+      - size
+      - totalItems
     PageGuestListItem:
       type: object
       properties:

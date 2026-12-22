@@ -2,6 +2,7 @@ package com.weddingflow.invitation.internal.app;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -123,6 +124,24 @@ class InvitationReadQueries implements InvitationQueries, RsvpQueries {
                     Optional.ofNullable(r.mealOptionId()), Optional.ofNullable(r.dietaryNotes())));
         }
         return result;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public List<RsvpActivity> recentActivity(WeddingId wedding, int limit, long offset) {
+        return rsvp.activity(wedding.value(), limit, offset).stream()
+                .map(r -> new RsvpActivity(r.id(), r.invitationId(), HouseholdId.of(r.householdId()), r.submittedAt(),
+                        Optional.ofNullable(r.personalGuestId()).map(GuestId::of),
+                        r.nowAttending() == null ? Optional.empty()
+                                : Optional.of(new ActivitySummary(r.nowAttending(), r.nowDeclined(),
+                                        r.plusOnesAdded(), r.plusOnesRemoved(), r.mealChanges()))))
+                .toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
+    public long activityCount(WeddingId wedding) {
+        return rsvp.countActivity(wedding.value());
     }
 
     private static Attendance of(Boolean attending) {

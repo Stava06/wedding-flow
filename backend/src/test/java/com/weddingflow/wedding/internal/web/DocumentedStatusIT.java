@@ -295,6 +295,7 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         actual.put("discardSeatingSuggestion", api.delete(owner, seating + "/suggestions/" + suggestion.id()));
         // Slice 7.7: the dashboard (API.md §B8), while tables, seats and invitations exist.
         actual.put("getDashboard", api.get(owner, path + "/dashboard"));
+        actual.put("getDashboardActivity", api.get(owner, path + "/dashboard/activity"));
         actual.put("unassignSeat", api.delete(owner, seating + "/assignments/" + seatedGuest));
         actual.put("deleteTable", api.delete(owner, seating + "/tables/" + seatingTable.id()));
         // D-110: the resets and their undo.

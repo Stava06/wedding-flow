@@ -10,11 +10,13 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 
+import com.weddingflow.dashboard.internal.app.DashboardService.ActivityEntry;
 import com.weddingflow.dashboard.internal.app.DashboardService.DashboardView;
 import com.weddingflow.dashboard.internal.app.DashboardService.MealCount;
 import com.weddingflow.guest.GuestQueries.GuestCounts;
 import com.weddingflow.invitation.InvitationQueries.InvitationCounts;
 import com.weddingflow.seating.SeatingQueries.SeatingProgress;
+import com.weddingflow.shared.Page;
 
 /** Response bodies of API.md §B8. */
 final class DashboardDtos {
@@ -120,6 +122,60 @@ final class DashboardDtos {
         static SeatingTotals of(SeatingProgress p) {
             return new SeatingTotals(p.attendingSeated(), p.attendingUnseated(), p.needsAttention(), p.seatsTaken(),
                     p.totalCapacity());
+        }
+    }
+
+    @Schema(name = "ActivityItem", description = "DSH-5: one accepted RSVP submission (RSVP-9) of any household")
+    record ActivityItem(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID submissionId,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The household's invitation; its history (listRsvpSubmissions) has the details")
+            UUID invitationId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID householdId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "The household's name; null only if the household is gone") String householdName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-106: the person whose personal link answered; null = the household link")
+            UUID personalGuestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "That person's name; null for the household link or an erased person (PRV-3)")
+            String personName,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Instant submittedAt,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"object", "null"},
+                    description = "What changed; null once the entry was scrubbed (erasure, anonymization, PRV-3)")
+            ActivityChanges changes) {
+
+        static ActivityItem of(ActivityEntry e) {
+            return new ActivityItem(e.submissionId(), e.invitationId(), e.householdId(), e.householdName().orElse(null),
+                    e.personalGuestId().orElse(null), e.personName().orElse(null), e.submittedAt(),
+                    e.summary().map(c -> new ActivityChanges(c.nowAttending(), c.nowDeclined(), c.plusOnesAdded(),
+                            c.plusOnesRemoved(), c.mealChanges())).orElse(null));
+        }
+    }
+
+    @Schema(name = "ActivityChanges",
+            description = "Counts over one submission's diff; all zero when nothing visible changed (a no-op save or a "
+                    + "dietary-notes-only edit look the same, D-67)")
+    record ActivityChanges(
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0",
+                    description = "Guests whose answer became attending (a first answer included)") int attending,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0",
+                    description = "Guests whose answer became declined") int declined,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0") int plusOnesAdded,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0") int plusOnesRemoved,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0",
+                    description = "Guests whose meal choice was set or changed") int mealChanges) {
+    }
+
+    @Schema(name = "PageActivityItem")
+    record ActivityPage(@Schema(requiredMode = RequiredMode.REQUIRED) List<ActivityItem> items,
+                        @Schema(requiredMode = RequiredMode.REQUIRED) int page,
+                        @Schema(requiredMode = RequiredMode.REQUIRED) int size,
+                        @Schema(requiredMode = RequiredMode.REQUIRED) long totalItems) {
+
+        static ActivityPage of(Page<ActivityEntry> page) {
+            return new ActivityPage(page.items().stream().map(ActivityItem::of).toList(), page.page(), page.size(),
+                    page.totalItems());
         }
     }
 }
