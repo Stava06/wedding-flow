@@ -1,0 +1,81 @@
+# Dependabot version updates. Security updates are enabled in the repository settings and open
+# their own PRs as soon as an advisory is published; this file adds routine version updates.
+#
+# Policy: weekly, one grouped PR per ecosystem for minor and patch updates, a separate PR per major
+# update (majors need a human look: changelogs, migrations). `cooldown` waits a few days after a
+# release before proposing it, so a compromised or broken release is usually caught upstream first.
+# Every PR is an ordinary PR: CI runs, the owner reviews and merges (CLAUDE.md: dependency changes
+# are owner-merged). Dependabot runs get no Actions secrets, so the Claude review skips them.
+version: 2
+
+updates:
+  - package-ecosystem: maven
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 5
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      backend-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm   # pnpm (web/pnpm-lock.yaml)
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 5
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      web-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /web
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      images:
+        patterns: ["*"]
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      compose-images:
+        patterns: ["*"]

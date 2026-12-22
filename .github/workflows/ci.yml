@@ -7,7 +7,7 @@
 # Shape:
 #   changes ── decides which job groups a pull request needs (.github/scripts/ci-changes.sh;
 #              fail-safe: an unclassified path runs everything; pushes to main run everything).
-#   lint, migrations ── always (seconds).
+#   lint, migrations, dependency-review (PRs only) ── always (seconds).
 #   backend, compose, images, web-checks, web-unit, web-e2e (2 shards) ── in parallel, when needed.
 #   ci-passed ── the gate: fails if any job failed or was cancelled; skipped jobs count as passed.
 #
@@ -96,6 +96,25 @@ jobs:
 
       - name: shellcheck infra/backup
         run: shellcheck -x infra/backup/*.sh
+
+  # Fails a PR that adds or updates a dependency (Maven, pnpm, Actions, Docker) with a known
+  # vulnerability of high or critical severity, from GitHub's advisory database and the dependency
+  # graph. Pull requests only: there is no "change" to review on a push.
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Review new and changed dependencies
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
 
   backend:
     name: Backend build and tests
@@ -348,7 +367,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [changes, lint, migrations, backend, compose, images, web-checks, web-unit, web-e2e]
+    needs: [changes, lint, dependency-review, migrations, backend, compose, images, web-checks, web-unit, web-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

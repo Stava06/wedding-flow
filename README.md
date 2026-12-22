@@ -230,12 +230,16 @@ infra/keycloak/sync-realm-clients.sh
 
 Every pull request runs one pipeline, [`ci.yml`](.github/workflows/ci.yml), whose single gate job, **CI passed**, is the required status check. It runs only the job groups a change needs, and every push to `main` runs all of them:
 - **Workflows:** actionlint (with shellcheck on `run:` scripts) and shellcheck on `.github/scripts/`.
+- **Dependencies:** dependency review fails a PR that adds a dependency with a known high or critical vulnerability.
 - **Backend:** `./mvnw verify`: unit tests and Testcontainers integration tests against real PostgreSQL, including the Modulith and ArchUnit boundary tests, tenant isolation, row-level security and concurrency races; then the OpenAPI drift check.
 - **Migrations:** naming conventions, and no change to a migration that is already on `main`.
 - **Stack:** the Compose file validates, both images build, and Caddy's config validates.
 - **Web:** ESLint (with the i18n catalog check and a ban on physical left/right CSS), type checking, Vitest with axe, the production build, static and in-browser CSP checks, and Playwright with axe in two shards.
 
 A feature is done only when its acceptance criteria pass and the tests have actually run ([Definition of Done](docs/ROADMAP.md#definition-of-done-each-feature)).
+
+`main` is protected by a ruleset: changes land only through a squash-merged pull request with a green **CI passed**, and force pushes and deletion are blocked. CodeQL, secret scanning with push protection, and Dependabot (alerts, security updates and weekly grouped version updates, [`dependabot.yml`](.github/dependabot.yml)) run on the repository. Vulnerabilities are reported privately; see [SECURITY.md](SECURITY.md).
+
 
 ## Project status
 

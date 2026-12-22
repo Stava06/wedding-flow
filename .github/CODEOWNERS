@@ -1,0 +1,9 @@
+# Every path is owned by the repository owner, who is requested as a reviewer on every PR.
+# The rules that matter most (the agents' rules, workflows, migrations, the API contract) are
+# listed explicitly so a future change of the catch-all can't silently drop them.
+*                         @Stava06
+/CLAUDE.md                @Stava06
+/.claude/                 @Stava06
+/.github/                 @Stava06
+/backend/src/main/resources/db/migration/ @Stava06
+/contracts/               @Stava06
