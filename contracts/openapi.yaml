@@ -878,6 +878,86 @@ paths:
       - rate-limited
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/exports/seating.csv:
+    get:
+      description: "Two sections separated by an empty line. Tables, in number order:\
+        \ table_number, table_name, capacity, seats_taken, adults, children, infants_with_seat,\
+        \ infants_on_lap, one 'meal: <name>' count per active meal option (and per\
+        \ retired option a seated guest still has), no_meal. Then one row per seated\
+        \ guest: table_number, table_name, guest_name, age_group, takes_seat, meal,\
+        \ dietary_notes. Cells starting with =, +, -, @, TAB or CR are prefixed with\
+        \ '. Audited (SEATING_EXPORTED). Shares the guest export's limit of 20 exports\
+        \ an hour per user (API.md §A8 W4) → 429 with Retry-After."
+      operationId: exportSeating
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            text/csv;charset=UTF-8:
+              schema:
+                type: string
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The seating chart as CSV for the caterer or venue (EDITOR and OWNER,\
+        \ SEAT-10)"
+      tags:
+      - dashboard
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/guest-links:
     get:
       operationId: listGuestLinks

@@ -129,6 +129,8 @@ class RateLimitsIT extends AbstractPostgresIT {
         assertThat(api.get(owner, path + "/exports/guests.csv").status()).isEqualTo(200);
         drain(RateLimit.W4, owner.id().toString(), 19);
         assertRateLimited(api.get(owner, path + "/exports/guests.csv"), 180);
+        // SEAT-10: the seating-chart export shares the bucket.
+        assertRateLimited(api.get(owner, path + "/exports/seating.csv"), 180);
     }
 
     /** W5: 300 link reveals an hour per user. */

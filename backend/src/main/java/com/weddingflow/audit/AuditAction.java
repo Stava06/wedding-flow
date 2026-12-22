@@ -31,5 +31,7 @@ public enum AuditAction {
     /** SEAT-18: an AI seating suggestion was requested (D-101). */
     SEATING_SUGGESTION_REQUESTED,
     /** SEAT-20: an AI seating suggestion was applied to the plan (D-103). */
-    SEATING_SUGGESTION_APPLIED
+    SEATING_SUGGESTION_APPLIED,
+    /** SEAT-10: the seating chart was exported as CSV for the caterer or venue. */
+    SEATING_EXPORTED
 }

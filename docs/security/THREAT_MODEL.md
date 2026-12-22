@@ -223,7 +223,7 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `eraseGuest` | ✓ | ✓ | 403 | 404 | 401 | 401 |
 | **Import and export** | | | | | | |
 | `createImport`, `commitImport`, `cancelImport` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
-| `getImport`, `listImportRows`, `exportGuests` | ✓ | ✓ | 403 | 404 | 401 | 401 |
+| `getImport`, `listImportRows`, `exportGuests`, `exportSeating` (SEAT-10) | ✓ | ✓ | 403 | 404 | 401 | 401 |
 | **Invitations** | | | | | | |
 | `listInvitations`, `searchInvitations`, `getInvitation`, `listRsvpSubmissions` | ✓ | ✓ | ✓ᵈ | 404 | 401 | 401 |
 | `sendInvitations`, `revealInvitationLink`, `regenerateInvitationLink`, `revokeInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
@@ -276,7 +276,7 @@ HLD §13 "Phase 4" item; applied in the committed realm export (synthetic users 
 | AT-12 | Idempotency: missing key → 400; replay → same status/body; other body → 422; two concurrent identical requests → one set of email rows (CONC §8 a–c) | TM-T8, D-33 |
 | AT-13 | Bodies with `role`, `weddingId`, `status`, `origin` or any unknown property → 400, nothing changed | TM-T5 |
 | AT-14 | Log scan (HLD §9.1) extended: known invitation and invite tokens appear in no app log, Caddy log or HTTP-exchange record after RSVP, invite acceptance and link reveal; a known guest name used in `searchGuests` appears in none of them either (G-4) | TM-I2, TM-I14 |
-| AT-15 | Every `✓ʷ` operation on an `ARCHIVED` and a `CANCELLED` wedding → 409 `wedding-archived`; `deleteWedding`, `eraseGuest`, `exportGuests`, `updateMemberRole` and `removeMember` (incl. the last `OWNER` leaving) succeed; account deletion of the last `OWNER` of such a wedding in another workspace succeeds | TM-E2, D-37, D-47 |
+| AT-15 | Every `✓ʷ` operation on an `ARCHIVED` and a `CANCELLED` wedding → 409 `wedding-archived`; `deleteWedding`, `eraseGuest`, `exportGuests`, `exportSeating`, `updateMemberRole` and `removeMember` (incl. the last `OWNER` leaving) succeed; account deletion of the last `OWNER` of such a wedding in another workspace succeeds | TM-E2, D-37, D-47 |
 | AT-16 | Login and logout ignore any redirect parameters; post-login lands on `/app` | TM-E7 |
 | AT-17 | Realm checks against Keycloak in Testcontainers: Google first-login with an existing email doesn't link without re-authentication; 10 bad passwords → temporary lockout; weak password rejected | TM-S2, TM-S3 |
 | AT-18 | Dietary notes by role (D-57): a household with one note and one attending member without; as `VIEWER`, `getHousehold` returns `dietaryNotes: null` and `dietaryNotesRedacted: true` for both members (identical shape), and `listRsvpSubmissions` contains no `dietaryNotes` change; **notes-only resubmission:** the household saves again changing only a note, then saves once more with no change; as `VIEWER` both new submissions show `changes: []` (identical); as `EDITOR` the first shows the `dietaryNotes` change and the second `[]`; as `EDITOR` and `OWNER` the note and the change are present and `dietaryNotesRedacted` is `false`; no response of `listGuests`/`searchGuests` contains a note for any role | TM-I15 |

@@ -1,5 +1,6 @@
 package com.weddingflow.seating;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -24,6 +25,24 @@ public interface SeatingQueries {
      * for a table named by its number only.
      */
     Map<GuestId, String> tableNames(WeddingId wedding);
+
+    /**
+     * SEAT-10, the seating-chart export: every table in number order with its effective name (D-97;
+     * "Table &lt;number&gt;" for a table named by its number only), its capacity and its seats.
+     */
+    List<ChartTable> chart(WeddingId wedding);
+
+    /** One table of {@link #chart}; {@code seats} in guest-id order (the caller sorts for display). */
+    record ChartTable(int number, String name, int capacity, List<ChartSeat> seats) {
+
+        public ChartTable {
+            seats = List.copyOf(seats);
+        }
+    }
+
+    /** A seated guest; {@code takesSeat} is false only for an infant on a lap (D-19). */
+    record ChartSeat(GuestId guestId, boolean takesSeat) {
+    }
 
     /**
      * @param attendingSeated   attending guests with a seat
