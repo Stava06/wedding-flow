@@ -373,7 +373,7 @@ export function FloorMap({
                 : t('seating.map.itemLabel', { item: nodeName(node) });
             if (editing === undefined) {
               return (
-                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle} data-mark={mark?.kind}>
+                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle} data-mark={mark?.kind} data-shape={nodeShape(node)}>
                   <span className="sr-only">{accessibleName}</span>
                   {label}
                 </div>

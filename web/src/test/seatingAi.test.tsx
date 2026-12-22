@@ -66,6 +66,7 @@ function suggestion(overrides: Partial<SeatingSuggestion> = {}): SeatingSuggesti
     addedTables: [],
     removedTableIds: [],
     capacityChanges: [],
+    tableNames: [],
     createdAt: new Date().toISOString(),
     finishedAt: new Date().toISOString(),
     appliedAt: null,
@@ -562,6 +563,46 @@ describe('table changes in the draft (D-115)', () => {
     const map = within(draft).getByRole('region', { name: 'Floor map of the draft' });
     expect(map.querySelectorAll('[data-mark="new"]')).toHaveLength(4);
     expect(map).toHaveTextContent(isolated('Table 1, 5 of 10 seats taken (New)'));
+  });
+
+  it('names each table as the draft leaves it, and shows a rectangle the draft adds as one (D-120)', async () => {
+    showMaps();
+    const user = userEvent.setup();
+    const base = seatingPlan();
+    const cohens = { name: 'The Cohens', nameSource: 'GROUPS' as const, nameGroups: ['The Cohens'] };
+    api.routes.set(`GET ${BASE}/seating`, () => json({ ...base, tables: [base.tables[0], { ...base.tables[1], ...cohens }] }));
+    api.routes.set(`GET ${BASE}/seating/suggestions/${S1}`, () =>
+      json(
+        suggestion({
+          mode: 'START_OVER',
+          assignments: [
+            { guestId: RUTH, tableId: T2, tableNumber: 2, currentTableId: null },
+            { guestId: DAN, tableId: T2, tableNumber: 2, currentTableId: null },
+            { guestId: AVI, tableId: N1, tableNumber: 3, currentTableId: T2 },
+          ],
+          tableNotes: [],
+          addedTables: [{ ...added(N1, 3, 5), ...cohens, shape: 'RECT' }],
+          tableNames: [
+            { tableId: T1, name: 'Table 1', nameSource: 'NUMBER', nameGroups: [] },
+            { tableId: T2, name: 'The Levi family', nameSource: 'GROUPS', nameGroups: ['The Levi family'] },
+            { tableId: N1, ...cohens },
+          ],
+        }),
+      ),
+    );
+    renderApp(`${PAGE}?suggestion=${S1}`);
+    const draft = await screen.findByRole('region', { name: /Review and apply/ });
+    const two = await within(draft).findByRole('region', { name: isolated('Table 2 · The Levi family') });
+    expect(two.querySelector('[data-table-name]')).toHaveTextContent(isolated('Named The Levi family'));
+    expect(two).not.toHaveTextContent('The Cohens');
+    const three = within(draft).getByRole('region', { name: isolated('Table 3 · The Cohens, new table') });
+    expect(three).toHaveTextContent('1 / 5');
+    expect(three).toHaveTextContent('A rectangular table');
+    await user.click(within(draft).getByRole('button', { name: 'Show on the floor map' }));
+    const map = within(draft).getByRole('region', { name: 'Floor map of the draft' });
+    expect(map.querySelector(`[data-map-node="table:${N1}"]`)).toHaveAttribute('data-shape', 'RECT');
+    expect(map.querySelector(`[data-map-node="table:${T2}"]`)).toHaveAttribute('data-shape', 'ROUND');
+    expect(map).toHaveTextContent('The Levi family');
   });
 
   it('lists removed and enlarged tables, states them before applying, and undoes the apply', async () => {

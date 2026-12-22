@@ -40,9 +40,12 @@ public record SuggestionDraft(List<Seat> assignments, List<Unseated> unplaced, L
     }
 
     /**
-     * A table the draft adds (D-115), at the plan's default size ({@code capacity}; a raise is in
-     * {@code capacityChanges}), automatically named, with the number and floor-map position it
-     * was given when the draft was made. Apply keeps the number when it is still free.
+     * A table the draft adds (D-115), automatically named, with the number and floor-map position
+     * it was given when the draft was made. Apply keeps the number when it is still free.
+     * {@code capacity} is its final size (D-120: the smallest step of 5 that holds its guests; a
+     * raised one is also in {@code capacityChanges}, from the default size) and {@code shape} the one
+     * the AI set (D-120 c). A draft stored before D-120 has the default size here and its raise in
+     * {@code capacityChanges}; apply reads both forms.
      */
     public record AddedTable(UUID id, int number, int capacity, TableShape shape, int posX, int posY) {
     }

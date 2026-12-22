@@ -1,7 +1,9 @@
 package com.weddingflow.seating.internal.ai;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -37,8 +39,18 @@ final class ReplyJson {
                 notes.add(new AdvisorReply.TableNote(field(n, "table"), field(n, "why")));
             }
             List<String> newTables = new ArrayList<>();
+            Map<String, String> shapes = new LinkedHashMap<>();
             for (JsonNode n : optionalArray(root, "newTables", usage)) {
-                newTables.add(n.isString() ? n.asString() : null);
+                if (n.isObject()) {                          // D-120 (c): {table, shape}
+                    String table = field(n, "table");
+                    String shape = field(n, "shape");
+                    newTables.add(table);
+                    if (table != null && shape != null) {
+                        shapes.putIfAbsent(table.trim(), shape.trim());
+                    }
+                } else {
+                    newTables.add(n.isString() ? n.asString() : null);   // the D-115 form: an alias
+                }
             }
             List<String> removeTables = new ArrayList<>();
             for (JsonNode n : optionalArray(root, "removeTables", usage)) {
@@ -51,7 +63,7 @@ final class ReplyJson {
                         value != null && value.canConvertToInt() && value.isIntegralNumber() ? value.asInt() : null));
             }
             return new AdvisorReply(assignments, unplaced, notes, field(root, "summary"), newTables, removeTables,
-                    capacities, usage);
+                    capacities, shapes, usage);
         } catch (JacksonException e) {
             throw new AdvisorException(AdvisorFailure.AI_INVALID_OUTPUT, usage);
         }

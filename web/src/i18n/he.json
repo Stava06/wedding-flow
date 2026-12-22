@@ -1400,6 +1400,8 @@
   "seatingAi.table.removedLabel": "{table}, יוסר",
   "seatingAi.table.removedEmpty": "אף אחד לא יושב כאן בטיוטה, ולכן הוא יוסר.",
   "seatingAi.table.raise": "{from, number} → {to, number} מקומות",
+  "seatingAi.table.name": "בשם <bdi>{name}</bdi>",
+  "seatingAi.table.rect": "שולחן מלבני",
   "seatingAi.raise.FRIENDS_TABLE": "עוד מקומות לשולחן חברים",
   "seatingAi.raise.HOUSEHOLD_TOGETHER": "עוד מקומות כדי שמשפחה תשב יחד",
   "seatingAi.mark.new": "חדש",
