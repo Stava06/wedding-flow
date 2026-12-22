@@ -55,7 +55,8 @@ public record RsvpPage(PublicWeddingDetails wedding, boolean closed, Optional<Lo
         }
     }
 
-    public record MealOption(UUID id, String name) {
+    /** {@code retired}: no longer offered, listed only because a member's saved answer keeps it (WED-5). */
+    public record MealOption(UUID id, String name, boolean retired) {
     }
 
     /** Never the household's name (it names the guests) or the members' names (HLD §9.1). */

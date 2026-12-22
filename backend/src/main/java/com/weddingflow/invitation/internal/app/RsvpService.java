@@ -194,15 +194,15 @@ public class RsvpService {
         if (errors.items().isEmpty()) {
             checkAllowances(input, members, bringerOf, errors);
         }
+        Map<UUID, ResponseRow> before = rsvp.householdResponses(wedding.value(), householdId.value()).stream()
+                .collect(Collectors.toMap(ResponseRow::guestId, r -> r));
         Set<UUID> activeMeals = weddings.mealOptions(wedding).stream().filter(MealOptionRef::active)
                 .map(MealOptionRef::id).collect(Collectors.toSet());
-        input.answers().forEach((guest, a) -> checkMeal(a, activeMeals, errors));
-        input.plusOnes().forEach(p -> checkMeal(p.answer(), activeMeals, errors));
+        input.answers().forEach((guest, a) -> checkMeal(a, Optional.ofNullable(before.get(guest)), activeMeals, errors));
+        input.plusOnes().forEach(p -> checkMeal(p.answer(), p.existingId().map(before::get), activeMeals, errors));
         errors.throwIfAny();
 
         Instant now = clock.instant();
-        Map<UUID, ResponseRow> before = rsvp.householdResponses(wedding.value(), householdId.value()).stream()
-                .collect(Collectors.toMap(ResponseRow::guestId, r -> r));
         List<Map<String, String>> changes = new ArrayList<>();
         Map<UUID, ValidAnswer> answers = new LinkedHashMap<>();
         for (Map.Entry<UUID, ValidAnswer> e : input.answers().entrySet()) {
@@ -292,8 +292,12 @@ public class RsvpService {
                                 Optional.ofNullable(r.mealOptionId()), Optional.ofNullable(r.dietaryNotes()))),
                         members.allowanceOf(m.id().value()), m.broughtBy().map(GuestId::value)))
                 .toList();
-        List<RsvpPage.MealOption> meals = weddings.mealOptions(wedding).stream().filter(MealOptionRef::active)
-                .map(o -> new RsvpPage.MealOption(o.id(), o.name())).toList();
+        // WED-5: the active options, and a retired one only while a member on this form still has it.
+        Set<UUID> kept = visible.stream().flatMap(m -> m.answer().flatMap(RsvpPage.Answer::mealOptionId).stream())
+                .collect(Collectors.toSet());
+        List<RsvpPage.MealOption> meals = weddings.mealOptions(wedding).stream()
+                .filter(o -> o.active() || kept.contains(o.id()))
+                .map(o -> new RsvpPage.MealOption(o.id(), o.name(), !o.active())).toList();
         String name = self.map(m -> m.firstName() + m.lastName().map(l -> " " + l).orElse(""))
                 .orElse(household.displayName());
         int allowance = self.map(m -> members.allowanceOf(m.id().value())).orElse(members.pool());
@@ -533,9 +537,15 @@ public class RsvpService {
         return new ValidAnswer(yes, Optional.ofNullable(meal), Optional.ofNullable(notes), pointer);
     }
 
-    /** RSVP-3: only an active option of this wedding (retiring one never invalidates old answers). */
-    private static void checkMeal(ValidAnswer answer, Set<UUID> activeMeals, FieldErrors errors) {
-        answer.mealOptionId().filter(id -> !activeMeals.contains(id))
+    /**
+     * RSVP-3: only an active option of this wedding. Retiring one never invalidates old answers
+     * (WED-5): a member's stored meal may be sent back unchanged, so the household link, which sends
+     * every member's answer, still saves; a new choice of a retired meal is refused.
+     */
+    private static void checkMeal(ValidAnswer answer, Optional<ResponseRow> stored, Set<UUID> activeMeals,
+                                  FieldErrors errors) {
+        Optional<UUID> kept = stored.map(ResponseRow::mealOptionId);
+        answer.mealOptionId().filter(id -> !activeMeals.contains(id) && !kept.equals(Optional.of(id)))
                 .ifPresent(id -> errors.add(answer.pointer() + "/mealOptionId", FieldErrorCode.MEAL_NOT_ACTIVE));
     }
 

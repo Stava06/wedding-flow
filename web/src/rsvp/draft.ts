@@ -1,6 +1,6 @@
 // The RSVP form's state, validation and submission (UX.md §6.15, §10.4; API.md §B7). Pure functions,
 // so the rules are unit-tested without rendering.
-import type { RsvpAnswer, RsvpPage, RsvpSubmission } from '../api/generated/model';
+import type { RsvpAnswer, RsvpMealOption, RsvpPage, RsvpSubmission } from '../api/generated/model';
 import type { FieldError } from '../api/http/problem';
 
 export const NOTES_MAX = 500;
@@ -72,6 +72,16 @@ export function draftFromPage(page: RsvpPage): RsvpDraft {
         ...answerDraft(member.answer),
       })),
   };
+}
+
+/**
+ * WED-5: the meals one person may pick. The active options, plus a retired one only when it is that
+ * person's saved meal (`savedGuestId`: a member, or an existing plus-one): they may keep it, but
+ * nobody else is offered it, and the server refuses it as a new choice.
+ */
+export function mealChoices(page: RsvpPage, savedGuestId: string | undefined): RsvpMealOption[] {
+  const saved = savedGuestId === undefined ? undefined : page.members.find((member) => member.guestId === savedGuestId)?.answer?.mealOptionId;
+  return page.mealOptions.filter((meal) => !meal.retired || meal.id === saved);
 }
 
 /**

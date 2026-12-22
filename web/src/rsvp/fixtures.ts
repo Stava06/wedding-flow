@@ -32,8 +32,8 @@ export function rsvpPage(overrides: Partial<RsvpPage> = {}): RsvpPage {
       { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
     ],
     mealOptions: [
-      { id: FISH, name: 'Fish' },
-      { id: VEG, name: 'Vegetarian' },
+      { id: FISH, name: 'Fish', retired: false },
+      { id: VEG, name: 'Vegetarian', retired: false },
     ],
     confirmationEmailSent: null,
     ...overrides,

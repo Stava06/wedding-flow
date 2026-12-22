@@ -63,7 +63,7 @@ final class PublicRsvpDtos {
                                     a.mealOptionId().orElse(null), a.dietaryNotes().orElse(null))).orElse(null),
                             m.plusOneAllowance(), m.broughtByGuestId().orElse(null)))
                             .toList(),
-                    page.mealOptions().stream().map(o -> new RsvpMealOption(o.id(), o.name())).toList(),
+                    page.mealOptions().stream().map(o -> new RsvpMealOption(o.id(), o.name(), o.retired())).toList(),
                     page.confirmationEmailSent().orElse(null), page.scope());
         }
     }
@@ -109,7 +109,11 @@ final class PublicRsvpDtos {
 
     @Schema(name = "RsvpMealOption")
     record RsvpMealOption(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
-                          @Schema(requiredMode = RequiredMode.REQUIRED) String name) {
+                          @Schema(requiredMode = RequiredMode.REQUIRED) String name,
+                          @Schema(requiredMode = RequiredMode.REQUIRED,
+                                  description = "WED-5: no longer offered. Listed only because a member on this "
+                                          + "form still has it as their saved meal; only they may keep it")
+                          boolean retired) {
     }
 
     @Schema(name = "RsvpSubmission")
