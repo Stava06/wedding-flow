@@ -146,6 +146,25 @@ describe('the household page’s Relation section (D-122 (b))', () => {
     });
   });
 
+  it('reads the household again when the "Mixed" confirmation is accepted, and sends nothing if it changed', async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    api.routes.set(`GET ${BASE}/households/${H1}`, () => {
+      reads += 1;
+      // Loaded, then read again before the dialog opens; a co-owner changes Dan while it is open.
+      return json(household(reads <= 2 ? { side: 'GROOM' } : { side: 'GROOM', closeness: 'IMMEDIATE' }));
+    });
+    api.routes.set(`POST ${BASE}/guests/bulk-relations`, () => json({ guests: [] }));
+    renderApp(`/weddings/${WEDDING_ID}/households/${H1}`);
+    const section = await screen.findByRole('region', { name: 'Relation' });
+    await user.click(within(section).getByRole('radio', { name: "Bride's side" }));
+    await user.click(within(section).getByRole('button', { name: 'Save relation' }));
+    const confirm = await screen.findByRole('alertdialog', { name: "Replace the members' relation?" });
+    await user.click(within(confirm).getByRole('button', { name: 'Save relation' }));
+    expect(await within(section).findByRole('alert')).toHaveTextContent('The members changed meanwhile.');
+    expect(bulkBodies()).toEqual([]);
+  });
+
   it('on a 404 (a member deleted or moved meanwhile) says the members changed and reloads them', async () => {
     const user = userEvent.setup();
     api.routes.set(`POST ${BASE}/guests/bulk-relations`, () => problem(404, 'NOT_FOUND'));

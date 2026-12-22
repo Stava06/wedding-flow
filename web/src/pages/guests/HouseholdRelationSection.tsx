@@ -111,26 +111,38 @@ export function HouseholdRelationSection({
     void refresh.wedding(wedding.id);
   };
 
-  /** Reads the household again; sends nothing when its members or their values changed meanwhile. */
-  const submit = async () => {
-    if (changed.length === 0 || checking) return;
-    setError(undefined);
+  /** Reads the household again: false (and the notice) when its members or their values changed meanwhile. */
+  const stillCurrent = async (): Promise<boolean> => {
     setChecking(true);
     let fresh;
     try {
       fresh = await getHousehold(wedding.id, householdId);
     } catch (failure) {
       onActionError(failure);
-      return;
+      return false;
     } finally {
       setChecking(false);
     }
     if (membersSignature(fresh.members) !== membersSignature(members)) {
       showChanged();
-      return;
+      return false;
     }
+    return true;
+  };
+
+  const submit = async () => {
+    if (changed.length === 0 || checking) return;
+    setError(undefined);
+    if (!(await stillCurrent())) return;
     if (replacesMixed) setConfirm(true);
     else save();
+  };
+
+  /** The confirmation may stay open a while, so the household is read again before the save. */
+  const confirmed = async () => {
+    if (checking) return;
+    if (await stillCurrent()) save();
+    else setConfirm(false);
   };
 
   const save = () => {
@@ -233,9 +245,11 @@ export function HouseholdRelationSection({
         }}
         title={t('householdRelation.confirmTitle')}
         confirmLabel={t('householdRelation.save')}
-        onConfirm={save}
+        onConfirm={() => {
+          void confirmed();
+        }}
         destructive={false}
-        pending={bulk.isPending}
+        pending={checking || bulk.isPending}
       >
         <p>{t('householdRelation.confirmBody', { count: live.length })}</p>
       </ConfirmDialog>
