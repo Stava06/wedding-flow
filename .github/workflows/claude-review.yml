@@ -283,7 +283,10 @@ jobs:
         env:
           PR: ${{ steps.pr.outputs.number }}
         run: |
-          # REST, not `gh pr edit`, which needs more scopes than this token has.
-          if gh api "repos/$GH_REPO/issues/$PR/labels" --jq '.[].name' | grep -qx "$REVIEW_LABEL"; then
+          # REST, not `gh pr edit`, which needs more scopes than this token has. The labels are read
+          # into a variable first: `gh api … | grep -q` can fail under pipefail when grep exits early
+          # and gh gets SIGPIPE (shellcheck SC2337), which would leave the label on the PR.
+          labels="$(gh api "repos/$GH_REPO/issues/$PR/labels" --jq '.[].name')"
+          if grep -qx "$REVIEW_LABEL" <<<"$labels"; then
             gh api -X DELETE "repos/$GH_REPO/issues/$PR/labels/$REVIEW_LABEL" --silent
           fi
