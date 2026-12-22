@@ -14,7 +14,8 @@
 # OpenAPI drift check (D-12, ADR-005 §2): OpenApiContractIT writes the springdoc output to
 # backend/target/openapi/openapi.yaml and fails on drift; the step after the build prints the diff.
 # The full local stack (compose.yaml profile `stack`) is validated and its images are built here,
-# never pushed; the stack itself isn't started in CI.
+# never pushed; the stack itself isn't started in CI, only postgres and the migrate image for the
+# backup and restore drill (infra/backup/drill.sh).
 #
 # Hardening: read-only token, no persisted credentials, timeouts, concurrency. Third-party actions
 # are pinned to full commit SHAs (tags are mutable); the comment names the release tag the SHA was
@@ -92,6 +93,9 @@ jobs:
 
       - name: shellcheck .github/scripts
         run: shellcheck .github/scripts/*.sh
+
+      - name: shellcheck infra/backup
+        run: shellcheck -x infra/backup/*.sh
 
   backend:
     name: Backend build and tests
@@ -218,6 +222,15 @@ jobs:
       # The Caddyfile the web image carries must parse (Caddy's own validator, inside the image).
       - name: caddy validate
         run: docker run --rm -e WF_KEYCLOAK_ORIGIN=http://localhost:8180 weddingflow-web:local caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      # Backup and restore drill (docs/database/OPERATIONS.md §2.4) with the app image just built:
+      # a throwaway Compose project (wf-drill) runs Flyway, gets synthetic rows, is backed up and
+      # restored into a new database, which must match the backup exactly; then `down -v`.
+      # Keycloak is left out here to keep the job short (the drill's --with-keycloak covers it).
+      - name: Backup and restore drill
+        env:
+          WF_DRILL_REQUIRE_LATEST: "1"
+        run: infra/backup/drill.sh
 
   # Web (web/). The jobs run in parallel, so the wall-clock time is the slowest job rather than the
   # sum of all steps. Shared setup: .github/actions/setup-web (pnpm, Node.js, install, api:generate).
