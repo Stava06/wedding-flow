@@ -1,7 +1,7 @@
 import { useId, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
 import type { SeatingPlan, TagRef } from '../../api/generated/model';
-import { secondaryButton } from '../../components/buttons';
+import { ghostButton } from '../../components/buttons';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { RadioChoice } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -53,7 +53,7 @@ export function HistoryToolbar({
         aria-keyshortcuts="Control+Z Meta+Z"
         isDisabled={state.undo === undefined || state.busy}
         onPress={onUndo}
-        className={secondaryButton}
+        className={ghostButton}
       >
         <span aria-hidden="true">{back}</span>
         {t('seating.history.undo')}
@@ -63,13 +63,13 @@ export function HistoryToolbar({
         aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
         isDisabled={state.redo === undefined || state.busy}
         onPress={onRedo}
-        className={secondaryButton}
+        className={ghostButton}
       >
         {t('seating.history.redo')}
         <span aria-hidden="true">{forward}</span>
       </Button>
       <MenuTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
-        <Button isDisabled={state.busy} className={secondaryButton}>
+        <Button isDisabled={state.busy} className={ghostButton}>
           {t('seating.reset.menu')}
         </Button>
         <Popover placement="bottom start" className={popover}>

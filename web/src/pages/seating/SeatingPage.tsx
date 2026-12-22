@@ -18,7 +18,8 @@ import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingResetResult,
 import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
 import { applyPlacement, familyTableFor, infantsFollowing, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
-import { primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
+import { ghostButton, ghostLink, primaryButton, primaryLink, rowButton, secondaryButton, secondaryLink, segmentedGroup, segmentedItem } from '../../components/buttons';
+import { PlusIcon, TableIcon } from '../../shell/icons';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
@@ -706,45 +707,52 @@ export function SeatingPage() {
   };
 
   return (
-    <Page titleKey="seating.title">
-      <SeatingContext value={value}>
-        <RelationColoursProvider value={relationColours}>
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="min-w-64 flex-1" aria-live="polite">
-            {t('seating.summary', { seated: seatedAttending, attending: attending.length, taken: seatsTaken, capacity })}
-          </p>
+    <Page
+      titleKey="seating.title"
+      description={
+        <span aria-live="polite" data-numeric>
+          {t('seating.summary', { seated: seatedAttending, attending: attending.length, taken: seatsTaken, capacity })}
+        </span>
+      }
+      actions={
+        <>
           {canEdit && tables.length > 0 && (
             <Button
               onPress={() => {
                 setDialog({ kind: 'create' });
               }}
-              className={secondaryButton}
+              className={`${primaryButton} max-sm:w-full`}
             >
+              <PlusIcon />
               {t('seating.table.addButton')}
             </Button>
           )}
-          {canEdit && tables.length > 1 && (
-            <Button
-              onPress={() => {
-                setDialog({ kind: 'renumber' });
-              }}
-              className={secondaryButton}
-            >
-              {t('seating.renumber.button')}
-            </Button>
-          )}
+          <AiAssistantButton />
           {canEdit && (
             <Link to={`${base}/setup`} className={secondaryLink}>
               {t('seating.setup.link')}
             </Link>
           )}
           {tables.length > 0 && (
-            <Link to={`${base}/print`} className={secondaryLink}>
+            <Link to={`${base}/print`} className={ghostLink}>
               {t('seating.print.link')}
             </Link>
           )}
-          <AiAssistantButton />
-        </div>
+          {canEdit && tables.length > 1 && (
+            <Button
+              onPress={() => {
+                setDialog({ kind: 'renumber' });
+              }}
+              className={ghostButton}
+            >
+              {t('seating.renumber.button')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <SeatingContext value={value}>
+        <RelationColoursProvider value={relationColours}>
         {/* The views and, for editors, undo/redo and resets (D-110), which act on every view. */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           {canvasFits && (
@@ -764,15 +772,15 @@ export function SeatingPage() {
                   { replace: true },
                 );
               }}
-              className="flex gap-1"
+              className={segmentedGroup}
             >
-              <ToggleButton id="canvas" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+              <ToggleButton id="canvas" className={segmentedItem}>
                 {t('seating.view.canvas')}
               </ToggleButton>
-              <ToggleButton id="list" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+              <ToggleButton id="list" className={segmentedItem}>
                 {t('seating.view.list')}
               </ToggleButton>
-              <ToggleButton id="map" className={`${rowButton} data-selected:bg-selected data-selected:font-semibold`}>
+              <ToggleButton id="map" className={segmentedItem}>
                 {t('seating.view.map')}
               </ToggleButton>
             </ToggleButtonGroup>
@@ -790,7 +798,7 @@ export function SeatingPage() {
           )}
         </div>
         <RelationLegend />
-        {permissions.canEdit && !wide && <p className="rounded-md bg-info-subtle p-3 text-info-fg">{t('seating.viewOnlySmall')}</p>}
+        {permissions.canEdit && !wide && <p className="rounded-md bg-info-subtle px-4 py-3 text-sm text-info-fg">{t('seating.viewOnlySmall')}</p>}
 
         {rejection !== undefined && (
           <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-danger-fg bg-danger-subtle p-3 text-danger-fg">
@@ -839,10 +847,13 @@ export function SeatingPage() {
                 {canEdit ? t('seating.tables.instructions') : t('seating.tables.instructionsReadOnly')}
               </p>
               {tables.length === 0 ? (
-                <div className="flex flex-col items-start gap-2 rounded-md border border-dashed border-line-strong p-6">
-                  <p>{canEdit ? t('seating.empty', { count: seatTakers }) : t('seating.emptyReadOnly')}</p>
+                <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-line px-6 py-10 text-center">
+                  <span aria-hidden="true" className="inline-flex size-12 items-center justify-center rounded-full bg-selected text-fg-accent">
+                    <TableIcon />
+                  </span>
+                  <p className="max-w-measure text-pretty">{canEdit ? t('seating.empty', { count: seatTakers }) : t('seating.emptyReadOnly')}</p>
                   {canEdit && (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap justify-center gap-2">
                       <Link to={`${base}/setup`} className={primaryLink}>
                         {t('seating.setup.emptyAction')}
                       </Link>
