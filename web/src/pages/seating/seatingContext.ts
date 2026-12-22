@@ -42,7 +42,7 @@ export interface SeatingContextValue {
   trackFocus: (tableId: string, focused: boolean) => void;
 }
 
-/** A household being dragged (D-123): its id, the dragged guest, and the guests who would move. */
+/** A household being dragged (D-123): its id and the guest whose row is dragged. */
 export interface DraggedHousehold {
   householdId: string;
   guestId: string;
