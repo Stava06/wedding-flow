@@ -25,7 +25,7 @@ const PIN: Shape<CreateSeatingPinRequest> = { subject: 'required', tableId: 'opt
 const SUGGEST: Shape<CreateSeatingSuggestionRequest> = { mode: 'required' };
 const NOW = '2026-12-17T10:00:00Z';
 
-type Stored = SeatingSuggestion & { polls: number; fingerprint: string };
+type Stored = Omit<SeatingSuggestion, 'tableNames'> & { polls: number; fingerprint: string };
 
 export class FakeSeatingAi {
   /** False: the server has no Claude API key (D-101). */
@@ -164,7 +164,8 @@ export class FakeSeatingAi {
   private view(stored: Stored): SeatingSuggestion {
     const { id, status, mode, errorCode, summary, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, createdAt, finishedAt, appliedAt } = stored;
     const planChanged = status === 'READY' && stored.fingerprint !== this.fingerprint();
-    return { id, status, mode, errorCode, summary, planChanged, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, createdAt, finishedAt, appliedAt };
+    // The fake leaves the names after the draft out (D-120): the review then shows the current ones.
+    return { id, status, mode, errorCode, summary, planChanged, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, tableNames: [], createdAt, finishedAt, appliedAt };
   }
 
   handle(context: SeatingRequestContext): Reply | undefined {

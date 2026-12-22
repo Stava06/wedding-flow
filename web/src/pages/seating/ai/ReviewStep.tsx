@@ -489,7 +489,7 @@ const badgeRaise = `${badgeBase} border border-accent`;
 
 /** A table of the draft, read-only, in the seating page's `TableCard` style (UX.md §6.10). */
 function DraftTableCard({ entry, tables, guestName }: { entry: DraftTable; tables: readonly SeatingTable[]; guestName: (guestId: string) => string }) {
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const labels = useTableLabels();
   const { table } = entry;
   const label = labels.label(table);
@@ -509,14 +509,17 @@ function DraftTableCard({ entry, tables, guestName }: { entry: DraftTable; table
           {added && <span className={badgeNew}>{t('seatingAi.table.new')}</span>}
         </span>
         {table.nameSource !== 'NUMBER' && (
+          // D-120: the name the table has after the apply (computed from the draft's seats), set
+          // apart from the guest list as a name.
           <>
             <span className="sr-only"> · </span>
-            <span className="text-sm font-semibold break-words">
-              <bdi>{labels.name(table)}</bdi>
+            <span data-table-name className="text-sm font-normal break-words text-fg-muted">
+              {rich('seatingAi.table.name', { name: labels.name(table) })}
             </span>
           </>
         )}
       </h4>
+      {added && table.shape === 'RECT' && <p className="text-sm text-fg-muted">{t('seatingAi.table.rect')}</p>}
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span dir="ltr">
           <span className="sr-only">{t('seating.table.seatsLabel', { taken: table.seatsTaken, capacity: table.capacity })}</span>

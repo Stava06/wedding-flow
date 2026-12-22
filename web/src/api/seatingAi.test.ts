@@ -13,7 +13,7 @@ function guest(guestId: string, householdId: string, extra: Partial<SeatingGuest
 const seat = (guestId: string, tableId: string, needsAttention = false) => ({ guestId, tableId, tableNumber: 1, takesSeat: true, needsAttention, attentionReason: null, attentionSince: null });
 
 function suggestion(mode: SeatingSuggestion['mode'], assignments: SeatingSuggestion['assignments']): SeatingSuggestion {
-  return { id: 's', status: 'READY', mode, errorCode: null, summary: null, planChanged: false, assignments, unplaced: [], tableNotes: [{ tableId: 't1', tableNumber: 1, note: 'Family' }], repaired: 0, addedTables: [], removedTableIds: [], capacityChanges: [], createdAt: '', finishedAt: null, appliedAt: null };
+  return { id: 's', status: 'READY', mode, errorCode: null, summary: null, planChanged: false, assignments, unplaced: [], tableNotes: [{ tableId: 't1', tableNumber: 1, note: 'Family' }], repaired: 0, addedTables: [], removedTableIds: [], capacityChanges: [], tableNames: [], createdAt: '', finishedAt: null, appliedAt: null };
 }
 
 /** a seated at t1, b seated at t2 (flagged: declined after seating), c and an infant d unseated, e declined at t2. */
@@ -84,6 +84,25 @@ describe('draftPreview (API.md §B9a modes)', () => {
     expect(preview.tables.map((entry) => [entry.table.id, entry.change, entry.table.seatsTaken])).toEqual([['n1', 'added', 2], ['n2', 'added', 2]]);
     expect(preview.tables[0]?.table).toMatchObject({ number: 1, shape: 'RECT', capacity: 10 });
     expect(preview).toMatchObject({ newSeats: 4, moves: 0, seatedAfter: 4, added: 2, removed: [], enlarged: 0 });
+  });
+
+  it('names each kept table as the draft leaves it (D-120), but keeps a name the couple typed', () => {
+    const current = plan();
+    current.tables = [
+      table('t1', 1, { name: 'House h1', nameSource: 'GROUPS', nameGroups: ['House h1'], seatsTaken: 1, assignments: [seat('a', 't1')] }),
+      table('t2', 2, { name: 'Head table', nameSource: 'CUSTOM' }),
+    ];
+    const draft: SeatingSuggestion = {
+      ...suggestion('START_OVER', [{ guestId: 'a', tableId: 't2', tableNumber: 2, currentTableId: 't1' }, { guestId: 'c', tableId: 't1', tableNumber: 1, currentTableId: null }]),
+      tableNames: [
+        { tableId: 't1', name: 'House h3 & House h1', nameSource: 'GROUPS', nameGroups: ['House h3', 'House h1'] },
+        { tableId: 't2', name: 'House h1', nameSource: 'GROUPS', nameGroups: ['House h1'] },
+      ],
+    };
+    const preview = draftPreview(current, current.tables, draft);
+    expect(preview.tables[0]?.table).toMatchObject({ name: 'House h3 & House h1', nameSource: 'GROUPS', nameGroups: ['House h3', 'House h1'] });
+    expect(preview.tables[1]?.table).toMatchObject({ name: 'Head table', nameSource: 'CUSTOM' });
+    expect(current.tables[0]?.name).toBe('House h1');
   });
 
   it('lists a removed plan table apart, and raises a kept table with the reason', () => {
