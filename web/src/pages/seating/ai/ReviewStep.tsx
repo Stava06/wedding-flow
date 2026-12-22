@@ -2,7 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from 'react-aria-components';
 import { Link } from 'react-router';
 import { applySeatingSuggestion } from '../../../api/generated/endpoints/seating/seating';
-import type { AppliedSeatingSuggestion, SeatingPlan, SeatingSuggestion, SeatingSuggestionUnplacedReason, SeatingTable } from '../../../api/generated/model';
+import type {
+  AppliedSeatingSuggestion,
+  SeatingPlan,
+  SeatingSuggestion,
+  SeatingSuggestionMode,
+  SeatingSuggestionUnplacedReason,
+  SeatingSuggestionWarning,
+  SeatingTable,
+} from '../../../api/generated/model';
 import { ApiProblemError } from '../../../api/http/problem';
 import { usePersonName } from '../../../api/guests';
 import { draftPreview, type DraftPreview, type DraftTable } from '../../../api/seatingAi';
@@ -32,11 +40,15 @@ function reasonText(t: Translate, reason: SeatingSuggestionUnplacedReason): stri
   return t(`seatingAi.reason.${reason}`);
 }
 
-/** "38 guests seated. 4 couldn't be seated because the plan changed." (UX.md §6.10a) */
-function appliedText(t: Translate, result: AppliedSeatingSuggestion): string {
-  const parts = [t('seatingAi.apply.done', { count: result.seated })];
-  if (result.unseated > 0) parts.push(t('seatingAi.apply.unseated', { count: result.unseated }));
-  if (result.skipped.length > 0) parts.push(t('seatingAi.apply.skipped', { count: result.skipped.length }));
+/**
+ * "38 guests seated. 4 couldn't be seated because the plan changed." (UX.md §6.10a); for Fix
+ * warnings (SEAT-23) "3 guests moved. 1 seat freed."
+ */
+function appliedText(t: Translate, result: AppliedSeatingSuggestion, mode: SeatingSuggestionMode): string {
+  const fix = mode === 'FIX_WARNINGS';
+  const parts = [t(fix ? 'seatingAi.apply.moved' : 'seatingAi.apply.done', { count: result.seated })];
+  if (result.unseated > 0) parts.push(t(fix ? 'seatingAi.apply.freed' : 'seatingAi.apply.unseated', { count: result.unseated }));
+  if (result.skipped.length > 0) parts.push(t(fix ? 'seatingAi.apply.kept' : 'seatingAi.apply.skipped', { count: result.skipped.length }));
   if (result.addedTables.length > 0) parts.push(t('seatingAi.apply.tablesAdded', { count: result.addedTables.length }));
   if (result.removedTables.length > 0) parts.push(t('seatingAi.apply.tablesRemoved', { count: result.removedTables.length }));
   const enlarged = result.capacityChanges.filter((change) => !result.addedTables.some((table) => table.tableId === change.tableId)).length;
@@ -107,7 +119,19 @@ export function ReviewStep({
       </p>
     ) : null;
 
-  if (outcome?.kind === 'applied') return <AppliedResult result={outcome.result} command={outcome.command} plan={plan} canEdit={canEdit} history={history} refetchSeating={refetchSeating} />;
+  if (outcome?.kind === 'applied') {
+    return (
+      <AppliedResult
+        result={outcome.result}
+        mode={current?.mode ?? 'FILL_EMPTY'}
+        command={outcome.command}
+        plan={plan}
+        canEdit={canEdit}
+        history={history}
+        refetchSeating={refetchSeating}
+      />
+    );
+  }
   if (current?.status === 'READY') {
     return (
       <>
@@ -216,7 +240,12 @@ function Draft({
     return guest === undefined ? t('seatingAi.guestUnknown') : personName(guest);
   };
   const startOver = suggestion.mode === 'START_OVER';
-  const blocked = startOver && (suggestion.planChanged || outdated);
+  const fix = suggestion.mode === 'FIX_WARNINGS';
+  // START_OVER and FIX_WARNINGS change seats the couple may have changed meanwhile: refused (§B9a).
+  const refusedWhenChanged = startOver || fix;
+  const blocked = refusedWhenChanged && (suggestion.planChanged || outdated);
+  const moved = suggestion.moves.filter((move) => move.toTableId !== null).length;
+  const freed = suggestion.moves.length - moved;
   // START_OVER replaces every seat except the ones that need attention or aren't attending (§B9a).
   const replaced = plan.guests.filter(
     (guest) => guest.tableId !== null && guest.rsvpStatus === 'ATTENDING' && !plan.tables.some((table) => table.assignments.some((a) => a.guestId === guest.guestId && a.needsAttention)),
@@ -238,7 +267,7 @@ function Draft({
     applySeatingSuggestion(wedding.id, suggestion.id)
       .then((result) => {
         setConfirming(false);
-        announce(appliedText(t, result));
+        announce(appliedText(t, result, suggestion.mode));
         onApplied(result);
       })
       .catch((error: unknown) => {
@@ -260,8 +289,9 @@ function Draft({
 
   const unplacedBy = REASONS.map((reason) => ({ reason, items: suggestion.unplaced.filter((item) => item.reason === reason) })).filter((group) => group.items.length > 0);
   const stats = [
-    t('seatingAi.draft.stat.new', { count: preview.newSeats }),
+    ...(fix ? [] : [t('seatingAi.draft.stat.new', { count: preview.newSeats })]),
     t('seatingAi.draft.stat.moved', { count: preview.moves }),
+    ...(fix && freed > 0 ? [t('seatingAi.draft.stat.freed', { count: freed })] : []),
     ...(suggestion.unplaced.length > 0 ? [t('seatingAi.draft.stat.unplaced', { count: suggestion.unplaced.length })] : []),
     ...tableStats(t, preview),
   ];
@@ -269,8 +299,8 @@ function Draft({
     <div data-draft className="flex flex-col gap-6">
       {(suggestion.planChanged || outdated) && (
         <div role="alert" className="flex flex-col gap-2 rounded-md border border-warning-fg bg-warning-subtle p-3 text-warning-fg">
-          <p>{startOver ? t('seatingAi.draft.changedStartOver') : t('seatingAi.draft.changedFill')}</p>
-          {startOver && canEdit && (
+          <p>{refusedWhenChanged ? t('seatingAi.draft.changedStartOver') : t('seatingAi.draft.changedFill')}</p>
+          {refusedWhenChanged && canEdit && (
             <Button onPress={onSuggestAgain} className={`${secondaryButton} self-start`}>
               {t('seatingAi.start.again')}
             </Button>
@@ -280,13 +310,17 @@ function Draft({
 
       <div className="flex flex-col gap-1 rounded-md bg-surface p-4">
         <p data-draft-summary className="text-xl font-semibold">
-          {t('seatingAi.draft.headline', { seated: seatedAfter, total: attending.length })}
+          {fix
+            ? t('seatingAi.draft.headlineFix', { fixed: suggestion.warnings.filter((warning) => warning.fixed).length, total: suggestion.warnings.length })
+            : t('seatingAi.draft.headline', { seated: seatedAfter, total: attending.length })}
         </p>
         <p className="text-fg-muted">
           {t('seatingAi.draft.madeWith', { mode: t(`seatingAi.mode.${suggestion.mode}`) })} · {stats.join(' · ')}
         </p>
         {startOver && preview.unseated.length > 0 && <p className="text-sm">{t('seatingAi.draft.unseated', { count: preview.unseated.length })}</p>}
       </div>
+
+      {fix && <FixSection suggestion={suggestion} guestName={guestName} />}
 
       {unplacedBy.length > 0 && (
         <section aria-labelledby={unplacedHeadingId} className="flex flex-col gap-2 rounded-md border border-warning-fg p-4">
@@ -399,8 +433,9 @@ function Draft({
               isPending={applying && !confirming}
               onPress={() => {
                 if (blocked || applying) return;
-                // Start over replaces seats; table changes (D-115) are listed before anything happens.
-                if (startOver || tableChanges.length > 0) setConfirming(true);
+                // Start over replaces seats and Fix warnings moves seated guests; table changes
+                // (D-115) are listed before anything happens.
+                if (refusedWhenChanged || tableChanges.length > 0) setConfirming(true);
                 else apply();
               }}
               className={primaryButton}
@@ -415,12 +450,14 @@ function Draft({
         onOpenChange={(open) => {
           if (!open && !applying) setConfirming(false);
         }}
-        title={startOver ? t('seatingAi.apply.confirmTitle') : t('seatingAi.apply.confirmTablesTitle')}
+        title={startOver ? t('seatingAi.apply.confirmTitle') : fix ? t('seatingAi.apply.confirmFixTitle') : t('seatingAi.apply.confirmTablesTitle')}
         confirmLabel={t('seatingAi.draft.apply')}
         onConfirm={apply}
         pending={applying}
       >
         {startOver && <p>{t('seatingAi.apply.confirmBody', { count: replaced })}</p>}
+        {fix && moved > 0 && <p>{t('seatingAi.apply.confirmFixMoves', { count: moved })}</p>}
+        {fix && freed > 0 && <p>{t('seatingAi.apply.confirmFixFrees', { count: freed })}</p>}
         {tableChanges.length > 0 && (
           <ul data-confirm-tables className="flex flex-col gap-1 ps-5">
             {tableChanges.map((sentence) => (
@@ -430,9 +467,84 @@ function Draft({
             ))}
           </ul>
         )}
-        {tableChanges.length > 0 && <p className="text-sm text-fg-muted">{t('seatingAi.apply.undoHint')}</p>}
+        {(fix || tableChanges.length > 0) && <p className="text-sm text-fg-muted">{t('seatingAi.apply.undoHint')}</p>}
       </ConfirmDialog>
     </div>
+  );
+}
+
+/** A warning as a sentence: "Table 3 has 9 guests for 8 seats", "Dana Levi isn't coming but still has a seat at Table 3". */
+function WarningText({ warning, guestName }: { warning: SeatingSuggestionWarning; guestName: (guestId: string) => string }) {
+  const { t, rich } = useI18n();
+  const labels = useTableLabels();
+  const table = warning.tableNumber === null ? t('seatingAi.fix.tableGone') : labels.number(warning.tableNumber);
+  if (warning.kind === 'OVER_CAPACITY') return <>{t('seatingAi.fix.warning.OVER_CAPACITY', { table, seats: warning.seats, capacity: warning.capacity })}</>;
+  const name = warning.guestId === null ? t('seatingAi.guestUnknown') : guestName(warning.guestId);
+  return <>{rich(`seatingAi.fix.warning.${warning.kind}`, { name, table })}</>;
+}
+
+/**
+ * Fix warnings (SEAT-23, UX.md §6.10a): the plan's warnings when the draft was made, each marked
+ * "Fixed" or "Not fixed" in text, then every seat the draft changes with its reason and the AI's
+ * note. Names come from the loaded plan (D-102).
+ */
+function FixSection({ suggestion, guestName }: { suggestion: SeatingSuggestion; guestName: (guestId: string) => string }) {
+  const { t } = useI18n();
+  const labels = useTableLabels();
+  const warningsId = useId();
+  const movesId = useId();
+  const table = (number: number | null) => (number === null ? t('seatingAi.fix.tableGone') : labels.number(number));
+  const unfixed = suggestion.warnings.some((warning) => !warning.fixed);
+  return (
+    <>
+      <section data-fix-warnings aria-labelledby={warningsId} className="flex flex-col gap-2 rounded-md border border-line-strong p-4">
+        <h3 id={warningsId} className="text-lg font-semibold">
+          {t('seatingAi.fix.warningsHeading', { count: suggestion.warnings.length })}
+        </h3>
+        <ul className="flex flex-col gap-1">
+          {suggestion.warnings.map((warning) => (
+            <li key={`${warning.kind}:${warning.tableId}:${warning.guestId ?? ''}`} data-fixed={warning.fixed} className="flex flex-wrap items-baseline gap-x-2">
+              <span className={warning.fixed ? 'font-semibold text-success-fg' : 'font-semibold text-warning-fg'}>
+                <span aria-hidden="true">{warning.fixed ? '✓ ' : '! '}</span>
+                {warning.fixed ? t('seatingAi.fix.fixed') : t('seatingAi.fix.notFixed')}:
+              </span>{' '}
+              <span>
+                <WarningText warning={warning} guestName={guestName} />
+              </span>
+            </li>
+          ))}
+        </ul>
+        {unfixed && <p className="text-sm text-fg-muted">{t('seatingAi.fix.notFixedHint')}</p>}
+      </section>
+      <section data-fix-moves aria-labelledby={movesId} className="flex flex-col gap-2">
+        <h3 id={movesId} className="text-lg font-semibold">
+          {t('seatingAi.fix.movesHeading', { count: suggestion.moves.length })}
+        </h3>
+        {suggestion.moves.length === 0 ? (
+          <p className="text-fg-muted">{t('seatingAi.fix.none')}</p>
+        ) : (
+          <ul className="flex flex-col gap-2 ps-5">
+            {suggestion.moves.map((move) => (
+              <li key={move.guestId} className="list-disc">
+                <bdi className="font-medium">{guestName(move.guestId)}</bdi>
+                {': '}
+                <span>
+                  {move.toTableId === null
+                    ? t('seatingAi.fix.unseat', { from: table(move.fromTableNumber) })
+                    : t('seatingAi.fix.move', { from: table(move.fromTableNumber), to: table(move.toTableNumber) })}
+                </span>
+                <span className="block text-sm text-fg-muted">{t(`seatingAi.fix.reason.${move.reason}`)}</span>
+                {move.note !== null && (
+                  <span dir="auto" className="block text-sm text-fg-muted italic">
+                    {move.note}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -567,6 +679,7 @@ type UndoState = { kind: 'idle' } | { kind: 'working' } | { kind: 'done'; skippe
 
 function AppliedResult({
   result,
+  mode,
   command,
   plan,
   canEdit,
@@ -574,6 +687,7 @@ function AppliedResult({
   refetchSeating,
 }: {
   result: AppliedSeatingSuggestion;
+  mode: SeatingSuggestionMode;
   command: SeatingCommand | undefined;
   plan: SeatingPlan;
   canEdit: boolean;
@@ -598,6 +712,10 @@ function AppliedResult({
   };
   // Offered while this apply is the latest step of the wedding's history (nothing done after it).
   const canUndo = canEdit && command !== undefined && historyState.undo === command && undo.kind === 'idle';
+  // SEAT-23: undoing a fix puts nobody back over capacity and seats no declined guest
+  // (restoreSeating's TABLE_FULL and NOT_ATTENDING), so its texts say that instead of "changed meanwhile".
+  const fix = mode === 'FIX_WARNINGS';
+  const skippedText = (count: number) => t(fix ? 'seatingAi.undo.skippedFix' : 'seatingAi.undo.skipped', { count });
   const runUndo = () => {
     if (command === undefined || history.nextUndo !== command || history.busy) return;
     setUndo({ kind: 'working' });
@@ -607,7 +725,7 @@ function AppliedResult({
         if (step.status === 'done') {
           setUndo({ kind: 'done', skipped: step.outcome.skipped });
           announce(
-            step.outcome.skipped > 0 ? `${t('seatingAi.undo.done')} ${t('seatingAi.undo.skipped', { count: step.outcome.skipped })}` : t('seatingAi.undo.done'),
+            step.outcome.skipped > 0 ? `${t('seatingAi.undo.done')} ${skippedText(step.outcome.skipped)}` : t('seatingAi.undo.done'),
           );
         } else if (step.status === 'conflict') {
           setUndo({ kind: 'conflict' });
@@ -630,7 +748,7 @@ function AppliedResult({
         {/* Announced once through the live announcer when the undo ends (not a live region too). */}
         <p className={undo.kind === 'conflict' ? 'text-warning-fg' : 'font-semibold'}>
           {undo.kind === 'conflict' ? t('seatingAi.undo.conflict') : t('seatingAi.undo.done')}
-          {undo.kind === 'done' && undo.skipped > 0 && ` ${t('seatingAi.undo.skipped', { count: undo.skipped })}`}
+          {undo.kind === 'done' && undo.skipped > 0 && ` ${skippedText(undo.skipped)}`}
         </p>
         <Link to={`/weddings/${wedding.id}/seating`} className={`${primaryLink} self-start`}>
           {t('seatingAi.apply.open')}
@@ -644,10 +762,10 @@ function AppliedResult({
         <span aria-hidden="true">✓ </span>
         {t('seatingAi.apply.heading')}
       </h3>
-      <p className="font-semibold">{appliedText(t, result)}</p>
+      <p className="font-semibold">{appliedText(t, result, mode)}</p>
       {result.skipped.length > 0 && (
         <div className="flex flex-col gap-1">
-          <p>{t('seatingAi.apply.skippedHeading')}</p>
+          <p>{mode === 'FIX_WARNINGS' ? t('seatingAi.apply.keptHeading') : t('seatingAi.apply.skippedHeading')}</p>
           <ul className="flex flex-col gap-1 ps-5">
             {result.skipped.map((item) => (
               <li key={item.guestId} className="list-disc">
@@ -668,7 +786,7 @@ function AppliedResult({
           </Button>
         )}
       </div>
-      {canUndo && <p className="text-sm text-fg-muted">{t('seatingAi.undo.hint')}</p>}
+      {canUndo && <p className="text-sm text-fg-muted">{fix ? t('seatingAi.undo.hintFix') : t('seatingAi.undo.hint')}</p>}
     </div>
   );
 }

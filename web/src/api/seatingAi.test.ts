@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SeatingGuest, SeatingPlan, SeatingSuggestion, SeatingTable } from './generated/model';
-import { draftPreview, failureKey, parseSubjectKey, pollInterval, subjectChoices, subjectKey } from './seatingAi';
+import { draftPreview, failureKey, parseSubjectKey, planHasWarnings, pollInterval, retryable, subjectChoices, subjectKey } from './seatingAi';
 
 function table(id: string, number: number, extra: Partial<SeatingTable> = {}): SeatingTable {
   return { id, number, name: `Table ${String(number)}`, nameSource: 'NUMBER', nameGroups: [], coupleTable: false, capacity: 4, shape: 'ROUND', posX: 0, posY: 0, rotation: 0, seatsTaken: 0, version: 1, assignments: [], ...extra };
@@ -13,7 +13,7 @@ function guest(guestId: string, householdId: string, extra: Partial<SeatingGuest
 const seat = (guestId: string, tableId: string, needsAttention = false) => ({ guestId, tableId, tableNumber: 1, takesSeat: true, needsAttention, attentionReason: null, attentionSince: null });
 
 function suggestion(mode: SeatingSuggestion['mode'], assignments: SeatingSuggestion['assignments']): SeatingSuggestion {
-  return { id: 's', status: 'READY', mode, errorCode: null, summary: null, planChanged: false, assignments, unplaced: [], tableNotes: [{ tableId: 't1', tableNumber: 1, note: 'Family' }], repaired: 0, addedTables: [], removedTableIds: [], capacityChanges: [], tableNames: [], createdAt: '', finishedAt: null, appliedAt: null };
+  return { id: 's', status: 'READY', mode, errorCode: null, summary: null, planChanged: false, assignments, unplaced: [], tableNotes: [{ tableId: 't1', tableNumber: 1, note: 'Family' }], repaired: 0, addedTables: [], removedTableIds: [], capacityChanges: [], tableNames: [], moves: [], warnings: [], createdAt: '', finishedAt: null, appliedAt: null };
 }
 
 /** a seated at t1, b seated at t2 (flagged: declined after seating), c and an infant d unseated, e declined at t2. */
@@ -105,6 +105,34 @@ describe('draftPreview (API.md §B9a modes)', () => {
     expect(current.tables[0]?.name).toBe('House h1');
   });
 
+  it('FIX_WARNINGS keeps every seat but the declined ones it frees, and moves the guests it lists (SEAT-23)', () => {
+    const current = plan();
+    const draft = {
+      ...suggestion('FIX_WARNINGS', [{ guestId: 'a', tableId: 't2', tableNumber: 2, currentTableId: 't1' }]),
+      moves: [
+        { guestId: 'e', fromTableId: 't2', fromTableNumber: 2, toTableId: null, toTableNumber: null, reason: 'DECLINED' as const, note: null },
+        { guestId: 'a', fromTableId: 't1', fromTableNumber: 1, toTableId: 't2', toTableNumber: 2, reason: 'OVER_CAPACITY' as const, note: null },
+      ],
+    };
+    const preview = draftPreview(current, current.tables, draft);
+    expect(preview.moves).toBe(1);
+    expect(preview.newSeats).toBe(0);
+    expect(preview.unseated).toEqual(['e']);
+    const two = preview.tables.find((entry) => entry.table.id === 't2');
+    expect(two?.seats.map((seat) => [seat.guestId, seat.change])).toEqual([
+      ['a', 'moved'],
+      ['b', 'kept'],
+    ]);
+  });
+
+  it('sees a warning in a table over capacity or a seat that needs attention', () => {
+    const current = plan();
+    expect(planHasWarnings(current)).toBe(true);
+    const calm = { ...current, tables: current.tables.map((entry) => ({ ...entry, assignments: entry.assignments.map((a) => ({ ...a, needsAttention: false })) })) };
+    expect(planHasWarnings(calm)).toBe(false);
+    expect(planHasWarnings({ ...calm, tables: [table('t9', 9, { capacity: 1, seatsTaken: 2 })] })).toBe(true);
+  });
+
   it('lists a removed plan table apart, and raises a kept table with the reason', () => {
     const current = plan();
     const draft: SeatingSuggestion = {
@@ -145,5 +173,8 @@ describe('the picker and the job', () => {
     expect(failureKey('AI_REFUSED')).toBe('seatingAi.failed.aiOutput');
     expect(failureKey('TIMED_OUT')).toBe('seatingAi.failed.aiUnavailable');
     expect(failureKey('SOMETHING_NEW')).toBe('seatingAi.failed.internal');
+    expect(failureKey('NOTHING_TO_FIX')).toBe('seatingAi.failed.NOTHING_TO_FIX');
+    expect(retryable('NOTHING_TO_FIX')).toBe(false);
+    expect(retryable('AI_UNAVAILABLE')).toBe(true);
   });
 });

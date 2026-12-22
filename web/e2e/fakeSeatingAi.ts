@@ -3,7 +3,9 @@
 // conflicts and caps, and suggestions that go PENDING → RUNNING → READY over two polls. The "AI"
 // is a deterministic greedy pass (households together, by table number) standing in for Claude and
 // the rule checker; apply follows D-103 (FILL_EMPTY applies what still fits and lists the rest,
-// START_OVER after a change is 409 `suggestion-outdated`). Synthetic data only.
+// START_OVER and FIX_WARNINGS after a change are 409 `suggestion-outdated`). "Fix warnings"
+// (SEAT-23) unseats declined guests and moves whole households off a table over capacity to the
+// lowest-numbered table with room. Synthetic data only.
 import type {
   CreateSeatingPinRequest,
   CreateSeatingRuleRequest,
@@ -87,7 +89,7 @@ export class FakeSeatingAi {
   /** The stand-in for Claude and the checker: households together at the lowest-numbered table with room. */
   private draft(
     mode: 'FILL_EMPTY' | 'START_OVER',
-  ): Pick<SeatingSuggestion, 'assignments' | 'unplaced' | 'tableNotes' | 'repaired' | 'addedTables' | 'removedTableIds' | 'capacityChanges'> {
+  ): Pick<SeatingSuggestion, 'assignments' | 'unplaced' | 'tableNotes' | 'repaired' | 'addedTables' | 'removedTableIds' | 'capacityChanges' | 'moves' | 'warnings'> {
     const guests = [...this.seating.guests.values()].filter((guest) => guest.rsvpStatus === 'ATTENDING');
     const flagged = this.seating.flagged;
     const seats = new Map<string, string | null>();
@@ -158,14 +160,55 @@ export class FakeSeatingAi {
         : [];
     const noted = new Set(assignments.map((seat) => seat.tableId));
     const tableNotes = tables.filter((table) => noted.has(table.id)).map((table) => ({ tableId: table.id, tableNumber: table.number, note: 'Households kept together.' }));
-    return { assignments, unplaced, tableNotes, repaired: 0, addedTables, removedTableIds, capacityChanges };
+    return { assignments, unplaced, tableNotes, repaired: 0, addedTables, removedTableIds, capacityChanges, moves: [], warnings: [] };
+  }
+
+  /**
+   * SEAT-23's stand-in: the warnings (tables over capacity, declined guests still seated), the
+   * declined guests unseated, and whole households moved off each table over capacity, last seated
+   * first, to the lowest-numbered table that isn't over capacity and has room.
+   */
+  private fix(): Pick<SeatingSuggestion, 'assignments' | 'unplaced' | 'tableNotes' | 'repaired' | 'addedTables' | 'removedTableIds' | 'capacityChanges' | 'moves' | 'warnings'> {
+    const seats = new Map([...this.seating.guests.values()].map((guest) => [guest.guestId, guest.tableId]));
+    const tables = [...this.seating.tables.values()].sort((a, b) => a.number - b.number);
+    const moves: SeatingSuggestion['moves'] = [];
+    const warnings: SeatingSuggestion['warnings'] = [];
+    for (const guest of this.seating.guests.values()) {
+      if (guest.tableId === null || guest.rsvpStatus !== 'DECLINED' || !this.seating.flagged.has(guest.guestId)) continue;
+      const table = this.seating.tables.get(guest.tableId);
+      warnings.push({ kind: 'DECLINED', tableId: guest.tableId, tableNumber: table?.number ?? null, guestId: guest.guestId, seats: 0, capacity: table?.capacity ?? 0, fixed: true });
+      moves.push({ guestId: guest.guestId, fromTableId: guest.tableId, fromTableNumber: table?.number ?? null, toTableId: null, toTableNumber: null, reason: 'DECLINED', note: null });
+      seats.set(guest.guestId, null);
+    }
+    const over = tables.filter((table) => this.taken(table.id, seats) > table.capacity);
+    const assignments: SeatingSuggestion['assignments'] = [];
+    for (const table of over) {
+      const warning = { kind: 'OVER_CAPACITY' as const, tableId: table.id, tableNumber: table.number, guestId: null, seats: this.taken(table.id, seats), capacity: table.capacity, fixed: false };
+      const households = new Map<string, SeatingGuest[]>();
+      for (const guest of this.seating.guests.values()) {
+        if (seats.get(guest.guestId) === table.id) households.set(guest.householdId, [...(households.get(guest.householdId) ?? []), guest]);
+      }
+      for (const members of [...households.values()].reverse()) {
+        if (this.taken(table.id, seats) <= table.capacity) break;
+        const need = members.filter((guest) => this.takes(guest)).length;
+        const target = tables.find((candidate) => !over.includes(candidate) && candidate.capacity - this.taken(candidate.id, seats) >= need);
+        if (target === undefined) continue;
+        for (const guest of members) {
+          seats.set(guest.guestId, target.id);
+          assignments.push({ guestId: guest.guestId, tableId: target.id, tableNumber: target.number, currentTableId: table.id });
+          moves.push({ guestId: guest.guestId, fromTableId: table.id, fromTableNumber: table.number, toTableId: target.id, toTableNumber: target.number, reason: 'OVER_CAPACITY', note: 'Moved together as a household.' });
+        }
+      }
+      warnings.push({ ...warning, fixed: this.taken(table.id, seats) <= table.capacity });
+    }
+    return { assignments, unplaced: [], tableNotes: [], repaired: 0, addedTables: [], removedTableIds: [], capacityChanges: [], moves, warnings };
   }
 
   private view(stored: Stored): SeatingSuggestion {
-    const { id, status, mode, errorCode, summary, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, createdAt, finishedAt, appliedAt } = stored;
+    const { id, status, mode, errorCode, summary, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, moves, warnings, createdAt, finishedAt, appliedAt } = stored;
     const planChanged = status === 'READY' && stored.fingerprint !== this.fingerprint();
     // The fake leaves the names after the draft out (D-120): the review then shows the current ones.
-    return { id, status, mode, errorCode, summary, planChanged, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, tableNames: [], createdAt, finishedAt, appliedAt };
+    return { id, status, mode, errorCode, summary, planChanged, assignments, unplaced, tableNotes, repaired, addedTables, removedTableIds, capacityChanges, moves, warnings, tableNames: [], createdAt, finishedAt, appliedAt };
   }
 
   handle(context: SeatingRequestContext): Reply | undefined {
@@ -261,6 +304,8 @@ export class FakeSeatingAi {
         addedTables: [],
         removedTableIds: [],
         capacityChanges: [],
+        moves: [],
+        warnings: [],
         createdAt: NOW,
         finishedAt: null,
         appliedAt: null,
@@ -279,7 +324,13 @@ export class FakeSeatingAi {
       stored.polls += 1;
       if (stored.status === 'PENDING') stored.status = 'RUNNING';
       else if (stored.status === 'RUNNING') {
-        Object.assign(stored, this.draft(stored.mode), { status: 'READY', summary: this.summary, finishedAt: NOW, fingerprint: this.fingerprint() });
+        if (stored.mode === 'FIX_WARNINGS') {
+          const fix = this.fix();
+          if (fix.warnings.length === 0) Object.assign(stored, { status: 'FAILED', errorCode: 'NOTHING_TO_FIX', finishedAt: NOW });
+          else Object.assign(stored, fix, { status: 'READY', summary: null, finishedAt: NOW, fingerprint: this.fingerprint() });
+        } else {
+          Object.assign(stored, this.draft(stored.mode), { status: 'READY', summary: this.summary, finishedAt: NOW, fingerprint: this.fingerprint() });
+        }
       }
       return { status: 200, body: this.view(stored) };
     }
@@ -294,8 +345,26 @@ export class FakeSeatingAi {
       if (refused !== undefined) return refused;
       if (stored.status !== 'READY') return problem(409, 'SUGGESTION_NOT_READY', { suggestionStatus: stored.status });
       const changed = stored.fingerprint !== this.fingerprint();
-      if (changed && stored.mode === 'START_OVER') return problem(409, 'SUGGESTION_OUTDATED');
+      if (changed && stored.mode !== 'FILL_EMPTY') return problem(409, 'SUGGESTION_OUTDATED');
       const before = new Map([...this.seating.guests.values()].map((guest) => [guest.guestId, guest.tableId]));
+      if (stored.mode === 'FIX_WARNINGS') {
+        // The plan is as the draft saw it: unseat the declined guests, then make every move.
+        const freed = stored.moves.filter((move) => move.toTableId === null);
+        for (const move of freed) {
+          this.seating.seat(move.guestId, null);
+          this.seating.flagged.delete(move.guestId);
+        }
+        for (const seat of stored.assignments) this.seating.seat(seat.guestId, seat.tableId);
+        Object.assign(stored, { status: 'APPLIED', appliedAt: NOW });
+        const seatChanges = [...this.seating.guests.values()].flatMap((guest) => {
+          const from = before.get(guest.guestId) ?? null;
+          return from === guest.tableId ? [] : [{ guestId: guest.guestId, fromTableId: from, toTableId: guest.tableId }];
+        });
+        return {
+          status: 200,
+          body: { suggestionId: stored.id, seated: stored.assignments.length, unseated: freed.length, skipped: [], planChanged: false, addedTables: [], removedTables: [], capacityChanges: [], seatChanges },
+        };
+      }
       let unseated = 0;
       if (stored.mode === 'START_OVER') {
         for (const guest of this.seating.guests.values()) {

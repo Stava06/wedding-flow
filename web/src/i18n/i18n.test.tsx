@@ -146,6 +146,7 @@ const SAMPLE_VALUES = {
   invited: 50,
   days: 12,
   seated: 96,
+  fixed: 2,
   second: 'Levi',
   group: 'School friends',
   // D-121: a relation group's label parts.
