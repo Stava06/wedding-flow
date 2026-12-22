@@ -19,6 +19,11 @@ export const GRID_STEP = 200;
 export const NUMBER_MIN = 1;
 export const NUMBER_MAX = 9999;
 export const TABLES_MAX = 150;
+
+/** The most tables the plan may have (D-118): the hall's limit when one is set, else the plan cap. */
+export function tableLimit(plan: Pick<SeatingPlan, 'maxTables'>): number {
+  return plan.maxTables ?? TABLES_MAX;
+}
 export const VENUE_ITEMS_MAX = 30;
 /** The inventory wizard (D-95): 1–10 rows of 1–150 tables. */
 export const INVENTORY_ROWS_MAX = 10;

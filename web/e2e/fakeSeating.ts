@@ -41,7 +41,7 @@ const CREATE: Shape<CreateTableRequest> = { name: 'optional', capacity: 'require
 const UPDATE: Shape<UpdateTableRequest> = { name: 'optional', number: 'optional', capacity: 'optional', shape: 'optional', posX: 'optional', posY: 'optional', coupleTable: 'optional', rotation: 'optional', version: 'required' };
 const ASSIGN: Shape<AssignSeatRequest> = { guestId: 'required', tableId: 'required' };
 const MOVE: Shape<MoveSeatRequest> = { tableId: 'required', fromTableId: 'required' };
-const PLAN: Shape<UpdateSeatingPlanRequest> = { defaultTableCapacity: 'optional', version: 'required' };
+const PLAN: Shape<UpdateSeatingPlanRequest> = { defaultTableCapacity: 'optional', maxTables: 'optional', version: 'required' };
 const BULK_CREATE: Shape<CreateTablesRequest> = { rows: 'required' };
 const BULK_DELETE: Shape<DeleteEmptyTablesRequest> = { tableIds: 'required' };
 const FROM_HOUSEHOLDS: Shape<CreateTablesFromHouseholdsRequest> = { householdIds: 'required', capacity: 'optional', shape: 'optional' };
@@ -98,6 +98,8 @@ export class FakeSeating {
   readonly flagReason = new Map<string, 'INFANT_WITHOUT_FAMILY'>();
   planId: string | null = null;
   defaultTableCapacity = 10;
+  /** The hall's table limit (D-118); null = none. */
+  maxTables: number | null = null;
   planVersion = 0;
   /** Guests with the tag who haven't answered (not in the plan's guests): counted in the suggestion. */
   awaiting = 0;
@@ -215,6 +217,7 @@ export class FakeSeating {
     return {
       planId: this.planId,
       defaultTableCapacity: this.defaultTableCapacity,
+      maxTables: this.maxTables,
       planVersion: this.planVersion,
       venueItems: [...this.venueItems.values()],
       tables: this.sortedTables().map((table) => this.view(table)),
@@ -289,6 +292,14 @@ export class FakeSeating {
       seatsTaken: [...this.tables.keys()].reduce((sum, id) => sum + this.seatsTaken(id), 0),
       additionalTablesNeeded: Math.ceil(Math.max(0, expected - seats) / capacity),
     };
+  }
+
+  /** SEAT-11's plan cap, or the hall's table limit when one is set (D-118: 409, all or nothing). */
+  private room(adding: number): Reply | undefined {
+    if (this.maxTables !== null && this.tables.size + adding > this.maxTables) {
+      return problem(409, 'HALL_TABLE_LIMIT_REACHED', { maxTables: this.maxTables, tables: this.tables.size, requested: adding });
+    }
+    return this.tables.size + adding > TABLES_MAX ? this.limit() : undefined;
   }
 
   private limit(): Reply {
@@ -371,7 +382,8 @@ export class FakeSeating {
         bin.guests.push(...guests);
       }
     }
-    if (this.tables.size + bins.length > TABLES_MAX) return this.limit();
+    const noRoom = this.room(bins.length);
+    if (noRoom !== undefined) return noRoom;
     const created = bins.map((bin, index) => {
       const id = this.addTable(null, bin.capacity, shape, { ...this.gridBelow(index), seed: seed === null ? null : { ...seed, index: bins.length > 1 ? index + 1 : null } });
       for (const guest of bin.guests) this.seat(guest.guestId, id);
@@ -403,7 +415,8 @@ export class FakeSeating {
   /** D-110: re-creates tables (new ids, a taken number → the smallest free) and seats, skipping what changed. */
   private restore(request: RestoreSeatingRequest): Reply {
     const definitions = request.tables ?? [];
-    if (this.tables.size + definitions.length > TABLES_MAX) return this.limit();
+    const noRoom = this.room(definitions.length);
+    if (noRoom !== undefined) return noRoom;
     const ids = new Map<string, string>();
     const renumbered: RestoreSeatingResult['renumbered'] = [];
     let coupleTableDropped = false;
@@ -465,10 +478,14 @@ export class FakeSeating {
       if (refused !== undefined) return refused;
       const request = body as UpdateSeatingPlanRequest;
       if (request.version !== this.planVersion) return problem(409, 'STALE_VERSION', { currentVersion: this.planVersion });
+      if (request.maxTables !== undefined && request.maxTables !== null && request.maxTables < this.tables.size) {
+        return problem(409, 'HALL_TABLE_LIMIT_BELOW_TABLES', { maxTables: request.maxTables, tables: this.tables.size });
+      }
       this.planId ??= newId();
       this.defaultTableCapacity = request.defaultTableCapacity ?? this.defaultTableCapacity;
+      if (request.maxTables !== undefined) this.maxTables = request.maxTables;
       this.planVersion += 1;
-      return { status: 200, body: { planId: this.planId, defaultTableCapacity: this.defaultTableCapacity, version: this.planVersion } };
+      return { status: 200, body: { planId: this.planId, defaultTableCapacity: this.defaultTableCapacity, maxTables: this.maxTables, version: this.planVersion } };
     }
     if (rest === 'seating/reset' && method === 'POST') {
       const refused = invalidBody(body, RESET) ?? write();
@@ -517,7 +534,8 @@ export class FakeSeating {
         return problem(409, 'TABLE_NUMBER_TAKEN', { number: request.number });
       }
       if (request.coupleTable === true && [...this.tables.values()].some((table) => table.coupleTable)) return problem(409, 'COUPLE_TABLE_EXISTS');
-      if (this.tables.size >= TABLES_MAX) return this.limit();
+      const noRoom = this.room(1);
+      if (noRoom !== undefined) return noRoom;
       const id = this.addTable(request.name?.trim() ?? null, request.capacity, request.shape ?? 'ROUND', {
         posX: request.posX ?? 0,
         posY: request.posY ?? 0,
@@ -532,7 +550,8 @@ export class FakeSeating {
       if (refused !== undefined) return refused;
       const rows = (body as CreateTablesRequest).rows;
       const total = rows.reduce((sum, row) => sum + row.count, 0);
-      if (this.tables.size + total > TABLES_MAX) return this.limit();
+      const noRoom = this.room(total);
+      if (noRoom !== undefined) return noRoom;
       const created: string[] = [];
       let index = 0;
       const below = (i: number) => this.gridBelow(i);

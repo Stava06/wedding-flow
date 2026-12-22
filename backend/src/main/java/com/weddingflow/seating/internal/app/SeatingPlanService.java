@@ -62,12 +62,22 @@ public class SeatingPlanService {
         this.clock = clock;
     }
 
-    public record PlanSettings(Optional<UUID> planId, int defaultTableCapacity, long version) {
+    /** {@code maxTables}: the hall's table limit (D-118), empty when none is set. */
+    public record PlanSettings(Optional<UUID> planId, int defaultTableCapacity, Optional<Integer> maxTables,
+                               long version) {
 
         static PlanSettings of(Optional<PlanRow> plan) {
             return new PlanSettings(plan.map(PlanRow::id), plan.map(PlanRow::defaultTableCapacity)
-                    .orElse(DEFAULT_TABLE_CAPACITY), plan.map(PlanRow::version).orElse(0L));
+                    .orElse(DEFAULT_TABLE_CAPACITY), plan.map(PlanRow::maxTables),
+                    plan.map(PlanRow::version).orElse(0L));
         }
+    }
+
+    /**
+     * A change to the hall's table limit (D-118) in {@code updateSeatingPlan}: absent from the
+     * patch = unchanged; present with {@code null} = no limit.
+     */
+    public record MaxTablesChange(Integer maxTables) {
     }
 
     public record PlanView(PlanSettings settings, List<TableView> tables, List<GuestView> guests,
@@ -150,19 +160,31 @@ public class SeatingPlanService {
     }
 
     /**
-     * {@code updateSeatingPlan} (D-95): the default table size, versioned (CONCURRENCY §10). The
-     * plan is created first if needed (version 0), so the couple can set it before any table.
+     * {@code updateSeatingPlan} (D-95, D-118): the default table size and the hall's table limit,
+     * versioned (CONCURRENCY §10). The plan is created first if needed (version 0), so the couple
+     * can set them before any table. Takes the plan's L5a lock (CONCURRENCY §4b), so a new limit is
+     * checked against an exact table count: no table can be created between the count and the
+     * update. A limit below the plan's table count is refused (409
+     * {@code hall-table-limit-below-tables}); nothing changes.
      */
     @RetryOnTransientDbError
     @Transactional
-    public PlanSettings updateSettings(WeddingId wedding, Integer defaultTableCapacity, long version) {
+    public PlanSettings updateSettings(WeddingId wedding, Integer defaultTableCapacity, MaxTablesChange maxTables,
+                                       long version) {
         access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
-        PlanRow plan = sql.ensurePlanRow(wedding.value(), Ids.newId(), clock.instant());
-        int capacity = defaultTableCapacity == null ? plan.defaultTableCapacity() : defaultTableCapacity;
+        PlanRow plan = sql.lockPlan(wedding.value(), Ids.newId(), clock.instant());                  // L5a
         SeatingProblems.requireVersion(version, plan.version());
-        if (capacity != plan.defaultTableCapacity()
-                && sql.updatePlanSettings(wedding.value(), capacity, version, clock.instant()) == 0) {
-            SeatingProblems.requireVersion(version, sql.plan(wedding.value()).orElseThrow().version());   // raced
+        int capacity = defaultTableCapacity == null ? plan.defaultTableCapacity() : defaultTableCapacity;
+        Integer limit = maxTables == null ? plan.maxTables() : maxTables.maxTables();
+        if (limit != null && !limit.equals(plan.maxTables())) {
+            int tables = sql.tableNumbers(wedding.value()).size();                                   // exact under L5a
+            if (tables > limit) {
+                throw SeatingProblems.hallTableLimitBelowTables(limit, tables);
+            }
+        }
+        if ((capacity != plan.defaultTableCapacity() || !Objects.equals(limit, plan.maxTables()))
+                && sql.updatePlanSettings(wedding.value(), capacity, limit, version, clock.instant()) == 0) {
+            throw new IllegalStateException("the plan changed under its lock");
         }
         return PlanSettings.of(sql.plan(wedding.value()));
     }

@@ -51,6 +51,26 @@ public class TableService {
     /** SEAT-11: the plan read is sized for about 100 tables (API.md §B9); a large hall still fits. */
     public static final int MAX_TABLES = 150;
 
+    /** D-118: the most tables the plan may have, the hall's limit when one is set, else {@link #MAX_TABLES}. */
+    public static int tableLimit(PlanRow plan) {
+        return plan.maxTables() != null ? Math.min(plan.maxTables(), MAX_TABLES) : MAX_TABLES;
+    }
+
+    /**
+     * Refuses {@code adding} new tables on top of {@code existing} when they would pass the hall's
+     * limit (D-118: 409 {@code hall-table-limit-reached}) or the plan cap (SEAT-11: 400
+     * {@code LIMIT_REACHED}). Exact only under the plan's L5a lock (CONCURRENCY §4b).
+     */
+    static void requireTableRoom(PlanRow plan, int existing, int adding) {
+        if (existing + adding <= tableLimit(plan)) {
+            return;
+        }
+        if (plan.maxTables() != null && plan.maxTables() < MAX_TABLES) {
+            throw SeatingProblems.hallTableLimitReached(plan.maxTables(), existing, adding);
+        }
+        throw SeatingProblems.limitReached("tables", MAX_TABLES);
+    }
+
     private final WeddingAccess access;
     private final SeatingSql sql;
     private final SeatingTableRepository tables;
@@ -76,9 +96,7 @@ public class TableService {
         Instant now = clock.instant();
         PlanRow plan = sql.lockPlan(wedding.value(), Ids.newId(), now);                              // L5a
         List<Integer> used = sql.tableNumbers(wedding.value());
-        if (used.size() + 1 > MAX_TABLES) {
-            throw SeatingProblems.limitReached("tables", MAX_TABLES);
-        }
+        requireTableRoom(plan, used.size(), 1);
         if (number != null && used.contains(number)) {
             throw SeatingProblems.numberTaken(number);
         }
@@ -104,9 +122,7 @@ public class TableService {
         PlanRow plan = sql.lockPlan(wedding.value(), Ids.newId(), now);                              // L5a
         List<Integer> used = sql.tableNumbers(wedding.value());
         int total = rows.stream().mapToInt(InventoryRow::count).sum();
-        if (used.size() + total > MAX_TABLES) {
-            throw SeatingProblems.limitReached("tables", MAX_TABLES);
-        }
+        requireTableRoom(plan, used.size(), total);
         List<Integer> numbers = TableNumbers.free(used, total);
         // As in GroupSeatingService: the clamp stacks rows only below a table dragged near the limit.
         int firstRow = sql.nextGridRowY(wedding.value(), GRID_STEP);

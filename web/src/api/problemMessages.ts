@@ -86,6 +86,11 @@ export function actionErrorMessage(error: unknown): Message {
       return { key: 'error.busy' };
     case 'STALE_VERSION':
       return { key: 'error.conflict' };
+    case 'HALL_TABLE_LIMIT_REACHED': {
+      // D-118: every way of adding tables answers this the same way.
+      const max = error.problem.extensions.maxTables;
+      return typeof max === 'number' ? { key: 'error.hallFull', values: { max } } : { key: 'error.conflict' };
+    }
     default:
       break;
   }

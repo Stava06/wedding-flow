@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { createTablesFromHouseholds, createTablesFromTag } from '../../api/generated/endpoints/seating/seating';
 import type { GroupTablesResult, SeatingPlan } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
-import { fieldErrorMessage } from '../../api/problemMessages';
+import { actionErrorMessage, fieldErrorMessage } from '../../api/problemMessages';
 import { CAPACITY_MAX, CAPACITY_MIN, packedTableCount, TABLE_SHAPES, TABLES_MAX, takesSeat } from '../../api/seating';
 import { FormDialog } from '../../components/FormDialog';
 import { RadioChoice, TextInput } from '../../components/fields';
@@ -89,6 +89,10 @@ export function GroupTablesDialog({
       }
       case 'GUEST_ALREADY_SEATED':
         return t('seating.group.raced', { group });
+      case 'HALL_TABLE_LIMIT_REACHED': {
+        const message = actionErrorMessage(error);       // D-118: nothing was created
+        return t(message.key, message.values);
+      }
       case 'VALIDATION_FAILED':
         return error.problem.errors?.some((item) => item.code === 'LIMIT_REACHED') === true ? t('seating.table.limit', { max: TABLES_MAX }) : undefined;
       default:

@@ -13,7 +13,7 @@ import {
 } from '../../api/generated/endpoints/seating/seating';
 import type { SeatingPlan, TableSuggestion } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
-import { fieldErrorMessage } from '../../api/problemMessages';
+import { actionErrorMessage, fieldErrorMessage } from '../../api/problemMessages';
 import {
   CAPACITY_MAX,
   CAPACITY_MIN,
@@ -22,6 +22,7 @@ import {
   inventoryGroups,
   TABLE_SHAPES,
   TABLES_MAX,
+  tableLimit,
   type InventoryGroup,
 } from '../../api/seating';
 import { linkClass, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
@@ -61,7 +62,7 @@ function useWide(): boolean {
 
 /**
  * Venue setup (`/weddings/:wid/seating/setup`, UX.md §6.10, D-95, SEAT-11): the default table size,
- * the suggestion (expected guests ÷ the table size, next to the hall's seats), the current
+ * the hall's optional table limit (D-118, SEAT-33), the suggestion (expected guests ÷ the table size, next to the hall's seats), the current
  * inventory grouped by capacity and shape with "Remove empty tables", and the inventory wizard: rows
  * of count × capacity × shape, created at once (all or nothing), numbered and named automatically.
  * Not optimistic (UX.md §10.5): each action waits for the server, then refetches. VIEWERs see the
@@ -114,6 +115,7 @@ export function SeatingSetupPage() {
         </Link>
       </p>
       {canEdit && <DefaultSizeSection key={`${String(plan.data.planVersion)}-${String(plan.data.defaultTableCapacity)}`} plan={plan.data} onSaved={refetch} />}
+      <HallLimitSection key={`${String(plan.data.planVersion)}-${String(plan.data.maxTables)}`} plan={plan.data} canEdit={canEdit} onSaved={refetch} />
       <SuggestionSection suggestion={suggestion.data} />
       <InventorySection plan={plan.data} canEdit={canEdit} onChanged={refetch} />
       {/* Keyed by the default size: a new default restarts the draft rows at that size. */}
@@ -191,6 +193,108 @@ function DefaultSizeSection({ plan, onSaved }: { plan: SeatingPlan; onSaved: () 
         )}
         <Button type="submit" isDisabled={pending} className={`${secondaryButton} self-start`}>
           {t('seatingSetup.size.save')}
+        </Button>
+      </Form>
+    </section>
+  );
+}
+
+/**
+ * The hall's table limit (`updateSeatingPlan` `maxTables`, D-118): optional, 1–150 and not below the
+ * tables the plan already has (the server refuses that too, `HALL_TABLE_LIMIT_BELOW_TABLES`). Empty
+ * removes it. VIEWERs see the limit only.
+ */
+function HallLimitSection({ plan, canEdit, onSaved }: { plan: SeatingPlan; canEdit: boolean; onSaved: () => Promise<unknown> }) {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  const toast = useToast();
+  const onActionError = useActionError(wedding.id);
+  const headingId = useId();
+  const [value, setValue] = useState(plan.maxTables === null ? '' : String(plan.maxTables));
+  const [error, setError] = useState<string>();
+  const [formError, setFormError] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const tables = plan.tables.length;
+  const used = plan.maxTables === null ? undefined : <p className="text-sm text-fg-muted">{t('seatingSetup.hall.used', { tables, max: plan.maxTables })}</p>;
+  if (!canEdit) {
+    return plan.maxTables === null ? null : (
+      <section aria-labelledby={headingId} className="flex flex-col gap-1">
+        <h2 id={headingId} className="text-lg font-semibold">
+          {t('seatingSetup.hall.heading')}
+        </h2>
+        {used}
+      </section>
+    );
+  }
+  return (
+    <section aria-labelledby={headingId} className="flex max-w-narrow flex-col gap-3">
+      <h2 id={headingId} className="text-lg font-semibold">
+        {t('seatingSetup.hall.heading')}
+      </h2>
+      <Form
+        validationBehavior="aria"
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setFormError(undefined);
+          const limit = value.trim() === '' ? null : Number(value);
+          if (limit !== null) {
+            const code = rangeError(value, 1, TABLES_MAX);
+            if (code !== undefined) {
+              const message = fieldErrorMessage(code, { min: 1, max: TABLES_MAX });
+              setError(t(message.key, message.values));
+              return;
+            }
+            if (limit < tables) {
+              setError(t('seatingSetup.hall.belowCount', { tables }));
+              return;
+            }
+          }
+          setPending(true);
+          updateSeatingPlan(wedding.id, { maxTables: limit, version: plan.planVersion })
+            .then(async (saved) => {
+              toast('success', saved.maxTables === null ? t('seatingSetup.hall.cleared') : t('seatingSetup.hall.saved', { max: saved.maxTables }));
+              await onSaved();
+            })
+            .catch(async (caught: unknown) => {
+              if (caught instanceof ApiProblemError && caught.code === 'HALL_TABLE_LIMIT_BELOW_TABLES') {
+                const count = caught.problem.extensions.tables;
+                setError(t('seatingSetup.hall.belowCount', { tables: typeof count === 'number' ? count : tables }));
+                await onSaved();
+              } else if (caught instanceof ApiProblemError && caught.code === 'STALE_VERSION') {
+                await onSaved();
+                setFormError(t('seatingSetup.hall.stale'));
+              } else {
+                onActionError(caught);
+              }
+            })
+            .finally(() => {
+              setPending(false);
+            });
+        }}
+      >
+        <TextInput
+          id="setup-max-tables"
+          label={t('seatingSetup.hall.label')}
+          type="number"
+          inputMode="numeric"
+          dir="ltr"
+          value={value}
+          onChange={(next) => {
+            setValue(next);
+            setError(undefined);
+          }}
+          error={error}
+          help={t('seatingSetup.hall.help', { min: 1, max: TABLES_MAX })}
+        />
+        {used}
+        {formError !== undefined && (
+          <p role="alert" className="text-danger-fg">
+            {formError}
+          </p>
+        )}
+        <Button type="submit" isDisabled={pending} className={`${secondaryButton} self-start`}>
+          {t('seatingSetup.hall.save')}
         </Button>
       </Form>
     </section>
@@ -434,8 +538,8 @@ function WizardSection({ plan, suggestion, onCreated }: { plan: SeatingPlan; sug
     setErrors(found);
     setFormError(undefined);
     if (Object.keys(found).length > 0) return;
-    if (plan.tables.length + tables > TABLES_MAX) {
-      setFormError(t('seating.table.limit', { max: TABLES_MAX }));
+    if (plan.tables.length + tables > tableLimit(plan)) {
+      setFormError(plan.maxTables === null ? t('seating.table.limit', { max: TABLES_MAX }) : t('error.hallFull', { max: plan.maxTables }));
       return;
     }
     setPending(true);
@@ -449,6 +553,9 @@ function WizardSection({ plan, suggestion, onCreated }: { plan: SeatingPlan; sug
       .catch((caught: unknown) => {
         if (caught instanceof ApiProblemError && caught.problem.errors?.some((item) => item.code === 'LIMIT_REACHED') === true) {
           setFormError(t('seating.table.limit', { max: TABLES_MAX }));
+        } else if (caught instanceof ApiProblemError && caught.code === 'HALL_TABLE_LIMIT_REACHED') {
+          setFormError(t(actionErrorMessage(caught).key, actionErrorMessage(caught).values));
+          void onCreated();
         } else {
           onActionError(caught);
         }

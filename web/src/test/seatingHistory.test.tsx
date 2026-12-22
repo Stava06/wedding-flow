@@ -48,6 +48,7 @@ function plan(seats: { ruth: string | null; dan: string | null }, tables = true)
   return {
     planId: 'p',
     defaultTableCapacity: 10,
+    maxTables: null,
     planVersion: 1,
     tables: tables ? [table(T1, 1, at(T1)), table(T2, 2, at(T2))] : [],
     guests: [guest(RUTH, 'Ruth', seats.ruth), guest(DAN, 'Dan', seats.dan, { tags: [WORK] })],

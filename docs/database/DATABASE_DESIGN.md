@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
-| Last updated | 2026-12-21 (V14: `seating_rule`, `seating_pin`, `seating_suggestion`, `seating_plan.suggestion_instructions`, D-101…D-104; earlier: UX gaps G-1, G-2) |
+| Last updated | 2026-12-22 (V20: `seating_plan.max_tables`, D-118; earlier V14: `seating_rule`, `seating_pin`, `seating_suggestion`, `seating_plan.suggestion_instructions`, D-101…D-104; earlier: UX gaps G-1, G-2) |
 | Scope | MVP tables only ([PRD §7](../product/PRD.md#7-mvp-scope)). Nothing for deferred features (vendors, budget, tasks, seating optimizer, planner workspaces) |
 | Inputs | [HLD §13](../architecture/HLD.md#13-inputs-for-phase-2-and-later); decisions D-01…D-25 ([OPEN_QUESTIONS](../OPEN_QUESTIONS.md#resolved)); [ADR-003](../adr/ADR-003-multi-tenancy.md), [ADR-005](../adr/ADR-005-api-design.md) |
 | Companion docs | [TENANCY_AND_SECURITY](TENANCY_AND_SECURITY.md) · [CONCURRENCY](CONCURRENCY.md) · [MIGRATIONS_AND_ENVIRONMENTS](MIGRATIONS_AND_ENVIRONMENTS.md) · [OPERATIONS](OPERATIONS.md) |
@@ -459,7 +459,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 ### 4.5 `seating`
 
 #### `seating.seating_plan` (SEAT-1, A-07)
-`id` PK, `wedding_id` XFK→`wedding.wedding(id)` **UNIQUE** (one plan per wedding in the MVP; the uniqueness is dropped when Phase 8 adds plan versions), `name text ≤ 100 DEFAULT 'Main'`, `default_table_capacity smallint NOT NULL DEFAULT 10 CHECK (1..30)` *(V13, D-95: the size "create tables from a group" and the suggestion helper use)*, `version`, `created_at`, `updated_at`; `UNIQUE (wedding_id, id)`.
+`id` PK, `wedding_id` XFK→`wedding.wedding(id)` **UNIQUE** (one plan per wedding in the MVP; the uniqueness is dropped when Phase 8 adds plan versions), `name text ≤ 100 DEFAULT 'Main'`, `default_table_capacity smallint NOT NULL DEFAULT 10 CHECK (1..30)` *(V13, D-95: the size "create tables from a group" and the suggestion helper use)*, `max_tables smallint NULL CHECK (1..150)` *(V20, D-118: the hall's table limit; NULL = none, the plan cap of 150 applies. Every way of adding tables counts the plan's tables against it under the plan's L5a lock, and a new limit below the count is refused by the application under the same lock: a CHECK can't see the table rows, CONCURRENCY §4b)*, `version`, `created_at`, `updated_at`; `UNIQUE (wedding_id, id)`.
 
 #### `seating.seating_table` (SEAT-2, SEAT-5, SEAT-8, SEAT-13, SEAT-14)
 | Column | Type | Null | Default | Key / check |

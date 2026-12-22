@@ -71,14 +71,22 @@ public class SeatingSql {
         return planId(wedding).orElseThrow();
     }
 
-    public record PlanRow(UUID id, int defaultTableCapacity, long version) {
+    /** {@code maxTables}: the hall's table limit (D-118), {@code null} when none is set. */
+    public record PlanRow(UUID id, int defaultTableCapacity, Integer maxTables, long version) {
+    }
+
+    private static PlanRow planRow(ResultSet rs) throws SQLException {
+        return new PlanRow(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, Integer.class), rs.getLong(4));
     }
 
     /** The plan's settings, unlocked; empty before the first table, item or settings change. */
     public Optional<PlanRow> plan(UUID wedding) {
-        return jdbc.sql("SELECT id, default_table_capacity, version FROM seating.seating_plan WHERE wedding_id = :wedding")
+        return jdbc.sql("""
+                SELECT id, default_table_capacity, max_tables, version FROM seating.seating_plan
+                 WHERE wedding_id = :wedding
+                """)
                 .param("wedding", wedding)
-                .query((rs, row) -> new PlanRow(rs.getObject(1, UUID.class), rs.getInt(2), rs.getLong(3)))
+                .query((rs, row) -> planRow(rs))
                 .optional();
     }
 
@@ -90,23 +98,29 @@ public class SeatingSql {
     public PlanRow lockPlan(UUID wedding, UUID newId, Instant now) {
         ensurePlan(wedding, newId, now);
         return jdbc.sql("""
-                SELECT id, default_table_capacity, version FROM seating.seating_plan
+                SELECT id, default_table_capacity, max_tables, version FROM seating.seating_plan
                  WHERE wedding_id = :wedding FOR NO KEY UPDATE
                 """)
                 .param("wedding", wedding)
-                .query((rs, row) -> new PlanRow(rs.getObject(1, UUID.class), rs.getInt(2), rs.getLong(3)))
+                .query((rs, row) -> planRow(rs))
                 .single();
     }
 
-    /** {@code updateSeatingPlan}: the versioned settings update (CONCURRENCY §10); 0 rows = stale. */
-    public int updatePlanSettings(UUID wedding, int defaultTableCapacity, long version, Instant now) {
+    /**
+     * {@code updateSeatingPlan}: the versioned settings update (CONCURRENCY §10); 0 rows = stale.
+     * {@code maxTables} {@code null} clears the hall's table limit (D-118).
+     */
+    public int updatePlanSettings(UUID wedding, int defaultTableCapacity, Integer maxTables, long version,
+                                  Instant now) {
         return jdbc.sql("""
                 UPDATE seating.seating_plan
-                   SET default_table_capacity = :capacity, version = version + 1, updated_at = :now
+                   SET default_table_capacity = :capacity, max_tables = :maxTables, version = version + 1,
+                       updated_at = :now
                  WHERE wedding_id = :wedding AND version = :version
                 """)
                 .param("wedding", wedding)
                 .param("capacity", defaultTableCapacity)
+                .param("maxTables", maxTables, java.sql.Types.SMALLINT)
                 .param("version", version)
                 .param("now", utc(now))
                 .update();
