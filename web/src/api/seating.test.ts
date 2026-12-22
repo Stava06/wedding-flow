@@ -332,4 +332,13 @@ describe('a household moves as one (D-123)', () => {
     expect(refusal).toEqual({ tableId: 't2', householdId: 'r', household: 'The Riveras', guestId: 'maria', freeSeats: 3, needed: 5, enlargeTo: 7 });
     expect(householdRefusal(conflict('CAPACITY_EXCEEDED'), table('t2'), guest('maria'))).toBeUndefined();
   });
+
+  it('sizes "Enlarge" from the seats taken when the table is already over capacity (freeSeats clamped at 0)', () => {
+    const refusal = householdRefusal(
+      conflict('NOT_ENOUGH_SEATS', { tableId: 't2', capacity: 5, freeSeats: 0, needed: 3 }),
+      table('t2', { capacity: 5, seatsTaken: 6 }),
+      guest('maria', { householdId: 'r', householdName: 'The Riveras' }),
+    );
+    expect(refusal?.enlargeTo).toBe(9);
+  });
 });

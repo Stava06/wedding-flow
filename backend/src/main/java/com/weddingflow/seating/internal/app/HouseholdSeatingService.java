@@ -3,10 +3,12 @@ package com.weddingflow.seating.internal.app;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -142,7 +144,7 @@ public class HouseholdSeatingService {
         if (requested.isPresent()) {
             for (Expected e : requested.get()) {
                 UUID current = seats.get(e.guest());
-                if (!java.util.Objects.equals(current, e.fromTable())) {
+                if (!Objects.equals(current, e.fromTable())) {
                     throw SeatingProblems.seatChanged(e.guest().value());
                 }
                 if (answers.getOrDefault(e.guest(), RsvpStatus.NO_ANSWER) != RsvpStatus.ATTENDING) {
@@ -203,7 +205,7 @@ public class HouseholdSeatingService {
         }
 
         // L7: non-infants first, so the order of the writes reads like the rule.
-        movers.sort(java.util.Comparator.comparing(SeatRequirement::infant)
+        movers.sort(Comparator.comparing(SeatRequirement::infant)
                 .thenComparing(r -> r.guest().value()));
         List<Moved> moved = new ArrayList<>();
         for (SeatRequirement m : movers) {

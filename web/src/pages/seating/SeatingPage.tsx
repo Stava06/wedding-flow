@@ -452,9 +452,12 @@ export function SeatingPage() {
           tableId,
           ...(only === undefined ? {} : { guests: movers.map((mover) => ({ guestId: mover.guestId, fromTableId: mover.tableId })) }),
         });
+        // A member may come from a table the cached plan doesn't have yet (a partner added it since
+        // the last poll): keep its id, so Undo moves them back instead of unseating them.
         const ref = (id: string | null) => {
-          const found = id === null ? undefined : current.tables.find((candidate) => candidate.id === id);
-          return found === undefined ? null : { id: found.id, label: labels.label(found) };
+          if (id === null) return null;
+          const found = current.tables.find((candidate) => candidate.id === id);
+          return found === undefined ? { id, label: '' } : { id: found.id, label: labels.label(found) };
         };
         const infant = (id: string) => current.guests.find((candidate) => candidate.guestId === id)?.ageGroup === 'INFANT';
         if (result.moved.length > 0) {
