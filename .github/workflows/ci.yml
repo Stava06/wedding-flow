@@ -86,10 +86,8 @@ jobs:
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
 
-      # SC2337 is ignored only until the label-removal step of claude-review.yml is fixed in its
-      # own (owner-merged) PR: a change to that file makes the Claude review skip the PR.
       - name: actionlint
-        run: '"$RUNNER_TEMP/actionlint" -color -ignore SC2337'
+        run: '"$RUNNER_TEMP/actionlint" -color'
 
       - name: shellcheck .github/scripts
         run: shellcheck .github/scripts/*.sh
