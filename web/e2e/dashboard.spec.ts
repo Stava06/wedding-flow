@@ -1,5 +1,6 @@
 // The slice 7.7 dashboard against the built SPA (D-70; UX.md §6.4, API.md §B8): the figures, the
-// legend links into the invitations list whose filter chips carry the same counts, Refresh, the stale
+// legend links into the invitations list whose filter chips carry the same counts, recent activity
+// (DSH-5) linking to the invitation's history, Refresh, the stale
 // state after a failed refresh, and Hebrew right to left with the bars filling from the start side.
 import AxeBuilder from '@axe-core/playwright';
 import type { FakeBff } from './fakeBff';
@@ -68,6 +69,33 @@ test('shows the figures; a legend item opens the invitations list, whose chips c
   await expect(page.getByRole('checkbox', { name: isolated('Not sent 2') })).not.toBeChecked();
   await expect(page.getByRole('row', { name: isolated('The Levi family') })).toContainText('Revoked');
   expect(bff.calls('GET', `/api/v1/weddings/${WEDDING_ID}/dashboard`).length).toBeGreaterThanOrEqual(1);
+});
+
+test('recent activity lists the latest answers and links to the invitation history (DSH-5)', async ({ page, bff }) => {
+  const { levi } = seed(bff);
+  const invitation = bff.invitations.get(WEDDING_ID)?.of(levi);
+  if (invitation === undefined) throw new Error('no invitation');
+  bff.activity.set(WEDDING_ID, [
+    {
+      submissionId: '0190a1b2-0000-7000-8000-0000000000a1',
+      invitationId: invitation.id,
+      householdId: levi,
+      householdName: 'The Levi family',
+      personalGuestId: null,
+      personName: null,
+      submittedAt: '2026-12-16T10:00:00Z',
+      changes: { attending: 2, declined: 0, plusOnesAdded: 1, plusOnesRemoved: 0, mealChanges: 2 },
+    },
+  ]);
+
+  await page.goto(DASHBOARD);
+  const activity = page.getByRole('region', { name: 'Recent activity' });
+  await expect(activity.getByRole('list', { name: 'What changed' })).toHaveText(/2 attending.*1 plus-one added.*2 meal choices/);
+  await expect(activity.getByRole('button', { name: 'Show more' })).toBeHidden();
+  await activity.getByRole('link', { name: isolated('The Levi family') }).click();
+  await expect(page).toHaveURL(new RegExp(`/invitations/${invitation.id}$`));
+  await expect(page.getByRole('heading', { name: 'RSVP history' })).toBeVisible();
+  expect(bff.calls('GET', `/api/v1/weddings/${WEDDING_ID}/dashboard/activity`).length).toBeGreaterThanOrEqual(1);
 });
 
 test('Refresh picks up new figures; a failed refresh keeps them and says they may be out of date', async ({ page, bff }) => {

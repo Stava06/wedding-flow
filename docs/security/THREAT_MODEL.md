@@ -232,7 +232,7 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
 | `submitPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 409 `rsvp-closed` after the deadline; 404ᵍ when not `PLANNING` | 404ᵍ |
 | **Dashboard and seating** | | | | | | |
-| `getDashboard`, `getSeatingPlan`, `listSeatingAttention`, `getTableSuggestion` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
+| `getDashboard`, `getDashboardActivity` (DSH-5: counts only, no notes or names of plus-ones, D-67), `getSeatingPlan`, `listSeatingAttention`, `getTableSuggestion` | ✓ | ✓ | ✓ | 404 | 401 | 401 |
 | `createTable`, `updateTable`, `deleteTable`, `assignSeat`, `moveSeat`, `unassignSeat`, `seatHousehold` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | Seating v2 (D-95…D-99): `updateSeatingPlan`, `createTables`, `deleteEmptyTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `renumberTables`, `createVenueItem`, `updateVenueItem`, `deleteVenueItem` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | AI seating suggestion (D-101…D-104): `getSeatingPreferences`, `listSeatingSuggestions`, `getSeatingSuggestion` | ✓ | ✓ | ✓ | 404 | 401 | 401 |

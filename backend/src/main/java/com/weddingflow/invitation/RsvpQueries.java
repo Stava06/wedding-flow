@@ -1,6 +1,8 @@
 package com.weddingflow.invitation;
 
+import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -13,7 +15,7 @@ import com.weddingflow.shared.WeddingId;
 /**
  * Read API of the stored RSVP answers for other modules (LLD §3.4): seating's attendance checks
  * (SEAT-7, D-15, CONCURRENCY §2 step 2, §6), the dashboard's totals (DSH-1/2, slice 7.7) and the
- * guest-list export's answers (GST-7). Every method joins the caller's transaction
+ * guest-list export's answers (GST-7) and the dashboard's recent activity (DSH-5). Every method joins the caller's transaction
  * ({@code MANDATORY}) and reads only the given wedding.
  */
 public interface RsvpQueries {
@@ -62,6 +64,40 @@ public interface RsvpQueries {
         public String toString() {   // never the notes (PII, PRV-1)
             return "RsvpExportAnswer[attendance=" + attendance + ", mealOptionId=" + mealOptionId + "]";
         }
+    }
+
+    /**
+     * DSH-5: the wedding's RSVP submissions across every household, newest first (submission time,
+     * then id), {@code limit} entries from {@code offset}. Each carries only counts of what changed,
+     * never names, meal ids or dietary notes, so any role may see it (D-57, D-67).
+     */
+    List<RsvpActivity> recentActivity(WeddingId wedding, int limit, long offset);
+
+    /** DSH-5: how many submissions the wedding has, for {@link #recentActivity}'s paging. */
+    long activityCount(WeddingId wedding);
+
+    /**
+     * One accepted submission (RSVP-9) as the activity feed shows it.
+     *
+     * @param invitationId    the household's invitation, whose history (RSVP-9) has the details
+     * @param personalGuestId D-106: the person whose personal link answered; empty = the household link
+     * @param summary         what changed; empty once the entry was scrubbed (PRV-3)
+     */
+    record RsvpActivity(UUID submissionId, UUID invitationId, HouseholdId householdId, Instant submittedAt,
+                        Optional<GuestId> personalGuestId, Optional<ActivitySummary> summary) {
+    }
+
+    /**
+     * Counts over one submission's diff.
+     *
+     * @param nowAttending   guests whose answer became attending (a first answer included)
+     * @param nowDeclined    guests whose answer became declined
+     * @param plusOnesAdded  plus-ones the submission added
+     * @param plusOnesRemoved plus-ones it removed
+     * @param mealChanges    guests whose meal choice was set or changed
+     */
+    record ActivitySummary(int nowAttending, int nowDeclined, int plusOnesAdded, int plusOnesRemoved,
+                           int mealChanges) {
     }
 
     /** DSH-1/DSH-2: the guests' answers, aggregated in SQL. */

@@ -97,7 +97,8 @@ function urlOf(input: string | URL | Request): string {
   return input instanceof URL ? input.href : input;
 }
 
-type Handler = (request: { method: string; url: string; init: RequestInit }) => Response | Promise<Response>;
+/** `search` is the query string (`?size=40`), for handlers that answer by it. */
+type Handler = (request: { method: string; url: string; search: string; init: RequestInit }) => Response | Promise<Response>;
 
 interface MockApi {
   /** `"<METHOD> <path>"` → handler. */
@@ -146,6 +147,8 @@ export function installMockApi(): void {
     [`GET /api/v1/weddings/${WEDDING_ID}/seating/preferences`, () => json({ instructions: null, version: 0, rules: [], pins: [], aiSuggestionsAvailable: false })],
     // The dashboard (slice 7.7, the wedding's index route) and the invitations' filter-chip counts.
     [`GET /api/v1/weddings/${WEDDING_ID}/dashboard`, () => json(dashboard())],
+    // Recent activity (DSH-5): no answers yet by default.
+    [`GET /api/v1/weddings/${WEDDING_ID}/dashboard/activity`, () => json({ items: [], page: 0, size: 20, totalItems: 0 })],
     // The read-only banner lists members (ownerless line); by default the caller is the owner.
     [
       `GET /api/v1/weddings/${WEDDING_ID}/members`,
@@ -173,7 +176,7 @@ export function installMockApi(): void {
       api.unexpected.push(key);
       return problem(501, 'NOT_MOCKED');
     }
-    return handler({ method, url: url.pathname, init });
+    return handler({ method, url: url.pathname, search: url.search, init });
   });
   vi.stubGlobal('fetch', api.fetch);
   vi.spyOn(document, 'cookie', 'get').mockImplementation(() =>

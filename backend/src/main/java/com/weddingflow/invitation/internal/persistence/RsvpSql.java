@@ -188,6 +188,64 @@ public class RsvpSql {
                 .list();
     }
 
+    /**
+     * One wedding-wide activity entry (DSH-5). The counts are computed from {@code changes} in SQL,
+     * so no note text or name is ever read; they are {@code null} once the entry is scrubbed (PRV-3).
+     */
+    public record ActivityRow(UUID id, UUID invitationId, UUID householdId, Instant submittedAt, UUID personalGuestId,
+                              Integer nowAttending, Integer nowDeclined, Integer plusOnesAdded,
+                              Integer plusOnesRemoved, Integer mealChanges) {
+    }
+
+    /**
+     * DSH-5: the wedding's submissions, newest first ({@code ix_rsvp_submission_wedding_submitted},
+     * V23). A {@code firstName} entry from nothing is a plus-one added, to nothing one removed (the
+     * RSVP diff's shape, RsvpService); members always have a first name. Only field names and the
+     * {@code from}/{@code to} of {@code attending} and {@code mealOptionId} are compared, never
+     * returned.
+     */
+    public List<ActivityRow> activity(UUID wedding, int limit, long offset) {
+        return jdbc.sql("""
+                SELECT s.id, s.invitation_id, i.household_id, s.submitted_at, s.personal_guest_id,
+                       c.now_attending, c.now_declined, c.plus_ones_added, c.plus_ones_removed, c.meal_changes
+                  FROM invitation.rsvp_submission s
+                  JOIN invitation.invitation i ON i.wedding_id = s.wedding_id AND i.id = s.invitation_id
+                  LEFT JOIN LATERAL (
+                       SELECT count(*) FILTER (WHERE e->>'field' = 'attending' AND e->>'to' = 'true') AS now_attending,
+                              count(*) FILTER (WHERE e->>'field' = 'attending' AND e->>'to' = 'false') AS now_declined,
+                              count(*) FILTER (WHERE e->>'field' = 'firstName' AND e->>'from' IS NULL
+                                                 AND e->>'to' IS NOT NULL) AS plus_ones_added,
+                              count(*) FILTER (WHERE e->>'field' = 'firstName' AND e->>'from' IS NOT NULL
+                                                 AND e->>'to' IS NULL) AS plus_ones_removed,
+                              count(*) FILTER (WHERE e->>'field' = 'mealOptionId' AND e->>'to' IS NOT NULL) AS meal_changes
+                         FROM jsonb_array_elements(s.changes) AS e
+                  ) c ON s.scrubbed_at IS NULL AND s.changes IS NOT NULL
+                 WHERE s.wedding_id = :wedding
+                 ORDER BY s.submitted_at DESC, s.id DESC LIMIT :limit OFFSET :offset
+                """)
+                .param("wedding", wedding)
+                .param("limit", limit)
+                .param("offset", offset)
+                .query((rs, n) -> new ActivityRow(rs.getObject("id", UUID.class),
+                        rs.getObject("invitation_id", UUID.class), rs.getObject("household_id", UUID.class),
+                        instant(rs, "submitted_at"), rs.getObject("personal_guest_id", UUID.class),
+                        count(rs, "now_attending"), count(rs, "now_declined"), count(rs, "plus_ones_added"),
+                        count(rs, "plus_ones_removed"), count(rs, "meal_changes")))
+                .list();
+    }
+
+    public long countActivity(UUID wedding) {
+        return jdbc.sql("SELECT count(*) FROM invitation.rsvp_submission WHERE wedding_id = :wedding")
+                .param("wedding", wedding)
+                .query(Long.class)
+                .single();
+    }
+
+    private static Integer count(ResultSet rs, String column) throws SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : Math.toIntExact(value);
+    }
+
     public long countSubmissions(UUID wedding, UUID invitation) {
         return jdbc.sql("""
                 SELECT count(*) FROM invitation.rsvp_submission WHERE wedding_id = :wedding AND invitation_id = :invitation

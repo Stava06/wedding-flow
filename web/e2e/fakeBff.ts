@@ -5,6 +5,7 @@
 import type { Page, Request, Route } from '@playwright/test';
 import type {
   AcceptMemberInviteRequest,
+  ActivityItem,
   CancelWeddingRequest,
   CreateMealOptionRequest,
   CreateMemberInviteRequest,
@@ -177,6 +178,8 @@ export class FakeBff {
    */
   readonly dashboards = new Map<string, Partial<Dashboard>>();
   dashboardFailure: Reply | undefined;
+  /** getDashboardActivity (DSH-5): each wedding's entries, newest first; none by default. */
+  readonly activity = new Map<string, ActivityItem[]>();
   /** Invite token → the wedding and role it grants. */
   readonly inviteTokens = new Map<string, { weddingId: string; role: 'OWNER' | 'EDITOR' }>();
   readonly requests: RecordedRequest[] = [];
@@ -331,6 +334,11 @@ export class FakeBff {
       }
       this.weddings.delete(weddingId);
       return { status: 204 };
+    }
+    if (rest === 'dashboard/activity' && method === 'GET') {
+      const items = this.activity.get(weddingId) ?? [];
+      const size = Number(url.searchParams.get('size') ?? '20');
+      return { status: 200, body: { items: items.slice(0, size), page: 0, size, totalItems: items.length } };
     }
     if (rest === 'dashboard' && method === 'GET') {
       if (this.dashboardFailure !== undefined) return this.dashboardFailure;

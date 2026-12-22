@@ -2,15 +2,30 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from 'react-aria-components';
 import { Link } from 'react-router';
 import { useListMembers } from '../../api/generated/endpoints/wedding/wedding';
-import type { Dashboard } from '../../api/generated/model';
-import { addDays, checklistOf, dismissChecklist, isChecklistDismissed, percentOf, secondsSince, useDashboard, useNow, type ChecklistStep } from '../../api/dashboard';
+import type { ActivityItem, Dashboard } from '../../api/generated/model';
+import {
+  ACTIVITY_MAX_SIZE,
+  ACTIVITY_PAGE_SIZE,
+  activityParts,
+  addDays,
+  checklistOf,
+  dismissChecklist,
+  isChecklistDismissed,
+  percentOf,
+  secondsSince,
+  useDashboard,
+  useDashboardActivity,
+  useNow,
+  type ActivityPart,
+  type ChecklistStep,
+} from '../../api/dashboard';
 import { DISPLAY_STATES } from '../../api/invitations';
 import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
 import { linkClass, rowButton, secondaryLink } from '../../components/buttons';
 import { badgeClass, cardClass } from '../../components/surfaces';
 import { useI18n } from '../../i18n/I18nProvider';
-import { formatLocalDate } from '../../i18n/format';
+import { formatInstantDateTime, formatLocalDate } from '../../i18n/format';
 import { ErrorPanel } from '../../shell/ErrorPanel';
 import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
@@ -373,6 +388,107 @@ function Seating({ dashboard }: { dashboard: Dashboard }) {
   );
 }
 
+/** The tone of each activity chip: attending in the success tone, the rest neutral (the text carries the meaning). */
+const PART_TONE: Record<ActivityPart, string> = {
+  attending: 'bg-success-subtle text-success-fg',
+  declined: 'bg-surface text-fg-muted',
+  plusOnesAdded: 'bg-selected text-fg-accent',
+  plusOnesRemoved: 'bg-surface text-fg-muted',
+  mealChanges: 'bg-surface text-fg-muted',
+};
+
+/**
+ * One submission in the feed: who answered (the household, or one person's own link, D-106), when
+ * (in the wedding's time zone), and what changed as counts. Counts only, for every role: no dietary
+ * notes, meals or plus-one names (D-57, D-67); the household's RSVP history has the details.
+ */
+function ActivityEntry({ item }: { item: ActivityItem }) {
+  const { t, rich, locale } = useI18n();
+  const { wedding } = useCurrentWedding();
+  const household = item.householdName ?? t('dashboard.activity.unknownHousehold');
+  const parts = item.changes === null ? [] : activityParts(item.changes);
+  return (
+    <li className="relative flex flex-col gap-1 pb-4 ps-6 last:pb-0">
+      <span aria-hidden="true" className="absolute -start-[5px] top-[9px] size-[9px] rounded-full bg-accent ring-4 ring-app" />
+      <p className="flex flex-wrap items-baseline gap-x-2">
+        <Link to={weddingPath(wedding.id, `invitations/${item.invitationId}`)} className={linkClass}>
+          {item.personName === null
+            ? rich('dashboard.activity.household', { household })
+            : rich('dashboard.activity.person', { name: item.personName, household })}
+        </Link>
+        <time dateTime={item.submittedAt} className="text-sm text-fg-muted" data-numeric="">
+          {formatInstantDateTime(locale, item.submittedAt, wedding.timeZone)}
+        </time>
+      </p>
+      {item.changes === null ? (
+        <p className="text-sm text-fg-muted">{t('dashboard.activity.scrubbed')}</p>
+      ) : parts.length === 0 ? (
+        <p className="text-sm text-fg-muted">{t('dashboard.activity.noChanges')}</p>
+      ) : (
+        <ul className="flex flex-wrap gap-2" aria-label={t('dashboard.activity.changes')}>
+          {parts.map(({ part, count }) => (
+            <li key={part} className={`rounded-full px-[10px] py-[2px] text-sm ${PART_TONE[part]}`}>
+              {t(`dashboard.activity.${part}`, { count })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Recent activity (DSH-5): the latest RSVP submissions across the wedding, newest first, polled with
+ * the dashboard (D-58). "Show more" grows the list by 20 up to 100 (the API's page maximum); each
+ * entry links to the household's invitation, where the RSVP history (RSVP-9) has the details.
+ */
+function RecentActivity() {
+  const { t } = useI18n();
+  const { wedding } = useCurrentWedding();
+  const [size, setSize] = useState(ACTIVITY_PAGE_SIZE);
+  const activity = useDashboardActivity(wedding.id, size);
+  const data = activity.data;
+  const items = data?.items ?? [];
+  const more = data !== undefined && items.length < data.totalItems && size < ACTIVITY_MAX_SIZE;
+  return (
+    <section aria-labelledby="activity-heading" className={`${panel} lg:col-span-2`}>
+      <h2 id="activity-heading" className={panelHeading}>
+        {t('dashboard.activity.title')}
+      </h2>
+      {data === undefined ? (
+        activity.isError ? (
+          <ErrorPanel error={activity.error} onRetry={() => void activity.refetch()} />
+        ) : (
+          <p aria-busy="true" className="text-fg-muted">
+            {t('dashboard.activity.loading')}
+          </p>
+        )
+      ) : items.length === 0 ? (
+        <p className="text-fg-muted">{t('dashboard.activity.empty')}</p>
+      ) : (
+        <>
+          <ol className="ms-2 flex flex-col border-s border-line">
+            {items.map((item) => (
+              <ActivityEntry key={item.submissionId} item={item} />
+            ))}
+          </ol>
+          {more && (
+            <Button
+              isDisabled={activity.isPlaceholderData}
+              onPress={() => {
+                setSize(Math.min(ACTIVITY_MAX_SIZE, size + ACTIVITY_PAGE_SIZE));
+              }}
+              className={`${rowButton} self-start`}
+            >
+              {t('dashboard.activity.more')}
+            </Button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** "No guests yet": role-aware (UX.md §4); VIEWERs and read-only weddings get the text without links. */
 function EmptyGuests() {
   const { t } = useI18n();
@@ -398,7 +514,7 @@ function EmptyGuests() {
 }
 
 /**
- * The couple-portal dashboard (`/weddings/:wid`, UX.md §6.4, DSH-1…4): `getDashboard` polled every
+ * The couple-portal dashboard (`/weddings/:wid`, UX.md §6.4, DSH-1…5): `getDashboard` polled every
  * 15 s while the tab is visible, with the five screen states of UX.md §4. A failed poll keeps the
  * last figures on screen and says they may be out of date (stale), with a retry.
  *
@@ -443,6 +559,7 @@ export function DashboardPage() {
             <Invitations dashboard={dashboard} />
             <Meals dashboard={dashboard} />
             <Headcount dashboard={dashboard} />
+            <RecentActivity />
           </div>
         </>
       )}

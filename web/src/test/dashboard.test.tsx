@@ -1,12 +1,12 @@
 // Slice 7.7 dashboard (UX.md §6.4, API.md §B8) against the mocked BFF (src/test/api.ts): the
 // figures, the getting-started checklist, the empty, error and stale states, polling, the
-// read-only and COMPLETED variants, Hebrew in RTL, and axe (jsdom; contrast runs in e2e/a11y.spec.ts).
+// read-only and COMPLETED variants, recent activity (DSH-5), Hebrew in RTL, and axe (jsdom; contrast runs in e2e/a11y.spec.ts).
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DASHBOARD_POLL_MS } from '../api/dashboard';
-import type { Dashboard } from '../api/generated/model';
+import type { ActivityItem, Dashboard } from '../api/generated/model';
 import { LOCALE_STORAGE_KEY } from '../i18n/locale';
 import { api, callsTo, dashboard, json, problem, WEDDING_ID, WEDDING_PATH, weddingDetail } from './api';
 import { renderApp } from './renderApp';
@@ -14,6 +14,7 @@ import { isolated } from './text';
 
 const BASE = `/api/v1/weddings/${WEDDING_ID}`;
 const DASHBOARD = `GET ${BASE}/dashboard`;
+const ACTIVITY = `GET ${BASE}/dashboard/activity`;
 const PAGE_PATH = `/weddings/${WEDDING_ID}`;
 
 /** A wedding in full swing (synthetic). */
@@ -39,6 +40,30 @@ function busy(overrides: Partial<Dashboard> = {}): Dashboard {
 
 function withDashboard(value: Dashboard) {
   api.routes.set(DASHBOARD, () => json(value));
+}
+
+/** One activity entry (DSH-5); the n-th is n minutes before noon, so the list is newest first. */
+function activityItem(n: number, overrides: Partial<ActivityItem> = {}): ActivityItem {
+  const id = String(n).padStart(4, '0');
+  return {
+    submissionId: `0190a1b2-0000-7000-8000-00000000${id}`,
+    invitationId: `0190a1b2-0000-7000-9000-00000000${id}`,
+    householdId: `0190a1b2-0000-7000-a000-00000000${id}`,
+    householdName: `House ${String(n)}`,
+    personalGuestId: null,
+    personName: null,
+    submittedAt: new Date(Date.UTC(2027, 4, 1, 12, 0) - n * 60_000).toISOString(),
+    changes: { attending: 1, declined: 0, plusOnesAdded: 0, plusOnesRemoved: 0, mealChanges: 0 },
+    ...overrides,
+  };
+}
+
+/** Serves `total` entries, answering each request with its `size` (the "Show more" protocol). */
+function withActivity(items: ActivityItem[]) {
+  api.routes.set(ACTIVITY, ({ search }) => {
+    const size = Number(new URLSearchParams(search).get('size') ?? '20');
+    return json({ items: items.slice(0, size), page: 0, size, totalItems: items.length });
+  });
 }
 
 async function axeViolations(): Promise<string[]> {
@@ -267,14 +292,70 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     expect(screen.getByText(/31 of 50 invitations answered/)).toBeInTheDocument();
   });
 
+  it('lists recent activity newest first, as counts that link to the invitation, and shows more (DSH-5)', async () => {
+    const user = userEvent.setup();
+    withDashboard(busy());
+    const items = Array.from({ length: 25 }, (_, n) => activityItem(n));
+    items[0] = activityItem(0, {
+      householdName: 'The Levis',
+      changes: { attending: 2, declined: 1, plusOnesAdded: 1, plusOnesRemoved: 0, mealChanges: 2 },
+    });
+    items[1] = activityItem(1, { householdName: 'The Cohens', personalGuestId: '0190a1b2-0000-7000-8000-0000000000c1', personName: 'Avi Cohen' });
+    items[2] = activityItem(2, { changes: null });
+    items[3] = activityItem(3, { changes: { attending: 0, declined: 0, plusOnesAdded: 0, plusOnesRemoved: 1, mealChanges: 0 } });
+    items[4] = activityItem(4, { changes: { attending: 0, declined: 0, plusOnesAdded: 0, plusOnesRemoved: 0, mealChanges: 0 } });
+    withActivity(items);
+    renderApp(PAGE_PATH);
+
+    const region = await screen.findByRole('region', { name: 'Recent activity' });
+    const list = await within(region).findByRole('list', { name: '' });
+    const entries = within(list).getAllByRole('listitem').filter((item) => item.parentElement === list);
+    expect(entries).toHaveLength(20);
+    const levis = within(entries[0] as HTMLElement).getByRole('link', { name: isolated('The Levis') });
+    expect(levis).toHaveAttribute('href', `/weddings/${WEDDING_ID}/invitations/${items[0].invitationId}`);
+    expect(within(entries[0] as HTMLElement).getByRole('list', { name: 'What changed' })).toHaveTextContent(
+      '2 attending1 declined1 plus-one added2 meal choices',
+    );
+    expect(entries[0]).toHaveTextContent('May 1, 2027, 1:00 PM'); // noon UTC in the wedding's zone (Lisbon, summer time)
+    expect(within(entries[1] as HTMLElement).getByRole('link', { name: isolated('Avi Cohen (The Cohens)') })).toBeInTheDocument();
+    expect(entries[2]).toHaveTextContent('Details removed (erasure)');
+    expect(entries[3]).toHaveTextContent('1 plus-one removed');
+    expect(entries[4]).toHaveTextContent('Saved again with no attendance, plus-one or meal changes');
+
+    await user.click(within(region).getByRole('button', { name: 'Show more' }));
+    await waitFor(() => {
+      expect(within(list).getAllByRole('listitem').filter((item) => item.parentElement === list)).toHaveLength(25);
+    });
+    expect(within(region).queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(api.fetch.mock.calls.some(([input]) => (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).includes('/dashboard/activity?size=40'))).toBe(true);
+  });
+
+  it('says there is no activity yet, and polls it with the figures', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    withDashboard(busy());
+    renderApp(PAGE_PATH);
+    expect(await screen.findByText('No answers yet. When guests RSVP, their answers show up here.')).toBeInTheDocument();
+    const before = callsTo(ACTIVITY);
+    withActivity([activityItem(0, { householdName: 'The Levis' })]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DASHBOARD_POLL_MS);
+    });
+    expect(callsTo(ACTIVITY)).toBeGreaterThan(before);
+    expect(await screen.findByRole('link', { name: isolated('The Levis') })).toBeInTheDocument();
+  });
+
   it('renders in Hebrew, right to left, with no axe violations', async () => {
     localStorage.setItem(LOCALE_STORAGE_KEY, 'he');
+    withActivity([activityItem(0, { householdName: 'משפחת לוי', changes: { attending: 2, declined: 0, plusOnesAdded: 1, plusOnesRemoved: 0, mealChanges: 1 } })]);
     withDashboard(busy());
     renderApp(PAGE_PATH);
     await screen.findByRole('heading', { level: 1, name: 'לוח בקרה' });
     expect(await screen.findByText(/31 מתוך 50 הזמנות נענו/)).toBeInTheDocument();
     expect(screen.getByText(/המועד האחרון לאישור הגעה בעוד 12 ימים/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: isolated('נכשלה 2') })).toBeInTheDocument();
+    const activity = await screen.findByRole('region', { name: 'פעילות אחרונה' });
+    expect(within(activity).getByRole('link', { name: isolated('משפחת לוי') })).toBeInTheDocument();
+    expect(within(activity).getByText('2 מגיעים')).toBeInTheDocument();
     expect(document.documentElement).toHaveAttribute('dir', 'rtl');
     expect(await axeViolations()).toEqual([]);
   });

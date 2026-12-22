@@ -454,7 +454,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `scrubbed_at` | timestamptz | yes | | |
 
 - "Who answered" (RSVP-9) is the household link; guests have no identity (A-08), so no IP or device data is stored (PRV-1 minimization).
-- Index `(wedding_id, invitation_id, submitted_at DESC)` for the per-household history (RSVP-9). The should-have DSH-5 (last 20 across the wedding) would add `(wedding_id, submitted_at DESC)` in its own slice; it isn't created for the MVP.
+- Index `(wedding_id, invitation_id, submitted_at DESC)` for the per-household history (RSVP-9). Index `ix_rsvp_submission_wedding_submitted (wedding_id, submitted_at DESC, id DESC)` (V23) for the wedding-wide recent activity (DSH-5, `getDashboardActivity`): its `ORDER BY submitted_at DESC, id DESC LIMIT n` reads the index in order, without a sort. The feed's counts are computed from `changes` in SQL and never select the `from`/`to` of `dietaryNotes`, `firstName` or `lastName` (D-57, D-67).
 
 ### 4.5 `seating`
 
