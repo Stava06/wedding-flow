@@ -97,9 +97,11 @@ jobs:
       - name: shellcheck infra/backup
         run: shellcheck -x infra/backup/*.sh
 
-  # Fails a PR that adds or updates a dependency (Maven, pnpm, Actions, Docker) with a known
-  # vulnerability of high or critical severity, from GitHub's advisory database and the dependency
-  # graph. Pull requests only: there is no "change" to review on a push.
+  # Fails a PR that adds or updates a dependency with a known vulnerability of high or critical
+  # severity, runtime and development scope alike (dev dependencies run in CI and the build), from
+  # GitHub's advisory database and the dependency graph. The graph covers pnpm (the full lockfile),
+  # Maven (dependencies declared in pom.xml; transitive ones need a dependency-submission step) and
+  # GitHub Actions, not Dockerfile or Compose images (Dependabot watches those). Pull requests only.
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'
@@ -115,6 +117,7 @@ jobs:
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+          fail-on-scopes: runtime, development
 
   backend:
     name: Backend build and tests

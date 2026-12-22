@@ -240,7 +240,6 @@ A feature is done only when its acceptance criteria pass and the tests have actu
 
 `main` is protected by a ruleset: changes land only through a squash-merged pull request with a green **CI passed**, and force pushes and deletion are blocked. CodeQL, secret scanning with push protection, and Dependabot (alerts, security updates and weekly grouped version updates, [`dependabot.yml`](.github/dependabot.yml)) run on the repository. Vulnerabilities are reported privately; see [SECURITY.md](SECURITY.md).
 
-
 ## Project status
 
 The MVP's feature slices (7.1–7.9: identity, weddings and members, guests and CSV, invitations, the public RSVP, row-level security, the dashboard, seating and email notifications) are merged. On top of them: seating v2 (venue setup, floor map, rotation, undo and redo), personal RSVP links, solo guests, and the first part of Phase 8, the AI seating suggestion. Formally, Phase 6 (Foundation) is still open. Nothing is deployed: a public deployment waits for Phase 10 and the owner's approval. Current state and next steps: [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).

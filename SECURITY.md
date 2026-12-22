@@ -19,15 +19,15 @@ In scope: the code in this repository (`backend/`, `web/`, `infra/`, `compose.ya
 workflows. Of particular interest: tenant isolation between weddings, authentication and the BFF
 session, invitation and RSVP tokens, and anything that exposes personal data.
 
-Out of scope: findings that need a compromised developer machine, the throwaway development keys
-in `.env.example` (they are deliberately public and refused outside local development), and
-denial of service against a local development stack.
+Out of scope: findings that need a compromised developer machine, the throwaway development values
+in `.env.example` (deliberately public; the backend refuses to start with its token key unless
+every active profile is `local` or `test`), and denial of service against a local development stack.
 
 ## How the project protects itself
 
 - Secret scanning with push protection, Dependabot alerts and security updates, and CodeQL code
   scanning are enabled on the repository.
 - Every change to `main` goes through a pull request that must pass CI; CI includes a dependency
-  review that fails on newly added dependencies with known high-severity vulnerabilities.
+  review that fails on new or updated dependencies with known high or critical vulnerabilities.
 - Workflows run with a read-only token, and third-party actions are pinned to full commit SHAs.
 - The threat model is in [docs/security/THREAT_MODEL.md](docs/security/THREAT_MODEL.md).

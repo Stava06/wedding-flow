@@ -2,7 +2,8 @@
 # their own PRs as soon as an advisory is published; this file adds routine version updates.
 #
 # Policy: weekly, one grouped PR per ecosystem for minor and patch updates, a separate PR per major
-# update (majors need a human look: changelogs, migrations). `cooldown` waits a few days after a
+# update (majors need a human look: changelogs, migrations, base-image changes). GitHub Actions are
+# the exception: all of them, majors included, come in one grouped PR (SHA pins, small surface). `cooldown` waits a few days after a
 # release before proposing it, so a compromised or broken release is usually caught upstream first.
 # Every PR is an ordinary PR: CI runs, the owner reviews and merges (CLAUDE.md: dependency changes
 # are owner-merged). Dependabot runs get no Actions secrets, so the Claude review skips them.
@@ -66,6 +67,7 @@ updates:
     groups:
       images:
         patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: docker-compose
     directory: /
@@ -79,3 +81,4 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
+        update-types: [minor, patch]
