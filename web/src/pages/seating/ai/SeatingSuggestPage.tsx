@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { Button } from 'react-aria-components';
-import { Link } from 'react-router';
 import {
   getGetSeatingPlanQueryKey,
   getGetSeatingPreferencesQueryKey,
@@ -12,9 +11,10 @@ import { getListTagsQueryKey, listTags } from '../../../api/generated/endpoints/
 import type { SeatingPlan, SeatingPreferences, SeatingTable, Tag } from '../../../api/generated/model';
 import { sortTables } from '../../../api/seating';
 import { isActive, type SuggestionMode } from '../../../api/seatingAi';
-import { linkClass, secondaryButton } from '../../../components/buttons';
+import { secondaryButton } from '../../../components/buttons';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { ErrorPanel } from '../../../shell/ErrorPanel';
+import { BackLink } from '../../../components/BackLink';
 import { Page } from '../../../shell/Page';
 import { useCurrentWedding } from '../../../shell/WeddingContext';
 import { CreateStep } from './CreateStep';
@@ -73,7 +73,7 @@ export function SeatingSuggestPage() {
   const failed = (plan.isError && plan.data === undefined) || (preferences.isError && preferences.data === undefined);
   if (failed) {
     return (
-      <Page titleKey="seatingAi.title">
+      <Page titleKey="seatingAi.title" back={<BackLink to={`/weddings/${wedding.id}/seating`}>{t('seatingSetup.back')}</BackLink>}>
         <ErrorPanel
           error={plan.error ?? preferences.error}
           onRetry={() => {
@@ -86,7 +86,7 @@ export function SeatingSuggestPage() {
   }
   if (plan.data === undefined || preferences.data === undefined) {
     return (
-      <Page titleKey="seatingAi.title">
+      <Page titleKey="seatingAi.title" back={<BackLink to={`/weddings/${wedding.id}/seating`}>{t('seatingSetup.back')}</BackLink>}>
         <p aria-busy="true" className="text-fg-muted">
           {t('seating.loading')}
         </p>
@@ -94,7 +94,15 @@ export function SeatingSuggestPage() {
     );
   }
   return (
-    <Page titleKey="seatingAi.title">
+    <Page
+      titleKey="seatingAi.title"
+      back={<BackLink to={`/weddings/${wedding.id}/seating`}>{t('seatingSetup.back')}</BackLink>}
+      description={
+        <>
+          {t('seatingAi.intro')} <strong className="font-semibold text-fg">{t('seatingAi.safe')}</strong>
+        </>
+      }
+    >
       <Steps
         flow={flow}
         plan={plan.data}
@@ -132,7 +140,6 @@ function Steps({
   history: SeatingHistory;
 }) {
   const { t } = useI18n();
-  const { wedding } = useCurrentWedding();
   const panelId = useId();
   const [prefsOpen, setPrefsOpen] = useState(false);
   // Fill empty seats when someone is already seated, Start over when no one is.
@@ -155,16 +162,6 @@ function Steps({
 
   return (
     <>
-      <div className="flex max-w-content flex-col gap-1">
-        <p className="sm:text-lg">
-          {t('seatingAi.intro')} <strong className="font-semibold">{t('seatingAi.safe')}</strong>
-        </p>
-        <p className="text-sm">
-          <Link to={`/weddings/${wedding.id}/seating`} className={linkClass}>
-            {t('seatingSetup.back')}
-          </Link>
-        </p>
-      </div>
       {flow.gone && (
         <p role="alert" className="rounded-md border border-warning-fg bg-warning-subtle p-3 text-warning-fg">
           {t('seatingAi.gone')}
