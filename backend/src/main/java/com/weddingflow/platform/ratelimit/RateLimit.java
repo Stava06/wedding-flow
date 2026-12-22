@@ -36,7 +36,9 @@ public enum RateLimit {
     /** {@code revealInvitationLink}, per user: 300 an hour. */
     W5(300, Duration.ofSeconds(12)),
     /** {@code createSeatingSuggestion}, per wedding: 10 a day (D-103 cost limit; paid Claude API calls). */
-    W6(10, Duration.ofMinutes(144));
+    W6(10, Duration.ofMinutes(144)),
+    /** {@code bulkCreateSoloGuests} ("Add from contacts", D-119), per user: 30 requests an hour. */
+    W7(30, Duration.ofMinutes(2));
 
     private final int capacity;
     private final Duration refillEvery;

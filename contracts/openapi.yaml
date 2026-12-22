@@ -1547,6 +1547,125 @@ paths:
       - rate-limited
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/guests/bulk-create:
+    post:
+      description: "\"Add from contacts\" (D-119). Each person becomes a solo guest\
+        \ (D-112): a household of one named after them, with their email and phone\
+        \ as its contact, and its invitation, all in one transaction. Field errors\
+        \ point at /guests/<i>/<field>. Idempotency-Key is required (D-33): a retry\
+        \ with the same key and body replays the first response (ids only); the same\
+        \ key with another body → 422. At most 30 requests an hour per user (API.md\
+        \ §A8 W7; a replay is free) → 429 with Retry-After."
+      operationId: bulkCreateSoloGuests
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          maxLength: 255
+          pattern: "^[A-Za-z0-9._:-]+$"
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkCreateSoloGuestsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkCreateSoloGuestsResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Idempotency key already used
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Add 1–200 people, each as a solo guest (all or nothing)"
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - idempotency-key-reused
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/guests/bulk-delete:
     post:
       operationId: bulkDeleteGuests
@@ -9671,6 +9790,27 @@ components:
       - tableNameGroups
       - tableNameSource
       - tableNumber
+    BulkCreateSoloGuestsRequest:
+      type: object
+      properties:
+        guests:
+          type: array
+          description: 1–200 people; each becomes a solo guest (D-112) with their
+            own household and invitation (D-119)
+          items:
+            $ref: "#/components/schemas/NewGuest"
+      required:
+      - guests
+    BulkCreateSoloGuestsResponse:
+      type: object
+      properties:
+        created:
+          type: array
+          description: "One entry per person, in request order"
+          items:
+            $ref: "#/components/schemas/CreatedSoloGuest"
+      required:
+      - created
     BulkDeleteGuestsRequest:
       type: object
       properties:
@@ -10267,6 +10407,18 @@ components:
       - eventDate
       - partner1Name
       - timeZone
+    CreatedSoloGuest:
+      type: object
+      properties:
+        guestId:
+          type: string
+          format: uuid
+        householdId:
+          type: string
+          format: uuid
+      required:
+      - guestId
+      - householdId
     CreatedTableRef:
       type: object
       properties:
