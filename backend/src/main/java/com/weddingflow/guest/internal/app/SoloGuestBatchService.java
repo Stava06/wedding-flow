@@ -18,6 +18,7 @@ import com.weddingflow.guest.GuestOrigin;
 import com.weddingflow.guest.HouseholdCreated;
 import com.weddingflow.guest.internal.domain.Guest;
 import com.weddingflow.guest.internal.domain.GuestFields;
+import com.weddingflow.guest.internal.domain.GuestRelations;
 import com.weddingflow.guest.internal.domain.Household;
 import com.weddingflow.guest.internal.domain.HouseholdFields;
 import com.weddingflow.guest.internal.persistence.GuestRepository;
@@ -130,22 +131,20 @@ public class SoloGuestBatchService {
 
     private Result doCreate(WeddingContext ctx, List<GuestInput> people, List<GuestFields> fields,
                             List<Integer> allowances) {
-        limits.consume(RateLimit.W7, ctx.userId().value().toString());
         WeddingId wedding = ctx.weddingId();
         Set<UUID> allTags = new HashSet<>();
-        people.forEach(p -> {
-            if (p.tagIds() != null) {
-                allTags.addAll(p.tagIds());
-            }
-        });
-        tagging.requireTags(wedding, allTags);
-        Set<UUID> checkedTypes = new HashSet<>();
+        List<GuestRelations> requested = new ArrayList<>(people.size());
         for (GuestInput person : people) {
-            if (person.relations() != null && person.relations().relationTypeId() != null
-                    && checkedTypes.add(person.relations().relationTypeId())) {
-                relating.require(wedding, person.relations());
+            if (person.tagIds() != null) {
+                allTags.addAll(person.tagIds());
             }
+            requested.add(person.relations());
         }
+        tagging.requireTags(wedding, allTags);
+        List<GuestRelations> relations = relating.requireAll(wedding, requested);              // D-116
+        // W7 is taken only once the request's tags and relation types are known to be this
+        // wedding's: the limiter isn't transactional, so a 404 here would otherwise still spend a token.
+        limits.consume(RateLimit.W7, ctx.userId().value().toString());
 
         Instant now = clock.instant();
         List<Created> created = new ArrayList<>();
@@ -164,8 +163,8 @@ public class SoloGuestBatchService {
             newHouseholds.add(Household.create(householdId, wedding.value(), household, now));
             Guest guest = Guest.create(guestId, wedding.value(), householdId, f, GuestOrigin.MANUAL,
                     allowances.get(i), null, now);
-            if (people.get(i).relations() != null) {                                            // D-116
-                guest.updateRelations(people.get(i).relations(), now);
+            if (relations.get(i) != null) {                                                      // D-116
+                guest.updateRelations(relations.get(i), now);
             }
             newGuests.add(guest);
             created.add(new Created(guestId, householdId));

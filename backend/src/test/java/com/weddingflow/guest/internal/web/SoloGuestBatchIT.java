@@ -190,11 +190,15 @@ class SoloGuestBatchIT extends AbstractPostgresIT {
         assertNothingCreated();
     }
 
-    /** W7: 30 requests an hour per user; a replay takes no token. */
+    /** W7: 30 requests an hour per user; a replay, or a request refused for a foreign id, takes no token. */
     @Test
     void isRateLimitedPerUserAndAReplayIsFree() throws Exception {
         List<Map<String, Object>> dana = List.of(Map.of("firstName", "Dana"));
         assertThat(bulk("k1", dana).status()).isEqualTo(200);
+        assertThat(bulk("k-unknown-tag", List.of(Map.of("firstName", "Noa", "tagIds", List.of(UUID.randomUUID()))))
+                .status()).as("an unknown tag").isEqualTo(404);
+        assertThat(bulk("k-unknown-type", List.of(Map.of("firstName", "Noa", "relationTypeId", UUID.randomUUID())))
+                .status()).as("an unknown relation type").isEqualTo(404);
         for (int i = 0; i < 29; i++) {
             assertThat(limiter.tryConsume(RateLimit.W7, editor.id().toString()).allowed()).isTrue();
         }
