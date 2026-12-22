@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dashboard } from '../test/api';
-import { addDays, checklistOf, invitationsSent, percentOf, secondsSince } from './dashboard';
+import { activityParts, addDays, checklistOf, invitationsSent, percentOf, secondsSince } from './dashboard';
 
 describe('dashboard helpers (UX.md §6.4)', () => {
   it('counts sent invitations as SENT + OPENED + RESPONDED', () => {
@@ -44,5 +44,14 @@ describe('dashboard helpers (UX.md §6.4)', () => {
     expect(addDays('2027-06-20', 30)).toBe('2027-07-20');
     expect(addDays('2027-12-15', 30)).toBe('2028-01-14');
     expect(addDays('nope', 30)).toBe('nope');
+  });
+
+  it('lists the changed parts of an activity summary in display order, and none for a no-op save', () => {
+    expect(activityParts({ attending: 2, declined: 0, plusOnesAdded: 1, plusOnesRemoved: 0, mealChanges: 2 })).toEqual([
+      { part: 'attending', count: 2 },
+      { part: 'plusOnesAdded', count: 1 },
+      { part: 'mealChanges', count: 2 },
+    ]);
+    expect(activityParts({ attending: 0, declined: 0, plusOnesAdded: 0, plusOnesRemoved: 0, mealChanges: 0 })).toEqual([]);
   });
 });

@@ -1,10 +1,10 @@
 // Dashboard helpers (UX.md §6.4, API.md §B8, DSH-1…4): the shared polled query, the derived
 // figures and the getting-started checklist state. The dashboard and the invitations screen use the
 // same query (one cache entry per wedding), so the filter-chip counts poll with it (UX.md §6.9).
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { getDashboard, getGetDashboardQueryKey } from './generated/endpoints/dashboard/dashboard';
-import type { Dashboard, InvitationStateCounts } from './generated/model';
+import { getDashboard, getDashboardActivity, getGetDashboardActivityQueryKey, getGetDashboardQueryKey } from './generated/endpoints/dashboard/dashboard';
+import type { ActivityChanges, Dashboard, InvitationStateCounts } from './generated/model';
 
 /** Polling interval of the dashboard (UX.md §4, A-11); never cached by the server (DSH-6). */
 export const DASHBOARD_POLL_MS = 15_000;
@@ -19,6 +19,33 @@ export function useDashboard(weddingId: string, { poll = true }: { poll?: boolea
     queryFn: ({ signal }) => getDashboard(weddingId, { signal }),
     refetchInterval: poll ? DASHBOARD_POLL_MS : false,
   });
+}
+
+/** Recent activity (DSH-5): the first page's size, and how many more "Show more" adds, up to the API's maximum. */
+export const ACTIVITY_PAGE_SIZE = 20;
+export const ACTIVITY_MAX_SIZE = 100;
+
+/**
+ * `getDashboardActivity` (DSH-5), newest first, polled with the dashboard (D-58). "Show more" asks for
+ * a larger first page instead of the next page, so a poll never shifts entries between pages as new
+ * answers arrive; the previous list stays on screen while the larger one loads.
+ */
+export function useDashboardActivity(weddingId: string, size: number) {
+  const params = { size };
+  return useQuery({
+    queryKey: getGetDashboardActivityQueryKey(weddingId, params),
+    queryFn: ({ signal }) => getDashboardActivity(weddingId, params, { signal }),
+    refetchInterval: DASHBOARD_POLL_MS,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** The parts of an activity summary worth a phrase, in display order; empty when nothing visible changed. */
+export type ActivityPart = 'attending' | 'declined' | 'plusOnesAdded' | 'plusOnesRemoved' | 'mealChanges';
+
+export function activityParts(changes: ActivityChanges): { part: ActivityPart; count: number }[] {
+  const order: ActivityPart[] = ['attending', 'declined', 'plusOnesAdded', 'plusOnesRemoved', 'mealChanges'];
+  return order.filter((part) => changes[part] > 0).map((part) => ({ part, count: changes[part] }));
 }
 
 /** The current time, re-read every `intervalMs` (the "Updated 12 s ago" indicator, UX.md §4). */

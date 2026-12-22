@@ -267,6 +267,12 @@ export class FakeInvitations {
       if (!stored.personalLinks) stored.personal.clear();
       return { status: 200, body: this.view(stored) };
     }
+    // listRsvpSubmissions (RSVP-9): the fake keeps no history, so an existing invitation's is empty.
+    const history = /^invitations\/([^/]+)\/submissions$/.exec(rest);
+    if (history !== null && method === 'GET') {
+      if (!this.all().some((invitation) => invitation.id === history[1])) return problem(404, 'NOT_FOUND');
+      return { status: 200, body: { items: [], page: 0, size: 10, totalItems: 0 } };
+    }
     const match = /^invitations\/([^/]+)(?:\/(link|revoke|regenerate))?$/.exec(rest);
     if (match === null) return undefined;
     const stored = this.all().find((invitation) => invitation.id === match[1]);
