@@ -30,7 +30,7 @@ export interface RelationColours {
   guestState: (guest: GroupedGuest) => 'hit' | 'dim' | undefined;
   /** Undefined with nothing highlighted. */
   tableHighlight: (table: SeatingTable) => TableHighlight | undefined;
-  /** The distinct groups seated at a table, in the canonical order (the floor map's dots). */
+  /** The distinct groups seated at a table, in the canonical order (named by the floor map's title and caption). */
   tableGroups: (table: SeatingTable) => RelationGroup[];
   toggle: (keys: ReadonlySet<string>) => void;
   clear: () => void;

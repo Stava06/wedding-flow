@@ -8,6 +8,7 @@ import { weddingPath } from '../../api/weddings';
 import { linkClass, rowButton } from '../../components/buttons';
 import { useI18n } from '../../i18n/I18nProvider';
 import { useCurrentWedding } from '../../shell/WeddingContext';
+import { sectionCardClass, sectionTitleClass } from '../../components/surfaces';
 
 /**
  * The household editor's invitation section (UX.md §6.6, from `listInvitations?householdId=`): the
@@ -40,8 +41,8 @@ export function HouseholdInvitation({
   const invitation = list.data?.items[0];
 
   return (
-    <section aria-labelledby="household-invitation" className="flex flex-col gap-3">
-      <h2 id="household-invitation" className="text-xl font-semibold">
+    <section aria-labelledby="household-invitation" className={sectionCardClass}>
+      <h2 id="household-invitation" className={sectionTitleClass}>
         {t('household.invitation')}
       </h2>
       {invitation === undefined ? (
@@ -59,7 +60,7 @@ export function HouseholdInvitation({
             invitation={invitation}
             {...(permissions.canManageInvitations && !anonymized ? { onRegenerate: () => { open({ kind: 'regenerate', invitation }); } } : {})}
           />
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 rounded-md bg-surface p-4 text-sm [&_dt]:text-fg-muted">
             <dt className="font-medium">{t('invitations.col.lastSent')}</dt>
             <dd>{instantDate(invitation.lastSentAt)}</dd>
             <dt className="font-medium">{t('invitation.opened')}</dt>

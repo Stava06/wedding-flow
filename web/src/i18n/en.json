@@ -1654,5 +1654,8 @@
   "seatingRelations.off": "{group} no longer highlighted.",
   "seatingRelations.cleared": "Highlight cleared.",
   "seatingRelations.tableHits": "{count, plural, one {# highlighted} other {# highlighted}}",
-  "seatingRelations.mapHits": "{table}, {count, plural, one {# highlighted guest} other {# highlighted guests}}"
+  "seatingRelations.mapHits": "{table}, {count, plural, one {# highlighted guest} other {# highlighted guests}}",
+  "seatingRelations.mapPeekHint": "Point at a table, tap it or move to it with Tab to see the relation groups seated there.",
+  "seatingRelations.mapPeek": "{table}: {groups}",
+  "seatingRelations.mapPeekNone": "{table}: no one seated yet."
 }

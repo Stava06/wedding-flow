@@ -422,8 +422,7 @@ export function MembersPage() {
   })();
 
   return (
-    <Page titleKey="members.title">
-      <SettingsBreadcrumb current="members.title" />
+    <Page titleKey="members.title" back={<SettingsBreadcrumb current="members.title" />}>
       <SettingsNav />
       {readOnlyLine !== undefined && <p className="rounded-md bg-readonly-bg px-4 py-3 text-readonly-fg">{readOnlyLine}</p>}
 

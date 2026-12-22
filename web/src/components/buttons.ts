@@ -28,3 +28,10 @@ export const secondaryLink = `${base} border border-line bg-canvas text-fg-accen
 export const segmentedGroup = 'inline-flex gap-1 rounded-md bg-sunken p-1';
 export const segmentedItem =
   'wf-press inline-flex min-h-target-row select-none items-center justify-center gap-1 rounded-sm px-3 text-sm font-medium text-fg-muted data-hovered:text-fg data-selected:bg-canvas data-selected:text-fg data-selected:shadow-1';
+
+// Design part B: quieter list-toolbar controls.
+/** A link that looks like `ghostButton` (a list's data action, e.g. Import CSV). */
+export const ghostLink = `${base} text-fg hover:bg-surface`;
+/** A small pill for a quick filter or a toggle in a toolbar (a "Seated but not answered" shortcut). */
+export const chipButton =
+  'wf-press inline-flex min-h-control select-none items-center justify-center gap-1 rounded-full border border-line bg-canvas px-4 text-sm text-fg data-hovered:border-line-strong data-hovered:bg-surface data-pressed:bg-surface data-disabled:opacity-55';

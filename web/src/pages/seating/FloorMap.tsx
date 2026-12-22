@@ -283,6 +283,12 @@ export function FloorMap({
   };
 
   const selectedNode = nodes.find((node) => node.key === selected);
+  // The relation groups of the table being pointed at, focused or selected, named in a caption under
+  // the map (D-121): the node's `title` only reaches a mouse, so keyboard and touch users read it here.
+  const [pointed, setPointed] = useState<string>();
+  const [focused, setFocused] = useState<string>();
+  const peekKey = pointed ?? focused ?? selected;
+  const peekNode = nodes.find((node) => node.key === peekKey);
 
   return (
     <div className="flex flex-col gap-3">
@@ -393,9 +399,40 @@ export function FloorMap({
               ...(seatedGroups.length === 0 || relations === undefined ? {} : { title: seatedGroups.map((group) => relations.label(group)).join(', ') }),
               ...(highlight === undefined ? {} : { 'data-relation-table': highlight.state, 'data-group-colour': highlight.state === 'hit' ? highlight.colour : undefined }),
             };
+            const peekProps =
+              node.kind === 'table' && relations !== undefined
+                ? {
+                    onPointerEnter: () => {
+                      setPointed(node.key);
+                    },
+                    onPointerLeave: () => {
+                      setPointed((current) => (current === node.key ? undefined : current));
+                    },
+                  }
+                : {};
             if (editing === undefined) {
               return (
-                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle} data-mark={mark?.kind} data-shape={nodeShape(node)} {...relationProps}>
+                <div
+                  key={node.key}
+                  dir={direction}
+                  style={style}
+                  className={common}
+                  data-map-node={node.key}
+                  data-rotation={angle}
+                  data-mark={mark?.kind}
+                  data-shape={nodeShape(node)}
+                  {...relationProps}
+                  {...peekProps}
+                  // A tap on a read-only map names the table's groups in the caption (no other action).
+                  {...(node.kind === 'table' && relations !== undefined
+                    ? {
+                        onClick: () => {
+                          setPointed(undefined);
+                          setSelected(node.key);
+                        },
+                      }
+                    : {})}
+                >
                   <span className="sr-only">{accessibleName}</span>
                   {label}
                 </div>
@@ -412,6 +449,10 @@ export function FloorMap({
                 data-map-node={node.key}
                 data-rotation={angle}
                 {...relationProps}
+                {...peekProps}
+                onFocus={() => {
+                  setFocused(node.key);
+                }}
                 className={`${common} touch-none ${dragging === node.key ? 'cursor-grabbing opacity-80' : 'cursor-grab'} ${
                   isSelected ? 'outline-2 outline-offset-2 outline-focus' : ''
                 }`}
@@ -422,6 +463,7 @@ export function FloorMap({
                   onKeyDown(node, event);
                 }}
                 onBlur={() => {
+                  setFocused((current) => (current === node.key ? undefined : current));
                   if (drafts.has(node.key) && dragging !== node.key) void commit(node, drafts.get(node.key));
                 }}
                 onPointerDown={(event) => {
@@ -447,6 +489,25 @@ export function FloorMap({
           })}
         </div>
       </div>
+      {relations !== undefined && (
+        // Visual only (the table's accessible description already names its groups through `title`);
+        // the height is reserved, so pointing at tables never moves the page.
+        <p aria-hidden="true" className="flex min-h-target-row items-center text-sm text-fg-muted print:hidden" data-map-peek>
+          {peekNode?.kind === 'table' ? (
+            (() => {
+              const groups = relations.groups(peekNode.table);
+              const table = labels.label(peekNode.table);
+              return groups.length === 0 ? (
+                t('seatingRelations.mapPeekNone', { table })
+              ) : (
+                <span className="text-fg">{t('seatingRelations.mapPeek', { table, groups: groups.map((group) => relations.label(group)).join(', ') })}</span>
+              );
+            })()
+          ) : (
+            t('seatingRelations.mapPeekHint')
+          )}
+        </p>
+      )}
       {editing !== undefined && selectedNode !== undefined && (
         <SelectedPanel
           name={nodeName(selectedNode)}

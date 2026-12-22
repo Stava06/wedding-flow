@@ -55,6 +55,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  // The getComputedStyle spy must not leak into the next test file's run in this worker.
+  vi.restoreAllMocks();
 });
 
 describe('toast exit with motion on (motion.css `.wf-toast[data-leaving]`)', () => {

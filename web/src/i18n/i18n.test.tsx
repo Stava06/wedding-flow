@@ -78,6 +78,7 @@ const SAMPLE_VALUES = {
   page: 'Guests',
   count: 2,
   builtIn: 'Family, Friends, Work, Other',
+  groups: 'Bride · Family, Friends',
   category: 'Friends',
   guest: 'רות לוי',
   table: 'Table 4',

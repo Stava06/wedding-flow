@@ -106,7 +106,7 @@ function TypeRow({ type, canEdit, onDelete }: { type: RelationType; canEdit: boo
 
   if (editing !== undefined) {
     return (
-      <li className="flex flex-col gap-2 rounded-md border border-line-strong p-3">
+      <li className="flex flex-col gap-2 bg-surface px-4 py-3">
         <Form
           validationBehavior="aria"
           className="flex flex-col gap-2"
@@ -154,7 +154,7 @@ function TypeRow({ type, canEdit, onDelete }: { type: RelationType; canEdit: boo
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md border border-line-subtle p-3">
+    <li className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2">
       <span className="min-w-0 flex-1">
         <span dir="auto">{type.name}</span> <span className="text-sm text-fg-muted">{t('relationTypes.meta', { category: enumLabel('relation', type.category), count: type.guestCount })}</span>
       </span>
@@ -266,7 +266,7 @@ export function RelationTypesSection() {
       {types.length === 0 ? (
         <p className="text-fg-muted">{permissions.canEdit ? t('relationTypes.empty') : t('relationTypes.emptyReadOnly')}</p>
       ) : (
-        <ul aria-label={t('relationTypes.listLabel')} className="flex flex-col gap-2">
+        <ul aria-label={t('relationTypes.listLabel')} className="flex flex-col divide-y divide-line-subtle overflow-hidden rounded-lg border border-line-subtle bg-canvas shadow-1">
           {types.map((type) => (
             <TypeRow key={type.id} type={type} canEdit={permissions.canEdit} onDelete={setDeleting} />
           ))}

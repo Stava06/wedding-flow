@@ -1654,5 +1654,8 @@
   "seatingRelations.off": "{group} כבר לא מודגשים.",
   "seatingRelations.cleared": "ההדגשה נוקתה.",
   "seatingRelations.tableHits": "{count, plural, one {מודגש אחד} other {# מודגשים}}",
-  "seatingRelations.mapHits": "{table}, {count, plural, one {אורח מודגש אחד} other {# אורחים מודגשים}}"
+  "seatingRelations.mapHits": "{table}, {count, plural, one {אורח מודגש אחד} other {# אורחים מודגשים}}",
+  "seatingRelations.mapPeekHint": "הצביעו על שולחן, הקישו עליו או עברו אליו ב־Tab כדי לראות אילו קבוצות קשר יושבות בו.",
+  "seatingRelations.mapPeek": "{table}: {groups}",
+  "seatingRelations.mapPeekNone": "{table}: עדיין אין מי שיושב כאן."
 }

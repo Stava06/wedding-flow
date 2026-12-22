@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **PROPOSED** (Phase 5, UX design) |
-| Last updated | 2026-12-22 (the D-117 design foundation: palette, fonts, radius, elevation, motion; page polish part A: progress fills, the RSVP arrival, fine-pointer hover) |
+| Last updated | 2026-12-22 (the D-117 design foundation: palette, fonts, radius, elevation, motion; page polish part A: progress fills, the RSVP arrival, fine-pointer hover; design part B: page patterns for the signed-in app, §9.2) |
 | Companions | [UX](UX.md) · [ACCESSIBILITY_AND_I18N](ACCESSIBILITY_AND_I18N.md) |
 | Binding inputs | PRD §6 (WCAG 2.2 AA, EN/HE with RTL, responsive from 360 px); HLD §2 (React + TypeScript + Vite + Tailwind); API.md §A12 (CSP `style-src 'self'`, `font-src 'self'`, no third-party origins) |
 
@@ -210,7 +210,7 @@ Dark mode leans on a 1 px light ring instead of shadows, which barely show on da
 - **Entrances on first view only:** a page's title and content rise in once when the page mounts (40 ms apart), not when its data refetches.
 - **Progress fills:** a progress bar is a full-width fill scaled to its value from the inline start (`wf-fill`, `scaleX`, so only `transform` moves; the origin mirrors in RTL). It grows in once when it mounts, 120 ms after the page's rise, and glides to a new value when a poll changes it. The text next to the bar carries the number.
 - **One arrival per confirmation:** a moment that confirms what the user did (the RSVP page's "answers saved") may settle in once from `scale(0.9)` with the fade (`wf-arrive`). It is rare, so it may take a little longer than the UI's 240 ms.
-- **Hover only for a fine pointer:** Tailwind's `hover:` is narrowed to `(hover: hover) and (pointer: fine)` in `index.css`, so a tap on a phone never leaves a sticky hover colour.
+- **Hover only for a fine pointer:** Tailwind's `hover:` is narrowed to `(hover: hover) and (pointer: fine)` in `index.css`, so a tap on a phone never leaves a sticky hover colour. The query checks the **primary** pointer only. The trade-off is on record: an iPad with a trackpad, or a touch-first convertible with a mouse attached, gets no hover styles (nothing depends on hover; every state also shows on focus or press). `(any-hover: hover) and (any-pointer: fine)` would give them hover, but would bring back the sticky hover on phones that report a secondary fine pointer, which is the failure this rule exists to stop.
 
 | Token | Value | Use |
 |---|---|---|
@@ -306,6 +306,18 @@ The token-to-Tailwind table is in `web/README.md` ("Design tokens and Tailwind")
 - **Status badges:** an invitation's display state has one look everywhere (`web/src/pages/invitations/invitationStates.tsx`): a badge tone and an icon per state, and the dashboard's bar segment colour matched by its legend swatch.
 - **Hover:** write `hover:` (or React Aria's `data-hovered:`) as usual; both already ignore touch.
 - **Tests:** the E2E fixtures set `<html data-motion="off">`, which zeroes every duration, so assertions and axe never meet a half-faded overlay. `web/e2e/motion.spec.ts` opts out (`test.use({ motion: 'on' })`) to check, with real transitions, that the account menu, a confirmation dialog, the navigation drawer and a toast animate and are removed after their exit; `web/src/shell/Toasts.test.tsx` covers the toast's timed exit path. `web/src/styles/tokens.test.ts` recomputes every contrast pair in §1.3; add a pair there when a new text or control colour meets a new background.
+
+### 9.2 Page patterns for the signed-in app (design part B)
+The signed-in screens follow one set of patterns, so each page starts and reads the same way. Calm and professional; readability first.
+
+- **Shell:** the sidebar is its own column with a hairline at its inline end. At its top the wedding's **place card** (the couple's name in the display face and the date, on a small card with an inner hairline, like the place cards on the tables) is the one decorative element of the chrome. The active navigation item is `bg-selected` with accent text; the others are muted until hovered.
+- **Page header (`Page`):** an optional way back above the title (`back`: the breadcrumb, or a `BackLink` with a start-pointing chevron, `web/src/components/BackLink.tsx`), the title in the display face (`text-2xl`, `text-3xl` from `bp.sm`), a one-line `description` at 68ch, and `actions` at the end of the title row with the **primary action first** (full width on a phone). A hairline separates the header from the content on every page.
+- **Toolbars (`toolbarClass`):** above a list, finding (search, filters, quick filters, sort) at the start and the list's data actions (import, export) at the end as ghost buttons with icons. A toolbar's search box is `SearchInput` (a magnifier, the label as the placeholder and visually hidden; ACCESSIBILITY_AND_I18N §2.2 records the exception). Every control in a toolbar is `size.control-md` tall, so the row lines up.
+- **Sections (`sectionCardClass`, `sectionTitleClass`, `sectionHelpClass`):** a page with several parts (a household: details, relation, members, invitation) gives each one a card with an `<h2>` at `text-lg`. A page's main form sits on `formCardClass` at about 42rem.
+- **Tables (`tableWrapClass`, `tableHeadRowClass`, `tableHeadCellClass`, `tableCellClass`):** in a card, a quiet `text-xs` header, hairline rows, 16 px at the card's edges, no line under the last row. Long names wrap; the other columns don't. Loading shows `TableSkeleton` at the real row height, so the table doesn't move the page.
+- **Lists of settings (tags, relation types):** one card with dividers, not a card per row.
+- **Empty states (`EmptyState`):** an icon, one line on what is missing, and the action that fixes it.
+- **Icons:** 16 px, stroke 1.5, inline SVG in `web/src/shell/icons.tsx`, always next to text (the text is the name). Directional icons carry `data-mirror`.
 
 ---
 

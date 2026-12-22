@@ -214,8 +214,7 @@ export function DangerPage() {
   const { t } = useI18n();
   const { permissions } = useCurrentWedding();
   return (
-    <Page titleKey="danger.title">
-      <SettingsBreadcrumb current="danger.title" />
+    <Page titleKey="danger.title" back={<SettingsBreadcrumb current="danger.title" />}>
       <SettingsNav />
       {permissions.canSeeDanger ? (
         <>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { BackLink } from '../../components/BackLink';
 import { Button } from 'react-aria-components';
 import { Link, useParams } from 'react-router';
 import { useGetHousehold } from '../../api/generated/endpoints/guest/guest';
@@ -42,12 +43,11 @@ export function InvitationDetailPage() {
   if (invitation.isError && invitation.error instanceof ApiProblemError && invitation.error.status === 404) return <NotFoundPage />;
 
   return (
-    <Page titleKey="invitation.title" title={data === undefined ? undefined : t('invitation.titleFor', { name: data.householdName })}>
-      <p>
-        <Link to={weddingPath(wedding.id, 'invitations')} className={linkClass}>
-          {t('invitation.back')}
-        </Link>
-      </p>
+    <Page
+      titleKey="invitation.title"
+      title={data === undefined ? undefined : t('invitation.titleFor', { name: data.householdName })}
+      back={<BackLink to={weddingPath(wedding.id, 'invitations')}>{t('invitation.back')}</BackLink>}
+    >
       {invitation.isError && data === undefined ? (
         <ErrorPanel error={invitation.error} onRetry={() => void invitation.refetch()} />
       ) : data === undefined ? (

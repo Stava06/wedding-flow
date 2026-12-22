@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
 import type { SeatingTable } from '../../api/generated/model';
-import { rowButton } from '../../components/buttons';
+import { badgeClass } from '../../components/surfaces';
+import { MoreIcon } from '../../shell/icons';
 import { useI18n } from '../../i18n/I18nProvider';
 import { GuestChip, menuItem, popover } from './GuestChip';
 import { useRelationColours } from './relationColours';
@@ -51,19 +52,19 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
       // A drop target shows its own border, dimmed or not.
       data-relation-table={isDropTarget ? undefined : highlight?.state}
       data-group-colour={highlight?.state === 'hit' ? highlight.colour : undefined}
-      className={`flex flex-col gap-2 border-2 bg-canvas p-3 ${table.shape === 'ROUND' ? 'rounded-lg' : 'rounded-sm'} ${
-        isDropTarget ? 'border-accent bg-selected' : full ? 'border-warning-fg' : 'border-line-strong'
+      className={`flex flex-col gap-3 border bg-canvas p-4 shadow-1 ${table.shape === 'ROUND' ? 'rounded-lg' : 'rounded-sm'} ${
+        isDropTarget ? 'border-accent bg-selected' : full ? 'border-warning-fg' : 'border-line'
       }`}
     >
       <div className="flex items-start gap-2">
         <h3 className="flex min-w-0 flex-1 flex-col">
-          <span className="text-2xl font-bold whitespace-nowrap" data-table-number>
+          <span className="font-display text-2xl leading-tight font-medium tracking-tight whitespace-nowrap" data-table-number>
             {labels.number(table.number)}
           </span>
           {table.nameSource !== 'NUMBER' && (
             <>
               <span className="sr-only"> · </span>
-              <span className="text-sm font-semibold break-words">
+              <span className="text-sm font-medium break-words text-fg-muted">
                 <bdi>{labels.name(table)}</bdi>
               </span>
             </>
@@ -71,8 +72,8 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
         </h3>
         {canEdit && (
           <MenuTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
-            <Button aria-label={t('seating.table.actionsFor', { table: label })} className={rowButton}>
-              <span aria-hidden="true">⋯</span>
+            <Button aria-label={t('seating.table.actionsFor', { table: label })} className="wf-press -me-2 -mt-1 inline-flex size-target-row shrink-0 items-center justify-center rounded-md text-fg-muted data-hovered:bg-surface data-hovered:text-fg data-pressed:bg-sunken pointer-coarse:size-target">
+              <MoreIcon />
             </Button>
             <Popover placement="bottom end" className={popover}>
               <Menu
@@ -94,16 +95,23 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
           </MenuTrigger>
         )}
       </div>
+      {/* Seats taken: the figure and a thin meter (static: a seat change by keyboard must not animate). */}
+      <div aria-hidden="true" className="h-[4px] w-full overflow-hidden rounded-full bg-sunken">
+        <div
+          className={`h-full w-full ltr:origin-left rtl:origin-right ${full ? 'bg-warning-fg' : 'bg-accent'}`}
+          style={{ transform: `scaleX(${String(Math.min(1, table.capacity === 0 ? 0 : table.seatsTaken / table.capacity))})` }}
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm" dir="ltr">
+        <span className="text-sm font-medium" dir="ltr" data-numeric>
           <span className="sr-only">{t('seating.table.seatsLabel', { taken: table.seatsTaken, capacity: table.capacity })}</span>
           <span aria-hidden="true">
             {table.seatsTaken} / {table.capacity}
           </span>
         </span>
         {table.coupleTable && (
-          <span className="rounded-full bg-surface px-2 text-sm font-medium">
-            <span aria-hidden="true">♥ </span>
+          <span className={badgeClass.accent}>
+            <span aria-hidden="true">♥</span>
             {t('seating.table.coupleBadge')}
           </span>
         )}
@@ -113,8 +121,8 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
             {t('seatingRelations.tableHits', { count: highlight.count })}
           </span>
         )}
-        {full && <span className="rounded-full bg-warning-subtle px-2 text-sm font-medium text-warning-fg">{t('seating.table.full')}</span>}
-        <span className="text-sm text-fg-muted">{t(`seating.shape.${table.shape === 'RECT' ? 'RECT' : 'ROUND'}`)}</span>
+        {full && <span className={badgeClass.warning}>{t('seating.table.full')}</span>}
+        <span className="ms-auto text-xs text-fg-muted">{t(`seating.shape.${table.shape === 'RECT' ? 'RECT' : 'ROUND'}`)}</span>
       </div>
       {guests.length === 0 ? (
         <p className="text-sm text-fg-muted">{canEdit ? t('seating.table.emptyEditable') : t('seating.table.empty')}</p>
