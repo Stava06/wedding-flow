@@ -300,7 +300,7 @@ export function HouseholdPage() {
         {editable ? <DetailsForm key={data.id} household={data} solo={solo} /> : <HouseholdReadOnly values={householdValues(data)} solo={solo} />}
       </section>
 
-      {!solo && !data.anonymized && <HouseholdRelationSection members={data.members} relationTypes={relationTypes.data ?? []} editable={editable} />}
+      {!solo && !data.anonymized && <HouseholdRelationSection householdId={data.id} members={data.members} relationTypes={relationTypes.data ?? []} editable={editable} />}
 
       <section aria-labelledby="household-members" className={sectionCardClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">

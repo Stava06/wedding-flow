@@ -146,14 +146,32 @@ describe('the household page’s Relation section (D-122 (b))', () => {
     });
   });
 
-  it('on a stale-version answer says the members changed and reloads them', async () => {
+  it('on a 404 (a member deleted or moved meanwhile) says the members changed and reloads them', async () => {
     const user = userEvent.setup();
-    api.routes.set(`POST ${BASE}/guests/bulk-relations`, () => problem(409, 'STALE_VERSION'));
+    api.routes.set(`POST ${BASE}/guests/bulk-relations`, () => problem(404, 'NOT_FOUND'));
     renderApp(`/weddings/${WEDDING_ID}/households/${H1}`);
     const section = await screen.findByRole('region', { name: 'Relation' });
     await user.click(within(section).getByRole('radio', { name: 'Extended' }));
     await user.click(within(section).getByRole('button', { name: 'Save relation' }));
     expect(await within(section).findByRole('alert')).toHaveTextContent('The members changed meanwhile.');
+  });
+
+  it('reads the household again before saving, and sends nothing when a member changed meanwhile', async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    api.routes.set(`GET ${BASE}/households/${H1}`, () => {
+      reads += 1;
+      // A co-owner moved Dan to the groom's side after the page loaded.
+      return json(reads === 1 ? household() : household({ side: 'GROOM' }));
+    });
+    api.routes.set(`POST ${BASE}/guests/bulk-relations`, () => json({ guests: [] }));
+    renderApp(`/weddings/${WEDDING_ID}/households/${H1}`);
+    const section = await screen.findByRole('region', { name: 'Relation' });
+    await user.click(within(section).getByRole('radio', { name: 'Extended' }));
+    await user.click(within(section).getByRole('button', { name: 'Save relation' }));
+    expect(await within(section).findByRole('alert')).toHaveTextContent('The members changed meanwhile.');
+    expect(bulkBodies()).toEqual([]);
+    expect(await within(section).findByRole('radio', { name: 'Mixed' })).toBeChecked();
   });
 
   it('shows a VIEWER the values as text', async () => {
