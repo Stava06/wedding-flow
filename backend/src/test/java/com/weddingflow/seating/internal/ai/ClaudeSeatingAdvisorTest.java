@@ -90,4 +90,51 @@ class ClaudeSeatingAdvisorTest {
         assertThat(none.hasKey()).isFalse();
         assertThat(new DisabledSeatingAdvisor().available()).isFalse();
     }
+
+    /**
+     * #84 review: the SDK's timeout bounds each read, not a stream that keeps sending data. A server
+     * that streams a ping every 100 ms forever must still end the call at the advisor's deadline.
+     */
+    @Test
+    void a_stream_that_keeps_trickling_ends_at_the_wall_clock_deadline() throws Exception {
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+        server.createContext("/v1/messages", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (var out = exchange.getResponseBody()) {
+                out.write(("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\","
+                        + "\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],"
+                        + "\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                for (int i = 0; i < 600; i++) {
+                    out.write("event: ping\ndata: {\"type\":\"ping\"}\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.flush();
+                    Thread.sleep(100);
+                }
+            } catch (InterruptedException | java.io.IOException e) {
+                // the client went away: expected
+            }
+        });
+        server.start();
+        try {
+            var client = com.anthropic.client.okhttp.AnthropicOkHttpClient.builder()
+                    .apiKey("sk-test-not-real")
+                    .baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
+                    .timeout(Duration.ofSeconds(30))
+                    .maxRetries(0)
+                    .build();
+            ClaudeSeatingAdvisor advisor = new ClaudeSeatingAdvisor(client, PROPERTIES, json, Duration.ofSeconds(1));
+            long start = System.nanoTime();
+
+            assertThatThrownBy(() -> advisor.propose(new AdvisorRequest("SYSTEM", "USER", SuggestionPrompt.replySchema())))
+                    .isInstanceOfSatisfying(AdvisorException.class,
+                            e -> assertThat(e.failure()).isEqualTo(AdvisorFailure.AI_UNAVAILABLE));
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+            assertThat(advisor.maxCallTime()).isEqualTo(Duration.ofSeconds(1));
+        } finally {
+            server.stop(0);
+        }
+    }
 }

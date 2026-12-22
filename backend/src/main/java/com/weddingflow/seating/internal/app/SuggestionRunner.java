@@ -24,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import com.weddingflow.guest.AgeGroup;
 import com.weddingflow.guest.GuestSeating;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
 import com.weddingflow.seating.internal.ai.AdvisorException;
@@ -48,7 +49,8 @@ import com.weddingflow.shared.WeddingId;
  * Generates one suggestion in the background (D-103; LLD §3.5, "AI seating suggestion"):
  * <ol>
  *   <li>after the creating transaction commits, a virtual thread waits for one of
- *       {@code max-concurrent} permits;</li>
+ *       {@code max-concurrent} permits; a run that waited so long that the AI call could no longer
+ *       end before {@code stale-after} fails as TIMED_OUT without calling out;</li>
  *   <li><b>prepare</b>, one short transaction bound to the wedding ({@link TenantContext#callAs},
  *       RLS): {@code PENDING → RUNNING} (conditional: a discarded suggestion is gone), the plan's
  *       snapshot as a {@link SeatingModel} and its revision, and the aliased request; returns DTOs
@@ -99,6 +101,16 @@ public class SuggestionRunner implements DisposableBean {
     /** A run past {@code stale-after} already reads as TIMED_OUT; its late result must not change that. */
     private Instant staleCutoff(Instant now) {
         return now.minus(staleAfter);
+    }
+
+    /**
+     * The latest creation time a run may have to still start the AI call (#84 review): the call can
+     * take {@link SeatingAdvisor#maxCallTime()}, and must end before {@code stale-after}, or its paid
+     * answer is dropped. A run that waited for a permit past this point fails as TIMED_OUT without
+     * calling out.
+     */
+    private Instant startCutoff(Instant now) {
+        return now.minus(staleAfter.minus(advisor.maxCallTime()));
     }
 
     /**
@@ -181,11 +193,14 @@ public class SuggestionRunner implements DisposableBean {
         if (row == null || row.status() != SuggestionSql.Status.PENDING) {
             return null;
         }
+        Instant now = clock.instant();
+        if (row.createdAt().isBefore(startCutoff(now))) {
+            return new Prepared(null, null, "TIMED_OUT");                 // waited too long for a permit
+        }
         List<TableRow> tables = sql.tables(wedding.value());
         List<AssignmentRow> seats = sql.assignments(wedding.value());
         String revision = SuggestionModels.revision(tables, seats);
-        if (suggestions.markRunning(wedding.value(), id, revision, clock.instant(),
-                staleCutoff(clock.instant())) == 0) {
+        if (suggestions.markRunning(wedding.value(), id, revision, now, startCutoff(now)) == 0) {
             return null;
         }
         Set<GuestId> attending = attendance.attendingGuestIds(wedding);
@@ -196,11 +211,17 @@ public class SuggestionRunner implements DisposableBean {
         seats.forEach(s -> seatOf.put(s.guestId(), s));
         Map<UUID, Boolean> movable = new LinkedHashMap<>();
         List<AssignmentRow> fixed = new ArrayList<>();
+        // D-111: households with an attending adult or child, whom a lone infant may join on "Start over".
+        Set<com.weddingflow.shared.HouseholdId> families = new HashSet<>();
+        attending.stream().map(details::get).filter(d -> d != null && d.ageGroup() != AgeGroup.INFANT)
+                .forEach(d -> families.add(d.householdId()));
         for (GuestId g : attending) {
             SeatingGuest guest = details.get(g);
             AssignmentRow seat = seatOf.get(g.value());
+            boolean startOver = row.mode() == SuggestionMode.START_OVER;
             boolean placeable = guest != null && (seat == null
-                    || (row.mode() == SuggestionMode.START_OVER && !seat.needsAttention()));
+                    || (startOver && !seat.needsAttention())
+                    || (startOver && SuggestionModels.loneInfant(seat) && families.contains(guest.householdId())));
             if (placeable) {
                 movable.put(g.value(), guest.needsSeat());
             }

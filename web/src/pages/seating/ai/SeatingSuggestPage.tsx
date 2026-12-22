@@ -24,6 +24,8 @@ import { hasPreferences, preferencesSummary } from './preferencesSummary';
 import { ReviewStep } from './ReviewStep';
 import { AWAY, StepSection, type StepState } from './StepSection';
 import { useSuggestionFlow } from './useSuggestionFlow';
+import type { SeatingHistory } from '../history';
+import { useSeatingHistory } from '../historyStore';
 
 /**
  * The AI seating assistant (`/weddings/:wid/seating/suggest`, UX.md §6.10a, SEAT-18…22,
@@ -65,6 +67,8 @@ export function SeatingSuggestPage() {
     [queryClient, wedding.id],
   );
   const flow = useSuggestionFlow(refetchSeating);
+  // The wedding's undo history (D-110), shared with the seating page: an AI apply is one step of it.
+  const history = useSeatingHistory(wedding.id);
 
   const failed = (plan.isError && plan.data === undefined) || (preferences.isError && preferences.data === undefined);
   if (failed) {
@@ -100,6 +104,7 @@ export function SeatingSuggestPage() {
         canEdit={canEdit}
         refetchPreferences={refetchPreferences}
         refetchSeating={refetchSeating}
+        history={history}
       />
     </Page>
   );
@@ -114,6 +119,7 @@ function Steps({
   canEdit,
   refetchPreferences,
   refetchSeating,
+  history,
 }: {
   flow: ReturnType<typeof useSuggestionFlow>;
   plan: SeatingPlan;
@@ -123,6 +129,7 @@ function Steps({
   canEdit: boolean;
   refetchPreferences: () => Promise<unknown>;
   refetchSeating: () => Promise<unknown>;
+  history: SeatingHistory;
 }) {
   const { t } = useI18n();
   const { wedding } = useCurrentWedding();
@@ -195,7 +202,7 @@ function Steps({
           <CreateStep flow={flow} available={available} canEdit={canEdit} mode={mode} onMode={setMode} />
         </StepSection>
         <StepSection number={3} title={t('seatingAi.review.heading')} state={state(3)} focusKey={focus3}>
-          <ReviewStep flow={flow} plan={plan} tables={tables} canEdit={canEdit} refetchSeating={refetchSeating} />
+          <ReviewStep flow={flow} plan={plan} tables={tables} canEdit={canEdit} refetchSeating={refetchSeating} history={history} />
         </StepSection>
       </ol>
       <HistoryDisclosure items={flow.history} currentId={flow.current?.id ?? null} onOpen={flow.show} />

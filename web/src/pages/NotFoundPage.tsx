@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { linkClass } from '../components/buttons';
 import { useI18n } from '../i18n/I18nProvider';
 import { Page } from '../shell/Page';
 
@@ -9,7 +10,7 @@ export function NotFoundPage() {
     <Page titleKey="notFound.title">
       <p>{t('notFound.body')}</p>
       <p>
-        <Link to="/weddings" className="text-fg-accent underline">
+        <Link to="/weddings" className={linkClass}>
           {t('notFound.link')}
         </Link>
       </p>

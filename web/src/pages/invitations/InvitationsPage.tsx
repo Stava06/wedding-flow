@@ -18,8 +18,9 @@ import {
 } from '../../api/invitations';
 import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
-import { linkClass, rowButton, secondaryButton } from '../../components/buttons';
-import { CheckboxField } from '../../components/FormDialog';
+import { ghostButton, iconButton, linkClass, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
+import { EmptyState } from '../../components/EmptyState';
+import { badgeClass, cardClass, menuItemClass, popoverClass } from '../../components/surfaces';
 import { TextInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
@@ -28,13 +29,24 @@ import { Page } from '../../shell/Page';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { AddEmailLink, FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, useInvitationActions, type InvitationAction } from './InvitationActions';
 import { isSolo } from '../guests/guestForms';
+import { EnvelopeIcon, MoreIcon } from '../../shell/icons';
+import { STATE_LOOK } from './invitationStates';
 
 const SORTS = ['householdName', 'lastSentAt,desc', 'lastRespondedAt,desc'] as const;
 const SEARCH_MIN = 2;
 const SEARCH_MAX = 100;
 
-const menuItem =
-  'flex min-h-target-min cursor-default items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none data-focused:bg-selected';
+/** A state filter: a chip around a real checkbox (its name is the state and its count). */
+const filterChip =
+  'wf-press inline-flex min-h-target-min cursor-default select-none items-center gap-2 rounded-full border border-line bg-canvas py-1 pe-3 ps-2 text-sm text-fg hover:border-line-strong has-checked:border-accent has-checked:bg-selected has-checked:text-fg-accent';
+/** Table cells: room to breathe, no grid lines; the rows are separated by one hairline. */
+const cell = 'px-4 py-3';
+/**
+ * On a phone the table scrolls sideways under its first two columns (the checkbox and the name), so
+ * every row keeps saying whose it is. The sticky cells take the row's (opaque) background.
+ */
+const stickySelect = 'max-md:sticky max-md:start-0 max-md:z-[1] bg-inherit';
+const stickyName = (withSelect: boolean) => `max-md:sticky ${withSelect ? 'max-md:start-10' : 'max-md:start-0'} max-md:z-[1] bg-inherit`;
 
 /** The list parameters from the query string (unknown values are dropped; the API would 400). */
 function paramsFrom(search: URLSearchParams): ListInvitationsParams {
@@ -63,10 +75,10 @@ export function InvitationMenu({ invitation, open }: { invitation: LinkTarget; o
   const links = permissions.canUseInvitationLinks;
   return (
     <MenuTrigger>
-      <Button aria-label={t('invitations.actionsFor', { name: invitation.householdName })} className={rowButton}>
-        <span aria-hidden="true">⋯</span>
+      <Button aria-label={t('invitations.actionsFor', { name: invitation.householdName })} className={iconButton}>
+        <MoreIcon />
       </Button>
-      <Popover placement="bottom end" className="z-(--wf-z-popover) min-w-sidebar rounded-md border border-line-strong bg-canvas p-1 shadow-2">
+      <Popover placement="bottom end" className={popoverClass}>
         <Menu
           className="outline-none"
           aria-label={t('invitations.actionsFor', { name: invitation.householdName })}
@@ -79,36 +91,36 @@ export function InvitationMenu({ invitation, open }: { invitation: LinkTarget; o
           }}
         >
           {links && !revoked && (
-            <MenuItem id="copy" className={menuItem}>
+            <MenuItem id="copy" className={menuItemClass}>
               {t('invitations.action.copy')}
             </MenuItem>
           )}
           {links && !revoked && invitation.hasContactEmail && !linkUnreadable(invitation) && (
-            <MenuItem id="send" className={menuItem}>
+            <MenuItem id="send" className={menuItemClass}>
               {t('invitations.action.sendEllipsis')}
             </MenuItem>
           )}
           {!revoked && !invitation.hasContactEmail && (
-            <MenuItem id="addEmail" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItem}>
+            <MenuItem id="addEmail" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItemClass}>
               {t('invitations.action.addEmail')}
             </MenuItem>
           )}
           {links && canRegenerate(invitation) && (
-            <MenuItem id="regenerate" className={menuItem}>
+            <MenuItem id="regenerate" className={menuItemClass}>
               {t('invitations.action.regenerateEllipsis')}
             </MenuItem>
           )}
           {!revoked && (invitation.personal === undefined || invitation.tokenGeneration > 0) && (
-            <MenuItem id="revoke" className={menuItem}>
+            <MenuItem id="revoke" className={menuItemClass}>
               {t('invitations.action.revokeEllipsis')}
             </MenuItem>
           )}
           {invitation.personal === undefined && (
-            <MenuItem id="history" href={weddingPath(wedding.id, `invitations/${invitation.id}`)} className={menuItem}>
+            <MenuItem id="history" href={weddingPath(wedding.id, `invitations/${invitation.id}`)} className={menuItemClass}>
               {t('invitations.action.history')}
             </MenuItem>
           )}
-          <MenuItem id="household" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItem}>
+          <MenuItem id="household" href={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={menuItemClass}>
             {invitation.personal === undefined && isSolo(invitation.memberCount) ? t('invitations.action.guest') : t('invitations.action.household')}
           </MenuItem>
         </Menu>
@@ -236,8 +248,8 @@ export function InvitationsPage() {
       <LinksDeadNotice />
 
       {pending !== undefined && 'pending' in pending && canSend && (
-        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-warning-fg bg-warning-subtle p-3 text-warning-fg">
-          <p>{t('invitations.resume.banner')}</p>
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-warning-subtle px-4 py-3 text-warning-fg">
+          <p className="me-auto">{t('invitations.resume.banner')}</p>
           <Button
             onPress={() => {
               // Re-read at the click: the key may have been confirmed, replaced or have aged past 23 h
@@ -260,8 +272,8 @@ export function InvitationsPage() {
         </div>
       )}
       {pending !== undefined && 'expired' in pending && (
-        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-info-fg bg-info-subtle p-3 text-info-fg">
-          <p>{t('invitations.resume.expired')}</p>
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-info-subtle px-4 py-3 text-info-fg">
+          <p className="me-auto">{t('invitations.resume.expired')}</p>
           <Button
             onPress={() => {
               setPending(undefined);
@@ -285,9 +297,9 @@ export function InvitationsPage() {
           />
         </div>
         <label className="flex items-center gap-2">
-          <span className="font-medium">{t('guests.sort')}</span>
+          <span className="text-sm font-medium">{t('guests.sort')}</span>
           <select
-            className="min-h-control rounded-md border border-line-strong bg-canvas px-3 text-fg"
+            className="min-h-control rounded-md border border-line-strong bg-canvas px-3 text-fg shadow-1 hover:border-fg-muted"
             value={params.sort ?? SORTS[0]}
             onChange={(event) => {
               update((next) => {
@@ -305,21 +317,27 @@ export function InvitationsPage() {
         </label>
       </div>
 
-      <fieldset className="flex flex-wrap items-center gap-x-4">
-        <legend className="font-medium">{t('invitations.filter.state')}</legend>
+      <fieldset className="flex flex-wrap items-center gap-2">
+        <legend className="mb-2 text-sm font-medium">{t('invitations.filter.state')}</legend>
         {DISPLAY_STATES.map((state) => (
-          <CheckboxField
-            key={state}
-            label={
-              counts === undefined
+          <label key={state} className={filterChip}>
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-accent"
+              checked={stateFilters.includes(state)}
+              onChange={(event) => {
+                toggleState(state, event.target.checked);
+              }}
+            />
+            <span aria-hidden="true" className="inline-flex opacity-80">
+              {STATE_LOOK[state].icon}
+            </span>
+            <span>
+              {counts === undefined
                 ? enumLabel('invitationState', state)
-                : t('invitations.filter.stateCount', { state: enumLabel('invitationState', state), count: counts[state] })
-            }
-            checked={stateFilters.includes(state)}
-            onChange={(on) => {
-              toggleState(state, on);
-            }}
-          />
+                : t('invitations.filter.stateCount', { state: enumLabel('invitationState', state), count: counts[state] })}
+            </span>
+          </label>
         ))}
         {filtered && (
           <Button onPress={clearFilters} className={rowButton}>
@@ -332,14 +350,14 @@ export function InvitationsPage() {
         <div
           role="region"
           aria-label={t('guests.bulk.label')}
-          className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-md border border-line-strong bg-surface p-3"
+          className="sticky bottom-4 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-line-subtle bg-canvas p-3 shadow-3"
         >
-          <span className="font-medium">{t('guests.bulk.selected', { count: selected.size })}</span>
+          <span className="me-auto ps-2 font-medium">{t('guests.bulk.selected', { count: selected.size })}</span>
           <Button
             onPress={() => {
               actions.open({ kind: 'send', invitations: selectedNow });
             }}
-            className={rowButton}
+            className={primaryButton}
           >
             {t('invitations.action.sendEllipsis')}
           </Button>
@@ -348,7 +366,7 @@ export function InvitationsPage() {
               setSelected(new Map());
               announce(t('invitations.selectionCleared'));
             }}
-            className={rowButton}
+            className={ghostButton}
           >
             {t('guests.bulk.clear')}
           </Button>
@@ -363,32 +381,38 @@ export function InvitationsPage() {
         </p>
       ) : items.length === 0 ? (
         filtered ? (
-          <div className="flex flex-col items-start gap-2">
-            <p>{t('invitations.noMatch')}</p>
-            <Button onPress={clearFilters} className={secondaryButton}>
-              {t('guests.clearFilters')}
-            </Button>
-          </div>
+          <EmptyState
+            icon={<EnvelopeIcon />}
+            title={t('invitations.noMatch')}
+            action={
+              <Button onPress={clearFilters} className={secondaryButton}>
+                {t('guests.clearFilters')}
+              </Button>
+            }
+          />
         ) : (
-          <div className="flex flex-col items-start gap-2">
-            <p>{t('invitations.empty')}</p>
-            <Link to={weddingPath(wedding.id, 'guests')} className={linkClass}>
-              {t('invitations.goToGuests')}
-            </Link>
-          </div>
+          <EmptyState
+            icon={<EnvelopeIcon />}
+            title={t('invitations.empty')}
+            action={
+              <Link to={weddingPath(wedding.id, 'guests')} className={linkClass}>
+                {t('invitations.goToGuests')}
+              </Link>
+            }
+          />
         )
       ) : (
         <>
-          <p className="text-fg-muted" aria-live="polite">
+          <p className="text-sm text-fg-muted" aria-live="polite">
             {t('invitations.count', { count: total })}
           </p>
-          <div className="relative overflow-x-auto">
+          <div className={`${cardClass} relative overflow-x-auto`}>
             <table className="w-full border-collapse text-start [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
               <caption className="sr-only">{t('invitations.tableCaption')}</caption>
               <thead>
-                <tr className="border-b border-line-strong text-start text-sm text-fg-muted">
+                <tr className="border-b border-line bg-canvas text-start text-sm text-fg-muted">
                   {canSend && (
-                    <th scope="col" className="w-10 p-2 text-start">
+                    <th scope="col" className={`w-10 py-3 pe-2 ps-4 text-start ${stickySelect}`}>
                       <input
                         type="checkbox"
                         className="size-4 accent-accent"
@@ -400,14 +424,14 @@ export function InvitationsPage() {
                       />
                     </th>
                   )}
-                  <th scope="col" className="p-2 text-start">{t('invitations.col.household')}</th>
-                  <th scope="col" className="p-2 text-start">{t('invitations.col.state')}</th>
-                  <th scope="col" className="p-2 text-start">{t('invitations.col.email')}</th>
-                  <th scope="col" className="p-2 text-start">{t('invitations.col.members')}</th>
-                  <th scope="col" className="p-2 text-start">{t('invitations.col.lastSent')}</th>
-                  <th scope="col" className="p-2 text-start">{t('invitations.col.responded')}</th>
+                  <th scope="col" className={`px-4 py-3 text-start font-medium ${stickyName(canSend)}`}>{t('invitations.col.household')}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t('invitations.col.state')}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t('invitations.col.email')}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t('invitations.col.members')}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t('invitations.col.lastSent')}</th>
+                  <th scope="col" className="px-4 py-3 text-start font-medium">{t('invitations.col.responded')}</th>
                   {permissions.canManageInvitations && (
-                    <th scope="col" className="p-2 text-start">
+                    <th scope="col" className="px-4 py-3 text-start font-medium">
                       <span className="sr-only">{t('household.col.actions')}</span>
                     </th>
                   )}
@@ -469,7 +493,7 @@ function InvitationRows({
   const people = invitation.personalLinks ? invitation.personalInvitations.map((person) => personalTarget(invitation, person)) : [];
   const select = (target: LinkTarget, label: string) =>
     canSend && (
-      <td className="p-2">
+      <td className={`py-3 pe-2 ps-4 ${stickySelect}`}>
         <input
           type="checkbox"
           className="size-4 accent-accent"
@@ -483,15 +507,15 @@ function InvitationRows({
     );
   return (
     <>
-      <tr className="border-b border-line-subtle align-top">
+      <tr className="border-t border-line-subtle bg-canvas align-top first:border-t-0 hover:bg-app has-checked:bg-selected">
         {select(invitation, t('guests.select', { name: invitation.householdName }))}
-        <th scope="row" className="p-2 text-start font-medium">
+        <th scope="row" className={`${cell} text-start font-medium ${stickyName(canSend)}`}>
           <Link to={weddingPath(wedding.id, `households/${invitation.householdId}`)} className={linkClass}>
             <span dir="auto">{invitation.householdName}</span>
           </Link>
-          {invitation.personalLinks && <span className="ms-2 rounded-full bg-surface px-2 text-sm font-normal">{t('invitations.personalChip')}</span>}
+          {invitation.personalLinks && <span className={`${badgeClass.neutral} ms-2 font-regular`}>{t('invitations.personalChip')}</span>}
         </th>
-        <td className="p-2">
+        <td className={cell}>
           <InvitationStateBadge state={invitation.displayState} />
           <FailureNote
             invitation={invitation}
@@ -500,50 +524,50 @@ function InvitationRows({
             }}
           />
         </td>
-        <td className="p-2">
+        <td className={cell}>
           {invitation.hasContactEmail ? (
             t('form.yes')
           ) : (
             <span className="flex flex-col items-start">
-              {t('invitations.noEmail')}
+              <span className="text-fg-muted">{t('invitations.noEmail')}</span>
               {permissions.canEdit && invitation.displayState !== 'REVOKED' && <AddEmailLink invitation={invitation} />}
             </span>
           )}
         </td>
-        <td className="p-2">
+        <td className={cell}>
           {invitation.displayState === 'RESPONDED'
             ? t('invitations.attendingOf', { attending: invitation.attendingCount, count: invitation.memberCount })
             : t('invitations.members', { count: invitation.memberCount })}
         </td>
-        <td className="p-2">{instantDate(invitation.lastSentAt)}</td>
-        <td className="p-2">
+        <td className={cell}>{instantDate(invitation.lastSentAt)}</td>
+        <td className={cell}>
           {instantDate(invitation.lastRespondedAt)}
           {invitation.lastRespondedAt !== null && (
             // The RSVP history (UX.md §6.9 detail panel); every role may read it.
             <Link
               to={weddingPath(wedding.id, `invitations/${invitation.id}`)}
               aria-label={t('invitations.historyFor', { name: invitation.householdName })}
-              className={`${linkClass} ms-2 text-sm`}
+              className={`${linkClass} ms-3 text-sm`}
             >
               {t('invitations.history')}
             </Link>
           )}
         </td>
         {permissions.canManageInvitations && (
-          <td className="p-2">
+          <td className={cell}>
             <InvitationMenu invitation={invitation} open={open} />
           </td>
         )}
       </tr>
       {people.map((person) => (
-        <tr key={person.id} className="border-b border-line-subtle bg-surface/40 align-top">
+        <tr key={person.id} className="border-t border-line-subtle bg-surface align-top hover:bg-app has-checked:bg-selected">
           {select(person, t('invitations.selectPerson', { name: person.householdName }))}
-          <th scope="row" className="p-2 ps-6 text-start font-normal">
+          <th scope="row" className={`py-3 pe-4 ps-8 text-start font-regular ${stickyName(canSend)}`}>
             <span aria-hidden="true" className="me-1 text-fg-muted rtl:-scale-x-100 inline-block">↳</span>
             <span dir="auto">{person.householdName}</span>
             <span className="sr-only">{t('invitations.personalOf', { household: invitation.householdName })}</span>
           </th>
-          <td className="p-2">
+          <td className={cell}>
             <InvitationStateBadge state={person.displayState} />
             <FailureNote
               invitation={person}
@@ -552,12 +576,12 @@ function InvitationRows({
               }}
             />
           </td>
-          <td className="p-2">{person.hasContactEmail ? t('form.yes') : t('invitations.noEmail')}</td>
-          <td className="p-2 text-sm text-fg-muted">{t('invitations.personalLink')}</td>
-          <td className="p-2">{instantDate(person.lastSentAt)}</td>
-          <td className="p-2">{instantDate(person.lastRespondedAt)}</td>
+          <td className={cell}>{person.hasContactEmail ? t('form.yes') : t('invitations.noEmail')}</td>
+          <td className={`${cell} text-sm text-fg-muted`}>{t('invitations.personalLink')}</td>
+          <td className={cell}>{instantDate(person.lastSentAt)}</td>
+          <td className={cell}>{instantDate(person.lastRespondedAt)}</td>
           {permissions.canManageInvitations && (
-            <td className="p-2">
+            <td className={cell}>
               <InvitationMenu invitation={person} open={open} />
             </td>
           )}

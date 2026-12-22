@@ -37,7 +37,8 @@ import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
  * emails, phone numbers, dietary notes, meal choices, RSVP notes and real ids.
  *
  * <p>The reply comes back in aliases: unknown aliases are dropped, and the AI's free text (notes,
- * summary) has its aliases replaced ("T3" → "Table 7", "G12" → "a guest") and is cut to length.
+ * summary) is cut to length and its aliases are replaced by references to the real ids
+ * ({@link NoteText}), which only the response to the couple turns into names and table numbers.
  */
 public final class SuggestionPrompt {
 
@@ -45,6 +46,8 @@ public final class SuggestionPrompt {
     public static final int NOTE_MAX = 300;
     /** Cap on the summary (the {@code summary} column allows 2,000). */
     public static final int SUMMARY_MAX = 1000;
+    /** Cap on any stored text with its id references (the {@code summary} column allows 2,000). */
+    static final int STORED_MAX = 2000;
     /** Cap on the couple's instructions (V14's CHECK). */
     public static final int INSTRUCTIONS_MAX = 2000;
 
@@ -535,26 +538,51 @@ public final class SuggestionPrompt {
                 capacities, removals);
     }
 
-    /** The AI's free text for the couple: aliases replaced, control characters gone, trimmed and capped. */
+    /**
+     * The AI's free text for the couple, as stored: control characters and reference brackets gone,
+     * trimmed and capped at {@code max} (in the AI's own words), then each known guest, household
+     * and table alias replaced by a reference to the real id ({@link NoteText}; resolved to names only
+     * in the response). Tags and venue items read as the couple's own labels; an unknown alias reads
+     * as a generic word.
+     */
     String text(String raw, int max) {
-        Matcher m = ALIAS.matcher(CONTROL.matcher(raw).replaceAll(" "));
+        String clean = NoteText.BRACKETS.matcher(CONTROL.matcher(raw).replaceAll(" ")).replaceAll(" ")
+                .replaceAll("[ \\t]+", " ").strip();
+        if (clean.length() > max) {
+            clean = clean.substring(0, max - 1).strip() + "…";
+        }
+        Map<String, UUID> households = new HashMap<>();
+        householdOf.forEach((id, alias) -> households.put(alias, id));
+        Matcher m = ALIAS.matcher(clean);
         StringBuilder out = new StringBuilder();
         while (m.find()) {
             String alias = m.group();
             String replacement = switch (m.group(1)) {
-                case "T", "N" -> tableNumbers.containsKey(alias) ? "Table " + tableNumbers.get(alias) : "a table";
+                case "T", "N" -> {
+                    UUID table = anyTable(alias);
+                    yield table == null ? "a table" : NoteText.reference(NoteText.Kind.TABLE, table);
+                }
                 case "K" -> tagNames.containsKey(alias) ? "\"" + tagNames.get(alias) + "\"" : "a group";
                 case "V" -> areaLabels.getOrDefault(alias, "a venue item");
                 case "R" -> relationTypeLabels.containsKey(alias) ? "\"" + relationTypeLabels.get(alias) + "\""
                         : "a group";
-                case "H" -> "a household";
-                default -> "a guest";
+                case "H" -> households.containsKey(alias)
+                        ? NoteText.reference(NoteText.Kind.HOUSEHOLD, households.get(alias)) : "a household";
+                default -> guestAliases.containsKey(alias)
+                        ? NoteText.reference(NoteText.Kind.GUEST, guestAliases.get(alias)) : "a guest";
             };
             m.appendReplacement(out, Matcher.quoteReplacement(replacement));
         }
         m.appendTail(out);
-        String clean = out.toString().replaceAll("[ \\t]+", " ").strip();
-        return clean.length() <= max ? clean : clean.substring(0, max - 1).strip() + "…";
+        String stored = out.toString();
+        if (stored.length() > STORED_MAX) {                  // never cut inside a reference
+            int cut = STORED_MAX - 1;
+            if (stored.lastIndexOf('⟦', cut) > stored.lastIndexOf('⟧', cut)) {
+                cut = stored.lastIndexOf('⟦', cut);
+            }
+            stored = stored.substring(0, cut).strip() + "…";
+        }
+        return stored;
     }
 
     /** For tests: the alias the request used for a guest. */

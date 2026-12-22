@@ -22,13 +22,15 @@ import {
   TextField,
 } from 'react-aria-components';
 import { useI18n } from '../i18n/I18nProvider';
+import { CheckIcon, ChevronDownIcon } from '../shell/icons';
 import { useAnnounce } from '../shell/LiveRegions';
 
 export const fieldId = (form: string, name: string) => `${form}-${name}`;
 
+// Calm fields: the boundary is `border.strong` (3:1, 1.4.11); hover darkens it, focus adds the ring.
 const inputClass =
-  'min-h-control w-full rounded-md border border-line-strong bg-canvas px-3 text-fg data-invalid:border-danger-fg';
-const labelClass = 'font-medium';
+  'min-h-control w-full rounded-md border border-line-strong bg-canvas px-3 text-fg shadow-1 placeholder:text-fg-muted data-hovered:border-fg-muted data-focused:border-accent data-invalid:border-danger-fg data-disabled:opacity-55';
+const labelClass = 'text-sm font-medium';
 const helpClass = 'text-sm text-fg-muted';
 const errorClass = 'text-sm text-danger-fg';
 
@@ -199,9 +201,9 @@ export function RadioChoice({
             >
               <span
                 aria-hidden="true"
-                className="inline-flex size-4 items-center justify-center rounded-full border border-line-strong bg-canvas group-data-selected:border-accent"
+                className="inline-flex size-5 items-center justify-center rounded-full border border-line-strong bg-canvas group-data-hovered:border-fg-muted group-data-selected:border-accent"
               >
-                <span className="hidden size-2 rounded-full bg-accent group-data-selected:inline-block" />
+                <span className="hidden size-3 rounded-full bg-accent group-data-selected:inline-block" />
               </span>
               {choice.label}
             </RadioButton>
@@ -250,8 +252,11 @@ export function SearchableSelect({
       <FieldLabel label={label} required={required} />
       <div className="flex gap-1">
         <Input dir={dir} className={inputClass} />
-        <Button aria-label={t('form.showOptions')} className="inline-flex size-control shrink-0 items-center justify-center rounded-md border border-line-strong">
-          <span aria-hidden="true">▾</span>
+        <Button
+          aria-label={t('form.showOptions')}
+          className="wf-press inline-flex size-control shrink-0 items-center justify-center rounded-md border border-line-strong bg-canvas text-fg-muted shadow-1 data-hovered:text-fg"
+        >
+          <ChevronDownIcon />
         </Button>
       </div>
       {help !== undefined && (
@@ -260,15 +265,21 @@ export function SearchableSelect({
         </Text>
       )}
       <FieldError className={errorClass}>{error}</FieldError>
-      <Popover maxHeight={320} className="z-(--wf-z-popover) w-(--trigger-width) overflow-auto rounded-md border border-line-strong bg-canvas p-1 shadow-2">
+      <Popover
+        maxHeight={320}
+        className="z-(--wf-z-popover) w-(--trigger-width) max-w-[calc(100vw-2rem)] overflow-auto rounded-lg border border-line-subtle bg-canvas p-1 shadow-2"
+      >
         <ListBox<Choice> className="outline-none">
           {(item) => (
             <ListBoxItem
               id={item.id}
               textValue={item.label}
-              className="cursor-default rounded-sm px-3 py-2 text-sm outline-none data-focused:bg-selected data-selected:font-semibold"
+              className="group flex cursor-default items-center justify-between gap-2 rounded-sm px-3 py-2 text-sm outline-none data-focused:bg-surface data-focus-visible:outline-2 data-focus-visible:outline-solid data-focus-visible:-outline-offset-2 data-focus-visible:outline-focus data-selected:font-medium data-selected:text-fg-accent"
             >
               {item.label}
+              <span aria-hidden="true" className="hidden text-fg-accent group-data-selected:inline-flex">
+                <CheckIcon />
+              </span>
             </ListBoxItem>
           )}
         </ListBox>
@@ -349,8 +360,8 @@ export function ReadOnlyValue({ label, value, dir = 'auto' }: { label: string; v
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-1">
-      <dt className="font-medium">{label}</dt>
-      <dd dir={dir} className="whitespace-pre-line text-fg-muted">
+      <dt className="text-sm font-medium text-fg-muted">{label}</dt>
+      <dd dir={dir} className="whitespace-pre-line text-fg">
         {value === undefined || value === '' ? t('form.notSet') : value}
       </dd>
     </div>

@@ -116,7 +116,7 @@ function MealRow({
 
   if (editing !== undefined) {
     return (
-      <li className="flex flex-col gap-2 rounded-md border border-line-strong p-3">
+      <li className="flex flex-col gap-2 rounded-md border border-accent bg-canvas px-4 py-3 shadow-2">
         <Form
           validationBehavior="aria"
           className="flex flex-col gap-2"
@@ -157,7 +157,7 @@ function MealRow({
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md border border-line-subtle p-3">
+    <li className="flex flex-wrap items-center gap-2 rounded-md border border-line-subtle bg-canvas px-4 py-3 shadow-1">
       <span dir="auto" className="min-w-0 flex-1">
         {option.name}
       </span>
@@ -376,7 +376,7 @@ export function MealOptionsSection() {
 
       {retired.length > 0 && (
         <section aria-labelledby="meals-retired" className="flex flex-col gap-2">
-          <h3 id="meals-retired" className="font-semibold">
+          <h3 id="meals-retired" className="font-medium text-fg-muted">
             {t('meals.retiredHeading')}
           </h3>
           <ul className="flex flex-col gap-1 text-fg-muted">

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, Modal, ModalOverlay } from 'react-aria-components';
 import { NavLink, Outlet, useParams } from 'react-router';
 import { useGetWedding, useListMembers } from '../api/generated/endpoints/wedding/wedding';
@@ -6,31 +6,33 @@ import type { Wedding } from '../api/generated/model';
 import { ApiProblemError } from '../api/http/problem';
 import { anonymizationDate, hasRole, isReadOnly, permissionsOf } from '../api/weddingAccess';
 import { useEnumLabel, WeddingStatusBadge } from '../components/badges';
+import { iconButton } from '../components/buttons';
+import { Skeleton } from '../components/Skeleton';
 import { formatInstantDate, formatLocalDate } from '../i18n/format';
 import { useI18n } from '../i18n/I18nProvider';
 import type { MessageKey } from '../i18n/locale';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { ErrorPanel } from './ErrorPanel';
-import { CalendarIcon, CloseIcon, LockIcon, MenuIcon } from './icons';
+import { CalendarIcon, CloseIcon, EnvelopeIcon, GuestsIcon, HomeIcon, LockIcon, MenuIcon, SettingsIcon, TableIcon } from './icons';
 import { Page } from './Page';
 import { PortalMain } from './PortalMain';
 import { useToast } from './Toasts';
 import { WeddingContext } from './WeddingContext';
 
-const NAV_ITEMS: readonly { path: string; label: MessageKey; end?: boolean }[] = [
-  { path: '', label: 'shell.nav.dashboard', end: true },
-  { path: 'guests', label: 'shell.nav.guests' },
-  { path: 'invitations', label: 'shell.nav.invitations' },
-  { path: 'seating', label: 'shell.nav.seating' },
-  { path: 'settings', label: 'shell.nav.settings' },
+const NAV_ITEMS: readonly { path: string; label: MessageKey; icon: ReactNode; end?: boolean }[] = [
+  { path: '', label: 'shell.nav.dashboard', icon: <HomeIcon />, end: true },
+  { path: 'guests', label: 'shell.nav.guests', icon: <GuestsIcon /> },
+  { path: 'invitations', label: 'shell.nav.invitations', icon: <EnvelopeIcon /> },
+  { path: 'seating', label: 'shell.nav.seating', icon: <TableIcon /> },
+  { path: 'settings', label: 'shell.nav.settings', icon: <SettingsIcon /> },
 ];
 
 function WeddingContextHeader({ wedding }: { wedding: Wedding | undefined }) {
   const { t, locale } = useI18n();
-  if (wedding === undefined) return <p className="px-3 font-semibold">{t('shell.wedding.placeholder')}</p>;
+  if (wedding === undefined) return <p className="px-3 font-display text-xl font-medium text-fg-muted">{t('shell.wedding.placeholder')}</p>;
   return (
     <div className="flex flex-col gap-1 px-3">
-      <p dir="auto" className="font-semibold">
+      <p dir="auto" className="font-display text-xl leading-snug font-medium tracking-tight text-balance">
         {wedding.displayName}
       </p>
       <p className="flex items-center gap-1 text-sm text-fg-muted">
@@ -50,7 +52,7 @@ function WeddingNav({ weddingId, onNavigate }: { weddingId: string; onNavigate?:
   const { t } = useI18n();
   const wedding = useWeddingQuery(weddingId).data;
   return (
-    <nav aria-label={t('shell.nav.label')} className="flex flex-col gap-4">
+    <nav aria-label={t('shell.nav.label')} className="flex flex-col gap-6">
       {/* Wedding context (UX.md §3): display name, event date and the status badge when not PLANNING. */}
       <WeddingContextHeader wedding={wedding} />
       <ul className="flex flex-col gap-1">
@@ -61,9 +63,12 @@ function WeddingNav({ weddingId, onNavigate }: { weddingId: string; onNavigate?:
               end={item.end ?? false}
               onClick={onNavigate}
               className={({ isActive }) =>
-                `flex min-h-target items-center rounded-md px-3 ${isActive ? 'bg-selected font-semibold text-fg-accent' : 'text-fg hover:bg-sunken'}`
+                `wf-press flex min-h-target items-center gap-3 rounded-md px-3 font-medium ${
+                  isActive ? 'bg-canvas text-fg-accent shadow-1' : 'text-fg-muted hover:bg-surface hover:text-fg'
+                }`
               }
             >
+              {item.icon}
               {t(item.label)}
             </NavLink>
           </li>
@@ -84,17 +89,17 @@ export function WeddingNavDrawer({ weddingId }: { weddingId: string }) {
         onPress={() => {
           setOpen(true);
         }}
-        className="inline-flex size-control items-center justify-center rounded-md data-hovered:bg-surface lg:hidden"
+        className={`${iconButton} lg:hidden`}
       >
         <MenuIcon />
       </Button>
-      <ModalOverlay isOpen={isOpen} onOpenChange={setOpen} isDismissable className="fixed inset-0 z-(--wf-z-dialog) bg-sunken/80 lg:hidden">
-        <Modal className="fixed inset-y-0 start-0 w-sidebar bg-surface p-4 shadow-3">
+      <ModalOverlay isOpen={isOpen} onOpenChange={setOpen} isDismissable className="wf-overlay fixed inset-0 z-(--wf-z-dialog) bg-backdrop lg:hidden">
+        <Modal className="wf-drawer fixed inset-y-0 start-0 w-sidebar max-w-[85vw] overflow-y-auto bg-app p-4 shadow-3">
           <Dialog aria-label={t('shell.nav.label')} className="flex flex-col gap-4 outline-none">
             <Button
               aria-label={t('shell.nav.close')}
               slot="close"
-              className="inline-flex size-control items-center justify-center self-end rounded-md data-hovered:bg-sunken"
+              className={`${iconButton} self-end`}
             >
               <CloseIcon />
             </Button>
@@ -199,7 +204,7 @@ export function WeddingLayout() {
     <div className="flex flex-1 flex-col">
       {wedding !== undefined && <ReadOnlyBanner wedding={wedding} />}
       <div className="flex flex-1">
-        <aside className="hidden w-sidebar shrink-0 border-e border-line-subtle bg-surface p-4 lg:block">
+        <aside className="sticky top-topbar hidden max-h-[calc(100dvh-var(--wf-size-topbar))] w-sidebar shrink-0 self-start overflow-y-auto px-3 py-8 lg:block">
           <WeddingNav weddingId={weddingId} />
         </aside>
         <PortalMain>
@@ -212,10 +217,9 @@ export function WeddingLayout() {
               <ErrorPanel error={query.error} onRetry={() => void query.refetch()} />
             </Page>
           ) : (
-            <div aria-busy="true" className="flex flex-col gap-3">
+            <div aria-busy="true" className="flex max-w-narrow flex-col gap-4">
               <p className="text-fg-muted">{t('wedding.loading')}</p>
-              <div aria-hidden="true" className="h-8 w-full max-w-narrow rounded-md bg-sunken" />
-              <div aria-hidden="true" className="h-8 w-full max-w-narrow rounded-md bg-sunken" />
+              <Skeleton lines={2} />
             </div>
           )}
         </PortalMain>

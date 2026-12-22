@@ -1,5 +1,6 @@
 import { Link, NavLink } from 'react-router';
 import { weddingPath } from '../../api/weddings';
+import { linkClass } from '../../components/buttons';
 import { useI18n } from '../../i18n/I18nProvider';
 import type { MessageKey } from '../../i18n/locale';
 import { useCurrentWedding } from '../../shell/WeddingContext';
@@ -15,14 +16,15 @@ export function SettingsNav() {
   if (permissions.canSeeDanger) items.push({ to: weddingPath(wedding.id, 'settings/danger'), label: 'settings.nav.danger', end: false });
   return (
     <nav aria-label={t('settings.nav.label')}>
-      <ul className="flex flex-wrap gap-2 border-b border-line-subtle pb-2">
+      {/* A segmented control (D-117): one track, the current page raised, so it reads apart from the tabs below. */}
+      <ul className="inline-flex max-w-full flex-wrap gap-1 rounded-md bg-sunken p-1">
         {items.map((item) => (
           <li key={item.to}>
             <NavLink
               to={item.to}
               end={item.end}
               className={({ isActive }) =>
-                `inline-flex min-h-target-min items-center rounded-md px-3 ${isActive ? 'bg-selected font-semibold text-fg-accent' : 'text-fg hover:bg-sunken'}`
+                `wf-press inline-flex min-h-target-row items-center rounded-sm px-3 text-sm font-medium ${isActive ? 'bg-canvas text-fg shadow-1' : 'text-fg-muted hover:text-fg'}`
               }
             >
               {t(item.label)}
@@ -42,7 +44,7 @@ export function SettingsBreadcrumb({ current }: { current: MessageKey }) {
     <nav aria-label={t('breadcrumb.label')}>
       <ol className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
         <li>
-          <Link to={weddingPath(wedding.id, 'settings')} className="text-fg-accent underline">
+          <Link to={weddingPath(wedding.id, 'settings')} className={linkClass}>
             {t('settings.title')}
           </Link>
         </li>

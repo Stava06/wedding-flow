@@ -168,9 +168,10 @@ class SuggestionPromptTest {
 
         assertThat(mapped.proposed()).containsExactly(entry(g1, t1), entry(g2, t1));
         assertThat(mapped.droppedAliases()).isEqualTo(3);
-        assertThat(mapped.unplacedNotes()).containsEntry(baby, "Sits with a guest at Table 1");
+        assertThat(mapped.unplacedNotes().get(baby)).contains("⟦G:" + g1 + "⟧").doesNotContain("Guest");
+        assertThat(shown(mapped.unplacedNotes().get(baby), Map.of(t1, 1))).isEqualTo("Sits with a guest at Table 1");
         assertThat(mapped.tableNotes()).containsEntry(t1, "\"School friends\" together near dance floor");
-        assertThat(mapped.summary()).isEqualTo("Everyone from a household is at Table 1.");
+        assertThat(shown(mapped.summary(), Map.of(t1, 1))).isEqualTo("Everyone from a household is at Table 1.");
     }
 
     /** D-115: a model whose suggestion may add tables; t2 was created from the tag and t1 is the couple's. */
@@ -235,7 +236,7 @@ class SuggestionPromptTest {
         assertThat(mapped.capacities()).containsExactly(entry(s1, 12));
         assertThat(mapped.droppedAliases()).isEqualTo(4);                  // N9, T77, T1 without a number, X5
         assertThat(mapped.tableNotes()).containsEntry(s1, "New Table for \"School friends\"");
-        assertThat(mapped.summary()).isEqualTo("Table 3 is new.");
+        assertThat(shown(mapped.summary(), Map.of(s1, 3))).isEqualTo("Table 3 is new.");
         assertThat(mapped.proposal().newTables()).containsExactly(s1);
     }
 
@@ -261,7 +262,7 @@ class SuggestionPromptTest {
     void ai_text_is_cleaned_and_capped() {
         SuggestionPrompt prompt = prompt();
 
-        assertThat(prompt.text("a\u0000b\u202Ec\tG1", 300)).isEqualTo("a b c a guest");
+        assertThat(shown(prompt.text("a\u0000b\u202Ec\tG1 ⟦G:x⟧", 300), Map.of())).isEqualTo("a b c a guest G:x");
         String longText = "x".repeat(SuggestionPrompt.NOTE_MAX + 50);
         String capped = prompt.text(longText, SuggestionPrompt.NOTE_MAX);
         assertThat(capped).hasSize(SuggestionPrompt.NOTE_MAX).endsWith("…");
@@ -295,5 +296,11 @@ class SuggestionPromptTest {
         assertThat(plan.get("rules")).isEmpty();
         assertThat(plan.get("pins")).isEmpty();
         assertThat(plan.get("instructions").asString()).isEmpty();
+    }
+
+    /** The stored text as the couple reads it, with unknown names (generic words) and these table numbers. */
+    private static String shown(String stored, Map<UUID, Integer> numbers) {
+        return NoteText.resolve(stored, kind -> id -> kind == NoteText.Kind.TABLE && numbers.containsKey(id)
+                ? "Table " + numbers.get(id) : null, 2000);
     }
 }

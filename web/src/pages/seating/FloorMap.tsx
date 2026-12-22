@@ -70,6 +70,12 @@ export interface FloorMapEditing {
 }
 
 /**
+ * A read-only map's marks on tables (the AI draft, D-115): a table the draft adds, one it removes,
+ * one it gives more seats. Shown in text (and outline), not colour alone.
+ */
+export type TableMark = { kind: 'new' } | { kind: 'removed' } | { kind: 'enlarged'; from: number; to: number };
+
+/**
  * The floor map (UX.md §6.10, D-99, SEAT-15…17): venue items drawn behind the tables, every table
  * with its number as the large label and its name and seats under it (D-98). A picture of the
  * hall, so it is never mirrored in RTL (`dir="ltr"`; each node's text follows the language).
@@ -92,12 +98,14 @@ export function FloorMap({
   editing,
   scale = MAP_SCALE,
   label,
+  marks,
 }: {
   tables: readonly SeatingTable[];
   venueItems: readonly VenueItem[];
   editing?: FloorMapEditing | undefined;
   scale?: number;
   label: string;
+  marks?: ReadonlyMap<string, TableMark> | undefined;
 }) {
   const { t, direction } = useI18n();
   const labels = useTableLabels();
@@ -327,17 +335,27 @@ export function FloorMap({
             };
 
             const isSelected = selected === node.key;
+            const mark = node.kind === 'table' ? marks?.get(node.table.id) : undefined;
+            const markText = mark === undefined ? undefined : markLabel(t, mark);
             const content =
               node.kind === 'table' ? (
-                <TableNodeContent table={node.table} />
+                <TableNodeContent table={node.table} mark={markText} />
               ) : (
                 <span className="truncate px-1 text-sm font-medium">
                   <bdi>{itemName(node.item)}</bdi>
                 </span>
               );
+            const markClass =
+              mark?.kind === 'new'
+                ? 'border-dashed border-accent bg-selected'
+                : mark?.kind === 'removed'
+                  ? 'border-dashed border-line-strong bg-sunken text-fg-muted line-through'
+                  : mark?.kind === 'enlarged'
+                    ? 'border-accent bg-canvas'
+                    : 'border-fg bg-canvas';
             const shapeClass =
               node.kind === 'table'
-                ? `z-10 border-2 border-fg bg-canvas ${node.table.shape === 'ROUND' ? 'rounded-full' : 'rounded-sm'}`
+                ? `z-10 border-2 ${markClass} ${node.table.shape === 'ROUND' ? 'rounded-full' : 'rounded-sm'}`
                 : 'z-0 border-2 border-dashed border-line-strong bg-sunken';
             const common = `absolute overflow-hidden text-center ${shapeClass}`;
             const label = (
@@ -345,13 +363,17 @@ export function FloorMap({
                 {content}
               </span>
             );
+            const tableName =
+              node.kind === 'table' ? t('seating.map.tableLabel', { table: nodeName(node), taken: node.table.seatsTaken, capacity: node.table.capacity }) : '';
             const accessibleName =
               node.kind === 'table'
-                ? t('seating.map.tableLabel', { table: nodeName(node), taken: node.table.seatsTaken, capacity: node.table.capacity })
+                ? markText === undefined
+                  ? tableName
+                  : t('seatingAi.map.marked', { table: tableName, mark: markText })
                 : t('seating.map.itemLabel', { item: nodeName(node) });
             if (editing === undefined) {
               return (
-                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle}>
+                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle} data-mark={mark?.kind}>
                   <span className="sr-only">{accessibleName}</span>
                   {label}
                 </div>
@@ -432,11 +454,18 @@ export function FloorMap({
   );
 }
 
+function markLabel(t: ReturnType<typeof useI18n>['t'], mark: TableMark): string {
+  if (mark.kind === 'new') return t('seatingAi.mark.new');
+  if (mark.kind === 'removed') return t('seatingAi.mark.removed');
+  return t('seatingAi.mark.enlarged', { from: mark.from, to: mark.to });
+}
+
 /** A table on the map: its number large (D-98), the name and "7 / 10" under it, a heart for the couple's table. */
-function TableNodeContent({ table }: { table: SeatingTable }) {
+function TableNodeContent({ table, mark }: { table: SeatingTable; mark?: string | undefined }) {
   const labels = useTableLabels();
   return (
     <>
+      {mark !== undefined && <span className="text-xs font-semibold no-underline">{mark}</span>}
       <span className="text-3xl leading-none font-bold" dir="ltr" data-table-number>
         {table.number}
       </span>

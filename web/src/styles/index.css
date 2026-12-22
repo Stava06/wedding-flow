@@ -1,5 +1,19 @@
 @import 'tailwindcss';
 @import './tokens.css';
+@import './fonts.css';
+@import './motion.css';
+
+/*
+ * Hover only for a fine pointer (D-117): a phone's tap must not leave a sticky hover colour. This
+ * narrows Tailwind's own `hover:` (which checks only `hover: hover`) for every class in the app.
+ */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
 
 /*
  * Tailwind theme = the design tokens only (DESIGN_TOKENS §9). Every default namespace is reset,
@@ -8,6 +22,7 @@
  */
 @theme inline {
   --color-*: initial;
+  --color-app: var(--wf-color-bg-app);
   --color-canvas: var(--wf-color-bg-canvas);
   --color-surface: var(--wf-color-bg-surface);
   --color-sunken: var(--wf-color-bg-sunken);
@@ -29,10 +44,12 @@
   --color-danger-subtle: var(--wf-color-status-danger-subtle);
   --color-info-subtle: var(--wf-color-status-info-subtle);
   --color-line-subtle: var(--wf-color-border-subtle);
+  --color-line: var(--wf-color-border-default);
   --color-line-strong: var(--wf-color-border-strong);
   --color-focus: var(--wf-color-focus-ring);
   --color-readonly-fg: var(--wf-color-readonly-banner-text);
   --color-readonly-bg: var(--wf-color-readonly-banner-bg);
+  --color-backdrop: var(--wf-color-backdrop);
 
   --spacing-*: initial;
   --spacing: initial;
@@ -59,9 +76,11 @@
   --container-*: initial;
   --container-content: var(--wf-size-content-max);
   --container-narrow: var(--wf-size-content-narrow);
+  --container-measure: var(--wf-size-measure);
 
   --font-*: initial;
   --font-sans: var(--wf-font-family-sans);
+  --font-display: var(--wf-font-family-display);
   --font-mono: var(--wf-font-family-mono);
   --font-weight-*: initial;
   --font-weight-regular: var(--wf-font-weight-regular);
@@ -95,9 +114,13 @@
   --shadow-2: var(--wf-elevation-2);
   --shadow-3: var(--wf-elevation-3);
 
+  --tracking-*: initial;
+  --tracking-tight: var(--wf-font-tracking-tight);
+
   --ease-*: initial;
-  --ease-standard: var(--wf-motion-easing-standard);
-  --ease-exit: var(--wf-motion-easing-exit);
+  --ease-out: var(--wf-motion-easing-out);
+  --ease-in-out: var(--wf-motion-easing-in-out);
+  --ease-drawer: var(--wf-motion-easing-drawer);
 
   /* Breakpoints (§8), mobile-first */
   --breakpoint-*: initial;
@@ -110,14 +133,31 @@
 @layer base {
   html {
     font-family: var(--wf-font-family-sans);
-    background-color: var(--wf-color-bg-canvas);
+    background-color: var(--wf-color-bg-app);
     color: var(--wf-color-text-primary);
+    accent-color: var(--wf-color-action-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    /* Mobile: no grey flash on tap; the press states give the feedback (mobile-native). */
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
     margin: 0;
     font-size: var(--wf-font-size-md);
     line-height: var(--wf-line-height-md);
+  }
+
+  /* DESIGN_TOKENS §2: figures line up in tables and counters. */
+  table,
+  [data-numeric] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background-color: var(--wf-color-bg-selected);
+    color: var(--wf-color-text-primary);
   }
 
   /* DESIGN_TOKENS §1.5: never removed. React Aria marks keyboard focus with data-focus-visible. */

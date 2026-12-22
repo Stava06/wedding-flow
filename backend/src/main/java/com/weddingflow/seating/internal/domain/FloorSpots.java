@@ -111,6 +111,12 @@ public final class FloorSpots {
         return out;
     }
 
+    /** Whether {@code box} misses every occupied rectangle. */
+    public static boolean isFree(Collection<Box> occupied, Box box) {
+        long[] cell = bounds(box);
+        return occupied.stream().noneMatch(b -> overlaps(bounds(b), cell));
+    }
+
     /** {minX, minY, maxX, maxY} of the box, turned about its centre. */
     static long[] bounds(Box box) {
         if (box.rotation() % 180 == 0) {

@@ -23,6 +23,7 @@ import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Pin;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Rule;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Subject;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Table;
+import com.weddingflow.seating.internal.persistence.SeatingSql;
 import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.VenueItemRow;
@@ -128,6 +129,15 @@ final class SuggestionModels {
     }
 
     /** CONCURRENCY §4d: the seating state's revision, from the same rows apply reads under its locks. */
+    /**
+     * D-111: a seat flagged because an infant sits where none of its household's adults or children
+     * do. "Start over" may move such an infant to its family's table (the family rule decides), unlike
+     * every other needs-attention seat, which stays where it is.
+     */
+    static boolean loneInfant(AssignmentRow seat) {
+        return seat.needsAttention() && SeatingSql.INFANT_WITHOUT_FAMILY.equals(seat.attentionReason());
+    }
+
     static String revision(List<TableRow> tables, List<AssignmentRow> seats) {
         return PlanRevision.of(
                 tables.stream().map(t -> new PlanRevision.TableState(t.id(), t.capacity())).toList(),

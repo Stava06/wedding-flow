@@ -75,7 +75,7 @@ class SeatingAdvisorConfiguration {
                 .build();
         log.info("AI seating suggestions are on: provider=claude model={} effort={}", properties.model(),
                 properties.effort());
-        return new ClaudeSeatingAdvisor(client, properties, json);
+        return new ClaudeSeatingAdvisor(client, properties, json, properties.timeout().multipliedBy(MAX_RETRIES + 1L));
     }
 
     private static SeatingAdvisor ollama(SeatingAiProperties properties, JsonMapper json) {

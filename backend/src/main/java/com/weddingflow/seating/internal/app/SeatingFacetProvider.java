@@ -54,6 +54,10 @@ class SeatingFacetProvider implements GuestFacetProvider {
         };
     }
 
+    /**
+     * The seat badge: the table's id, number and effective name (D-97, D-98); no name for a table
+     * named by its number only, which the SPA shows as "Table 12" in the user's language (#78 review).
+     */
     @Override
     @Transactional(propagation = Propagation.MANDATORY, readOnly = true)
     public Map<GuestId, FacetBadge> badges(WeddingId wedding, Set<GuestId> pageIds) {
@@ -65,7 +69,8 @@ class SeatingFacetProvider implements GuestFacetProvider {
                 .stream().collect(Collectors.toMap(SeatingSql.TableRow::id, t -> t));
         Map<UUID, TableNames.Name> names = naming.names(wedding, tables.values());
         seats.forEach(a -> out.put(GuestId.of(a.guestId()), new FacetBadge(a.needsAttention() ? NEEDS_ATTENTION : SEATED,
-                Optional.of(a.tableId()), Optional.ofNullable(names.get(a.tableId())).map(TableNames.Name::display),
+                Optional.of(a.tableId()), Optional.ofNullable(names.get(a.tableId()))
+                        .filter(n -> n.source() != TableNames.Source.NUMBER).map(TableNames.Name::display),
                 Optional.ofNullable(tables.get(a.tableId())).map(SeatingSql.TableRow::number))));
         return out;
     }

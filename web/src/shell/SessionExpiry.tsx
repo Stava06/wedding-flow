@@ -3,6 +3,8 @@ import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-compone
 import { useLocation, useNavigate } from 'react-router';
 import { setUnauthenticatedHandler } from '../api/http/fetcher';
 import { isAppEntry, signIn, SIGNED_OUT_STORAGE_KEY, signInStartedRecently } from '../api/session';
+import { primaryButton, secondaryButton } from '../components/buttons';
+import { modalClass, overlayClass } from '../components/surfaces';
 import { useI18n } from '../i18n/I18nProvider';
 import { useAnnounce } from './LiveRegions';
 import { collectUnsavedChanges } from './unsavedChanges';
@@ -97,28 +99,22 @@ export function SessionExpiredDialog({ expired, unsavedChanges, signInAgain }: S
     }
   };
 
-  const secondaryButton =
-    'min-h-control rounded-md border border-line-strong px-4 font-medium text-fg data-hovered:bg-surface data-pressed:bg-sunken';
-
   return (
-    <ModalOverlay isOpen={expired} className="fixed inset-0 z-(--wf-z-dialog) flex items-center justify-center bg-sunken/80 p-4">
-      <Modal className="w-full max-w-narrow rounded-lg bg-canvas p-6 shadow-3">
+    <ModalOverlay isOpen={expired} className={overlayClass}>
+      <Modal className={`${modalClass} max-w-narrow`}>
         <Dialog role="alertdialog" className="flex flex-col gap-4 outline-none">
-          <Heading slot="title" className="text-xl font-semibold">
+          <Heading slot="title" className="text-xl font-semibold tracking-tight">
             {t('session.expired.title')}
           </Heading>
           <p>{t('session.expired.body')}</p>
           {copyState === 'failed' && <p className="text-danger-fg">{t('session.expired.copyFailed')}</p>}
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             {unsavedChanges !== undefined && (
               <Button onPress={() => void copy()} className={secondaryButton}>
                 {copyState === 'copied' ? t('session.expired.copied') : t('session.expired.copy')}
               </Button>
             )}
-            <Button
-              onPress={signInAgain}
-              className="min-h-control rounded-md bg-accent px-4 font-medium text-on-accent data-hovered:bg-accent-hover"
-            >
+            <Button onPress={signInAgain} className={primaryButton}>
               {t('session.expired.signIn')}
             </Button>
           </div>
