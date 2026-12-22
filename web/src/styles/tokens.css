@@ -41,6 +41,22 @@
   --wf-color-focus-ring: #8a3a5c;
   --wf-color-readonly-banner-text: #5b3a00;
   --wf-color-readonly-banner-bg: #fbefd9;
+  /*
+   * Relation groups (D-121, §1.6): ten earthy hues for the seating page's group dots, warm and cool
+   * alternating in this order; "none" is the neutral for guests without a relation. Each reaches 3:1
+   * (non-text) on every background (tokens.test.ts).
+   */
+  --wf-color-group-1: #b4532a; /* terracotta */
+  --wf-color-group-2: #2f63b0; /* blue */
+  --wf-color-group-3: #5f7a1f; /* olive */
+  --wf-color-group-4: #8e44a0; /* plum */
+  --wf-color-group-5: #8f6a00; /* ochre */
+  --wf-color-group-6: #1d7a7a; /* teal */
+  --wf-color-group-7: #b8406a; /* rose */
+  --wf-color-group-8: #5a4fb5; /* indigo */
+  --wf-color-group-9: #2f7d4f; /* green */
+  --wf-color-group-10: #8a5a3c; /* brown */
+  --wf-color-group-none: #857c70;
   /* The dialog backdrop: the text color at low opacity, so it tints rather than greys the page. */
   --wf-color-backdrop: rgb(42 36 32 / 0.32);
 
@@ -184,6 +200,17 @@
   --wf-color-readonly-banner-text: #f0c36e;
   --wf-color-readonly-banner-bg: #2e2410;
   --wf-color-backdrop: rgb(0 0 0 / 0.55);
+  --wf-color-group-1: #e8916a;
+  --wf-color-group-2: #8bb4f0;
+  --wf-color-group-3: #a9c46a;
+  --wf-color-group-4: #d29be0;
+  --wf-color-group-5: #d9b350;
+  --wf-color-group-6: #5cc8c8;
+  --wf-color-group-7: #f094b5;
+  --wf-color-group-8: #a9a2f0;
+  --wf-color-group-9: #6fcf97;
+  --wf-color-group-10: #cfa184;
+  --wf-color-group-none: #8a8075;
   --wf-elevation-1: 0 0 0 1px #302a25;
   --wf-elevation-2: 0 0 0 1px #3d3630, 0 8px 24px -4px rgb(0 0 0 / 0.5);
   --wf-elevation-3: 0 0 0 1px #3d3630, 0 24px 56px -8px rgb(0 0 0 / 0.6);
@@ -222,6 +249,17 @@
     --wf-color-readonly-banner-text: #f0c36e;
     --wf-color-readonly-banner-bg: #2e2410;
     --wf-color-backdrop: rgb(0 0 0 / 0.55);
+    --wf-color-group-1: #e8916a;
+    --wf-color-group-2: #8bb4f0;
+    --wf-color-group-3: #a9c46a;
+    --wf-color-group-4: #d29be0;
+    --wf-color-group-5: #d9b350;
+    --wf-color-group-6: #5cc8c8;
+    --wf-color-group-7: #f094b5;
+    --wf-color-group-8: #a9a2f0;
+    --wf-color-group-9: #6fcf97;
+    --wf-color-group-10: #cfa184;
+    --wf-color-group-none: #8a8075;
     --wf-elevation-1: 0 0 0 1px #302a25;
     --wf-elevation-2: 0 0 0 1px #3d3630, 0 8px 24px -4px rgb(0 0 0 / 0.5);
     --wf-elevation-3: 0 0 0 1px #3d3630, 0 24px 56px -8px rgb(0 0 0 / 0.6);

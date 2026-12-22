@@ -59,6 +59,9 @@ function plan(seated: boolean, seatsTaken = seated ? 1 : 0): SeatingPlan {
         tags: [],
         broughtByGuestId: null,
         broughtByName: null,
+        side: null,
+        relation: null,
+        relationType: null,
       },
     ],
   };
@@ -156,7 +159,7 @@ const T4 = '0190a1b2-0000-7000-8000-0000000000t4';
 const DAN = '0190a1b2-0000-7000-8000-0000000000g2';
 
 function guest(guestId: string, firstName: string, lastName: string, householdId: string, householdName: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {
-  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], broughtByGuestId: null, broughtByName: null, ...extra };
+  return { guestId, firstName, lastName, householdId, householdName, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], broughtByGuestId: null, broughtByName: null, side: null, relation: null, relationType: null, ...extra };
 }
 
 /** Table 2 (posX 0) and Table 4 (posX 200), with `guests`; a guest with a `tableId` is seated there. */

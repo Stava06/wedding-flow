@@ -6,6 +6,8 @@ import { badgeClass } from '../../components/surfaces';
 import { useI18n } from '../../i18n/I18nProvider';
 import { AlertIcon, GripIcon } from '../../shell/icons';
 import { GUEST_DRAG_TYPE, usePollingPause, useSeating } from './seatingContext';
+import { GroupDot, useRelationColours } from './relationColours';
+import type { RelationGroup } from './relationGroups';
 import { useTableLabels } from './tableLabels';
 
 export const menuItem =
@@ -83,7 +85,7 @@ function useChipDetails() {
 }
 
 /** The row's content: the name (truncated, the full text is the title), then the badges. */
-function RowContent({ name, details, grip }: { name: string; details: readonly ChipDetail[]; grip: boolean }) {
+function RowContent({ name, details, grip, group }: { name: string; details: readonly ChipDetail[]; grip: boolean; group?: RelationGroup | undefined }) {
   const note = details.find((detail) => detail.kind === 'note');
   return (
     <>
@@ -92,7 +94,8 @@ function RowContent({ name, details, grip }: { name: string; details: readonly C
           <GripIcon />
         </span>
       )}
-      <span dir="auto" className={nameClass}>
+      {group !== undefined && <GroupDot group={group} />}
+      <span dir="auto" className={nameClass} data-guest-name>
         <bdi>{name}</bdi>
         {note !== undefined && <span className="text-fg-muted"> · {note.text}</span>}
       </span>
@@ -131,7 +134,12 @@ export function GuestChip({
   const tableChoice = useTableChoice();
   const details = useChipDetails()(guest, needsAttention, attentionReason);
   const name = guestName(guest);
-  const text = details.length === 0 ? name : t('seating.chip.withDetails', { name, details: details.map((detail) => detail.text).join(', ') });
+  // D-121: the relation group's dot, and its name in the accessible name and the tooltip (never colour alone).
+  const colours = useRelationColours();
+  const group = colours?.groupOf(guest);
+  const described = [...details.map((detail) => detail.text), ...(group === undefined || colours === null ? [] : [colours.label(group)])];
+  const text = described.length === 0 ? name : t('seating.chip.withDetails', { name, details: described.join(', ') });
+  const relation = { 'data-group-colour': group?.colour, 'data-relation-state': colours?.guestState(guest) };
   // The menu is the keyboard path, so the drag needs no separate drag button: only the native
   // drag handlers are used (`hasDragButton` keeps React Aria's own Enter-to-drag off the chip).
   const trigger = useRef<HTMLButtonElement>(null);
@@ -148,8 +156,9 @@ export function GuestChip({
 
   if (!canEdit) {
     return (
-      <span className={rowClass} title={text}>
-        <RowContent name={name} details={details} grip={false} />
+      <span className={rowClass} title={text} {...relation}>
+        <RowContent name={name} details={details} grip={false} group={group} />
+        {group !== undefined && colours !== null && <span className="sr-only">, {colours.label(group)}</span>}
       </span>
     );
   }
@@ -164,6 +173,7 @@ export function GuestChip({
       onDragEnd={dragProps.onDragEnd}
       className={`w-full min-w-0 ${isDragging ? 'opacity-50' : ''}`}
       title={text}
+      {...relation}
     >
       {/* Not a MenuTrigger: that opens on pointer down, which would turn every drag into a menu.
           The menu opens on press (pointer up, Enter or Space), so a drag never opens it. */}
@@ -177,7 +187,7 @@ export function GuestChip({
         }}
         className={editableRowClass}
       >
-        <RowContent name={name} details={details} grip={grip} />
+        <RowContent name={name} details={details} grip={grip} group={group} />
       </Button>
       <Popover triggerRef={trigger} isOpen={open} onOpenChange={setOpen} placement="bottom start" className={popover}>
           <Menu
