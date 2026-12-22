@@ -60,6 +60,7 @@ class SeatingSuggestionTablesIT extends AbstractPostgresIT {
     User alice;
     UUID wedding;
     String path;
+    long planVersion;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -70,6 +71,7 @@ class SeatingSuggestionTablesIT extends AbstractPostgresIT {
         path = "/api/v1/weddings/" + wedding + "/seating";
         Response size = api.patchJson(alice, path, Map.of("defaultTableCapacity", 4, "version", 0));
         assertThat(size.status()).as(size.body().toString()).isEqualTo(200);
+        planVersion = size.body().get("version").asLong();
     }
 
     @AfterEach
@@ -225,6 +227,73 @@ class SeatingSuggestionTablesIT extends AbstractPostgresIT {
         assertThat(undone.get("tables")).extracting(t -> t.get("number").asInt()).containsExactly(1, 2, 3);
         assertThat(undone.get("tables").get(0).get("capacity").asInt()).isEqualTo(4);
         assertThat(count("SELECT count(*) FROM seating.seat_assignment WHERE wedding_id = ?", wedding)).isZero();
+    }
+
+    /**
+     * D-120: the tables the draft adds are sized to fit (5 guests at a table of 5, not of the default
+     * 10) and shaped as the AI set them (a rectangle the couple asked for), apply creates them so, a
+     * note that calls a round table rectangular is left out, and every table's name in the draft is
+     * the name it will have after the apply (D-97), not its current one.
+     */
+    @Test
+    void addedTablesAreSizedToFitAndShapedAsSetAndNamesFollowTheDraft() throws Exception {
+        Response size = api.patchJson(alice, path, Map.of("defaultTableCapacity", 10, "version", planVersion));
+        assertThat(size.status()).as(size.body().toString()).isEqualTo(200);
+        UUID t1 = table(Map.of("capacity", 3));
+        List<UUID> moved = household("Lindqvist", 2, null);
+        List<UUID> pair = household("Natarajan", 3, null);
+        List<UUID> five = household("Avraham", 5, null);
+        attendance.attending(moved);
+        attendance.attending(pair);
+        attendance.attending(five);
+        moved.forEach(g -> assign(g, t1));
+        assertThat(api.get(alice, path).body().get("tables").get(0).get("name").asString()).isEqualTo("Lindqvist");
+        advisor.respond(request -> {
+            AdvisorReply base = reply(request, Map.of(5, "N1", 2, "N2", 3, "T1"), List.of("N1", "N2"), List.of(),
+                    List.of());
+            return new AdvisorReply(base.assignments(), List.of(),
+                    List.of(new AdvisorReply.TableNote("N1", "Friends at a rectangular table, as requested."),
+                            new AdvisorReply.TableNote("N2", "The couple at the long table they asked for."),
+                            new AdvisorReply.TableNote("T1", "Household together.")),
+                    "A plan.", List.of("N1", "N2"), List.of(), List.of(), Map.of("N1", "RECT", "N2", "OVAL"),
+                    AdvisorReply.Usage.NONE);
+        });
+
+        UUID id = suggest("START_OVER");
+        JsonNode draft = await(id);
+
+        assertThat(draft.get("status").asString()).as(draft.toString()).isEqualTo("READY");
+        JsonNode added = draft.get("addedTables");
+        assertThat(added).hasSize(2);
+        assertThat(added).extracting(t -> t.get("capacity").asInt()).containsExactly(5, 5);
+        assertThat(added).extracting(t -> t.get("shape").asString()).containsExactly("RECT", "ROUND");
+        assertThat(added).extracting(t -> t.get("name").asString()).containsExactly("Avraham", "Lindqvist");
+        assertThat(draft.get("capacityChanges")).isEmpty();
+        assertThat(draft.get("tableNotes")).extracting(n -> n.get("note").asString())
+                .containsExactlyInAnyOrder("Friends at a rectangular table, as requested.", "Household together.");
+        Map<String, String> names = new HashMap<>();
+        draft.get("tableNames").forEach(n -> names.put(n.get("tableId").asString(), n.get("name").asString()));
+        assertThat(names).containsEntry(t1.toString(), "Natarajan")                   // not "Lindqvist" any more
+                .containsEntry(added.get(0).get("tableId").asString(), "Avraham")
+                .containsEntry(added.get(1).get("tableId").asString(), "Lindqvist").hasSize(3);
+
+        Response applied = api.postJson(alice, path + "/suggestions/" + id + "/apply", Map.of());
+
+        assertThat(applied.status()).as(applied.body().toString()).isEqualTo(200);
+        assertThat(applied.body().get("seated").asInt()).isEqualTo(10);
+        assertThat(applied.body().get("skipped")).isEmpty();
+        JsonNode created = applied.body().get("addedTables");
+        assertThat(created).extracting(t -> t.get("capacity").asInt()).containsExactly(5, 5);
+        assertThat(rows("SELECT capacity, shape FROM seating.seating_table WHERE id = ?",
+                UUID.fromString(created.get(0).get("tableId").asString())).getFirst())
+                .containsEntry("capacity", "5").containsEntry("shape", "RECT");
+        assertThat(rows("SELECT capacity, shape FROM seating.seating_table WHERE id = ?",
+                UUID.fromString(created.get(1).get("tableId").asString())).getFirst())
+                .containsEntry("capacity", "5").containsEntry("shape", "ROUND");
+        assertThat(rows("SELECT capacity FROM seating.seating_table WHERE id = ?", t1).getFirst())
+                .containsEntry("capacity", "3");                                   // the plan's table keeps its size
+        assertThat(api.get(alice, path).body().get("tables")).extracting(t -> t.get("name").asString())
+                .containsExactly("Natarajan", "Avraham", "Lindqvist");             // what the review showed
     }
 
     /**

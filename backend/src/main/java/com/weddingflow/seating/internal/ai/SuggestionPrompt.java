@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import com.weddingflow.seating.internal.domain.TableShape;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Area;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Guest;
@@ -88,8 +89,10 @@ public final class SuggestionPrompt {
             a table with a guest of b). A subject is a guest, a household or a tag alias.
             - pins: a subject must sit at a given table, or at one of the tables near a venue item \
             (nearTables lists them).
-            - newTables: tables you may add (N1, N2…, each with its number and position), all of \
-            newTableCapacity seats. Empty when the hall has no room for more.
+            - newTables: tables you may add (N1, N2…, each with its number and position), each of \
+            up to newTableCapacity seats. Empty when the hall has no room for more. After your \
+            plan, each new table you use is sized to fit its guests: the smallest step of 5 seats \
+            that holds them (at least 5; above newTableCapacity only when rule 6 raises it).
             - instructions: the couple's own words. Follow them where they don't break a hard rule.
 
             Hard rules (a checker enforces them after you; a proposal that breaks one loses those \
@@ -100,7 +103,9 @@ public final class SuggestionPrompt {
             3. A household sits together at one table, unless it is larger than every table.
             4. Every rule and every pin holds.
             5. Add a new table only when the guests don't fit the existing tables; use them in \
-            order (N1 first) and list each one you use in newTables. Remove a table (removeTables) \
+            order (N1 first) and list each one you use in newTables. A new table is ROUND; give \
+            it the shape RECT only when the couple's instructions ask for rectangular (long) \
+            tables. Remove a table (removeTables) \
             only if it has removable true and your plan seats nobody there.
             6. Keep every table's capacity, except that you may raise one (never lower it, at most \
             maxCapacity, and only by the seats it needs) in two cases: a friends table (a table \
@@ -131,12 +136,16 @@ public final class SuggestionPrompt {
 
             Your answer (JSON matching the schema):
             - assignments: one entry per guest you seat, {guest, table} in aliases (T… or N…).
-            - newTables: the new tables you use, for example ["N1"]; removeTables: the tables you \
-            remove; capacityChanges: {table, capacity} per raised table. Empty lists when none.
+            - newTables: the new tables you use with their shape, for example \
+            [{"table": "N1", "shape": "ROUND"}]; removeTables: the tables you remove; \
+            capacityChanges: {table, capacity} per raised table. Empty lists when none.
             - unplaced: every toSeat guest you don't seat, with a short reason.
             - tableNotes: for each table you use, one short sentence on why these guests sit \
             together.
             - summary: two or three sentences on the overall plan.
+            A note or the summary describes only what your answer does: never claim a shape, a \
+            size or a seat your answer doesn't set, and don't state a new table's number of seats \
+            (it is sized after your plan). \
             Write notes and the summary in plain English for the couple. Refer to groups by their \
             tag names and to tables as "Table <number>"; never invent names. Do not include \
             internal or system XML tags in your answer.
@@ -421,7 +430,7 @@ public final class SuggestionPrompt {
                 "unplaced", array(object(Map.of("guest", string(), "reason", string()))),
                 "tableNotes", array(object(Map.of("table", string(), "why", string()))),
                 "summary", string(),
-                "newTables", array(string()),
+                "newTables", array(object(Map.of("table", string(), "shape", shape()))),   // D-120 (c)
                 "removeTables", array(string()),
                 "capacityChanges", array(object(Map.of("table", string(), "capacity", integer())))));
     }
@@ -443,6 +452,11 @@ public final class SuggestionPrompt {
         return Map.of("type", "string");
     }
 
+    /** D-120 (c): a new table's shape, one of the table shapes. */
+    private static Map<String, Object> shape() {
+        return Map.of("type", "string", "enum", java.util.Arrays.stream(TableShape.values()).map(Enum::name).toList());
+    }
+
     private static Map<String, Object> integer() {
         return Map.of("type", "integer");
     }
@@ -453,16 +467,25 @@ public final class SuggestionPrompt {
      * The checked shape of a reply in real ids: assignments of known guests to known tables or new
      * tables (an unknown alias or a second seat for the same guest is dropped), the AI's note per
      * unplaced guest and per table, and the summary, all with aliases replaced and cut to length;
-     * and (D-115) the new tables it opens, the tables it removes and the capacities it proposes,
+     * and (D-115) the new tables it opens, the tables it removes and the capacities it proposes, and
+     * (D-120 c) the shapes it sets for new tables,
      * unknown aliases dropped. The checker decides what of it holds.
      */
     public record Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
                          String summary, int droppedAliases, List<UUID> newTables, Map<UUID, Integer> capacities,
-                         Set<UUID> removals) {
+                         Set<UUID> removals, Map<UUID, TableShape> shapes) {
 
         public Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
                       String summary, int droppedAliases) {
-            this(proposed, unplacedNotes, tableNotes, summary, droppedAliases, List.of(), Map.of(), Set.of());
+            this(proposed, unplacedNotes, tableNotes, summary, droppedAliases, List.of(), Map.of(), Set.of(),
+                    Map.of());
+        }
+
+        public Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
+                      String summary, int droppedAliases, List<UUID> newTables, Map<UUID, Integer> capacities,
+                      Set<UUID> removals) {
+            this(proposed, unplacedNotes, tableNotes, summary, droppedAliases, newTables, capacities, removals,
+                    Map.of());
         }
 
         /** The checker's input. */
@@ -516,6 +539,15 @@ public final class SuggestionPrompt {
                 newTables.add(slot);
             }
         }
+        Map<UUID, TableShape> shapes = new LinkedHashMap<>();                 // D-120 (c)
+        reply.newTableShapes().forEach((alias, shape) -> {
+            UUID slot = slotAliases.get(alias);
+            TableShape value = java.util.Arrays.stream(TableShape.values()).filter(v -> v.name().equals(shape))
+                    .findFirst().orElse(null);
+            if (slot != null && value != null) {
+                shapes.put(slot, value);
+            }
+        });
         Set<UUID> removals = new java.util.LinkedHashSet<>();
         for (String alias : reply.removeTables()) {
             UUID table = tableAliases.get(alias.trim());
@@ -535,7 +567,7 @@ public final class SuggestionPrompt {
             }
         }
         return new Mapped(proposed, unplaced, tables, text(reply.summary(), SUMMARY_MAX), dropped, newTables,
-                capacities, removals);
+                capacities, removals, shapes);
     }
 
     /**

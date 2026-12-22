@@ -3,6 +3,7 @@ package com.weddingflow.seating.internal.app;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,6 +34,8 @@ import com.weddingflow.seating.internal.ai.AdvisorReply;
 import com.weddingflow.seating.internal.ai.SeatingAdvisor;
 import com.weddingflow.seating.internal.ai.SeatingAiProperties;
 import com.weddingflow.seating.internal.ai.SuggestionPrompt;
+import com.weddingflow.seating.internal.domain.TableShape;
+import com.weddingflow.seating.internal.domain.suggest.AddedTables;
 import com.weddingflow.seating.internal.domain.suggest.FamilyTables;
 import com.weddingflow.seating.internal.domain.suggest.SeatingChecker;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
@@ -174,9 +177,10 @@ public class SuggestionRunner implements DisposableBean {
             return;
         }
         SuggestionPrompt.Mapped mapped = prepared.prompt().map(reply);
-        SeatingChecker.Outcome outcome = FamilyTables.arrange(prepared.model(),                       // D-116 (b)
-                SeatingChecker.repair(prepared.model(), mapped.proposal()));
-        SuggestionDraft draft = draft(mapped, outcome, prepared.maxTables(), prepared.model().tables().size());
+        SeatingChecker.Outcome outcome = AddedTables.finish(prepared.model(),                          // D-120
+                FamilyTables.arrange(prepared.model(),                                                // D-116 (b)
+                        SeatingChecker.repair(prepared.model(), mapped.proposal())), mapped.shapes());
+        SuggestionDraft draft = draft(mapped, outcome, prepared.maxTables(), prepared.model());
         String result = json.writeValueAsString(draft);
         Integer updated = inWedding(wedding, () -> suggestions.markReady(wedding.value(), suggestion, result,
                 mapped.summary().isBlank() ? null : mapped.summary(), tokens(reply.usage().inputTokens()),
@@ -268,7 +272,11 @@ public class SuggestionRunner implements DisposableBean {
     }
 
     private static SuggestionDraft draft(SuggestionPrompt.Mapped mapped, SeatingChecker.Outcome outcome,
-                                         Integer maxTables, int tables) {
+                                         Integer maxTables, SeatingModel model) {
+        int tables = model.tables().size();
+        Map<UUID, TableShape> shapes = new HashMap<>();
+        model.tables().forEach(t -> shapes.put(t.id(), t.shape()));
+        outcome.added().forEach(t -> shapes.put(t.id(), t.shape()));
         List<SuggestionDraft.Seat> seats = outcome.placed().entrySet().stream()
                 .map(e -> new SuggestionDraft.Seat(e.getKey(), e.getValue())).toList();
         int tablesAfter = tables - outcome.removed().size() + outcome.added().size();
@@ -279,6 +287,7 @@ public class SuggestionRunner implements DisposableBean {
         Set<UUID> usedTables = new HashSet<>(outcome.placed().values());
         List<SuggestionDraft.TableNote> notes = mapped.tableNotes().entrySet().stream()
                 .filter(e -> usedTables.contains(e.getKey()))
+                .filter(e -> !claimsWrongShape(e.getValue(), shapes.get(e.getKey())))     // D-120 (c)
                 .map(e -> new SuggestionDraft.TableNote(e.getKey(), e.getValue())).toList();
         int repaired = 0;
         for (Map.Entry<UUID, UUID> e : mapped.proposed().entrySet()) {
@@ -298,6 +307,18 @@ public class SuggestionRunner implements DisposableBean {
                 .map(c -> new SuggestionDraft.CapacityChange(c.table(), c.from(), c.to(), c.reason())).toList();
         return new SuggestionDraft(seats, unplaced, notes, mapped.droppedAliases(), repaired, added,
                 outcome.removed(), raised);
+    }
+
+    private static final java.util.regex.Pattern RECTANGULAR =
+            java.util.regex.Pattern.compile("rectang|\\blong table", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * D-120 (c): a note never claims what the draft doesn't do. A note that calls a round table
+     * rectangular (the AI said so, but didn't set the shape, or the checker opened another table)
+     * is left out rather than shown wrong.
+     */
+    static boolean claimsWrongShape(String note, TableShape shape) {
+        return shape == TableShape.ROUND && note != null && RECTANGULAR.matcher(note).find();
     }
 
     private void finishFailed(WeddingId wedding, UUID suggestion, String code, AdvisorReply.Usage usage) {
