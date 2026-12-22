@@ -235,6 +235,9 @@ class DocumentedStatusIT extends AbstractPostgresIT {
         actual.put("moveSeat", api.perform(owner, api.unsafe(MockMvcRequestBuilders.put(
                         seating + "/assignments/" + seatedGuest).contentType("application/json")
                 .content(api.write(Map.of("tableId", otherTable.id(), "fromTableId", seatingTable.id()))))));
+        // D-123: the household is already at that table, so nothing moves (200, moved: []).
+        actual.put("seatHousehold", api.postJson(owner, seating + "/households/" + seated.id() + "/seat",
+                Map.of("tableId", otherTable.id())));
         actual.put("getSeatingPlan", api.get(owner, seating));
         // Seating v2 (D-95…D-99).
         actual.put("updateSeatingPlan", api.patchJson(owner, seating,
