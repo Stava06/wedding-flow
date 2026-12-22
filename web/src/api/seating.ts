@@ -249,7 +249,10 @@ export function householdRefusal(error: unknown, table: Pick<SeatingTable, 'id' 
   const capacity = error.problem.extensions.capacity;
   if (typeof free !== 'number' || typeof needed !== 'number') return undefined;
   const cap = typeof capacity === 'number' ? capacity : table.capacity;
-  return { tableId: table.id, householdId: guest.householdId, household: guest.householdName, guestId: guest.guestId, freeSeats: free, needed, enlargeTo: cap - free + needed, ...(only === undefined ? {} : { only }) };
+  // The server clamps `freeSeats` at 0, so a table already over capacity would make `cap - free`
+  // too low and the follow-up move would be refused again: the cached seats taken cover that case.
+  const taken = Math.max(cap - free, table.seatsTaken);
+  return { tableId: table.id, householdId: guest.householdId, household: guest.householdName, guestId: guest.guestId, freeSeats: free, needed, enlargeTo: taken + needed, ...(only === undefined ? {} : { only }) };
 }
 
 export interface Rejection {

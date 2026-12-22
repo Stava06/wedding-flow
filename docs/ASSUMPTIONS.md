@@ -8,6 +8,7 @@ These have **not been validated** by the product owner yet. Once one is confirme
 | A-02 | One developer (the owner) with Claude; no hard deadline | Scope and pacing | Vertical slices, each demoable | — |
 | A-08 | Guests never have accounts. A household's invitation token is their only credential | Security model | As stated | Confirmed by Phase 0 decision D-07 |
 | A-10 | Under GDPR the couple is the **controller** of guest data and WeddingFlow is the **processor** | Privacy notice, deletion rights, terms | As stated | Before public demo (not legal advice; review the wording) |
+| A-13 | Undoing a household move (D-123) is one history step but **not atomic**: it unseats the members who were unseated before, then makes one `seatHousehold` call per table they came from, so a 409 partway (a partner filled a table meanwhile) leaves the household split, as `compositeCommand` already does. Redo is atomic (one call). The page refetches and shows the refusal | A partner can see a half-undone household; an atomic "restore" endpoint would need a new contract | Not atomic; the couple re-drags the rest (PR #131 review) | When couples report split households after an undo, or before an atomic restore endpoint is planned |
 
 ## Validated / retired
 | ID | Outcome |

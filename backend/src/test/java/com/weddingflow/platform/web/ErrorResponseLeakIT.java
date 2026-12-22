@@ -28,7 +28,7 @@ class ErrorResponseLeakIT extends AbstractPostgresIT {
         String[] requestLines = {
             "GET /api/v1/users/me;jsessionid=x HTTP/1.1",           // firewall: semicolon
             "GET /api/v1/%2e%2e/users/me HTTP/1.1",                 // firewall: encoded dot segment
-            "GET /api/v1/users/me%00 HTTP/1.1",                     // firewall: encoded NUL
+            "GET /api/v1/users/me%00 HTTP/1.1",                     // Tomcat: encoded NUL
             "GET /api/v1/users/me?q=<script>| HTTP/1.1",            // Tomcat: invalid query characters
             "POST /api/v1/weddings HTTP/1.1\r\nContent-Length: abc", // Tomcat: malformed header
         };
@@ -41,6 +41,29 @@ class ErrorResponseLeakIT extends AbstractPostgresIT {
                     .doesNotContainIgnoringCase("tomcat")
                     .doesNotContain("org.", "java.", "at com.", "SQL", "\"trace\"", "\"message\"")
                     .doesNotContainIgnoringCase("Server:");
+        }
+    }
+
+    /**
+     * The firewall's rejections reach the {@code /error} dispatch, which answers a catalog Problem.
+     * (An encoded NUL, an invalid query character or a malformed header is refused by Tomcat's
+     * connector before any servlet runs, so those keep Tomcat's bare page; the test above covers them.)
+     */
+    @Test
+    void firewall_rejections_answer_a_catalog_problem() throws Exception {
+        String[] requestLines = {
+            "GET /api/v1/users/me;jsessionid=x HTTP/1.1",
+            "GET /api/v1/%2e%2e/users/me HTTP/1.1",
+        };
+        for (String requestLine : requestLines) {
+            String response = send(requestLine);
+            assertThat(response.lines().findFirst().orElse("")).as(requestLine).startsWith("HTTP/1.1 400");
+            assertThat(response).as(requestLine)
+                    .containsIgnoringCase("Content-Type: application/problem+json")
+                    .containsIgnoringCase("Cache-Control: no-store")
+                    .containsIgnoringCase("X-Content-Type-Options: nosniff")
+                    .contains("\"code\":\"VALIDATION_FAILED\"")
+                    .doesNotContain("\"timestamp\"", "\"error\"");
         }
     }
 

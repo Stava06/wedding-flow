@@ -7,15 +7,19 @@
 #
 #   --db NAME      which dump to restore (default: weddingflow)
 #   --target NAME  the database to create (default: <db>_restore_<UTC timestamp>)
-#   --force        allow a target that already exists, including the live database itself:
-#                  it is DROPPED (its connections are closed) and created again. Without --force
-#                  the script never touches an existing database.
+#   --force        allow a target that already exists, including the live database itself. The
+#                  backup is restored into a side database <target>_incoming and checked there;
+#                  only when every check passes is it swapped in by renaming (the old database
+#                  becomes <target>_previous, kept until you drop it). A failed restore or check
+#                  leaves the existing target untouched. Without --force the script never touches
+#                  an existing database.
 #
-# Steps: verify every SHA-256 checksum → create the target (owner wf_owner or keycloak, CONNECT
-# grants as in backend/db/bootstrap) → pg_restore --exit-on-error --single-transaction → compare
-# the target with the backup's inspection file: Flyway version, row count of every table, RLS
-# enabled and forced on the same tables, the same policies and the same grants. Any difference
-# fails the run (exit 1) and prints the differing lines (names and counts only, no row data).
+# Steps: verify every SHA-256 checksum → create the target, or <target>_incoming (owner wf_owner or
+# keycloak, CONNECT grants as in backend/db/bootstrap) → pg_restore --exit-on-error
+# --single-transaction → compare it with the backup's inspection file: Flyway version, row count
+# of every table, RLS enabled and forced on the same tables, the same policies and the same grants.
+# Any difference fails the run (exit 1) and prints the differing lines (names and counts only, no
+# row data). With --force over an existing target: close its connections and swap the names.
 # The roles must already exist (the bootstrap creates them); globals.sql is reference only.
 # A restored copy is left in place for inspection; drop it when done (the script prints how).
 # Credentials: none are read; the postgres superuser connects over the container's local socket.
@@ -66,29 +70,44 @@ require_postgres_running
 pg_psql postgres -c "SELECT 1 FROM pg_roles WHERE rolname = '$owner'" | grep -q 1 \
   || die "role $owner does not exist: start postgres on a volume made by the bootstrap first"
 
-# 2. The target database.
+# 2. The database restored into: the target itself when it doesn't exist yet; with --force over an
+# existing one, a side database that is swapped in only after the checks (step 5).
+restore_db=$target
+swap=false
 if db_exists "$target"; then
-  $force || die "database $target already exists; choose another --target, or add --force to DROP and replace it"
-  log "--force: dropping the existing database $target"
-  pg_psql postgres -c "DROP DATABASE $target WITH (FORCE)" >/dev/null
+  $force || die "database $target already exists; choose another --target, or add --force to replace it"
+  swap=true
+  restore_db=${target}_incoming
+  previous=${target}_previous
+  { valid_db_name "$restore_db" && valid_db_name "$previous"; } \
+    || die "--target is too long for --force: ${target}_incoming and ${target}_previous must fit in 63 characters"
+  ! db_exists "$previous" \
+    || die "$previous (kept by an earlier --force) still exists; drop it first: docker compose exec postgres dropdb -U postgres $previous"
+  if db_exists "$restore_db"; then
+    log "dropping $restore_db, left over from an earlier --force that failed"
+    pg_psql postgres -c "DROP DATABASE $restore_db WITH (FORCE)" >/dev/null
+  fi
+  log "--force: restoring into $restore_db; $target stays as it is until the checks pass"
 fi
+untouched=""
+$swap && untouched=" The existing $target is untouched."
 pg_psql postgres >/dev/null <<SQL
-CREATE DATABASE $target OWNER $owner;
-REVOKE ALL ON DATABASE $target FROM PUBLIC;
-${connect_roles:+GRANT CONNECT ON DATABASE $target TO $connect_roles;}
+CREATE DATABASE $restore_db OWNER $owner;
+REVOKE ALL ON DATABASE $restore_db FROM PUBLIC;
+${connect_roles:+GRANT CONNECT ON DATABASE $restore_db TO $connect_roles;}
 SQL
-log "created database $target (owner $owner)"
+log "created database $restore_db (owner $owner)"
 
 # 3. Restore, all or nothing.
 started=$(date +%s)
-pg_exec pg_restore -U postgres -d "$target" --exit-on-error --single-transaction <"$backup/$db.dump" \
-  || die "pg_restore failed; $target is left empty (drop it, fix the cause, retry)"
+pg_exec pg_restore -U postgres -d "$restore_db" --exit-on-error --single-transaction <"$backup/$db.dump" \
+  || die "pg_restore failed; $restore_db is left empty (drop it, fix the cause, retry).$untouched"
 log "pg_restore finished in $(( $(date +%s) - started )) s"
 
 # 4. Checks against the backup's inspection (taken in the dump's own snapshot).
 actual=$(mktemp)
 trap 'rm -f "$actual"' EXIT
-pg_psql "$target" <<<"$INSPECT_SQL" >"$actual"
+pg_psql "$restore_db" <<<"$INSPECT_SQL" >"$actual"
 
 expected_flyway=$(awk -F '\t' '$1 == "flyway" { print $2 }' "$backup/$db.inspect.tsv")
 actual_flyway=$(awk -F '\t' '$1 == "flyway" { print $2 }' "$actual")
@@ -108,11 +127,43 @@ fi
 
 if ! diff_out=$(diff <(sort "$backup/$db.inspect.tsv") <(sort "$actual")); then
   printf '%s\n' "$diff_out" | sed 's/^/  /' >&2
-  die "the restored $target differs from the backup (< backup, > restored)"
+  die "the restored $restore_db differs from the backup (< backup, > restored).$untouched"
 fi
 log "row counts, RLS, policies and grants match the backup exactly"
 printf '  %-14s %7s %9s\n' schema tables rows
 schema_totals "$actual" | while IFS=$'\t' read -r schema tables rows; do
   printf '  %-14s %7s %9s\n' "$schema" "$tables" "$rows"
 done
-log "restored $db into $target. When done with it: docker compose exec postgres dropdb -U postgres $target"
+
+# 5. --force over an existing database: swap the checked copy in. New connections to the target
+# are refused, its sessions closed, then both renames commit in one transaction.
+if $swap; then
+  allow_target() { pg_psql postgres -c "ALTER DATABASE $target WITH ALLOW_CONNECTIONS true" >/dev/null; }
+  pg_psql postgres -c "ALTER DATABASE $target WITH ALLOW_CONNECTIONS false" >/dev/null
+  sessions=1
+  for _ in $(seq 1 20); do
+    sessions=$(pg_psql postgres -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '$target'")
+    [[ "$sessions" == 0 ]] && break
+    pg_psql postgres -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '$target'" >/dev/null
+    sleep 0.5
+  done
+  if [[ "$sessions" != 0 ]]; then
+    allow_target
+    die "$target still has $sessions sessions after 10 s; stop the app and retry. $restore_db is checked and kept (the next --force replaces it).$untouched"
+  fi
+  if ! pg_psql postgres >/dev/null <<SQL
+BEGIN;
+ALTER DATABASE $target RENAME TO $previous;
+ALTER DATABASE $restore_db RENAME TO $target;
+COMMIT;
+SQL
+  then
+    allow_target
+    die "renaming failed; $restore_db is checked and kept (the next --force replaces it).$untouched"
+  fi
+  pg_psql postgres -c "ALTER DATABASE $previous WITH ALLOW_CONNECTIONS true" >/dev/null
+  log "swapped in: $target is the restored copy; the old database is $previous"
+  log "once the smoke test passes: docker compose exec postgres dropdb -U postgres $previous"
+else
+  log "restored $db into $target. When done with it: docker compose exec postgres dropdb -U postgres $target"
+fi

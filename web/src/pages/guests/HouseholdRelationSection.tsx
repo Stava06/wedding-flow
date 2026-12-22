@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Form } from 'react-aria-components';
-import { useBulkSetGuestRelations } from '../../api/generated/endpoints/guest/guest';
+import { getHousehold, useBulkSetGuestRelations } from '../../api/generated/endpoints/guest/guest';
 import type { BulkSetRelationsRequest, HouseholdMemberDetail, RelationType } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { useRefresh } from '../../api/weddings';
@@ -37,18 +37,32 @@ export function commonValues(members: readonly HouseholdMemberDetail[]): Values 
   };
 }
 
+/** The live members and each one's values, in id order: what a save is decided on. */
+function membersSignature(members: readonly HouseholdMemberDetail[]): string {
+  return JSON.stringify(
+    members
+      .filter((member) => !member.anonymized)
+      .map((member) => [member.id, member.side ?? '', relationValue(member), member.closeness ?? ''])
+      .sort(([a], [b]) => (a ?? '').localeCompare(b ?? '')),
+  );
+}
+
 /**
  * The household's relation (D-122 (b)): side, relation (or one of the couple's relation types) and
  * closeness for every member at once, through `bulkSetGuestRelations` (no household-level field).
  * Each part shows the members' common value, or "Mixed". Saving sends only the parts changed; when
- * a changed part was mixed, a confirmation first. Plus-ones follow their host on the server (D-122).
+ * a changed part was mixed, a confirmation first. The endpoint takes no versions (D-116), so the
+ * household is read again just before: if a member moved, was erased or added, or a value changed
+ * since the page loaded, nothing is sent and the section shows the current members. Plus-ones follow their host on the server (D-122).
  * VIEWERs (or an erased household) see the values as text.
  */
 export function HouseholdRelationSection({
+  householdId,
   members,
   relationTypes,
   editable,
 }: {
+  householdId: string;
   members: readonly HouseholdMemberDetail[];
   relationTypes: readonly RelationType[];
   editable: boolean;
@@ -68,12 +82,13 @@ export function HouseholdRelationSection({
   const [seen, setSeen] = useState(signature);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string>();
+  const [checking, setChecking] = useState(false);
 
-  // The page's data refreshed (this save, an edit in the guest panel, a co-owner): start again from it.
+  // The page's data refreshed (this save, an edit in the guest panel, a co-owner): start again from
+  // it. A "members changed" notice stays until the next save.
   if (seen !== signature) {
     setSeen(signature);
     setValues(base);
-    setError(undefined);
   }
 
   if (live.length === 0) return null;
@@ -89,6 +104,45 @@ export function HouseholdRelationSection({
     if (value === '') return t('form.notSet');
     if (part === 'relation') return relationOptions.find((option) => option.id === value)?.label ?? value;
     return enumLabel(part, value);
+  };
+
+  const showChanged = () => {
+    setError(t('householdRelation.stale'));
+    void refresh.wedding(wedding.id);
+  };
+
+  /** Reads the household again: false (and the notice) when its members or their values changed meanwhile. */
+  const stillCurrent = async (): Promise<boolean> => {
+    setChecking(true);
+    let fresh;
+    try {
+      fresh = await getHousehold(wedding.id, householdId);
+    } catch (failure) {
+      onActionError(failure);
+      return false;
+    } finally {
+      setChecking(false);
+    }
+    if (membersSignature(fresh.members) !== membersSignature(members)) {
+      showChanged();
+      return false;
+    }
+    return true;
+  };
+
+  const submit = async () => {
+    if (changed.length === 0 || checking) return;
+    setError(undefined);
+    if (!(await stillCurrent())) return;
+    if (replacesMixed) setConfirm(true);
+    else save();
+  };
+
+  /** The confirmation may stay open a while, so the household is read again before the save. */
+  const confirmed = async () => {
+    if (checking) return;
+    if (await stillCurrent()) save();
+    else setConfirm(false);
   };
 
   const save = () => {
@@ -110,10 +164,10 @@ export function HouseholdRelationSection({
         },
         onError: (failure) => {
           setConfirm(false);
-          if (failure instanceof ApiProblemError && (failure.code === 'STALE_VERSION' || failure.code === 'ANONYMIZED')) {
-            // A member moved, was erased or was added meanwhile: show the current members and their values.
-            setError(t('householdRelation.stale'));
-            void refresh.wedding(wedding.id);
+          // A member was erased (409 `anonymized`), or deleted or moved to another household (404),
+          // between the check and the save: show the current members and their values.
+          if (failure instanceof ApiProblemError && (failure.code === 'ANONYMIZED' || failure.code === 'NOT_FOUND')) {
+            showChanged();
           } else {
             onActionError(failure);
           }
@@ -133,9 +187,7 @@ export function HouseholdRelationSection({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (changed.length === 0) return;
-            if (replacesMixed) setConfirm(true);
-            else save();
+            void submit();
           }}
         >
           <p className={sectionHelpClass}>{t('householdRelation.help', { count: live.length })}</p>
@@ -174,7 +226,7 @@ export function HouseholdRelationSection({
             choices={[...withMixed('closeness'), notSet, ...CLOSENESS.map((closeness) => ({ id: closeness, label: enumLabel('closeness', closeness) }))]}
           />
           <div className="flex justify-end border-t border-line-subtle pt-4">
-            <Button type="submit" isDisabled={changed.length === 0} isPending={bulk.isPending && !confirm} className={primaryButton}>
+            <Button type="submit" isDisabled={changed.length === 0} isPending={checking || (bulk.isPending && !confirm)} className={primaryButton}>
               {t('householdRelation.save')}
             </Button>
           </div>
@@ -193,9 +245,11 @@ export function HouseholdRelationSection({
         }}
         title={t('householdRelation.confirmTitle')}
         confirmLabel={t('householdRelation.save')}
-        onConfirm={save}
+        onConfirm={() => {
+          void confirmed();
+        }}
         destructive={false}
-        pending={bulk.isPending}
+        pending={checking || bulk.isPending}
       >
         <p>{t('householdRelation.confirmBody', { count: live.length })}</p>
       </ConfirmDialog>

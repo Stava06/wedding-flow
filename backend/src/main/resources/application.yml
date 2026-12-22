@@ -22,6 +22,15 @@ spring:
       max-lifetime: 1800000             # 30 min
       keepalive-time: 300000            # 5 min
 
+  # Multipart (the CSV import, API.md §A4, THREAT_MODEL TM-T9): the same 1 MB + 64 KB envelope as
+  # RequestBodyLimitFilter.MAX_MULTIPART, so a chunked body (no Content-Length, which the filter
+  # can't check up front) is capped here too instead of at Boot's 10 MB default. Over it:
+  # MaxUploadSizeExceededException → 413 payload-too-large (ProblemDetailsAdvice).
+  servlet:
+    multipart:
+      max-file-size: 1088KB
+      max-request-size: 1088KB
+
   # Flyway connects as wf_owner through its own connection (spring.flyway.url/user/password),
   # never through the runtime pool. §2, §4, ADR-008.
   flyway:
@@ -97,6 +106,13 @@ server:
   tomcat:
     remoteip:
       internal-proxies: ${WF_TRUSTED_PROXIES:}
+  # TM-I5: errors never carry a stack trace, exception message or binding errors. These are Boot's
+  # defaults, pinned; /error itself is platform.web's ProblemErrorController (a catalog Problem).
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+    include-exception: false
   servlet:
     session:
       cookie:

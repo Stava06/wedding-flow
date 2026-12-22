@@ -84,20 +84,37 @@ function assertLocal(url: string): URL {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** One request without following redirects; waits and retries on 429 (the app's rate limits, API.md §A8). */
-async function raw(url: string, init: RequestInit = {}): Promise<Response> {
-  const target = assertLocal(url);
+/** Tries per request while the app answers 429; the last 429 goes back to the caller, which fails. */
+const RATE_LIMIT_ATTEMPTS = 20;
+
+/** `Retry-After` in seconds (integer ≥ 1 by the contract), defensively 1 when missing or not a number, at most 120. */
+function retryAfterSeconds(response: Response): number {
+  const seconds = Number(response.headers.get('Retry-After'));
+  return Math.min(Number.isFinite(seconds) && seconds >= 1 ? seconds : 1, 120);
+}
+
+/** Sends, and on 429 (the app's rate limits, API.md §A8) waits `Retry-After` and sends again, a bounded number of times. */
+async function withRateLimitRetry(target: URL, send: () => Promise<Response>): Promise<Response> {
   for (let attempt = 1; ; attempt++) {
-    const headers = new Headers(init.headers);
-    if (jar.size > 0) headers.set('Cookie', cookieHeader());
-    const response = await fetch(target, { ...init, headers, redirect: 'manual' });
-    storeCookies(response);
-    if (response.status !== 429 || attempt > 20) return response;
-    const wait = Math.min(Number(response.headers.get('Retry-After') ?? '1'), 120);
+    const response = await send();
+    if (response.status !== 429 || attempt >= RATE_LIMIT_ATTEMPTS) return response;
+    const wait = retryAfterSeconds(response);
     log(`rate limited on ${target.pathname}, waiting ${wait} s`);
     await response.body?.cancel();
     await sleep(wait * 1000);
   }
+}
+
+/** One request without following redirects; waits and retries on 429. */
+async function raw(url: string, init: RequestInit = {}): Promise<Response> {
+  const target = assertLocal(url);
+  return withRateLimitRetry(target, async () => {
+    const headers = new Headers(init.headers);
+    if (jar.size > 0) headers.set('Cookie', cookieHeader());
+    const response = await fetch(target, { ...init, headers, redirect: 'manual' });
+    storeCookies(response);
+    return response;
+  });
 }
 
 type Json = Record<string, unknown>;
@@ -123,17 +140,11 @@ async function api<T = Json>(method: string, path: string, body?: unknown): Prom
 async function publicRsvp<T = RsvpPage>(token: string, method: 'GET' | 'PUT', body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', Authorization: `Invitation ${token}` };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`${ORIGIN}/api/v1/public/rsvp`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (response.status === 429) {
-    const wait = Math.min(Number(response.headers.get('Retry-After') ?? '1'), 120);
-    await response.body?.cancel();
-    await sleep(wait * 1000);
-    return publicRsvp<T>(token, method, body);
-  }
+  // No session cookie (a guest has none), no redirect followed (a 3xx fails below), 429 retried a bounded number of times.
+  const target = assertLocal(`${ORIGIN}/api/v1/public/rsvp`);
+  const response = await withRateLimitRetry(target, () =>
+    fetch(target, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' }),
+  );
   const text = await response.text();
   if (!response.ok) fail(`${method} /api/v1/public/rsvp → HTTP ${response.status}: ${text.slice(0, 500)}`);
   return JSON.parse(text) as T;

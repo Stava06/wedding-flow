@@ -141,6 +141,14 @@ describe('parseVCards', () => {
 });
 
 describe('helpers', () => {
+  it('unfold never joins a quoted-printable value ending in "=" with the card end', () => {
+    expect(unfold('FN;QUOTED-PRINTABLE:Gil=20Peretz=\r\nEND:VCARD\r\nBEGIN:VCARD')).toEqual(['FN;QUOTED-PRINTABLE:Gil=20Peretz=', 'END:VCARD', 'BEGIN:VCARD']);
+    const { cards } = parseVCards(
+      crlf('BEGIN:VCARD', 'VERSION:2.1', 'FN;QUOTED-PRINTABLE:Gil=20Peretz=', 'END:VCARD', 'BEGIN:VCARD', 'VERSION:2.1', 'FN:Noa Cohen', 'END:VCARD'),
+    );
+    expect(cards.map((card) => card.firstName)).toEqual(['Gil', 'Noa']);
+  });
+
   it('unfold keeps a non-quoted-printable value that ends in "="', () => {
     expect(unfold('NOTE:a=\r\nFN:b')).toEqual(['NOTE:a=', 'FN:b']);
   });

@@ -1,12 +1,15 @@
 package com.weddingflow.guest.internal.app;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -42,10 +45,38 @@ class GuestRelating {
      * it before the guest row referencing it is written (CONCURRENCY §7a).
      */
     GuestRelations require(WeddingId wedding, GuestRelations relations) {
-        if (relations != null && relations.relationTypeId() != null
-                && sql.keyShareRelationType(wedding.value(), relations.relationTypeId()).isEmpty()) {
+        if (relations != null && relations.relationTypeId() != null) {
+            keyShareType(wedding, relations.relationTypeId());
+        }
+        return checked(relations);
+    }
+
+    /**
+     * {@link #require} for many guests at once: each distinct relation type is checked and held
+     * {@code FOR KEY SHARE} once, in ascending id order, and the result holds, per element (nulls
+     * kept), the value {@code require} would have returned for it.
+     */
+    List<GuestRelations> requireAll(WeddingId wedding, List<GuestRelations> relations) {
+        SortedSet<UUID> types = new TreeSet<>();
+        for (GuestRelations r : relations) {
+            if (r != null && r.relationTypeId() != null) {
+                types.add(r.relationTypeId());
+            }
+        }
+        types.forEach(type -> keyShareType(wedding, type));
+        List<GuestRelations> result = new ArrayList<>(relations.size());
+        relations.forEach(r -> result.add(checked(r)));
+        return result;
+    }
+
+    private void keyShareType(WeddingId wedding, UUID type) {
+        if (sql.keyShareRelationType(wedding.value(), type).isEmpty()) {
             throw GuestProblems.notFound();
         }
+    }
+
+    /** The value a command writes once the type has been checked (today the input itself). */
+    private static GuestRelations checked(GuestRelations relations) {
         return relations;
     }
 

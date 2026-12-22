@@ -162,7 +162,12 @@ pg_psql weddingflow_drill -c "DELETE FROM guest.guest_tag" >/dev/null
 infra/backup/restore.sh "$backup" --target weddingflow_drill --force >"$work/force.log" 2>&1 \
   || { cat "$work/force.log" >&2; die "restore.sh --force failed"; }
 grep -q 'match the backup exactly' "$work/force.log" || die "restore.sh --force did not verify the copy"
-log "   --force replaced the changed weddingflow_drill and it matches the backup again"
+# The old database is kept beside it under _previous (with the change), then dropped here.
+db_exists weddingflow_drill_previous || die "restore.sh --force did not keep the old database as weddingflow_drill_previous"
+[[ "$(pg_psql weddingflow_drill_previous -c "SELECT count(*) FROM guest.guest_tag")" == 0 ]] \
+  || die "weddingflow_drill_previous is not the database that was replaced"
+pg_psql postgres -c "DROP DATABASE weddingflow_drill_previous" >/dev/null
+log "   --force swapped a checked copy in for the changed weddingflow_drill (kept as _previous) and it matches the backup again"
 if $with_keycloak; then
   infra/backup/restore.sh "$backup" --db keycloak --target keycloak_drill | sed 's/^/   /'
   realms=$(pg_psql keycloak_drill -c "SELECT count(*) FROM realm WHERE name = 'weddingflow'")

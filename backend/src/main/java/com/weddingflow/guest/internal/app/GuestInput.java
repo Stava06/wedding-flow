@@ -25,4 +25,13 @@ public record GuestInput(String firstName, String lastName, AgeGroup ageGroup, B
                       String phone, String notes, List<UUID> tagIds) {
         this(firstName, lastName, ageGroup, needsSeat, email, phone, notes, tagIds, null, null);
     }
+
+    /** Never the name, email, phone or notes (personal data, HLD §9.1): which of them are set only. */
+    @Override
+    public String toString() {
+        return "GuestInput[firstName=" + Redacted.mark(firstName) + ", lastName=" + Redacted.mark(lastName)
+                + ", ageGroup=" + ageGroup + ", needsSeat=" + needsSeat + ", email=" + Redacted.mark(email)
+                + ", phone=" + Redacted.mark(phone) + ", notes=" + Redacted.mark(notes) + ", tagIds=" + tagIds
+                + ", plusOneAllowance=" + plusOneAllowance + ", relations=" + relations + "]";
+    }
 }

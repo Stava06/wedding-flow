@@ -24,7 +24,11 @@ import { GUEST_LIMITS } from '../guestForms';
 import { type BatchField, type BatchPerson, type Duplicate, guestKeys, pointerTarget, type RowErrors, SOLO_BATCH_MAX, toSoloGuests } from './batch';
 
 const ADD_ATTEMPTS = 3;
-/** Pages of the guest list read for the duplicate check (100 each, so up to 5,000 guests). */
+/**
+ * Pages of the guest list read for the duplicate check (100 each, so up to 5,000 guests), one after
+ * another before the review list can mark duplicates. Bounded by A-03 (1,000 guests per wedding,
+ * so about 10 requests): raising this, or the A-03 scale, calls for a keys-only endpoint instead.
+ */
 const KEY_PAGES_MAX = 50;
 
 export const batchFieldId = (form: string, rowId: string, field: BatchField) => fieldDomId(form, `${rowId}-${field}`);
