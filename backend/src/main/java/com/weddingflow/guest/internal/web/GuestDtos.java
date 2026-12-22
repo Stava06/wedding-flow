@@ -15,6 +15,7 @@ import com.weddingflow.guest.GuestSide;
 import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.guest.internal.app.GuestInput;
 import com.weddingflow.guest.internal.app.HouseholdInput;
+import com.weddingflow.guest.internal.app.SoloGuestBatchService;
 import com.weddingflow.guest.internal.app.Views.GuestListItemView;
 import com.weddingflow.guest.internal.app.Views.GuestView;
 import com.weddingflow.guest.internal.app.Views.HouseholdDetailView;
@@ -430,6 +431,29 @@ final class GuestDtos {
 
     @Schema(name = "BulkTagResponse")
     record BulkTagResponse(@Schema(requiredMode = RequiredMode.REQUIRED) int updatedGuests) {
+    }
+
+    @Schema(name = "BulkCreateSoloGuestsRequest")
+    record BulkCreateSoloGuestsRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–200 people; each becomes a solo guest "
+                    + "(D-112) with their own household and invitation (D-119)")
+            List<NewGuestRequest> guests) {
+    }
+
+    @Schema(name = "CreatedSoloGuest")
+    record CreatedSoloGuestResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+                                    @Schema(requiredMode = RequiredMode.REQUIRED) UUID householdId) {
+    }
+
+    @Schema(name = "BulkCreateSoloGuestsResponse")
+    record BulkCreateSoloGuestsResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "One entry per person, in request order")
+            List<CreatedSoloGuestResponse> created) {
+
+        static BulkCreateSoloGuestsResponse of(SoloGuestBatchService.Result result) {
+            return new BulkCreateSoloGuestsResponse(result.created().stream()
+                    .map(c -> new CreatedSoloGuestResponse(c.guestId(), c.householdId())).toList());
+        }
     }
 
     @Schema(name = "BulkDeleteGuestsRequest")

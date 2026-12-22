@@ -23,7 +23,7 @@ import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { type Relation, RELATION_TYPES_MAX, RELATIONS, TAG_NAME_MAX, tagNameCode } from '../guests/guestForms';
 
-function useNameError() {
+export function useNameError() {
   const { t } = useI18n();
   return (code: string | undefined, name: string): string | undefined => {
     if (code === undefined) return undefined;
@@ -37,14 +37,14 @@ function useNameError() {
 }
 
 /** The server's code for a failed name write: field codes, `name-taken`, or the cap (pointer ""). */
-function nameErrorFrom(error: unknown): string | undefined {
+export function nameErrorFrom(error: unknown): string | undefined {
   if (!(error instanceof ApiProblemError)) return undefined;
   if (error.code === 'NAME_TAKEN') return 'NAME_TAKEN';
   const mapped = mapFieldErrors(error, ['name'] as const);
   return mapped.fields.name ?? mapped.other.find((item) => item.code === 'LIMIT_REACHED')?.code;
 }
 
-function CategorySelect({ id, value, onChange }: { id: string; value: Relation; onChange: (value: Relation) => void }) {
+export function CategorySelect({ id, value, onChange }: { id: string; value: Relation; onChange: (value: Relation) => void }) {
   const { t } = useI18n();
   const enumLabel = useEnumLabel();
   return (

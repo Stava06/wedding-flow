@@ -18,7 +18,7 @@ import {
 } from '../../api/invitations';
 import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
-import { ghostButton, iconButton, linkClass, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
+import { ghostButton, iconButton, linkClass, primaryButton, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
 import { EmptyState } from '../../components/EmptyState';
 import { badgeClass, cardClass, menuItemClass, popoverClass } from '../../components/surfaces';
 import { TextInput } from '../../components/fields';
@@ -315,6 +315,12 @@ export function InvitationsPage() {
             ))}
           </select>
         </label>
+        {permissions.canEdit && (
+          // D-119: invitations come from guests; this opens "Add from contacts" on the guests side.
+          <Link to={weddingPath(wedding.id, 'guests/from-contacts')} className={secondaryLink}>
+            {t('contacts.open')}
+          </Link>
+        )}
       </div>
 
       <fieldset className="flex flex-wrap items-center gap-2">

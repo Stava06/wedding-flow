@@ -5,6 +5,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -34,8 +37,11 @@ import com.weddingflow.guest.internal.app.GuestListQuery;
 import com.weddingflow.guest.internal.app.GuestListService;
 import com.weddingflow.guest.internal.app.GuestService;
 import com.weddingflow.guest.internal.app.RelationService;
+import com.weddingflow.guest.internal.app.SoloGuestBatchService;
 import com.weddingflow.guest.internal.domain.GuestRelations;
 import com.weddingflow.guest.internal.domain.SearchTerm;
+import com.weddingflow.guest.internal.web.GuestDtos.BulkCreateSoloGuestsRequest;
+import com.weddingflow.guest.internal.web.GuestDtos.BulkCreateSoloGuestsResponse;
 import com.weddingflow.guest.internal.web.GuestDtos.BulkDeleteGuestsRequest;
 import com.weddingflow.guest.internal.web.GuestDtos.BulkDeleteGuestsResponse;
 import com.weddingflow.guest.internal.web.GuestDtos.BulkSetRelationsRequest;
@@ -54,6 +60,7 @@ import com.weddingflow.guest.internal.web.GuestDtos.SearchRequest;
 import com.weddingflow.guest.internal.web.GuestDtos.SeatingFilter;
 import com.weddingflow.guest.internal.web.GuestDtos.SideFilter;
 import com.weddingflow.guest.internal.web.GuestDtos.UpdateGuestRequest;
+import com.weddingflow.platform.idempotency.IdempotencyKey;
 import com.weddingflow.platform.web.FieldErrorMapping;
 import com.weddingflow.platform.web.MergePatch;
 import com.weddingflow.platform.web.MergePatchReader;
@@ -78,15 +85,18 @@ class GuestController {
     private final RelationService relations;
     private final MergePatchReader patches;
     private final JsonMapper json;
+    private final SoloGuestBatchService soloBatch;
 
     GuestController(GuestService guests, GuestListService list, GuestErasureService erasure,
-                    RelationService relations, MergePatchReader patches, JsonMapper json) {
+                    RelationService relations, MergePatchReader patches, JsonMapper json,
+                    SoloGuestBatchService soloBatch) {
         this.guests = guests;
         this.list = list;
         this.erasure = erasure;
         this.relations = relations;
         this.patches = patches;
         this.json = json;
+        this.soloBatch = soloBatch;
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
@@ -301,6 +311,35 @@ class GuestController {
     BulkTagResponse bulkTagGuests(@PathVariable UUID weddingId, @RequestBody BulkTagRequest request) {
         return new BulkTagResponse(guests.bulkTag(WeddingId.of(weddingId), request.guestIds(), request.addTagIds(),
                 request.removeTagIds()));
+    }
+
+    @PostMapping(path = "/bulk-create", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "bulkCreateSoloGuests", summary = "Add 1–200 people, each as a solo guest (all or nothing)",
+            description = "\"Add from contacts\" (D-119). Each person becomes a solo guest (D-112): a household of "
+                    + "one named after them, with their email and phone as its contact, and its invitation, all in "
+                    + "one transaction. Field errors point at /guests/<i>/<field>. Idempotency-Key is required "
+                    + "(D-33): a retry with the same key and body replays the first response (ids only); the same "
+                    + "key with another body → 422. At most 30 requests an hour per user (API.md §A8 W7; a replay "
+                    + "is free) → 429 with Retry-After.",
+            parameters = @Parameter(name = IdempotencyKey.HEADER, in = ParameterIn.HEADER, required = true,
+                    schema = @Schema(type = "string", maxLength = 255, pattern = "^[A-Za-z0-9._:-]+$")))
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.IDEMPOTENCY_KEY_REUSED, ProblemType.RATE_LIMITED, ProblemType.TEMPORARILY_UNAVAILABLE,
+            ProblemType.INTERNAL_ERROR})
+    BulkCreateSoloGuestsResponse bulkCreateSoloGuests(@PathVariable UUID weddingId,
+                                                      @Parameter(hidden = true)
+                                                      @RequestHeader(value = IdempotencyKey.HEADER, required = false)
+                                                      String key,
+                                                      @RequestBody BulkCreateSoloGuestsRequest request) {
+        IdempotencyKey idempotencyKey = IdempotencyKey.parse(key);
+        List<GuestInput> people = request.guests() == null ? List.of()
+                : java.util.stream.IntStream.range(0, request.guests().size())
+                        .mapToObj(i -> WebParams.required(request.guests().get(i), "/guests")
+                                .toInput("/guests/" + i)).toList();
+        return BulkCreateSoloGuestsResponse.of(soloBatch.create(WeddingId.of(weddingId), idempotencyKey, people));
     }
 
     @PostMapping(path = "/bulk-delete", consumes = MediaType.APPLICATION_JSON_VALUE,

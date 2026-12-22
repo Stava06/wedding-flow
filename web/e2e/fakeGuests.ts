@@ -3,6 +3,7 @@
 // and the export; D-116: side, relation and closeness, relation types, guest links and the bulk set. Synthetic data only; the parsing is deliberately simple (no quoted CSV fields).
 import type { Request } from '@playwright/test';
 import type {
+  BulkCreateSoloGuestsRequest,
   BulkDeleteGuestsRequest,
   BulkSetRelationsRequest,
   CreateGuestLinkRequest,
@@ -46,6 +47,7 @@ const NEW_GUEST: Shape<NewGuest> = {
   relationTypeId: 'optional',
   closeness: 'optional',
 };
+const BULK_CREATE: Shape<BulkCreateSoloGuestsRequest> = { guests: 'required' };
 const CREATE_HOUSEHOLD: Shape<CreateHouseholdRequest> = {
   contactEmail: 'optional',
   contactPhone: 'optional',
@@ -128,6 +130,8 @@ export class FakeGuests {
   readonly imports = new Map<string, StoredImport>();
   /** Idempotency-Key → the commit's reply (D-33). */
   readonly commitKeys = new Map<string, Reply>();
+  /** D-119: `bulkCreateSoloGuests` replies by Idempotency-Key. */
+  readonly bulkReplies = new Map<string, Reply>();
 
   /** Seeds a household with members (synthetic). Returns its id. */
   addHousehold(displayName: string, members: { firstName: string; lastName?: string; tagIds?: string[] }[] = []): string {
@@ -195,6 +199,9 @@ export class FakeGuests {
     if (rest === 'guests' && method === 'GET') return this.list(context.url, undefined);
     if (rest === 'guests/search' && method === 'POST') return invalidBody(body, SEARCH) ?? this.list(context.url, (body as SearchRequest).q);
     if (rest === 'guests' && method === 'POST') return invalidBody(body, CREATE_GUEST) ?? write() ?? this.createGuest(body as CreateGuestRequest);
+    if (rest === 'guests/bulk-create' && method === 'POST') {
+      return invalidBody(body, BULK_CREATE) ?? write() ?? this.bulkCreateSolo(body as BulkCreateSoloGuestsRequest, context.request.headers()['idempotency-key']);
+    }
     if (rest === 'guests/bulk-delete' && method === 'POST') return invalidBody(body, BULK_DELETE) ?? write() ?? this.bulkDelete(body as BulkDeleteGuestsRequest);
     if (rest === 'guests/bulk-tag' && method === 'POST') return invalidBody(body, BULK_TAG) ?? write() ?? this.bulkTag(body as BulkTagRequest);
     if (rest === 'guests/move' && method === 'POST') return invalidBody(body, MOVE) ?? write() ?? this.move(body as MoveGuestsRequest);
@@ -411,6 +418,31 @@ export class FakeGuests {
       .map((household) => this.toHousehold(household));
     const size = Number(url.searchParams.get('size') ?? '50');
     return { items: items.slice(0, size), page: 0, size, totalItems: items.length };
+  }
+
+  /** D-119 `bulkCreateSoloGuests`: each person a solo guest (D-112); Idempotency-Key required, ≤ 200, replays by key. */
+  private bulkCreateSolo(request: BulkCreateSoloGuestsRequest, key: string | undefined): Reply {
+    if (key === undefined || key === '') {
+      return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '#/header/Idempotency-Key', code: 'IDEMPOTENCY_KEY_REQUIRED', detail: 'x' }] });
+    }
+    const replay = this.bulkReplies.get(key);
+    if (replay !== undefined) return replay;
+    if (request.guests.length === 0 || request.guests.length > 200) {
+      return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/guests', code: request.guests.length === 0 ? 'TOO_FEW_ITEMS' : 'TOO_MANY_ITEMS', detail: 'x' }] });
+    }
+    const errors = request.guests.flatMap((guest, index) =>
+      guest.phone != null && !PHONE.test(guest.phone) ? [{ pointer: `/guests/${String(index)}/phone`, code: 'INVALID_PHONE', detail: 'x' }] : [],
+    );
+    if (errors.length > 0) return problem(400, 'VALIDATION_FAILED', { errors });
+    const created = request.guests.map((guest) => {
+      const householdId = this.addHousehold(soloName(guest.firstName, guest.lastName));
+      const household = this.households.get(householdId);
+      if (household !== undefined) this.households.set(householdId, { ...household, contactEmail: guest.email ?? null, contactPhone: guest.phone ?? null });
+      return { guestId: this.storeGuest(householdId, guest, 'MANUAL').id, householdId };
+    });
+    const reply: Reply = { status: 200, body: { created } };
+    this.bulkReplies.set(key, reply);
+    return reply;
   }
 
   private createHousehold(request: CreateHouseholdRequest): Reply {
