@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { formCardClass } from '../../components/surfaces';
 import { Button, Form } from 'react-aria-components';
 import { Navigate, useNavigate } from 'react-router';
 import { createHousehold, useListRelationTypes, useListTags } from '../../api/generated/endpoints/guest/guest';
@@ -134,12 +135,10 @@ export function NewGuestPage() {
   };
 
   return (
-    <Page titleKey="guestNew.title">
-      <Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: t('guestNew.title') }]} />
-      <p className="max-w-narrow text-fg-muted">{t('guestNew.intro')}</p>
+    <Page titleKey="guestNew.title" description={t('guestNew.intro')} back={<Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: t('guestNew.title') }]} />}>
       <Form
         validationBehavior="aria"
-        className="flex max-w-narrow flex-col gap-6"
+        className={formCardClass}
         onSubmit={(event) => {
           event.preventDefault();
           void submit('open');

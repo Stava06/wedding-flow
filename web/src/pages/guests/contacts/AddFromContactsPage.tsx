@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { formCardClass } from '../../../components/surfaces';
 import { Button, Form } from 'react-aria-components';
 import { Navigate } from 'react-router';
 import { weddingPath } from '../../../api/weddings';
@@ -129,13 +130,11 @@ export function AddFromContactsPage() {
   const shown = query === '' ? rows : rows.filter((row) => `${row.firstName} ${row.lastName} ${row.email} ${row.phone}`.toLocaleLowerCase().includes(query));
 
   return (
-    <Page titleKey="contacts.title">
-      <Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: t('contacts.title') }]} />
-      <div className="flex max-w-narrow flex-col gap-6">
-        <p className="text-fg-muted">{t('contacts.intro')}</p>
+    <Page titleKey="contacts.title" description={t('contacts.intro')} back={<Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: t('contacts.title') }]} />}>
+      <div className={formCardClass}>
 
         <section aria-labelledby="contacts-source" className="flex flex-col gap-3">
-          <h2 id="contacts-source" className="text-xl font-semibold">
+          <h2 id="contacts-source" className="text-lg font-semibold">
             {stage === 'review' ? t('contacts.sourceAgain') : t('contacts.source')}
           </h2>
           {pickerSupported && (
@@ -156,7 +155,7 @@ export function AddFromContactsPage() {
               accept=".vcf,text/vcard,text/x-vcard"
               disabled={stage === 'checking'}
               aria-describedby={sourceProblem === undefined ? 'contacts-file-help' : 'contacts-file-help contacts-source-error'}
-              className="min-h-control rounded-md border border-line-strong bg-canvas p-2 text-fg"
+              className="min-h-control rounded-md border border-dashed border-line-strong bg-canvas p-2 text-sm text-fg-muted file:me-3 file:min-h-target-row file:cursor-pointer file:rounded-sm file:border file:border-solid file:border-line file:bg-surface file:px-3 file:font-medium file:text-fg"
               onChange={(event) => void fromFile(event.target.files?.[0])}
             />
             <p id="contacts-file-help" className="text-sm text-fg-muted">
@@ -191,7 +190,7 @@ export function AddFromContactsPage() {
           >
             <ErrorSummary ref={summaryRef} items={batch.summary} />
             <section aria-labelledby="contacts-review" className="flex flex-col gap-3">
-              <h2 id="contacts-review" ref={reviewHeading} tabIndex={-1} className="text-xl font-semibold">
+              <h2 id="contacts-review" ref={reviewHeading} tabIndex={-1} className="text-lg font-semibold">
                 {t('contacts.review', { count: rows.length })}
               </h2>
               <p className="text-sm text-fg-muted">{t('contacts.reviewHelp')}</p>

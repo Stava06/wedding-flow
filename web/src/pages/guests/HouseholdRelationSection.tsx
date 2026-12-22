@@ -14,6 +14,7 @@ import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { useRelationOptions } from './GuestFields';
 import { CLOSENESS, type Closeness, relationFields, relationValue, SIDES, type Side } from './guestForms';
+import { sectionCardClass, sectionHelpClass, sectionTitleClass } from '../../components/surfaces';
 
 /** The members' current value differs: "Mixed", left as it is unless the couple picks a value. */
 const MIXED = '__mixed';
@@ -122,8 +123,8 @@ export function HouseholdRelationSection({
   };
 
   return (
-    <section aria-labelledby="household-relation" className="flex flex-col gap-3">
-      <h2 id="household-relation" className="text-xl font-semibold">
+    <section aria-labelledby="household-relation" className={sectionCardClass}>
+      <h2 id="household-relation" className={sectionTitleClass}>
         {t('householdRelation.title')}
       </h2>
       {editable ? (
@@ -137,7 +138,7 @@ export function HouseholdRelationSection({
             else save();
           }}
         >
-          <p className="text-sm text-fg-muted">{t('householdRelation.help', { count: live.length })}</p>
+          <p className={sectionHelpClass}>{t('householdRelation.help', { count: live.length })}</p>
           {error !== undefined && (
             <p role="alert" className="text-danger-fg">
               {error}
@@ -152,6 +153,7 @@ export function HouseholdRelationSection({
             }}
             choices={[...withMixed('side'), notSet, ...SIDES.map((side) => ({ id: side, label: enumLabel('side', side) }))]}
           />
+          <div className="max-w-narrow">
           <SelectField
             id="household-relation-relation"
             label={t('guest.relation')}
@@ -161,6 +163,7 @@ export function HouseholdRelationSection({
             }}
             options={[...withMixed('relation'), ...relationOptions]}
           />
+          </div>
           <RadioChoice
             id="household-relation-closeness"
             label={t('guest.closeness')}
@@ -170,7 +173,7 @@ export function HouseholdRelationSection({
             }}
             choices={[...withMixed('closeness'), notSet, ...CLOSENESS.map((closeness) => ({ id: closeness, label: enumLabel('closeness', closeness) }))]}
           />
-          <div className="flex justify-end">
+          <div className="flex justify-end border-t border-line-subtle pt-4">
             <Button type="submit" isDisabled={changed.length === 0} isPending={bulk.isPending && !confirm} className={primaryButton}>
               {t('householdRelation.save')}
             </Button>

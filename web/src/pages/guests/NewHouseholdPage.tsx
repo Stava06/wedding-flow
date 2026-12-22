@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { formCardClass } from '../../components/surfaces';
 import { Button, Form } from 'react-aria-components';
 import { Navigate, useNavigate } from 'react-router';
 import { createHousehold, useListRelationTypes, useListTags } from '../../api/generated/endpoints/guest/guest';
@@ -157,11 +158,10 @@ export function NewHouseholdPage() {
   };
 
   return (
-    <Page titleKey="householdNew.title">
-      <Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: t('householdNew.title') }]} />
+    <Page titleKey="householdNew.title" back={<Breadcrumbs items={[{ label: t('guests.title'), to: weddingPath(wedding.id, 'guests') }, { label: t('householdNew.title') }]} />}>
       <Form
         validationBehavior="aria"
-        className="flex max-w-narrow flex-col gap-6"
+        className={formCardClass}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
@@ -169,7 +169,7 @@ export function NewHouseholdPage() {
       >
         <ErrorSummary ref={summaryRef} items={summary} />
         <section aria-labelledby="new-household-details" className="flex flex-col gap-3">
-          <h2 id="new-household-details" className="text-xl font-semibold">
+          <h2 id="new-household-details" className="text-lg font-semibold">
             {t('household.details')}
           </h2>
           <HouseholdFields
@@ -191,7 +191,7 @@ export function NewHouseholdPage() {
           help={t('groupPreset.helpHousehold')}
         />
         <section aria-labelledby="new-household-members" className="flex flex-col gap-4">
-          <h2 id="new-household-members" className="text-xl font-semibold">
+          <h2 id="new-household-members" className="text-lg font-semibold">
             {t('household.members', { count: members.length })}
           </h2>
           {members.map((member, index) => (

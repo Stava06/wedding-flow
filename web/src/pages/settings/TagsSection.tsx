@@ -82,7 +82,7 @@ function TagRow({ tag, canEdit, onDelete }: { tag: Tag; canEdit: boolean; onDele
 
   if (editing !== undefined) {
     return (
-      <li className="flex flex-col gap-2 rounded-md border border-accent bg-canvas px-4 py-3 shadow-2">
+      <li className="flex flex-col gap-2 bg-surface px-4 py-3">
         <Form
           validationBehavior="aria"
           className="flex flex-col gap-2"
@@ -123,7 +123,7 @@ function TagRow({ tag, canEdit, onDelete }: { tag: Tag; canEdit: boolean; onDele
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md border border-line-subtle bg-canvas px-4 py-3 shadow-1">
+    <li className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2">
       <span className="min-w-0 flex-1">
         <span dir="auto">{tag.name}</span> <span className="text-sm text-fg-muted">{t('tags.guestCount', { count: tag.guestCount })}</span>
       </span>
@@ -231,7 +231,7 @@ export function TagsSection() {
       {tags.length === 0 ? (
         <p>{permissions.canEdit ? t('tags.empty') : t('tags.emptyReadOnly')}</p>
       ) : (
-        <ul aria-label={t('tags.listLabel')} className="flex flex-col gap-2">
+        <ul aria-label={t('tags.listLabel')} className="flex flex-col divide-y divide-line-subtle overflow-hidden rounded-lg border border-line-subtle bg-canvas shadow-1">
           {tags.map((tag) => (
             <TagRow key={tag.id} tag={tag} canEdit={permissions.canEdit} onDelete={setDeleting} />
           ))}

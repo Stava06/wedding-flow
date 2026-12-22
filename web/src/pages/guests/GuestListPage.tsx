@@ -13,12 +13,15 @@ import type { GuestListItem, ListGuestsParams } from '../../api/generated/model'
 import { downloadGuestExport, GUEST_PAGE_SIZE, GUEST_POLL_MS, usePersonName } from '../../api/guests';
 import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
-import { linkClass, primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
+import { chipButton, ghostButton, ghostLink, linkClass, primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
+import { EmptyState } from '../../components/EmptyState';
+import { TableSkeleton } from '../../components/Skeleton';
 import { CheckboxField } from '../../components/FormDialog';
-import { cardClass } from '../../components/surfaces';
-import { TextInput } from '../../components/fields';
+import { badgeClass, cardClass, tableCellClass, tableClass, tableHeadCellClass, tableHeadRowClass, tableWrapClass, toolbarClass } from '../../components/surfaces';
+import { SearchInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
+import { ContactIcon, ExportIcon, FilterIcon, GuestsIcon, HouseholdIcon, ImportIcon, ListPlusIcon, PlusIcon, SearchIcon } from '../../shell/icons';
 import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useActionError } from '../../shell/useActionError';
@@ -201,100 +204,117 @@ export function GuestListPage() {
   const tooShort = query.trim().length > 0 && query.trim().length < SEARCH_MIN;
 
   return (
-    <Page titleKey="guests.title">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 grow basis-field-min">
-          <TextInput
-            id="guest-search"
-            label={t('guests.search')}
-            value={query}
-            maxLength={SEARCH_MAX}
-            onChange={setQuery}
-            help={tooShort ? t('guests.searchTooShort') : undefined}
-          />
-        </div>
-        {permissions.canEdit && (
+    <Page
+      titleKey="guests.title"
+      actions={
+        permissions.canEdit ? (
           <>
-            <Link to={weddingPath(wedding.id, 'guests/new')} className={primaryLink}>
+            <Link to={weddingPath(wedding.id, 'guests/new')} className={`${primaryLink} max-sm:w-full`}>
+              <PlusIcon />
               {t('guests.addGuest')}
             </Link>
-            <Link to={weddingPath(wedding.id, 'guests/add-several')} className={secondaryLink}>
-              {t('several.open')}
-            </Link>
             <Link to={weddingPath(wedding.id, 'households/new')} className={secondaryLink}>
+              <HouseholdIcon />
               {t('guests.addHousehold')}
             </Link>
             <Link to={weddingPath(wedding.id, 'guests/from-contacts')} className={secondaryLink}>
+              <ContactIcon />
               {t('contacts.open')}
             </Link>
-            <Link to={weddingPath(wedding.id, 'import')} className={secondaryLink}>
-              {t('guests.import')}
+            <Link to={weddingPath(wedding.id, 'guests/add-several')} className={secondaryLink}>
+              <ListPlusIcon />
+              {t('several.open')}
             </Link>
           </>
-        )}
-        {permissions.canExport && (
-          <Button onPress={() => void exportCsv()} isPending={exporting} className={secondaryButton}>
-            {exporting ? t('guests.exporting') : t('guests.export')}
+        ) : undefined
+      }
+    >
+      {/* The list toolbar: find (search, filters, sort) at the start, the list's data actions at the end. */}
+      <div className="flex flex-col gap-3">
+        <div className={toolbarClass}>
+          <div className="min-w-0 grow basis-field-min sm:max-w-[24rem]">
+            <SearchInput
+              id="guest-search"
+              label={t('guests.search')}
+              value={query}
+              maxLength={SEARCH_MAX}
+              onChange={setQuery}
+              help={tooShort ? t('guests.searchTooShort') : undefined}
+            />
+          </div>
+          <Button
+            aria-expanded={filtersOpen}
+            aria-controls="guest-filters"
+            onPress={() => {
+              setFiltersOpen((open) => !open);
+            }}
+            className={`${secondaryButton} ${filterCount > 0 ? 'border-accent text-fg-accent' : ''}`}
+          >
+            <FilterIcon />
+            {filterCount > 0 ? t('guests.filtersCount', { count: filterCount }) : t('guests.filters')}
           </Button>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          aria-expanded={filtersOpen}
-          aria-controls="guest-filters"
-          onPress={() => {
-            setFiltersOpen((open) => !open);
-          }}
-          className={rowButton}
-        >
-          {filterCount > 0 ? t('guests.filtersCount', { count: filterCount }) : t('guests.filters')}
-        </Button>
-        <Button
-          onPress={() => {
-            update((next) => {
-              for (const param of FILTER_PARAMS) next.delete(param);
-              next.append('seating', 'SEATED');
-              next.append('rsvpStatus', 'NO_ANSWER');
-            });
-          }}
-          className={rowButton}
-        >
-          {t('guests.quickSeatedNoAnswer')}
-        </Button>
-        {filtered && (
-          <Button onPress={clearFilters} className={rowButton}>
-            {t('guests.clearFilters')}
-          </Button>
-        )}
-        <label className="ms-auto flex items-center gap-2">
-          <span className="font-medium">{t('guests.sort')}</span>
-          <select
-            className="min-h-control rounded-md border border-line-strong bg-canvas px-3 text-fg"
-            value={params.sort ?? SORTS[0]}
-            onChange={(event) => {
+          <Button
+            onPress={() => {
               update((next) => {
-                if (event.target.value === SORTS[0]) next.delete('sort');
-                else next.set('sort', event.target.value);
+                for (const param of FILTER_PARAMS) next.delete(param);
+                next.append('seating', 'SEATED');
+                next.append('rsvpStatus', 'NO_ANSWER');
               });
             }}
+            className={chipButton}
           >
-            {SORTS.map((sort) => (
-              <option key={sort} value={sort}>
-                {t(`guests.sort.${sort.split(',')[0] ?? 'lastName'}` as 'guests.sort.lastName')}
-              </option>
-            ))}
-          </select>
-        </label>
+            {t('guests.quickSeatedNoAnswer')}
+          </Button>
+          {filtered && (
+            <Button onPress={clearFilters} className={`${chipButton} border-transparent text-fg-accent`}>
+              {t('guests.clearFilters')}
+            </Button>
+          )}
+          <label className="flex items-center gap-2">
+            <span className="text-sm font-medium text-fg-muted">{t('guests.sort')}</span>
+            <select
+              className="min-h-control rounded-md border border-line-strong bg-canvas px-3 text-fg shadow-1"
+              value={params.sort ?? SORTS[0]}
+              onChange={(event) => {
+                update((next) => {
+                  if (event.target.value === SORTS[0]) next.delete('sort');
+                  else next.set('sort', event.target.value);
+                });
+              }}
+            >
+              {SORTS.map((sort) => (
+                <option key={sort} value={sort}>
+                  {t(`guests.sort.${sort.split(',')[0] ?? 'lastName'}` as 'guests.sort.lastName')}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(permissions.canEdit || permissions.canExport) && (
+            <div className="flex flex-wrap items-center gap-1 sm:ms-auto">
+              {permissions.canEdit && (
+                <Link to={weddingPath(wedding.id, 'import')} className={ghostLink}>
+                  <ImportIcon />
+                  {t('guests.import')}
+                </Link>
+              )}
+              {permissions.canExport && (
+                <Button onPress={() => void exportCsv()} isPending={exporting} className={ghostButton}>
+                  <ExportIcon />
+                  {exporting ? t('guests.exporting') : t('guests.export')}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {filtersOpen && (
-        <div id="guest-filters" className="flex flex-col gap-3 rounded-md border border-line-subtle p-4">
+        <div id="guest-filters" className={`${cardClass} flex flex-col gap-4 p-5`}>
           <p className="text-sm text-fg-muted">{t('guests.filtersHelp')}</p>
           <div className="flex flex-wrap gap-6">
             {FILTERS.map((filter) => (
               <fieldset key={filter.param} className="flex flex-col">
-                <legend className="font-medium">{t(`guests.filter.${filter.param}`)}</legend>
+                <legend className="pb-1 text-sm font-semibold">{t(`guests.filter.${filter.param}`)}</legend>
                 {filter.values.map((value) => (
                   <CheckboxField
                     key={value}
@@ -309,7 +329,7 @@ export function GuestListPage() {
             ))}
             {(tags.data ?? []).length > 0 && (
               <fieldset className="flex max-h-64 flex-col overflow-auto">
-                <legend className="font-medium">{t('guests.filter.tagId')}</legend>
+                <legend className="pb-1 text-sm font-semibold">{t('guests.filter.tagId')}</legend>
                 {(tags.data ?? []).map((tag) => (
                   <CheckboxField
                     key={tag.id}
@@ -324,7 +344,7 @@ export function GuestListPage() {
             )}
             {(relationTypes.data ?? []).length > 0 && (
               <fieldset className="flex max-h-64 flex-col overflow-auto">
-                <legend className="font-medium">{t('guests.filter.relationTypeId')}</legend>
+                <legend className="pb-1 text-sm font-semibold">{t('guests.filter.relationTypeId')}</legend>
                 {(relationTypes.data ?? []).map((type) => (
                   <CheckboxField
                     key={type.id}
@@ -351,9 +371,9 @@ export function GuestListPage() {
         <div
           role="region"
           aria-label={t('guests.bulk.label')}
-          className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-md border border-line-strong bg-surface p-3"
+          className="sticky bottom-4 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas p-2 ps-4 shadow-2"
         >
-          <span className="font-medium">{t('guests.bulk.selected', { count: selected.size })}</span>
+          <span className="me-2 text-sm font-semibold">{t('guests.bulk.selected', { count: selected.size })}</span>
           <Button onPress={() => { setDialog('addTag'); }} className={rowButton}>
             {t('guests.bulk.addTag')}
           </Button>
@@ -378,32 +398,32 @@ export function GuestListPage() {
       {list.isError && list.data === undefined ? (
         <ErrorPanel error={list.error} onRetry={() => void list.refetch()} />
       ) : list.data === undefined ? (
-        <p aria-busy="true" className="text-fg-muted">
-          {t('guests.loading')}
-        </p>
+        <div aria-busy="true" className="flex flex-col gap-3">
+          <p className="text-sm text-fg-muted">{t('guests.loading')}</p>
+          <TableSkeleton rows={6} />
+        </div>
       ) : items.length === 0 ? (
         filtered ? (
-          <div className="flex flex-col items-start gap-2">
-            <p>{t('guests.noMatch')}</p>
+          <EmptyState icon={<SearchIcon />} title={t('guests.noMatch')} action={
             <Button onPress={clearFilters} className={secondaryButton}>
               {t('guests.clearFilters')}
             </Button>
-          </div>
+          } />
         ) : (
-          <p>{permissions.canEdit ? t('guests.empty') : t('guests.emptyReadOnly')}</p>
+          <EmptyState icon={<GuestsIcon />} title={permissions.canEdit ? t('guests.empty') : t('guests.emptyReadOnly')} />
         )
       ) : (
         <>
-          <p className="text-fg-muted" aria-live="polite">
+          <p className="-mb-3 text-sm text-fg-muted" aria-live="polite">
             {t('guests.count', { count: total })}
           </p>
-          <div className={`${cardClass} relative overflow-x-auto`}>
-            <table className="w-full border-collapse text-start [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
+          <div className={tableWrapClass}>
+            <table className={`${tableClass} [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap [&_th[scope=row]]:min-w-[11rem] [&_th[scope=row]]:whitespace-normal`}>
               <caption className="sr-only">{t('guests.tableCaption')}</caption>
               <thead>
-                <tr className="border-b border-line-strong bg-canvas text-start text-sm text-fg-muted">
+                <tr className={tableHeadRowClass}>
                   {permissions.canEdit && (
-                    <th scope="col" className="w-10 p-2 text-start">
+                    <th scope="col" className={`${tableHeadCellClass} w-10`}>
                       <input
                         type="checkbox"
                         className="size-4 accent-accent"
@@ -415,14 +435,14 @@ export function GuestListPage() {
                       />
                     </th>
                   )}
-                  <th scope="col" className="p-2 text-start">{t('guests.col.name')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.household')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.rsvp')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.seating')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.relation')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.ageGroup')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.tags')}</th>
-                  <th scope="col" className="p-2 text-start">{t('guests.col.origin')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.name')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.household')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.rsvp')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.seating')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.relation')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.ageGroup')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.tags')}</th>
+                  <th scope="col" className={tableHeadCellClass}>{t('guests.col.origin')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -434,10 +454,10 @@ export function GuestListPage() {
                   return (
                     <tr
                       key={guest.id}
-                      className={`${startsInvitation ? 'border-t-2 border-t-line-strong' : ''} border-b border-line-subtle ${stale ? 'bg-warning-subtle' : `${band % 2 === 0 ? 'bg-canvas' : 'bg-surface'} hover:bg-app has-checked:bg-selected`}`}
+                      className={`${startsInvitation ? 'border-t border-t-line' : ''} border-b border-line-subtle last:border-b-0 ${stale ? 'bg-warning-subtle' : `${band % 2 === 0 ? 'bg-canvas' : 'bg-surface/60'} hover:bg-surface has-checked:bg-selected`}`}
                     >
                       {permissions.canEdit && (
-                        <td className="p-2">
+                        <td className={tableCellClass}>
                           <input
                             type="checkbox"
                             className="size-4 accent-accent"
@@ -449,11 +469,11 @@ export function GuestListPage() {
                           />
                         </td>
                       )}
-                      <th scope="row" className="p-2 text-start font-medium">
+                      <th scope="row" className={`${tableCellClass} text-start font-medium`}>
                         <span dir="auto">{name}</span>
                         <BroughtBy name={guest.broughtByName} />
                       </th>
-                      <td className="p-2">
+                      <td className={tableCellClass}>
                         {isSolo(guest.householdMemberCount) ? (
                           // The visible text starts the accessible name (2.5.3); the name says whose page opens.
                           <Link
@@ -469,20 +489,20 @@ export function GuestListPage() {
                           </Link>
                         )}
                       </td>
-                      <td className="p-2">
+                      <td className={tableCellClass}>
                         <RsvpBadge status={guest.rsvpStatus} />
                       </td>
-                      <td className="p-2">
+                      <td className={tableCellClass}>
                         <SeatingBadge seating={guest.seating} tableName={guest.tableName} tableNumber={guest.tableNumber} />
                       </td>
-                      <td className="p-2 text-sm">
+                      <td className={`${tableCellClass} text-sm`}>
                         <span dir="auto">{relationText(guest) || '—'}</span>
                       </td>
-                      <td className="p-2">{enumLabel('ageGroup', guest.ageGroup)}</td>
-                      <td className="p-2">
+                      <td className={tableCellClass}>{enumLabel('ageGroup', guest.ageGroup)}</td>
+                      <td className={tableCellClass}>
                         <ul className="flex flex-wrap gap-1" aria-label={t('guests.col.tags')}>
                           {guest.tags.slice(0, TAGS_SHOWN).map((tag) => (
-                            <li key={tag.id} dir="auto" className="rounded-full bg-surface px-2 text-sm">
+                            <li key={tag.id} dir="auto" className={badgeClass.neutral}>
                               {tag.name}
                             </li>
                           ))}
@@ -491,7 +511,7 @@ export function GuestListPage() {
                           )}
                         </ul>
                       </td>
-                      <td className="p-2 text-sm">{enumLabel('origin', guest.origin)}</td>
+                      <td className={`${tableCellClass} text-sm`}>{enumLabel('origin', guest.origin)}</td>
                     </tr>
                   );
                 })}
@@ -499,7 +519,7 @@ export function GuestListPage() {
             </table>
           </div>
           {pageCount > 1 && (
-            <nav aria-label={t('guests.pagination')} className="flex flex-wrap items-center gap-2">
+            <nav aria-label={t('guests.pagination')} className="flex flex-wrap items-center justify-end gap-3 text-sm text-fg-muted">
               <Button isDisabled={pageIndex === 0} onPress={() => { goToPage(pageIndex - 1); }} className={rowButton}>
                 {t('guests.previous')}
               </Button>

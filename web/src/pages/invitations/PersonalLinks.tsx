@@ -62,8 +62,8 @@ export function PersonalLinks({
   };
 
   return (
-    <div className="flex flex-col gap-3 border-t border-line-subtle pt-3">
-      <h3 className="text-lg font-semibold">{t('personalLinks.title')}</h3>
+    <div className="flex flex-col gap-3 border-t border-line-subtle pt-4">
+      <h3 className="font-semibold">{t('personalLinks.title')}</h3>
       {canAct ? (
         <SwitchField
           isSelected={enabled}

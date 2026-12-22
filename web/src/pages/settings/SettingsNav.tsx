@@ -1,6 +1,6 @@
 import { Link, NavLink } from 'react-router';
 import { weddingPath } from '../../api/weddings';
-import { linkClass } from '../../components/buttons';
+import { breadcrumbLinkClass, breadcrumbListClass } from '../../components/BackLink';
 import { useI18n } from '../../i18n/I18nProvider';
 import type { MessageKey } from '../../i18n/locale';
 import { useCurrentWedding } from '../../shell/WeddingContext';
@@ -42,16 +42,18 @@ export function SettingsBreadcrumb({ current }: { current: MessageKey }) {
   const { wedding } = useCurrentWedding();
   return (
     <nav aria-label={t('breadcrumb.label')}>
-      <ol className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+      <ol className={breadcrumbListClass}>
         <li>
-          <Link to={weddingPath(wedding.id, 'settings')} className={linkClass}>
+          <Link to={weddingPath(wedding.id, 'settings')} className={breadcrumbLinkClass}>
             {t('settings.title')}
           </Link>
         </li>
-        <li aria-hidden="true" data-mirror="">
+        <li aria-hidden="true" className="text-line-strong">
           ›
         </li>
-        <li aria-current="page">{t(current)}</li>
+        <li aria-current="page" className="text-fg">
+          {t(current)}
+        </li>
       </ol>
     </nav>
   );
