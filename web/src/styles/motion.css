@@ -1,0 +1,188 @@
+/*
+ * Motion (DESIGN_TOKENS §6, D-117). The rules:
+ * - Only `transform` and `opacity` animate; never `transition: all`.
+ * - Enter and exit use the strong ease-out; exits are faster than entrances; nothing starts from
+ *   `scale(0)`. Popovers grow from their trigger; modals stay centred.
+ * - Transitions, not keyframes, for anything that can be interrupted (React Aria retargets them when
+ *   an overlay is reopened mid-exit). Keyframes only for one-shot page entrances and the skeleton.
+ * - Keyboard-driven and high-frequency actions don't animate: a key press gives no press scale, and
+ *   hover colour changes are instant.
+ * - prefers-reduced-motion keeps the opacity fades and drops every movement (the distance and scale
+ *   tokens become "none" in tokens.css).
+ *
+ * React Aria marks overlays with `data-entering` / `data-exiting` and waits for the running
+ * transitions before unmounting, so these attribute rules animate every overlay without page code.
+ */
+
+@layer components {
+  /* Press feedback: pressable controls opt in with `wf-press` (components/buttons.ts). */
+  .wf-press {
+    transition: transform var(--wf-motion-duration-press) var(--wf-motion-easing-out);
+  }
+
+  .wf-press:is([data-pressed], :active):not(
+      [data-focus-visible],
+      :focus-visible,
+      [data-disabled],
+      :disabled,
+      [aria-disabled='true']
+    ) {
+    transform: scale(var(--wf-motion-press-scale));
+  }
+
+  /*
+   * Popovers (menus, combobox and select lists, popover dialogs). React Aria sets `data-trigger` and
+   * `data-placement` on every popover and `--trigger-anchor-point` to the trigger's position, so the
+   * popover scales out of the control that opened it.
+   */
+  [data-trigger][data-placement] {
+    transform-origin: var(--trigger-anchor-point, top);
+    transition:
+      opacity var(--wf-motion-duration-popover) var(--wf-motion-easing-out),
+      transform var(--wf-motion-duration-popover) var(--wf-motion-easing-out);
+  }
+
+  [data-trigger][data-placement='top'] {
+    transform-origin: var(--trigger-anchor-point, bottom);
+  }
+
+  [data-trigger][data-placement]:is([data-entering], [data-exiting]) {
+    opacity: 0;
+    transform: scale(var(--wf-motion-popover-scale));
+  }
+
+  [data-trigger][data-placement][data-exiting] {
+    transition-duration: var(--wf-motion-duration-exit);
+  }
+
+  /*
+   * Modal dialogs. React Aria's ModalOverlay is the element that carries `--visual-viewport-height`
+   * (an inline custom property it sets itself; checked against react-aria-components 1.23.0, so
+   * re-check it on an upgrade: if it is renamed, modals without `overlayClass` stop animating);
+   * the shell's own overlays also say `wf-overlay`. The backdrop fades; the dialog rises a few pixels
+   * and settles from a slightly smaller scale, centred (a modal has no trigger to grow from).
+   */
+  :is(.wf-overlay, [style*='--visual-viewport-height']) {
+    transition: opacity var(--wf-motion-duration-dialog) var(--wf-motion-easing-out);
+  }
+
+  :is(.wf-overlay, [style*='--visual-viewport-height']):is([data-entering], [data-exiting]) {
+    opacity: 0;
+  }
+
+  :is(.wf-overlay, [style*='--visual-viewport-height'])[data-exiting] {
+    transition-duration: var(--wf-motion-duration-exit);
+  }
+
+  :is(.wf-overlay, [style*='--visual-viewport-height']) > :not(.wf-drawer) {
+    transform-origin: center;
+    transition:
+      opacity var(--wf-motion-duration-dialog) var(--wf-motion-easing-out),
+      transform var(--wf-motion-duration-dialog) var(--wf-motion-easing-out);
+  }
+
+  :is(.wf-overlay, [style*='--visual-viewport-height']) > :not(.wf-drawer):is([data-entering], [data-exiting]) {
+    opacity: 0;
+    transform: translateY(var(--wf-motion-rise)) scale(var(--wf-motion-dialog-scale));
+  }
+
+  :is(.wf-overlay, [style*='--visual-viewport-height']) > :not(.wf-drawer)[data-exiting] {
+    transition-duration: var(--wf-motion-duration-exit);
+  }
+
+  /* The navigation drawer slides in from the start edge with the drawer curve. */
+  .wf-drawer {
+    transition: transform var(--wf-motion-duration-drawer) var(--wf-motion-easing-drawer);
+  }
+
+  .wf-drawer:is([data-entering], [data-exiting]) {
+    transform: translateX(calc(-1 * var(--wf-motion-drawer-offset)));
+  }
+
+  [dir='rtl'] .wf-drawer:is([data-entering], [data-exiting]) {
+    transform: translateX(var(--wf-motion-drawer-offset));
+  }
+
+  .wf-drawer[data-exiting] {
+    transition-duration: var(--wf-motion-duration-base);
+  }
+
+  /*
+   * Toasts enter from the bottom and leave the same way, so they read as one object. Transitions
+   * with @starting-style, so a toast that is closed while still entering reverses from where it is.
+   */
+  .wf-toast {
+    transition:
+      opacity var(--wf-motion-duration-toast) var(--wf-motion-easing-out),
+      transform var(--wf-motion-duration-toast) var(--wf-motion-easing-out);
+  }
+
+  .wf-toast[data-leaving] {
+    opacity: 0;
+    transform: translateY(var(--wf-motion-toast-offset));
+    transition-duration: var(--wf-motion-duration-base);
+  }
+
+  /*
+   * A page's first view: the title, then the content, rise in once when the page mounts (not on a
+   * refetch). `backwards` fill, so no transform lingers to trap fixed-position descendants.
+   */
+  .wf-enter > * {
+    animation: wf-rise var(--wf-motion-duration-dialog) var(--wf-motion-easing-out) backwards;
+  }
+
+  .wf-enter > :nth-child(2) {
+    animation-delay: 40ms;
+  }
+
+  .wf-enter > :nth-child(n + 3) {
+    animation-delay: 70ms;
+  }
+
+  /* Skeleton loading: a slow, quiet pulse; still under reduced motion. */
+  .wf-skeleton {
+    border-radius: var(--wf-radius-md);
+    background-color: var(--wf-color-bg-sunken);
+    animation: wf-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+@starting-style {
+  .wf-toast {
+    opacity: 0;
+    transform: translateY(var(--wf-motion-toast-offset));
+  }
+}
+
+@keyframes wf-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--wf-motion-rise));
+  }
+}
+
+@keyframes wf-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The drawer fades instead of sliding. */
+  .wf-drawer {
+    transition: opacity var(--wf-motion-duration-base) var(--wf-motion-easing-out);
+  }
+
+  .wf-drawer:is([data-entering], [data-exiting]) {
+    opacity: 0;
+  }
+
+  .wf-skeleton {
+    animation: none;
+  }
+}
+
+/* The motion-off hook (tokens.css) also skips the staggered page entrance and the pulse. */
+:root[data-motion='off'] :is(.wf-enter > *, .wf-skeleton) {
+  animation: none;
+}

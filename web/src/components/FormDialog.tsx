@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Button, Dialog, Form, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { useI18n } from '../i18n/I18nProvider';
 import { dangerButton, primaryButton, secondaryButton } from './buttons';
+import { modalClass, overlayClass } from './surfaces';
 
 /**
  * A modal with a small form (bulk tag, move; ACCESSIBILITY_AND_I18N §2.5): a labelled `dialog`,
@@ -38,9 +39,9 @@ export function FormDialog({
       onOpenChange={onOpenChange}
       isDismissable={!pending}
       isKeyboardDismissDisabled={pending}
-      className="fixed inset-0 z-(--wf-z-dialog) flex items-center justify-center bg-sunken/80 p-4"
+      className={overlayClass}
     >
-      <Modal className={`max-h-[90vh] w-full overflow-auto rounded-lg bg-canvas p-6 shadow-3 ${wide ? 'max-w-content' : 'max-w-narrow'}`}>
+      <Modal className={`${modalClass} ${wide ? 'max-w-content' : 'max-w-narrow'}`}>
         <Dialog className="outline-none">
           <Form
             validationBehavior="aria"
@@ -50,16 +51,16 @@ export function FormDialog({
               onSubmit();
             }}
           >
-            <Heading slot="title" className="text-xl font-semibold">
+            <Heading slot="title" className="text-xl font-semibold tracking-tight text-balance">
               {title}
             </Heading>
             <div className="flex flex-col gap-3">{children}</div>
             {error !== undefined && (
-              <p role="alert" className="text-danger-fg">
+              <p role="alert" className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">
                 {error}
               </p>
             )}
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <Button slot="close" isDisabled={pending} className={secondaryButton}>
                 {t('dialog.cancel')}
               </Button>
