@@ -5,9 +5,12 @@
 # Headers follow API.md §A12/§A13. The CSP is web/csp.ts's productionCsp() with the Keycloak origin
 # added to form-action (sign-out is a form POST whose redirect goes to Keycloak's end-session
 # endpoint, and Chrome applies form-action to that redirect). web/src/test/cspCaddy.test.ts fails if
-# the two drift. Not set here because the local site is plain HTTP: HSTS and
-# `upgrade-insecure-requests` (both belong to the demo's TLS site, Phase 10). Browsers treat
+# the two drift. `upgrade-insecure-requests` is left out because the local site is plain HTTP (it
+# belongs to the demo's TLS site, Phase 10). HSTS is sent on every response, SPA and BFF alike,
+# so the TLS site inherits it: browsers ignore it over plain HTTP (RFC 6797 §8.1), so it changes
+# nothing locally. No `preload` until the domain is final (Q-01). Browsers treat
 # http://localhost as a secure context, so the BFF's __Host- Secure cookies still work.
+# web/src/test/cspCaddy.test.ts also pins the other headers below.
 #
 # Environment: WF_KEYCLOAK_ORIGIN, the Keycloak origin the browser uses (compose.yaml sets it).
 
@@ -17,7 +20,12 @@
 	persist_config off
 }
 
+(hsts) {
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+}
+
 (spa_headers) {
+	import hsts
 	header {
 		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o=' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' {$WF_KEYCLOAK_ORIGIN}"
 		Referrer-Policy "no-referrer"
@@ -37,6 +45,12 @@
 	# from the real peer; the app trusts them only from this container's fixed address.
 	@bff path /api/* /oauth2/* /login /login/* /logout /logout/*
 	handle @bff {
+		import hsts
+		header -Server
+		# API.md §A9: an internet client must not choose the trace ids that land in logs and audit
+		# rows (the app generates its own and ignores these, this is the outer guard).
+		request_header -traceparent
+		request_header -tracestate
 		# ADR-006 / API.md §A4: coarse limit; the app enforces the exact ones (256 KB JSON, 1 MB CSV).
 		request_body {
 			max_size 2MB

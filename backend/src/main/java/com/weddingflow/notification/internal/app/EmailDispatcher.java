@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 import com.weddingflow.notification.EmailAddresses;
 import com.weddingflow.notification.EmailCancelled;
 import com.weddingflow.notification.EmailContentProvider;
@@ -94,11 +96,22 @@ import com.weddingflow.shared.WeddingId;
  *
  * <p>Logs carry ids, kinds and codes only: never the recipient, subject or body (THREAT_MODEL,
  * HLD §9.1).
+ *
+ * <p><b>Metrics</b> (OPERATIONS §7.3): every recorded outcome counts once in
+ * {@value #OUTCOMES}{@code {kind, outcome, reason}}: {@code outcome} is {@code sent}, {@code retry}
+ * (a transient failure with attempts left), {@code failed} (permanent, including the reaper's) or
+ * {@code cancelled} (at render); {@code reason} is the closed {@link EmailFailureCode} of a
+ * {@code failed} outcome and {@code none} otherwise. A lost claim records nothing and counts
+ * nothing. The count is taken inside the recording transaction, so a commit failure after it
+ * over-counts by one (accepted for a metric).
  */
 @Service
 public class EmailDispatcher {
 
     private static final Logger log = LoggerFactory.getLogger(EmailDispatcher.class);
+
+    /** Recorded email outcomes (OPERATIONS §7.3). */
+    static final String OUTCOMES = "weddingflow.email.outcomes";
 
     private final EmailQueueRepository repository;
     private final Map<EmailKind, EmailContentProvider> providers;
@@ -108,6 +121,7 @@ public class EmailDispatcher {
     private final ApplicationEventPublisher events;
     private final Clock clock;
     private final NotificationProperties properties;
+    private final MeterRegistry meters;
     private final ReentrantLock running = new ReentrantLock();
     private long lastSendNanos;
     /** Until when passes are skipped after rejected credentials; {@code null} when not paused. */
@@ -116,7 +130,7 @@ public class EmailDispatcher {
     EmailDispatcher(EmailQueueRepository repository, List<EmailContentProvider> providers,
                     Optional<EmailTransport> transport, TenantContext tenantContext,
                     PlatformTransactionManager transactionManager, ApplicationEventPublisher events, Clock clock,
-                    NotificationProperties properties) {
+                    NotificationProperties properties, MeterRegistry meters) {
         this.repository = repository;
         this.providers = byKind(providers);
         this.transport = transport;
@@ -125,6 +139,7 @@ public class EmailDispatcher {
         this.events = events;
         this.clock = clock;
         this.properties = properties;
+        this.meters = meters;
         if (transport.isEmpty()) {
             log.warn("No EmailTransport is configured: queued emails stay PENDING until one is");
         }
@@ -236,6 +251,7 @@ public class EmailDispatcher {
         transactions.executeWithoutResult(status -> {
             for (ReapedEmail reaped : repository.reapDead()) {
                 log.warn("email {} failed: MAX_ATTEMPTS (reaped)", reaped.id());
+                count(reaped.kind(), "failed", EmailFailureCode.MAX_ATTEMPTS.name());
                 events.publishEvent(new EmailFailed(WeddingId.of(reaped.weddingId()), EmailMessageId.of(reaped.id()),
                         reaped.kind(), reaped.contentRef(), reaped.requestRef(), true,
                         Optional.of(EmailFailureCode.MAX_ATTEMPTS), clock.instant()));
@@ -302,6 +318,7 @@ public class EmailDispatcher {
                             events.publishEvent(new EmailCancelled(WeddingId.of(email.weddingId()),
                                     EmailMessageId.of(email.id()), ref.kind(), ref.contentRef(), ref.requestRef(),
                                     clock.instant()));
+                            count(ref.kind(), "cancelled", "none");
                         });
                 log.info("email {} cancelled at render: {}", email.id(), cancel.reasonCode());
                 yield new Prepared.Done();
@@ -340,6 +357,7 @@ public class EmailDispatcher {
                                     EmailMessageId.of(claimed.id()), ref.kind(), ref.contentRef(), ref.requestRef(),
                                     accepted.providerMessageId(), clock.instant()));
                             log.info("email {} sent (attempt {})", claimed.id(), claimed.attempt());
+                            count(ref.kind(), "sent", "none");
                         }, () -> lost(claimed));
                 case SendResult.Failed failed -> recordFailure(claimed, failed);
                 case SendResult.CredentialsRejected rejected ->
@@ -374,7 +392,13 @@ public class EmailDispatcher {
                     ref.kind(), ref.contentRef(), ref.requestRef(), permanent, closedCode, clock.instant()));
             log.info("email {} attempt {} failed: {} ({})", claimed.id(), claimed.attempt(), failed.code(),
                     closedCode.map(code -> "permanent, " + code).orElse("will retry"));
+            count(ref.kind(), permanent ? "failed" : "retry", closedCode.map(Enum::name).orElse("none"));
         }, () -> lost(claimed));
+    }
+
+    /** Low-cardinality tags only: the kind, the outcome and a closed code (never ids or addresses). */
+    private void count(EmailKind kind, String outcome, String reason) {
+        meters.counter(OUTCOMES, "kind", kind.name(), "outcome", outcome, "reason", reason).increment();
     }
 
     private static void lost(ClaimedEmail claimed) {

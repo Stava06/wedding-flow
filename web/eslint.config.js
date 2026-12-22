@@ -19,7 +19,7 @@ export default tseslint.config(
       parserOptions: {
         projectService: {
           // csp.ts is linted through tsconfig.json: src/test/cspDoc.test.ts imports it.
-          allowDefaultProject: ['vite.config.ts', 'orval.config.ts'],
+          allowDefaultProject: ['vite.config.ts', 'orval.config.ts', 'scripts/seed-demo.ts'],
         },
         tsconfigRootDir: import.meta.dirname,
       },

@@ -106,10 +106,12 @@ server:
         same-site: lax
         path: /
 
-# Actuator on a separate management port (D-65): health only, for Compose, Caddy and deploy
-# checks; never on the application port (the BFF chain denies /actuator/** there). Status only:
-# no details, no components, no discovery page, every other endpoint off. The management
-# server's filter chain is identity's ManagementSecurityConfiguration. ManagementPortIT pins it.
+# Actuator on a separate management port (D-65): health for Compose, Caddy and deploy checks, and
+# the metrics endpoint for the operator (OPERATIONS §7.3); never on the application port (the BFF
+# chain denies /actuator/** there). Health is status only: no details, no components; no
+# discovery page; every other endpoint off. The management port is never published (Dockerfile,
+# compose.yaml) and binds 127.0.0.1 locally. The management server's filter chain is identity's
+# ManagementSecurityConfiguration. ManagementPortIT pins it.
 management:
   server:
     port: ${WF_MANAGEMENT_PORT:8081}
@@ -118,10 +120,12 @@ management:
       default: none                     # every endpoint off unless listed below
     web:
       exposure:
-        include: health
+        include: health,metrics
       discovery:
         enabled: false                  # no /actuator links page
   endpoint:
+    metrics:
+      access: read-only                 # /actuator/metrics and /actuator/metrics/{name}; tags are low-cardinality
     health:
       access: read-only
       show-details: never
@@ -141,6 +145,15 @@ management:
   health:
     mail:
       enabled: false                    # don't connect to the SMTP provider on every probe
+
+# Logs (OPERATIONS §7.1). Human-readable on the console by default (local development); the
+# container image switches the console to ECS JSON (Dockerfile: LOGGING_STRUCTURED_FORMAT_CONSOLE).
+# Both carry the request's trace id and the bound wedding id from the MDC (platform TraceIdFilter,
+# TenantHolder): ids only, never names, emails, tokens or payloads. LoggingConfigurationTest fails
+# if a config file turns on request, header, SQL-parameter or SDK payload logging.
+logging:
+  pattern:
+    correlation: "[%X{traceId:-} %X{weddingId:-}] "
 
 # Code-first OpenAPI (D-12, API.md §C1). The document is served only where a profile enables it
 # (local, test: contract generation); off by default, so the demo never exposes it. Keys are

@@ -34,6 +34,8 @@ import org.testcontainers.utility.DockerImageName;
 
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import com.weddingflow.notification.EmailDispatched;
 import com.weddingflow.notification.EmailFailed;
 import com.weddingflow.notification.EmailKind;
@@ -186,7 +188,7 @@ class SmtpMailpitIT extends AbstractPostgresIT {
         NotificationProperties properties = new NotificationProperties(FROM, 20, Duration.ofMinutes(2), 100,
                 Duration.ZERO, Duration.ofSeconds(5), Duration.ofMinutes(5));
         return new EmailDispatcher(repository, List.of(provider), Optional.of(new SmtpTransport(sender)), tenantContext,
-                transactionManager, events::add, clock, properties);
+                transactionManager, events::add, clock, properties, new SimpleMeterRegistry());
     }
 
     private void enqueue(EmailRequest request) {

@@ -32,6 +32,8 @@ import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import com.weddingflow.notification.EmailCancelled;
 import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.EmailDispatched;
@@ -82,6 +84,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
 
     private final RecordingTransport transport = new RecordingTransport();
     private final List<Object> events = new CopyOnWriteArrayList<>();
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private StubContentProvider provider;
     private TransactionTemplate transactions;
 
@@ -234,6 +237,10 @@ class EmailWorkerIT extends AbstractPostgresIT {
                 .isEqualTo("SENT 2 -");
         assertThat(attempts(messageId)).containsExactly("1 TRANSIENT_FAILURE SMTP_CONNECT", "2 SENT null");
         assertThat(events).hasSize(2).last().isInstanceOf(EmailDispatched.class);
+        // OPERATIONS §7.3: one retry, then one send; no detailed SMTP code in the tags.
+        assertThat(outcomes("INVITATION", "retry", "none")).isEqualTo(1.0);
+        assertThat(outcomes("INVITATION", "sent", "none")).isEqualTo(1.0);
+        assertThat(meters.get(EmailDispatcher.OUTCOMES).meters()).hasSize(2);
     }
 
     @Test
@@ -254,6 +261,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
             assertThat(e.permanent()).isTrue();
             assertThat(e.reasonCode()).contains(EmailFailureCode.INVALID_RECIPIENT);
         });
+        assertThat(outcomes("INVITATION", "failed", "INVALID_RECIPIENT")).isEqualTo(1.0);
     }
 
     @Test
@@ -331,7 +339,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
         };
         EmailDispatcher worker = new EmailDispatcher(repository, List.of(invitationsOnly),
                 Optional.<EmailTransport>of(transport), tenantContext, transactionManager, events::add, clock,
-                properties(20, 100));
+                properties(20, 100), meters);
 
         assertThat(worker.dispatchDue()).isEqualTo(1);
 
@@ -545,7 +553,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
         Duration pause = Duration.ofMinutes(5);
         MutableClock time = new MutableClock(clock.instant());
         EmailDispatcher worker = new EmailDispatcher(repository, List.of(provider), Optional.<EmailTransport>of(transport),
-                tenantContext, transactionManager, events::add, time, properties(20, 100, pause));
+                tenantContext, transactionManager, events::add, time, properties(20, 100, pause), meters);
 
         assertThat(worker.dispatchDue()).isEqualTo(3);
 
@@ -646,6 +654,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
             assertThat(e.reasonCode()).contains(EmailFailureCode.MAX_ATTEMPTS);
         });
         assertThat(transport.sent()).isEmpty();
+        assertThat(outcomes("INVITATION", "failed", "MAX_ATTEMPTS")).isEqualTo(1.0);
     }
 
     @Test
@@ -698,7 +707,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
         UUID ref = UUID.randomUUID();
         enqueue(keyed(wedding, ref, "inv:" + ref));
         EmailDispatcher worker = new EmailDispatcher(repository, List.of(provider), Optional.empty(), tenantContext,
-                transactionManager, events::add, clock, properties(20, 100));
+                transactionManager, events::add, clock, properties(20, 100), meters);
 
         assertThat(worker.dispatchDue()).isZero();
         assertThat(column("status || ' ' || attempts", ref)).isEqualTo("PENDING 0");
@@ -725,7 +734,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
         EmailContentProvider second = new StubContentProvider(tenantContext);
         assertThatThrownBy(() -> new EmailDispatcher(repository, List.of(provider, second),
                 Optional.<EmailTransport>of(transport), tenantContext, transactionManager, events::add, clock,
-                properties(20, 100)))
+                properties(20, 100), meters))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("more than one EmailContentProvider");
     }
@@ -777,6 +786,11 @@ class EmailWorkerIT extends AbstractPostgresIT {
         return tenantContext.callAs(wedding, () -> transactions.execute(status -> work.get()));
     }
 
+    private double outcomes(String kind, String outcome, String reason) {
+        return meters.get(EmailDispatcher.OUTCOMES).tag("kind", kind).tag("outcome", outcome).tag("reason", reason)
+                .counter().count();
+    }
+
     private static NotificationProperties properties(int batchSize, int dailyQuota) {
         return properties(batchSize, dailyQuota, Duration.ofMinutes(5));
     }
@@ -792,7 +806,7 @@ class EmailWorkerIT extends AbstractPostgresIT {
 
     private EmailDispatcher dispatcher(NotificationProperties properties) {
         return new EmailDispatcher(repository, List.of(provider), Optional.of(transport), tenantContext,
-                transactionManager, events::add, clock, properties);
+                transactionManager, events::add, clock, properties, meters);
     }
 
     private static String column(String expression, UUID contentRef) throws SQLException {

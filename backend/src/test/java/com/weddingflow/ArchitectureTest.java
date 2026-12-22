@@ -42,6 +42,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Controller;
 import org.springframework.resilience.annotation.Retryable;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.filter.AbstractRequestLoggingFilter;
 
 import com.weddingflow.shared.AccessIntent;
 
@@ -201,6 +202,17 @@ class ArchitectureTest {
             .should().bePublic()
             .andShould().beAnnotatedWith(Transactional.class)
             .andShould().beDeclaredInClassesThat().resideInAPackage("..internal..app..");
+
+    /**
+     * HLD §9.1, TM-I2, TM-I10 (OPERATIONS §7.2): no request-logging filter. Spring's
+     * {@code CommonsRequestLoggingFilter} and its siblings can log headers ({@code Authorization:
+     * Invitation <token>}, {@code Cookie}), query strings and bodies (names, notes, AI
+     * instructions). The trace id filter is the only per-request logging hook.
+     */
+    @ArchTest
+    static final ArchRule no_request_logging_filters = noClasses()
+            .should().beAssignableTo(AbstractRequestLoggingFilter.class)
+            .orShould().dependOnClassesThat().areAssignableTo(AbstractRequestLoggingFilter.class);
 
     /** R14 (HLD §9.1): token holders override {@code toString}, so a log line never prints a token. */
     @ArchTest

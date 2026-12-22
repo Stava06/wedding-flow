@@ -22,6 +22,7 @@ import com.weddingflow.platform.ratelimit.ClientAddress;
 import com.weddingflow.platform.ratelimit.RateLimit;
 import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.ratelimit.TokenBuckets.Decision;
+import com.weddingflow.platform.web.BoundedBodyRequest;
 import com.weddingflow.platform.web.ProblemResponseWriter;
 import com.weddingflow.shared.ProblemType;
 
