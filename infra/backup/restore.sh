@@ -149,7 +149,7 @@ if $swap; then
   done
   if [[ "$sessions" != 0 ]]; then
     allow_target
-    die "$target still has $sessions sessions after 10 s; stop the app and retry. $restore_db is checked and kept.$untouched"
+    die "$target still has $sessions sessions after 10 s; stop the app and retry. $restore_db is checked and kept (the next --force replaces it).$untouched"
   fi
   if ! pg_psql postgres >/dev/null <<SQL
 BEGIN;
@@ -159,7 +159,7 @@ COMMIT;
 SQL
   then
     allow_target
-    die "renaming failed; $restore_db is checked and kept.$untouched"
+    die "renaming failed; $restore_db is checked and kept (the next --force replaces it).$untouched"
   fi
   pg_psql postgres -c "ALTER DATABASE $previous WITH ALLOW_CONNECTIONS true" >/dev/null
   log "swapped in: $target is the restored copy; the old database is $previous"
