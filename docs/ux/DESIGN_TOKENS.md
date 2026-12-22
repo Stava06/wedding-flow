@@ -206,7 +206,7 @@ Dark mode leans on a 1 px light ring instead of shadows, which barely show on da
 | `motion.easing.drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | The drawer (Tailwind `ease-drawer`) |
 | `motion.press-scale` · `popover-scale` · `dialog-scale` · `rise` · `toast-offset` · `drawer-offset` | 0.97 · 0.95 · 0.96 · 8 px · 100 % · 100 % | How far things move; reduced motion sets them to "no movement" |
 
-**Reduced motion** (`prefers-reduced-motion: reduce`) means fewer and gentler, not none: every movement and scale token becomes "none" (`1` or `0px`), so overlays, toasts and the page entrance only **fade**; the drawer fades instead of sliding; the skeleton stops pulsing; the seating snap-back is instant (`motion.duration.slow` 0.01 ms) plus the text announcement; spinners become a static "Loading…" label. No parallax, no auto-playing animation, nothing flashes (2.3.1).
+**Reduced motion** (`prefers-reduced-motion: reduce`) means fewer and gentler, not none: every movement and scale token becomes "none" (`1` or `0px`), so overlays, toasts and the page entrance only **fade**; the drawer fades instead of sliding; the skeleton stops pulsing; the seating snap-back is instant (`motion.duration.slow` 0 ms) plus the text announcement; spinners become a static "Loading…" label. No parallax, no auto-playing animation, nothing flashes (2.3.1).
 
 **Motion off** (`<html data-motion="off">`) sets every duration to zero. It is an automation hook: the E2E fixtures set it so assertions and axe never meet a half-faded overlay.
 
@@ -263,6 +263,22 @@ Tokens live in one source file, `web/src/styles/tokens.css` (Phase 7), as custom
 - **Tailwind (in the HLD stack):** the Tailwind theme is configured to reference the variables (`colors: { canvas: 'var(--wf-color-bg-canvas)' … }`, `spacing` from `--wf-space-*`), and its default palette is removed, so a class like `bg-red-500` doesn't exist. Tailwind's output is a static stylesheet, which fits `style-src 'self'` (API.md §A12).
 - **Seating canvas positions** are set through React's `style` prop (CSSOM, allowed by the CSP, API.md §A12 note); colors there still come from variables.
 - **Emails** (rendered by the backend, HLD §6.3) can't use custom properties reliably in mail clients; the email templates inline the **light** values of the same tokens at build time.
+
+### 9.1 Using the tokens in the web code (D-117)
+The token-to-Tailwind table is in `web/README.md` ("Design tokens and Tailwind"); these are the classes and files the design foundation added:
+
+| Token | Tailwind / file |
+|---|---|
+| `color.bg.app` | `bg-app` (the page; `bg-canvas` is for cards, inputs and overlays) |
+| `color.border.default`, `color.backdrop` | `border-line` (buttons, chips), `bg-backdrop` (behind modals and the drawer) |
+| `font.family.display`, `font.tracking.tight` | `font-display` (page titles), `tracking-tight` |
+| `size.measure` | `max-w-measure` (68ch prose) |
+| `motion.easing.*` | `ease-out`, `ease-in-out`, `ease-drawer`; durations as `duration-(--wf-motion-duration-popover)` etc. |
+
+- **Fonts:** Rubik and Frank Ruhl Libre are woff2 files in `web/src/styles/fonts/` (SIL OFL 1.1, licences next to them), declared in `web/src/styles/fonts.css` and split by script with `unicode-range`. No npm package and no third-party origin.
+- **Shared styles:** use `web/src/components/buttons.ts` (primary, secondary, danger, ghost, icon, row, links, segmented) and `web/src/components/surfaces.ts` (overlay, modal, popover, menu item and check mark, card, panel, badge tones, chip, tabs) instead of new class strings, plus the `EmptyState` and `Skeleton` components. `Page` takes an optional `description` and `actions` for the page header.
+- **Motion (`web/src/styles/motion.css`):** only `transform` and `opacity` animate. React Aria overlays (menus, popovers, combobox lists, modals) animate through their `data-entering` / `data-exiting` attributes, so a page needs no code for it. A modal overlay of your own should use `overlayClass`; a side panel should carry `wf-drawer`. Press feedback is the `wf-press` class, already in the button styles. Never add `transition: all`, and never animate a keyboard-driven action.
+- **Tests:** the E2E fixtures set `<html data-motion="off">`, which zeroes every duration, so assertions and axe never meet a half-faded overlay. `web/src/styles/tokens.test.ts` recomputes every contrast pair in §1.3; add a pair there when a new text or control colour meets a new background.
 
 ---
 

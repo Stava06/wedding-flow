@@ -73,7 +73,7 @@ _Last updated: 2026-12-22_
 ## In progress
 - **PR #100, the AI suggestion adds, removes and enlarges tables** (D-115; backend, contract and docs, no migration: V19 stays free). Review READY TO MERGE on head `bba72c5`; waiting for the owner's merge decision. Its web UI comes next.
 - **A cleanup PR of the non-blocking review notes** from the recent PRs (in progress).
-- **Visual design, PR 1 of 2: the design foundation** (D-117, `feat/design-foundation`): tokens (palette, type, radius, elevation, motion), self-hosted Rubik and Frank Ruhl Libre, the shared components and the app shell. PR 2 (page polish) waits for the open guest-relations and AI follow-up PRs. Visual polish was deferred earlier ("design will be later. now functionallity"); the owner asked for it on 2026-12-22. The Hebrew proofread is deferred too ("the hebrew isnt good enough, but I rather focus on english and do it later"); Hebrew stays visible ("Keep Hebrew visible").
+- Visual design polish is deferred by the owner ("design will be later. now functionallity"). The Hebrew proofread is deferred too ("the hebrew isnt good enough, but I rather focus on english and do it later"); Hebrew stays visible ("Keep Hebrew visible").
 
 ## Waiting on
 - Accepted residual risk (D-47, accepted with Q-A7's option; THREAT_MODEL §9): a read-only wedding can end with no `OWNER` and stays until retention or the workspace owner's account deletion.

@@ -238,7 +238,7 @@
     --wf-motion-rise: 0px;
     --wf-motion-toast-offset: 0px;
     --wf-motion-drawer-offset: 0px;
-    --wf-motion-duration-slow: 0.01ms;
+    --wf-motion-duration-slow: 0ms;
   }
 }
 

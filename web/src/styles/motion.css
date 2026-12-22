@@ -56,7 +56,9 @@
   }
 
   /*
-   * Modal dialogs. React Aria's ModalOverlay is the element that carries `--visual-viewport-height`;
+   * Modal dialogs. React Aria's ModalOverlay is the element that carries `--visual-viewport-height`
+   * (an inline custom property it sets itself; checked against react-aria-components 1.23.0, so
+   * re-check it on an upgrade: if it is renamed, modals without `overlayClass` stop animating);
    * the shell's own overlays also say `wf-overlay`. The backdrop fades; the dialog rises a few pixels
    * and settles from a slightly smaller scale, centred (a modal has no trigger to grow from).
    */
@@ -119,7 +121,6 @@
     opacity: 0;
     transform: translateY(var(--wf-motion-toast-offset));
     transition-duration: var(--wf-motion-duration-base);
-    pointer-events: none;
   }
 
   /*
