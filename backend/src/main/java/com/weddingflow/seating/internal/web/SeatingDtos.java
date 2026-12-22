@@ -12,6 +12,7 @@ import com.weddingflow.guest.GuestSide;
 import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
 import com.weddingflow.seating.internal.app.GroupSeatingService.GroupResult;
+import com.weddingflow.seating.internal.app.HouseholdSeatingService.HouseholdSeatingResult;
 import com.weddingflow.seating.internal.app.RsvpStatus;
 import com.weddingflow.seating.internal.app.SeatingPlanService.AttentionView;
 import com.weddingflow.seating.internal.app.SeatingPlanService.GuestView;
@@ -450,6 +451,53 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "The destination table") UUID tableId,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "The table the client saw the guest at; else 409 seat-changed") UUID fromTableId) {
+    }
+
+    // ---- D-123: a household moves as one ----------------------------------------------------------
+
+    @Schema(name = "HouseholdSeatMember", description = "A member to move, and the table the client saw it at")
+    record HouseholdSeatMember(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "The member's table as the client saw it; null: unseated. Else 409 seat-changed")
+            UUID fromTableId) {
+    }
+
+    @Schema(name = "SeatHouseholdRequest")
+    record SeatHouseholdRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The destination table") UUID tableId,
+            @Schema(description = "Move only these members (\"Move only some…\", and the undo). Omitted: every "
+                    + "attending member of the household; waiting and declined members stay where they are")
+            List<HouseholdSeatMember> guests) {
+    }
+
+    @Schema(name = "HouseholdSeatMove")
+    record HouseholdSeatMove(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "Where the guest sat before; null: was unseated") UUID fromTableId) {
+    }
+
+    @Schema(name = "SeatHouseholdResponse")
+    record SeatHouseholdResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Everyone who moved, the household's infants who followed included (D-111). "
+                            + "Empty when everyone was already at the table")
+            List<HouseholdSeatMove> moved,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Members left where they are because their answer isn't attending (D-100)")
+            int skippedNotAttending,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "Infants left where they are because no one from their household sits at the "
+                            + "table (D-111)")
+            int skippedInfantsWithoutFamily) {
+
+        static SeatHouseholdResponse of(HouseholdSeatingResult result) {
+            return new SeatHouseholdResponse(result.tableId(),
+                    result.moved().stream().map(m -> new HouseholdSeatMove(m.guestId(), m.fromTable())).toList(),
+                    result.skippedNotAttending(), result.skippedInfantsWithoutFamily());
+        }
     }
 
     // ---- D-110: resets and their undo ------------------------------------------------------------
