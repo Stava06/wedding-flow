@@ -94,6 +94,15 @@ test('the phone menu opens, says its state, keeps Tab out of the page behind it,
   await expect(toggle).toBeFocused();
   await expect(page.locator('main')).toHaveJSProperty('inert', false);
 
+  // Widening the window past the phone layout closes an open menu, so nothing stays inert.
+  await toggle.click();
+  await expect(page.locator('main')).toHaveJSProperty('inert', true);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect(page.locator('main')).toHaveJSProperty('inert', false);
+  await expect(page.locator('footer')).toHaveJSProperty('inert', false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
   await toggle.click();
   await sheet.getByRole('link', { name: 'Seating' }).click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');

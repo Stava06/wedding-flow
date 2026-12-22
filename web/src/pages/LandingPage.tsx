@@ -38,6 +38,7 @@ import { Collage } from '../landing/Collage';
 import { useDocumentMarks } from '../landing/kit';
 import { Marquee } from '../landing/Marquee';
 import { useAnnounce } from '../shell/LiveRegions';
+import { useMediaQuery } from '../shell/useMediaQuery';
 import { useIsInitialLocation } from '../shell/navigation';
 import { RingsMark } from '../shell/icons';
 import { MAIN_ID, SkipLink } from '../shell/SkipLink';
@@ -443,6 +444,10 @@ function collageSets(shots: Shots, t: ReturnType<typeof useI18n>['t']) {
 function LandingNav() {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  // At 1024px and up the toggle and the sheet are hidden (landing.css): a menu left open by a
+  // rotation or a wider window closes, so the page behind it isn't left inert.
+  const wide = useMediaQuery('(min-width: 1024px)', false);
+  if (open && wide) setOpen(false);
   const header = useRef<HTMLElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
