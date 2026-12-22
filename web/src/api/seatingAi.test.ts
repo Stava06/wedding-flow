@@ -7,7 +7,7 @@ function table(id: string, number: number, extra: Partial<SeatingTable> = {}): S
 }
 
 function guest(guestId: string, householdId: string, extra: Partial<SeatingGuest> = {}): SeatingGuest {
-  return { guestId, firstName: guestId, lastName: null, householdId, householdName: `House ${householdId}`, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], broughtByGuestId: null, broughtByName: null, ...extra };
+  return { guestId, firstName: guestId, lastName: null, householdId, householdName: `House ${householdId}`, ageGroup: 'ADULT', needsSeat: true, rsvpStatus: 'ATTENDING', tableId: null, tableNumber: null, tags: [], broughtByGuestId: null, broughtByName: null, side: null, relation: null, relationType: null, ...extra };
 }
 
 const seat = (guestId: string, tableId: string, needsAttention = false) => ({ guestId, tableId, tableNumber: 1, takesSeat: true, needsAttention, attentionReason: null, attentionSince: null });

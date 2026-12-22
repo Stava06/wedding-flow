@@ -9,6 +9,7 @@ import { badgeClass } from '../../components/surfaces';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ClockIcon, MoreIcon } from '../../shell/icons';
 import { GuestChip, menuHeader, menuItem, nameClass, popover, useTableChoice } from './GuestChip';
+import { GroupDot, useRelationColours } from './relationColours';
 import { usePollingPause, useSeating } from './seatingContext';
 import { useGuestDrop } from './useGuestDrop';
 
@@ -117,20 +118,26 @@ function WaitingGuest({ guest, solo = false }: { guest: SeatingGuest; solo?: boo
   const { t } = useI18n();
   const { canEdit, guestName } = useSeating();
   const name = guestName(guest);
+  const colours = useRelationColours();
+  const group = colours?.groupOf(guest);
   // The clock takes the grip's column, so the name lines up with the draggable rows above it.
   const iconColumn = canEdit && !solo;
   return (
     <span
       className={`flex min-h-target-row w-full min-w-0 items-center gap-2 text-sm text-fg-muted pointer-coarse:min-h-target ${iconColumn ? 'px-1' : 'px-2'}`}
+      data-group-colour={group?.colour}
+      data-relation-state={colours?.guestState(guest)}
     >
       {iconColumn && (
         <span className="flex w-6 shrink-0 justify-center">
           <ClockIcon />
         </span>
       )}
-      <span dir="auto" className={nameClass}>
+      {group !== undefined && <GroupDot group={group} />}
+      <span dir="auto" className={nameClass} data-guest-name>
         <bdi>{name}</bdi>
       </span>
+      {group !== undefined && colours !== null && <span className="sr-only">, {colours.label(group)}</span>}
       <span className="sr-only"> · </span>
       <span className={`${badgeClass.neutral} shrink-0`}>{t('seating.chip.waiting')}</span>
     </span>

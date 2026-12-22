@@ -1,0 +1,97 @@
+/*
+ * Relation colours on the seating page (D-121, DESIGN_TOKENS §1.6, UX.md §6.10). An element with
+ * `data-group-colour="1…10"` (or "0" for "Not set") gets its group's hue as `--wf-group`; the
+ * classes and states below read it. Never colour alone: the legend names every group, a highlighted
+ * guest's row also gets a ring and a heavier name, a highlighted table a ring and a count.
+ *
+ * Unlayered on purpose, so a state wins over the Tailwind utilities it adjusts (a card's border).
+ * The highlight is a frequent toggle, so it changes at once (motion.css: colours don't animate).
+ */
+
+[data-group-colour="1"] {
+  --wf-group: var(--wf-color-group-1);
+}
+[data-group-colour="2"] {
+  --wf-group: var(--wf-color-group-2);
+}
+[data-group-colour="3"] {
+  --wf-group: var(--wf-color-group-3);
+}
+[data-group-colour="4"] {
+  --wf-group: var(--wf-color-group-4);
+}
+[data-group-colour="5"] {
+  --wf-group: var(--wf-color-group-5);
+}
+[data-group-colour="6"] {
+  --wf-group: var(--wf-color-group-6);
+}
+[data-group-colour="7"] {
+  --wf-group: var(--wf-color-group-7);
+}
+[data-group-colour="8"] {
+  --wf-group: var(--wf-color-group-8);
+}
+[data-group-colour="9"] {
+  --wf-group: var(--wf-color-group-9);
+}
+[data-group-colour="10"] {
+  --wf-group: var(--wf-color-group-10);
+}
+[data-group-colour="0"] {
+  --wf-group: var(--wf-color-group-none);
+}
+
+/* The group dot: 8 px, calm; "Not set" is a ring, so it differs by shape as well as hue. */
+.wf-group-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: var(--wf-radius-full);
+  background-color: var(--wf-group);
+}
+
+.wf-group-dot[data-group-colour="0"] {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--wf-group);
+}
+
+/* A guest of a highlighted group: a tint and a ring in the group's hue, and a heavier name. */
+[data-relation-state="hit"] {
+  border-radius: var(--wf-radius-sm);
+  background-color: color-mix(in srgb, var(--wf-group) 14%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--wf-group);
+}
+
+[data-relation-state="hit"] [data-guest-name] {
+  font-weight: var(--wf-font-weight-semibold);
+}
+
+/* Everyone else steps back: the secondary text colour, which still meets 4.5:1 (opacity wouldn't). */
+[data-relation-state="dim"] [data-guest-name] {
+  color: var(--wf-color-text-secondary);
+}
+
+/* A table with highlighted guests: a ring outside its border, in the main highlighted group's hue. */
+[data-relation-table="hit"] {
+  box-shadow:
+    0 0 0 2px var(--wf-color-bg-app),
+    0 0 0 5px var(--wf-group);
+}
+
+[data-relation-table="dim"] {
+  border-color: var(--wf-color-border-default);
+  color: var(--wf-color-text-secondary);
+}
+
+/* A table on the floor map is a control: its outline keeps 3:1 (WCAG 1.4.11) while dimmed. */
+[data-relation-table="dim"][data-map-node] {
+  border-color: var(--wf-color-border-strong);
+}
+
+@media print {
+  [data-relation-table="hit"] {
+    box-shadow: none;
+  }
+}

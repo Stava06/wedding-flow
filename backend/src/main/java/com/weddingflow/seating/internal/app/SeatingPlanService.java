@@ -87,8 +87,9 @@ public class SeatingPlanService {
     public record TableView(TableRow table, TableNames.Name name, List<AssignmentRow> assignments) {
     }
 
+    /** {@code relationTypeName}: D-121, the current name of the guest's own relation type (D-116), if any. */
     public record GuestView(SeatingGuest guest, RsvpStatus rsvpStatus, Optional<UUID> tableId,
-                            Optional<Integer> tableNumber) {
+                            Optional<Integer> tableNumber, Optional<String> relationTypeName) {
     }
 
     public record AttentionView(AssignmentRow assignment, SeatingGuest guest, int tableNumber, TableNames.Name tableName) {
@@ -127,11 +128,17 @@ public class SeatingPlanService {
                 .filter(id -> statuses.getOrDefault(id, RsvpStatus.NO_ANSWER) == RsvpStatus.NO_ANSWER)
                 .toList()));
         Map<UUID, TableNames.Name> names = naming.names(wedding, tables, seats, details);
+        // D-121: the relation types' names for the colour legend, through the guest module's port
+        // (scoped to the wedding there, so another wedding's type never resolves).
+        Map<UUID, String> typeNames = guests.relationTypeNames(wedding, details.values().stream()
+                .map(g -> g.relations().relationTypeId()).filter(Objects::nonNull).collect(Collectors.toSet()));
         List<GuestView> guestViews = new ArrayList<>();
         details.forEach((id, guest) -> {
             Optional<AssignmentRow> seat = Optional.ofNullable(seatOf.get(id.value()));
+            UUID type = guest.relations().relationTypeId();
             guestViews.add(new GuestView(guest, statuses.getOrDefault(id, RsvpStatus.NO_ANSWER),
-                    seat.map(AssignmentRow::tableId), seat.map(AssignmentRow::tableNumber)));
+                    seat.map(AssignmentRow::tableId), seat.map(AssignmentRow::tableNumber),
+                    Optional.ofNullable(type == null ? null : typeNames.get(type))));
         });
         return new PlanView(PlanSettings.of(sql.plan(wedding.value())),
                 tables.stream().map(t -> new TableView(t, names.get(t.id()), byTable.getOrDefault(t.id(), List.of())))

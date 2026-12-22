@@ -2,6 +2,7 @@
 @import './tokens.css';
 @import './fonts.css';
 @import './motion.css';
+@import './relations.css';
 
 /*
  * Hover only for a fine pointer (D-117): a phone's tap must not leave a sticky hover colour. This
