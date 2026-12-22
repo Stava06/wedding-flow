@@ -251,7 +251,7 @@ describe('seating follow-ups', () => {
       return json({ ...body, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
     });
     const { queryClient } = renderApp(PAGE);
-    const triggers = await screen.findAllByRole('button', { name: isolated('Seat together… The Cohen family') });
+    const triggers = await screen.findAllByRole('button', { name: isolated('Actions for The Cohen family') });
     expect(triggers).toHaveLength(2);
     const second = triggers[1];
     if (second === undefined) throw new Error('no second household');
@@ -294,7 +294,7 @@ describe('seating follow-ups', () => {
     // A household whose attending members are all seated still shows who is waiting, with no seat actions.
     const levis = within(panel).getByRole('list', { name: isolated('Unseated in The Levi family') });
     expect(levis).toHaveTextContent(isolated('Moshe Levi · Waiting for RSVP'));
-    expect(within(panel).queryByRole('button', { name: isolated('Seat together… The Levi family') })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: isolated('Actions for The Levi family') })).toBeNull();
     expect(within(panel).queryByRole('checkbox', { name: isolated('Select The Levi family') })).toBeNull();
 
     // A search counts the guests to seat, like the heading: the waiting Noa is listed, not counted.
@@ -303,7 +303,9 @@ describe('seating follow-ups', () => {
     expect(await within(panel).findByText('2 guests match')).toBeInTheDocument();
     await user.clear(search);
 
-    await user.click(within(panel).getByRole('button', { name: isolated('Seat together… The Cohen family') }));
+    // The card's header counts who can be seated and who is waiting.
+    expect(within(panel).getByText('2 guests · 1 waiting')).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: isolated('Actions for The Cohen family') }));
     expect(await screen.findByText(isolated('Seat The Cohen family (2 guests; 1 waiting for RSVP) at…'))).toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
     await waitFor(() => {
@@ -313,16 +315,19 @@ describe('seating follow-ups', () => {
   });
 
   it('lists a solo guest as just the person, without a group heading or "Seat together" (D-112)', async () => {
+    const user = userEvent.setup();
     current = twoTables([guest('s1', 'Dana', 'Levi', 'hs', 'Dana Levi'), guest('a1', 'Ruth', 'Cohen', 'ha', 'The Cohen family'), guest('a2', 'Avi', 'Cohen', 'ha', 'The Cohen family')]);
     renderApp(PAGE);
     const panel = await screen.findByRole('region', { name: /^Unseated/ });
     await within(panel).findByRole('heading', { name: isolated('The Cohen family') });
     expect(within(panel).queryByRole('heading', { name: isolated('Dana Levi') })).toBeNull();
     expect(within(panel).queryByRole('list', { name: isolated('Unseated in Dana Levi') })).toBeNull();
-    // The person's own chip, and "New table for Dana Levi".
+    // The person's own row, and the actions menu with "New table…" but no "Seat … at…" section.
     expect(within(panel).getAllByRole('button', { name: isolated('Dana Levi') })).toHaveLength(2);
-    expect(within(panel).queryByRole('button', { name: isolated('Seat together… Dana Levi') })).toBeNull();
-    expect(within(panel).getByRole('button', { name: isolated('New table for Dana Levi') })).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: isolated('Actions for Dana Levi') }));
+    const menu = await screen.findByRole('menu', { name: isolated('Actions for Dana Levi') });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New table…']);
+    expect(within(menu).queryByText(/^Seat /)).toBeNull();
   });
 
   it('does not list a declined guest as unseated after "Unseat" in needs attention', async () => {

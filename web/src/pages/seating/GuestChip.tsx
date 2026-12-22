@@ -2,7 +2,9 @@ import { useRef, useState } from 'react';
 import { Button, Header, Menu, MenuItem, MenuSection, Popover, useDrag } from 'react-aria-components';
 import type { SeatingGuest, SeatingTable } from '../../api/generated/model';
 import { familyAt, fits, freeSeats, infantsFollowing } from '../../api/seating';
+import { badgeClass } from '../../components/surfaces';
 import { useI18n } from '../../i18n/I18nProvider';
+import { AlertIcon, GripIcon } from '../../shell/icons';
 import { GUEST_DRAG_TYPE, usePollingPause, useSeating } from './seatingContext';
 import { useTableLabels } from './tableLabels';
 
@@ -10,8 +12,22 @@ export const menuItem =
   'flex min-h-target-min cursor-default items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none data-disabled:text-fg-muted data-focused:bg-selected';
 export const menuHeader = 'px-3 py-1 text-sm font-semibold text-fg-muted';
 export const popover = 'z-(--wf-z-popover) max-h-[60vh] min-w-sidebar overflow-auto rounded-md border border-line-strong bg-canvas p-1 shadow-2';
-const chipClass =
-  'inline-flex min-h-target-min max-w-full items-center gap-1 rounded-full border border-line-strong bg-canvas px-3 text-sm text-fg data-hovered:bg-surface data-pressed:bg-sunken';
+
+/**
+ * A guest is a list row, not a pill (the owner on the pill wall: "this is just not readable"): the
+ * name first, then small badges, so people never look like the buttons around them. 32 px rows for
+ * a mouse, 44 px for touch (mobile-native).
+ */
+const rowBase = 'flex min-h-target-row w-full min-w-0 items-center gap-2 rounded-sm text-start text-sm text-fg pointer-coarse:min-h-target';
+const rowClass = `${rowBase} px-2`;
+/**
+ * The name truncates at its own end: `dir="auto"` puts the ellipsis after a Latin name in the
+ * Hebrew UI too (not over its first letters); the alignment still follows the page.
+ */
+export const nameClass = 'min-w-0 flex-1 truncate text-left [[dir=rtl]_&]:text-right';
+// An editor's row: the grip sits in a 24 px column, so the names line up with the household names
+// next to the selection checkboxes in the unseated panel.
+const editableRowClass = `${rowBase} cursor-grab px-1 data-hovered:bg-surface data-pressed:bg-sunken data-focus-visible:-outline-offset-2`;
 
 /**
  * A table as a menu choice: "Table 4 · Cohen · 3 of 10 free", "full (unavailable)" (wireframe,
@@ -41,21 +57,55 @@ export function useTableChoice() {
   };
 }
 
+interface ChipDetail {
+  text: string;
+  /** `age` and `attention` show as badges; `note` (whose plus-one) as muted text. */
+  kind: 'age' | 'attention' | 'note';
+}
+
 /**
  * The chip's details after the name: age group, "no seat" for infants without one (D-19), the
  * attention flag: "declined" (D-15) or "without family" (D-111), and the bringer (D-106).
  */
 function useChipDetails() {
   const { t } = useI18n();
-  return (guest: SeatingGuest, needsAttention: boolean, attentionReason: string | null): string[] => {
-    const details: string[] = [];
-    if (guest.ageGroup === 'CHILD') details.push(t('seating.chip.child'));
-    if (guest.ageGroup === 'INFANT') details.push(guest.needsSeat ? t('seating.chip.infant') : t('seating.chip.infantNoSeat'));
-    if (needsAttention) details.push(attentionReason === 'INFANT_WITHOUT_FAMILY' ? t('seating.chip.withoutFamily') : t('seating.chip.declined'));
+  return (guest: SeatingGuest, needsAttention: boolean, attentionReason: string | null): ChipDetail[] => {
+    const details: ChipDetail[] = [];
+    if (guest.ageGroup === 'CHILD') details.push({ text: t('seating.chip.child'), kind: 'age' });
+    if (guest.ageGroup === 'INFANT') details.push({ text: guest.needsSeat ? t('seating.chip.infant') : t('seating.chip.infantNoSeat'), kind: 'age' });
+    if (needsAttention) {
+      details.push({ text: attentionReason === 'INFANT_WITHOUT_FAMILY' ? t('seating.chip.withoutFamily') : t('seating.chip.declined'), kind: 'attention' });
+    }
     // D-106: whose plus-one this is ("Dana Levi +1").
-    if (guest.broughtByName !== null) details.push(t('guests.broughtBy', { name: guest.broughtByName }));
+    if (guest.broughtByName !== null) details.push({ text: t('guests.broughtBy', { name: guest.broughtByName }), kind: 'note' });
     return details;
   };
+}
+
+/** The row's content: the name (truncated, the full text is the title), then the badges. */
+function RowContent({ name, details, grip }: { name: string; details: readonly ChipDetail[]; grip: boolean }) {
+  const note = details.find((detail) => detail.kind === 'note');
+  return (
+    <>
+      {grip && (
+        <span className="flex w-6 shrink-0 justify-center text-fg-muted" aria-hidden="true">
+          <GripIcon />
+        </span>
+      )}
+      <span dir="auto" className={nameClass}>
+        <bdi>{name}</bdi>
+        {note !== undefined && <span className="text-fg-muted"> · {note.text}</span>}
+      </span>
+      {details
+        .filter((detail) => detail.kind !== 'note')
+        .map((detail) => (
+          <span key={detail.text} className={`${detail.kind === 'attention' ? badgeClass.warning : badgeClass.neutral} shrink-0`}>
+            {detail.kind === 'attention' && <AlertIcon />}
+            {detail.text}
+          </span>
+        ))}
+    </>
+  );
 }
 
 /**
@@ -68,17 +118,20 @@ export function GuestChip({
   guest,
   needsAttention = false,
   attentionReason = null,
+  grip = true,
 }: {
   guest: SeatingGuest;
   needsAttention?: boolean;
   attentionReason?: string | null;
+  /** The drag handle's dots; off where the row's own layout already marks it (a solo guest's card). */
+  grip?: boolean;
 }) {
   const { t } = useI18n();
   const { plan, tables, canEdit, guestName, place } = useSeating();
   const tableChoice = useTableChoice();
   const details = useChipDetails()(guest, needsAttention, attentionReason);
   const name = guestName(guest);
-  const text = details.length === 0 ? name : t('seating.chip.withDetails', { name, details: details.join(', ') });
+  const text = details.length === 0 ? name : t('seating.chip.withDetails', { name, details: details.map((detail) => detail.text).join(', ') });
   // The menu is the keyboard path, so the drag needs no separate drag button: only the native
   // drag handlers are used (`hasDragButton` keeps React Aria's own Enter-to-drag off the chip).
   const trigger = useRef<HTMLButtonElement>(null);
@@ -93,20 +146,10 @@ export function GuestChip({
   // seated, moved or unseated meanwhile), so polling can't stay paused (UX.md §4).
   usePollingPause(canEdit && (open || isDragging));
 
-  const content = (
-    <>
-      {needsAttention && <span aria-hidden="true">⚠</span>}
-      <span className="truncate">
-        <bdi>{name}</bdi>
-        {details.length > 0 && <span className="text-fg-muted"> · {details.join(', ')}</span>}
-      </span>
-    </>
-  );
-
   if (!canEdit) {
     return (
-      <span className={`${chipClass} ${needsAttention ? 'border-warning-fg' : ''}`} title={text}>
-        {content}
+      <span className={rowClass} title={text}>
+        <RowContent name={name} details={details} grip={false} />
       </span>
     );
   }
@@ -119,7 +162,7 @@ export function GuestChip({
       onDragStart={dragProps.onDragStart}
       onDrag={dragProps.onDrag}
       onDragEnd={dragProps.onDragEnd}
-      className={`max-w-full ${isDragging ? 'opacity-50' : ''}`}
+      className={`w-full min-w-0 ${isDragging ? 'opacity-50' : ''}`}
       title={text}
     >
       {/* Not a MenuTrigger: that opens on pointer down, which would turn every drag into a menu.
@@ -132,9 +175,9 @@ export function GuestChip({
         onPress={() => {
           setOpen(true);
         }}
-        className={`${chipClass} ${needsAttention ? 'border-warning-fg' : ''}`}
+        className={editableRowClass}
       >
-        {content}
+        <RowContent name={name} details={details} grip={grip} />
       </Button>
       <Popover triggerRef={trigger} isOpen={open} onOpenChange={setOpen} placement="bottom start" className={popover}>
           <Menu

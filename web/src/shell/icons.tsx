@@ -217,3 +217,17 @@ export function MoreIcon() {
     </svg>
   );
 }
+
+/** Something you can drag: two columns of dots (a drag handle's affordance, not a control). */
+export function GripIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="12" height="16" viewBox="0 0 12 16" fill="none">
+      <circle cx="4" cy="4" r="1.1" fill="currentColor" />
+      <circle cx="8" cy="4" r="1.1" fill="currentColor" />
+      <circle cx="4" cy="8" r="1.1" fill="currentColor" />
+      <circle cx="8" cy="8" r="1.1" fill="currentColor" />
+      <circle cx="4" cy="12" r="1.1" fill="currentColor" />
+      <circle cx="8" cy="12" r="1.1" fill="currentColor" />
+    </svg>
+  );
+}
