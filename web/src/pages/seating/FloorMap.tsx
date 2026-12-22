@@ -395,7 +395,7 @@ export function FloorMap({
             };
             if (editing === undefined) {
               return (
-                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle} data-mark={mark?.kind} {...relationProps}>
+                <div key={node.key} dir={direction} style={style} className={common} data-map-node={node.key} data-rotation={angle} data-mark={mark?.kind} data-shape={nodeShape(node)} {...relationProps}>
                   <span className="sr-only">{accessibleName}</span>
                   {label}
                 </div>

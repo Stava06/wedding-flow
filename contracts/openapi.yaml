@@ -13004,6 +13004,12 @@ components:
           - string
           - "null"
           maxLength: 1000
+        tableNames:
+          type: array
+          description: "D-120: every table's name after the apply (the plan's tables\
+            \ the draft keeps and the added ones)"
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionTableName"
         tableNotes:
           type: array
           items:
@@ -13027,18 +13033,21 @@ components:
       - repaired
       - status
       - summary
+      - tableNames
       - tableNotes
       - unplaced
     SeatingSuggestionAddedTable:
       type: object
-      description: "D-115: a table the draft adds, at the plan's default size unless\
-        \ raised (then also in capacityChanges); automatically named. Its tableId\
-        \ becomes the real table's id on apply"
+      description: "D-115: a table the draft adds, automatically named; D-120: sized\
+        \ to fit its guests (the smallest step of 5 that holds them, at least 5, never\
+        \ above the plan's default size unless raised, then also in capacityChanges)\
+        \ and shaped as the AI set it (ROUND unless the couple asked otherwise). Its\
+        \ tableId becomes the real table's id on apply"
       properties:
         capacity:
           type: integer
           format: int32
-          description: Seats after any raise
+          description: "Its final size, after any raise"
           maximum: 30
           minimum: 1
         name:
@@ -13216,6 +13225,35 @@ components:
       - id
       - mode
       - status
+    SeatingSuggestionTableName:
+      type: object
+      description: "D-120: a table's name as the draft would leave it: an automatic\
+        \ name (D-97) computed from the seats after the apply, the same way a table\
+        \ read computes it; a custom name as typed"
+      properties:
+        name:
+          type: string
+        nameGroups:
+          type: array
+          description: "Group labels in display order when nameSource is GROUPS, else\
+            \ empty"
+          items:
+            type: string
+        nameSource:
+          type: string
+          enum:
+          - CUSTOM
+          - GROUPS
+          - NUMBER
+        tableId:
+          type: string
+          format: uuid
+          description: "A plan table the draft keeps, or an added one"
+      required:
+      - name
+      - nameGroups
+      - nameSource
+      - tableId
     SeatingSuggestionTableNote:
       type: object
       properties:
