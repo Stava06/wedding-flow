@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 2 initial-schema gate approved by the owner 2026-12-16). Nothing here is provisioned; the demo VM is a Phase 10 item and needs separate approval (D-25, CLAUDE.md). Decisions **D-26…D-34** (2026-12-16) apply; where the text below says "Q-15…Q-23" or "proposed/recommended" for those, read the decision (Q-n → D-(n+11)) |
-| Last updated | 2026-12-16 |
+| Last updated | 2026-12-22 (§2.4: the backup, restore and drill scripts as built) |
 | Decisions applied | D-11, D-23 (retention), D-25 / ADR-006 (single VM, off-site `pg_dump`), PRD §6 (RPO ≤ 24 h, RTO ≤ 4 h, restore tested before the public demo), CLAUDE.md (synthetic data only) |
 
 PostgreSQL behaviour cited as `[PG: page]` = `https://www.postgresql.org/docs/18/<page>.html`, checked 2026-12-16.
@@ -51,6 +51,43 @@ One PostgreSQL 18 container on the demo VM holds two databases: `weddingflow` (o
 - **Re-run retention** right after the restore. The retention and lifecycle jobs are idempotent (CONCURRENCY §11), so anything that became due since the backup is anonymized again.
 - **Erasures (PRV-3) made after the backup are lost with the data.** If the pre-incident database is still readable (a logical error rather than a lost disk), replay its `audit_entry` rows with `action = 'GUEST_ERASED'` and `occurred_at` after the backup time. If the database is gone, up to 24 h of erasures may be undone. That's a known gap, raised as Q-20.
 - **Backups contain PII for up to their retention** (8 weeks), including data already anonymized in the live database. To be disclosed in the privacy notice (PRV-6, A-10). Q-20.
+
+### 2.4 Backups and restore: runbook (as built, Phase 10 part 1)
+The scripts in `infra/backup/` implement §2.1–2.2 for any Compose project, locally first. They run every database command inside the `postgres` container as the `postgres` superuser over its local socket, so they read, pass and print **no credentials**. They work on the project in `COMPOSE_PROJECT_NAME` (default `weddingflow`, from `compose.yaml`). Needs: `docker` with Compose, and `openssl` for the drill.
+
+| Script | What it does |
+|---|---|
+| `infra/backup/backup.sh [--out DIR] [--keep N]` | `pg_dump -Fc` of `weddingflow` and `keycloak`, `pg_dumpall --globals-only --no-role-passwords`, an inspection file per database, `manifest.json` and `SHA256SUMS`, into `DIR/weddingflow-<UTC timestamp>/` (default `DIR`: `WF_BACKUP_DIR`, else `<repo>/backups/`, which `.gitignore` already covers). The folder is mode 700, and is written as `….partial` and renamed only on success. `--keep N` then deletes all but the newest N backup folders |
+| `infra/backup/restore.sh <folder> [--db weddingflow\|keycloak] [--target NAME] [--force]` | Verifies every checksum, creates a **new** database (default `<db>_restore_<timestamp>`, owner `wf_owner` or `keycloak`, `CONNECT` grants as the bootstrap gives them), runs `pg_restore --exit-on-error --single-transaction`, then compares the result with the backup. It never touches an existing database, the live one included, unless `--force` is given, which **drops** the target and creates it again |
+| `infra/backup/drill.sh [--with-keycloak]` | The restore test of §2.2 on a throwaway Compose project (`wf-drill`, its own volume, random local ports, throwaway passwords). It starts `postgres` (and Keycloak), runs `migrate` from the local `weddingflow-app:local` image, seeds synthetic rows with SQL, backs up twice with `--keep 1`, checks the two refusals (the live database without `--force`, and a tampered dump), restores into new databases, checks `--force` over the copy, counts every table in the source and the copy, and ends with `down -v`, also on failure. CI runs it (without Keycloak) in the "Stack images build" job with the image it has just built |
+
+**What "the restore matches" means.** Each dump is taken inside one `REPEATABLE READ` transaction whose snapshot `pg_dump` shares (`--snapshot`). In the same snapshot the backup records an *inspection*: the row count of every table, which tables have RLS enabled and forced, every policy, the grants on every table, sequence and function, and the latest successful Flyway version. So the counts are exact even while the app is writing. After a restore, `restore.sh` runs the same inspection on the new database. Any difference fails the run and lists the differing lines (names and numbers only, never row data). For `weddingflow` it also fails if no table has RLS enabled and forced, or if any table has only one of the two flags. This replaces the "row counts per table" of the §2.1 manifest. `manifest.json` keeps the metadata (versions, sizes).
+
+**Routine use (local).**
+```bash
+infra/backup/backup.sh --keep 7                        # backups/weddingflow-<timestamp>/
+infra/backup/restore.sh backups/weddingflow-<ts>       # → weddingflow_restore_<ts>, checked
+docker compose exec postgres dropdb -U postgres weddingflow_restore_<ts>   # when done with it
+infra/backup/drill.sh --with-keycloak                  # the end-to-end drill (about 30 s)
+```
+
+**Replacing the live databases** (only after a restore into a new database has passed its checks):
+1. `docker compose --profile stack stop app keycloak` (or stop the host-run app), so nothing writes during the swap.
+2. `infra/backup/restore.sh <folder> --target weddingflow --force`, and for Keycloak `infra/backup/restore.sh <folder> --db keycloak --target keycloak --force`.
+3. `docker compose --profile stack run --rm migrate` (Flyway `validate`, then `migrate` if the image is newer than the dump), then start `keycloak` and `app` and run the smoke test of §2.2 step 7, then the privacy duties of §2.3.
+
+**What is and isn't backed up.**
+
+| Item | Backed up? | How it comes back |
+|---|---|---|
+| `weddingflow` (all module schemas, Flyway history, the event publication registry, Spring Session rows) | Yes, `weddingflow.dump` | `restore.sh`. Sessions in it are old and expire on their own (D-24); users sign in again |
+| `keycloak` (realm settings, clients, users, credential hashes, federated links) | Yes, `keycloak.dump` | `restore.sh --db keycloak`. It holds password hashes, so off the machine it travels only encrypted (§2.1) |
+| Roles and their attributes | `globals.sql`, reference only, **without** password hashes | The bootstrap creates the roles on a fresh volume; passwords come from the secrets |
+| Secrets: `.env`, DB role passwords, `WF_TOKEN_KEYS`, the OIDC client secret | **No**, never in a backup | The password manager (§2.2 step 2). Without the same `WF_TOKEN_KEYS`, stored invitation tokens can't be decrypted, so restored RSVP links stop working |
+| The realm import (`infra/keycloak/import/`) | In git | Only a fallback if the `keycloak` dump is lost. It has no users, and recreated users get new ids, so they would no longer match `identity.app_user` (issuer + subject) |
+| Mailpit, Caddy, images | No | Mailpit is a local mail catcher with nothing to keep. Images are rebuilt from git |
+
+**Not done locally (the demo VM's part of §2.1).** `age` encryption, the off-site upload, the heartbeat ping, the cron schedule and bucket-lifecycle retention arrive with the hosting step, which needs its own approval (D-25, CLAUDE.md). Locally, the dumps are plaintext in a git-ignored, mode-700 folder; the data is synthetic (CLAUDE.md). `--keep N` is the local stand-in for the 14 daily + 8 weekly lifecycle rules. **RPO ≤ 24 h and RTO ≤ 4 h** (PRD §6) are unchanged. The drill restores a small database in seconds, so on the VM the RTO budget is dominated by provisioning (§2.2 steps 1–2), not by `pg_restore`.
 
 ---
 
