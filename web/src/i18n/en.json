@@ -221,6 +221,7 @@
   "rsvp.meal.label": "Meal for <bdi>{name}</bdi>",
   "rsvp.meal.labelSolo": "Your meal",
   "rsvp.meal.none": "No preference",
+  "rsvp.meal.retired": "(no longer offered)",
   "rsvp.notes.label": "Dietary notes (optional)",
   "rsvp.notes.help": "Up to 500 characters. Please don't include medical details.",
   "rsvp.plusOne.title": "Your guests",

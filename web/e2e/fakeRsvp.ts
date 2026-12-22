@@ -35,8 +35,8 @@ export function rsvpPageFixture(overrides: Partial<RsvpPage> = {}): RsvpPage {
       { guestId: '0190a1b2-0000-7000-8000-00000000a002', firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
     ],
     mealOptions: [
-      { id: '0190a1b2-0000-7000-8000-00000000b001', name: 'Fish' },
-      { id: '0190a1b2-0000-7000-8000-00000000b002', name: 'Vegetarian' },
+      { id: '0190a1b2-0000-7000-8000-00000000b001', name: 'Fish', retired: false },
+      { id: '0190a1b2-0000-7000-8000-00000000b002', name: 'Vegetarian', retired: false },
     ],
     confirmationEmailSent: null,
     ...overrides,

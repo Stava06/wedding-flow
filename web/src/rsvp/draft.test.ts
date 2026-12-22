@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyChoice, draftFromPage, mergeStale, newPlusOne, plusOneLimits, roomLeft, toSubmission, validate } from './draft';
-import { DAN, FISH, PLUS, RUTH, rsvpPage } from './fixtures';
+import { applyChoice, draftFromPage, mealChoices, mergeStale, newPlusOne, plusOneLimits, roomLeft, toSubmission, validate } from './draft';
+import { DAN, FISH, PLUS, RUTH, rsvpPage, VEG } from './fixtures';
 
 describe('the RSVP draft', () => {
   it('starts from the saved answers; plus-ones are listed apart, with their ids', () => {
@@ -15,6 +15,23 @@ describe('the RSVP draft', () => {
     expect(draft.plusOnes).toEqual([
       { key: PLUS, existingId: PLUS, firstName: 'Sam', lastName: '', ageGroup: 'CHILD', broughtByGuestId: null, attending: false, mealOptionId: '', dietaryNotes: '' },
     ]);
+  });
+
+  it('offers a retired meal only to the person whose saved answer has it (WED-5)', () => {
+    const page = rsvpPage({
+      members: [
+        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: { attending: true, mealOptionId: FISH, dietaryNotes: null } },
+        { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
+      ],
+      mealOptions: [
+        { id: FISH, name: 'Fish', retired: true },
+        { id: VEG, name: 'Vegetarian', retired: false },
+      ],
+    });
+    expect(mealChoices(page, RUTH).map((meal) => meal.id)).toEqual([FISH, VEG]);
+    expect(mealChoices(page, DAN).map((meal) => meal.id)).toEqual([VEG]);
+    expect(mealChoices(page, undefined).map((meal) => meal.id)).toEqual([VEG]);
+    expect(toSubmission(draftFromPage(page), 3).answers[0]).toEqual({ guestId: RUTH, attending: true, mealOptionId: FISH });
   });
 
   it('sends meal and notes only when attending, trimmed, and leaves blanks out', () => {

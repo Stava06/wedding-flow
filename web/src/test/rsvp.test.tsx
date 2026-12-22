@@ -1,10 +1,10 @@
 // The public RSVP page (`/rsvp#<token>`, UX.md §6.15, §6.17, §10.4; API.md §B7; D-22). The token
 // leaves the URL at once and lives only in memory; it is sent only as `Authorization: Invitation`.
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RsvpPage, RsvpSubmission } from '../api/generated/model';
-import { DAN, FISH, RUTH, rsvpPage } from '../rsvp/fixtures';
+import { DAN, FISH, RUTH, rsvpPage, VEG } from '../rsvp/fixtures';
 import { RsvpApp } from '../rsvp/RsvpApp';
 import { captureRsvpToken, resetRsvpTokenForTests } from '../rsvp/token';
 import { api, callsTo, json, problem } from './api';
@@ -253,6 +253,35 @@ describe('the public RSVP page', () => {
     await user.click(screen.getByRole('button', { name: 'Send answers' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(isolated('Ruth Levi: This meal is no longer offered. Please choose another.'));
     expect(screen.getByRole('radio', { name: 'Fish' })).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('keeps a retired meal selected for whoever chose it, and offers it to nobody else (WED-5)', async () => {
+    const user = userEvent.setup();
+    saved = rsvpPage({
+      members: [
+        { guestId: RUTH, firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: { attending: true, mealOptionId: FISH, dietaryNotes: null } },
+        { guestId: DAN, firstName: 'Dan', lastName: 'Levi', ageGroup: 'ADULT', origin: 'MANUAL', plusOneAllowance: 0, broughtByGuestId: null, answer: null },
+      ],
+      mealOptions: [
+        { id: FISH, name: 'Fish', retired: true },
+        { id: VEG, name: 'Vegetarian', retired: false },
+      ],
+    });
+    openRsvp();
+    await screen.findByRole('heading', { level: 2, name: plain('For The Levi family') });
+
+    const ruthMeal = screen.getByRole('group', { name: plain('Meal for Ruth Levi') });
+    expect(within(ruthMeal).getByRole('radio', { name: 'Fish (no longer offered)' })).toBeChecked();
+    await user.click(screen.getAllByRole('radio', { name: 'Yes' })[1] as HTMLElement);
+    const danMeal = screen.getByRole('group', { name: plain('Meal for Dan Levi') });
+    expect(within(danMeal).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent)).toEqual(['Vegetarian']);
+
+    await user.click(screen.getByRole('button', { name: 'Send answers' }));
+    await screen.findByRole('heading', { name: 'Thank you, your answers are saved.' });
+    expect(submissions[0]?.answers).toEqual([
+      { guestId: RUTH, attending: true, mealOptionId: FISH },
+      { guestId: DAN, attending: true },
+    ]);
   });
 
   it('404 invalid-invitation: the generic invalid-link page, with no wedding name and no retry', async () => {

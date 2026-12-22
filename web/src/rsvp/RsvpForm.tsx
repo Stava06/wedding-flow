@@ -11,6 +11,7 @@ import {
   AGE_GROUPS,
   applyChoice,
   draftFromPage,
+  mealChoices,
   mergeStale,
   NAME_MAX,
   newPlusOne,
@@ -279,7 +280,7 @@ export function RsvpForm({
               name={name}
               solo={solo}
               answer={member}
-              meals={page.mealOptions}
+              meals={mealChoices(page, member.guestId)}
               errors={errors}
               unsaved={stale?.unsaved[member.guestId]}
               onChange={(answer) => {
@@ -318,7 +319,7 @@ export function RsvpForm({
               key={plusOne.key}
               index={index}
               plusOne={plusOne}
-              meals={page.mealOptions}
+              meals={mealChoices(page, plusOne.existingId)}
               errors={errors}
               autoFocus={focusKey === plusOne.key}
               bringerName={page.scope === 'PERSONAL' ? undefined : firstNameOf(plusOne.broughtByGuestId)}
@@ -573,7 +574,7 @@ function MealField({
           <option value="">{t('rsvp.meal.none')}</option>
           {meals.map((meal) => (
             <option key={meal.id} value={meal.id}>
-              {meal.name}
+              {meal.retired ? `${meal.name} ${t('rsvp.meal.retired')}` : meal.name}
             </option>
           ))}
         </select>
@@ -602,6 +603,12 @@ function MealField({
             }}
           />
           <span dir="auto">{meal.name}</span>
+          {meal.retired && (
+            <>
+              {' '}
+              <span className="text-fg-muted">{t('rsvp.meal.retired')}</span>
+            </>
+          )}
         </label>
       ))}
       {error}

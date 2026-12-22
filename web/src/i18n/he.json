@@ -221,6 +221,7 @@
   "rsvp.meal.label": "מנה עבור <bdi>{name}</bdi>",
   "rsvp.meal.labelSolo": "המנה שלך",
   "rsvp.meal.none": "ללא העדפה",
+  "rsvp.meal.retired": "(כבר לא מוצעת)",
   "rsvp.notes.label": "הערות תזונתיות (לא חובה)",
   "rsvp.notes.help": "עד 500 תווים. נא לא לכלול פרטים רפואיים.",
   "rsvp.plusOne.title": "האורחים שלכם",
