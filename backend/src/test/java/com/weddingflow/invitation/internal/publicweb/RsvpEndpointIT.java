@@ -47,6 +47,8 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 import com.weddingflow.invitation.internal.app.InvitationPrincipal;
 import com.weddingflow.invitation.internal.app.RsvpService;
 import com.weddingflow.invitation.internal.app.RsvpSubmission;
@@ -81,6 +83,9 @@ class RsvpEndpointIT extends AbstractPostgresIT {
 
     @Autowired
     RsvpService rsvpService;
+
+    @Autowired
+    MeterRegistry meters;
 
     @LocalServerPort
     int port;
@@ -201,11 +206,14 @@ class RsvpEndpointIT extends AbstractPostgresIT {
         UUID household = household("The Levis", null, 0, "Dana");
         String token = token(household);
         String dana = get(token).body().get("members").get(0).get("guestId").asString();
+        double saved = submissions("household");
 
         assertThat(put(token, Map.of("rsvpVersion", 0, "answers", List.of(answer(dana, true, fish, null)))).status())
                 .isEqualTo(200);
         Response stale = put(token, Map.of("rsvpVersion", 0, "answers", List.of(answer(dana, false, null, null))));
         assertThat(stale.status()).isEqualTo(409);
+        // OPERATIONS §7.3: the saved submission counts, the refused one doesn't.
+        assertThat(submissions("household") - saved).isEqualTo(1.0);
         assertThat(stale.problem()).isEqualTo("stale-rsvp");
         assertThat(stale.body().get("currentRsvpVersion").asLong()).isEqualTo(1);
         assertThat(rows("SELECT attending FROM invitation.rsvp_response WHERE guest_id = ?", UUID.fromString(dana))
@@ -412,8 +420,11 @@ class RsvpEndpointIT extends AbstractPostgresIT {
             assertThat(put(token, Map.of("rsvpVersion", version,
                     "answers", List.of(answer(dana, version % 2 == 0, null, null)))).status()).isEqualTo(200);
         }
+        double refused = meters.get("weddingflow.ratelimit.rejections").tag("limit", "P4").counter().count();
         Response throttled = put(token, Map.of("rsvpVersion", 10, "answers", List.of(answer(dana, true, null, null))));
         assertThat(throttled.status()).isEqualTo(429);
+        assertThat(meters.get("weddingflow.ratelimit.rejections").tag("limit", "P4").counter().count() - refused)
+                .as("OPERATIONS §7.3").isEqualTo(1.0);
         assertThat(throttled.problem()).isEqualTo("rate-limited");
         assertThat(Long.parseLong(throttled.raw().getHeader("Retry-After"))).isBetween(1L, 30L);
         assertThat(get(token).status()).as("reads have their own bucket").isEqualTo(200);
@@ -481,6 +492,11 @@ class RsvpEndpointIT extends AbstractPostgresIT {
         assertThat(after.get("members")).hasSize(1);
         assertThat(put(token, Map.of("rsvpVersion", after.get("rsvpVersion").asLong(),
                 "answers", List.of(answer(ori, false, null, null)))).status()).isEqualTo(200);
+    }
+
+    private double submissions(String link) {
+        var counter = meters.find(PublicRsvpController.SUBMISSIONS).tag("link", link).counter();
+        return counter == null ? 0 : counter.count();
     }
 
     /** RSVP-8, AT-14: the token appears in no log line, even after an RSVP and its failures. */

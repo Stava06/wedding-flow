@@ -39,6 +39,9 @@ COPY --from=build /build/extracted/application/ ./
 USER 10001:10001
 # Heap from the container's memory limit (ADR-006: about 1.25 GB for the app); fail fast on OOM.
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+# Logs as ECS JSON on stdout (Spring Boot structured logging; OPERATIONS §7.1), rotated by Docker.
+# Set LOGGING_STRUCTURED_FORMAT_CONSOLE= (empty) on a container to read plain text instead.
+ENV LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
 # 8080: application (reached through Caddy only); 8081: management/health (D-65), never published.
 EXPOSE 8080 8081
 ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]

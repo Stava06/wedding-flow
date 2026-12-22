@@ -159,3 +159,57 @@ infra/backup/drill.sh --with-keycloak                  # the end-to-end drill (a
 | O12 | PostgreSQL major upgrade (18 → 19) when Keycloak supports it (ADR-002) | Planned | `pg_dump`/`pg_restore` into a new major (the same path as the restore runbook) after a restore test; not in the MVP |
 
 Routine maintenance: autovacuum with default settings is sufficient at this size. No `pg_stat_statements` (an extension needing `shared_preload_libraries`). Slow queries are visible through `log_min_duration_statement = 500ms` (without parameters, MIGRATIONS §5.5).
+
+---
+
+## 7. Observability (Phase 10, as built)
+
+Everything here uses what Spring Boot, Actuator and Micrometer already ship (no tracing bridge, no Prometheus registry, no log shipper: ADR-006's "minimal" observability). The design is HLD §12 (NFR table, Observability row), API.md §A9 and THREAT_MODEL TM-I2/TM-I10.
+
+### 7.1 Log format
+- **Local development** (`./mvnw spring-boot:run`, IDE, tests): Boot's plain-text console pattern, with `[<traceId> <weddingId>]` after the logger name (`logging.pattern.correlation` in `application.yml`). Outside a request or a wedding the brackets are empty.
+- **Container image** (the Compose `app` and `migrate` services, the demo): one **ECS JSON** object per line on stdout (Spring Boot structured logging, `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs` in `backend/Dockerfile`). ECS 8.11 with nested objects: `@timestamp`, `log.level`, `log.logger`, `process.pid`, `process.thread.name`, `service.name` (`weddingflow`), `message`, `error.type`/`error.message`/`error.stack_trace` for an exception, and the MDC keys `traceId` and `weddingId` as top-level members (present only when set). Example: `{"@timestamp":"…","log":{"level":"INFO","logger":"…EmailDispatcher"},"process":{"pid":1,"thread":{"name":"…"}},"service":{"name":"weddingflow"},"message":"email 01a2… sent (attempt 1)","weddingId":"a7f2…","ecs":{"version":"8.11"}}`. To read plain text from a container, set `LOGGING_STRUCTURED_FORMAT_CONSOLE=` (empty) on it.
+- **Rotation:** the Compose `app` service uses Docker's `json-file` driver with `max-size: 10m`, `max-file: 5` (≤ 50 MB per container; risk O4). THREAT_MODEL §8 proposes ≤ 14 days of application logs; at demo traffic 50 MB is far more than that, so the size cap is the binding limit.
+
+### 7.2 What a log line may hold
+- **Allowed:** ids (trace, wedding, message, invitation, invite, suggestion), enum codes, counts, durations, exception class names, the rate limit's name.
+- **Never:** names, emails, phone numbers, notes, dietary notes, meal choices, CSV rows, invitation or invite tokens, cookies, `Authorization` headers, SMTP credentials, email subjects or bodies, the AI prompt or reply (HLD §9.1, TM-I2, TM-I10, TM-I16).
+- **Correlation:** every request gets a random 128-bit trace id (`TraceIdFilter`; no inbound id is honoured, API.md §A9). It is in the MDC (`traceId`), the `X-Trace-Id` response header, every Problem's `traceId` member and `audit_entry.correlation_id`. While a wedding is bound to the thread (`TenantContext`), its id is in the MDC as `weddingId`; the user id is not logged.
+- **Guards:** `ArchitectureTest.no_request_logging_filters` (no `CommonsRequestLoggingFilter` or sibling, which could log headers and bodies); `LoggingConfigurationTest` (no committed config raises a logger to DEBUG/TRACE, turns on `log-request-details`, `show-sql`, `mail.debug` or the Tomcat access log, and neither `compose.yaml`, `.env.example` nor the Dockerfile sets `ANTHROPIC_LOG` or a debug level); the existing log scans (`RsvpEndpointIT`, `MemberInviteEndpointIT`, `GuestEmailsIT`: no token or email in the captured output); `ArchitectureTest.token_holders_redact_to_string`; the JDBC URL's `logServerErrorDetail=false` (PostgreSQL's `DETAIL`, which can quote row values, stays out of exception messages).
+- **Don't, in a deployed environment:** DEBUG on `org.springframework.web`, `org.springframework.security`, `org.hibernate.orm.jdbc.bind`, `org.apache.coyote` or `jakarta.mail`; `ANTHROPIC_LOG=debug` (logs the whole AI request and reply). Each one puts tokens or personal data in the logs.
+
+### 7.3 Metrics
+Served by Actuator on the **management port only** (`WF_MANAGEMENT_PORT`, default 8081; D-65), read-only, `GET` only: `/actuator/metrics` lists the names, `/actuator/metrics/<name>?tag=<key>:<value>` shows one. The port is never published by the Compose file or the image, and binds `127.0.0.1` in the `local` profile. Tags are low-cardinality on purpose: never wedding, user or message ids.
+
+| Meter | Type | Tags | Where |
+|---|---|---|---|
+| `weddingflow.email.outcomes` | counter | `kind` (`MEMBER_INVITE`, `INVITATION`, `RSVP_CONFIRMATION`), `outcome` (`sent`, `retry`, `failed`, `cancelled`), `reason` (the closed `EmailFailureCode` of a `failed` outcome, else `none`) | email worker (`EmailDispatcher`) |
+| `weddingflow.rsvp.submissions` | counter | `link` (`household`, `personal`) | saved public RSVPs (`PublicRsvpController`; refused and retried ones don't count) |
+| `weddingflow.ratelimit.rejections` | counter | `limit` (`P1`…`W6`, API.md §A8) | `RateLimiter` |
+| `events.incomplete.count` | gauge | — | uncompleted event publications (HLD §6.4; risk O7), one indexed count per read |
+| `db.retries` | counter | `cause`, `sqlstate` | transient-error retries (LLD §7.2) |
+| `http.server.requests` | timer | `method`, `uri` (the route template), `status`, `outcome`, `exception` | Boot |
+| `hikaricp.connections.*` | gauges, timers | `pool` (`wf-app`) | Boot; `hikaricp.connections.pending` is risk O5's signal |
+| `jvm.*`, `process.*`, `system.*`, `tomcat.*`, `executor.*` | various | — | Boot |
+
+Not built yet (follow-ups): the AI suggestion's duration and outcome by provider (the seam, `SuggestionRunner`, is being changed by open PRs), the email queue's depth and oldest pending age (risk O8: `notification.email_message` is under forced RLS, so a cross-wedding count needs a `SECURITY DEFINER` function and a migration), and the retention-job metric of §3.
+
+### 7.4 Health
+`/actuator/health/liveness` = `livenessState` only (a database outage must not restart the app); `/actuator/health/readiness` = `readinessState` + `db` (DOWN → 503; the Compose healthcheck uses it); `/actuator/health` = status only. The SMTP health check is off (`management.health.mail.enabled: false`) so a probe never connects to the provider; mail trouble shows in `weddingflow.email.outcomes` and the worker's ERROR log instead. `ManagementPortIT` pins all of it.
+
+### 7.5 Viewing them locally
+```bash
+# The app from the IDE or ./mvnw spring-boot:run (local profile: management on 127.0.0.1:8081)
+curl -s localhost:8081/actuator/health/readiness
+curl -s localhost:8081/actuator/metrics | jq '.names[] | select(startswith("weddingflow") or startswith("events"))'
+curl -s 'localhost:8081/actuator/metrics/weddingflow.email.outcomes?tag=outcome:failed' | jq
+curl -s localhost:8081/actuator/metrics/http.server.requests | jq '.availableTags'
+
+# The Compose stack (docker compose --profile stack up): the port isn't published, so ask from inside
+docker compose exec app bash -c 'exec 3<>/dev/tcp/127.0.0.1/8081 && printf "GET /actuator/metrics/weddingflow.rsvp.submissions HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" >&3 && cat <&3'
+
+# ECS logs from the stack (-R with fromjson? skips the startup banner's plain lines): one request by its trace id (from the X-Trace-Id header or a Problem's traceId)
+docker compose logs --no-log-prefix app | jq -cR 'fromjson? | select(.traceId == "<trace id>")'
+# Warnings and errors with the wedding they happened in
+docker compose logs --no-log-prefix app | jq -cR 'fromjson? | select(.log.level == "WARN" or .log.level == "ERROR") | {"@timestamp", level: .log.level, message, traceId, weddingId}'
+```

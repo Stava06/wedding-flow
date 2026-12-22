@@ -7,6 +7,8 @@ import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.support.MutableClock;
 
@@ -14,7 +16,8 @@ import com.weddingflow.support.MutableClock;
 class RateLimiterTest {
 
     private final MutableClock clock = new MutableClock();
-    private final RateLimiter limiter = new RateLimiter(clock);
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private final RateLimiter limiter = new RateLimiter(clock, registry);
 
     @Test
     void theTableOfApiA8() {
@@ -48,5 +51,19 @@ class RateLimiterTest {
         limiter.consume(RateLimit.W4, "user");   // another limit, same key: independent
         clock.advance(Duration.ofMinutes(3));
         limiter.consume(RateLimit.W3, "user");
+    }
+
+    /** OPERATIONS §7.3: refusals are counted per limit, tagged with the limit's name only. */
+    @Test
+    void refusalsAreCountedPerLimit() {
+        for (int i = 0; i < 12; i++) {
+            limiter.tryConsume(RateLimit.U2, "user");
+        }
+        limiter.tryConsume(RateLimit.U2, "another user");
+
+        assertThat(registry.get(RateLimiter.REJECTIONS).tag("limit", "U2").counter().count()).isEqualTo(2.0);
+        assertThat(registry.get(RateLimiter.REJECTIONS).tag("limit", "U1").counter().count()).isZero();
+        assertThat(registry.get(RateLimiter.REJECTIONS).meters())
+                .allSatisfy(meter -> assertThat(meter.getId().getTags()).extracting("key").containsExactly("limit"));
     }
 }

@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.web.filter.CommonsRequestLoggingFilter;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
@@ -55,6 +56,34 @@ class ArchitectureRulesSelfTest {
 
     /** Not an event (no occurredAt): strings are fine. */
     record NotAnEvent(String name) {
+    }
+
+    /** A request-logging filter that would log headers and payloads. */
+    static final class HeaderLoggingFilter extends CommonsRequestLoggingFilter {
+
+        HeaderLoggingFilter() {
+            setIncludeHeaders(true);
+            setIncludePayload(true);
+        }
+    }
+
+    /** Registers Spring's filter as a bean without subclassing it. */
+    static final class LoggingFilterConfiguration {
+
+        Object requestLogging() {
+            return new CommonsRequestLoggingFilter();
+        }
+    }
+
+    @Test
+    void requestLoggingFiltersAreRejected() {
+        JavaClasses classes = new ClassFileImporter().importClasses(HeaderLoggingFilter.class,
+                LoggingFilterConfiguration.class, NotAnEvent.class);
+        EvaluationResult result = ArchitectureTest.no_request_logging_filters.evaluate(classes);
+        assertThat(result.getFailureReport().getDetails())
+                .anySatisfy(line -> assertThat(line).contains("HeaderLoggingFilter"))
+                .anySatisfy(line -> assertThat(line).contains("LoggingFilterConfiguration"))
+                .noneSatisfy(line -> assertThat(line).contains("NotAnEvent"));
     }
 
     @Test

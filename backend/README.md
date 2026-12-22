@@ -109,8 +109,11 @@ on `http://localhost`. The OpenAPI document is at `http://localhost:8080/v3/api-
 Health (D-65): Actuator runs on a separate management port, `http://127.0.0.1:8081/actuator/health`
 (bound to `127.0.0.1` in the `local` profile), with the probe groups `/actuator/health/liveness`
 and `/actuator/health/readiness`. Responses carry the status only (no details or components).
-`health` is the only endpoint; everything else on the management port is 403, and `/actuator/**`
-on the application port stays blocked (401, the BFF chain). `ManagementPortIT` pins this.
+`health` and (read-only, `GET`) `metrics` are the only endpoints; everything else on the management
+port is 403, and `/actuator/**` on the application port stays blocked (401, the BFF chain).
+`ManagementPortIT` pins this. Metrics: `http://127.0.0.1:8081/actuator/metrics` (the application's
+meters, their tags and `curl`/`jq` examples are in
+[OPERATIONS §7](../docs/database/OPERATIONS.md#7-observability-phase-10-as-built)).
 Readiness includes the database (`readinessState,db`): when the database can't be reached it is
 `DOWN` (503), so Compose's `app` healthcheck (which asks `/readiness`) fails and nothing waiting on
 it starts. Liveness is `livenessState` only, so a database outage never gets the app restarted.
@@ -122,6 +125,11 @@ doesn't answer holds a probe for up to Hikari's `connectionTimeout` (30 s by def
 reports `DOWN`, and a pool that is merely exhausted under load also reads as not ready. Neither
 matters at the demo's scale (A-03); if it does, give the probe a short timeout or move the health
 check to a small pool of its own.
+
+Logs: plain text locally, each line with `[<traceId> <weddingId>]` from the MDC; the container
+image logs ECS JSON (`LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`). Log ids, codes and counts only,
+never names, emails, tokens or payloads (OPERATIONS §7.2; `LoggingConfigurationTest` and the
+`no_request_logging_filters` ArchUnit rule guard the configuration).
 
 Email: the `local` profile sends through Mailpit's SMTP port (`spring.mail.host: localhost`,
 `spring.mail.port: 1025`; D-69). The email worker polls every 5 s and is also woken after each

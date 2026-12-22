@@ -32,6 +32,9 @@ import com.weddingflow.platform.web.ApiSecurityHeaders;
  * <ul>
  *   <li>{@code GET /actuator/health} and its groups ({@code /liveness}, {@code /readiness}) are
  *       open, status only ({@code show-details}/{@code show-components: never});</li>
+ *   <li>{@code GET /actuator/metrics} and {@code /actuator/metrics/{name}} are open (OPERATIONS
+ *       §7.3): meter names and low-cardinality tags only, no ids or personal data. The port is
+ *       never published, so only the host or the container network reaches it;</li>
  *   <li>everything else is 403: stateless, no session, no login, no CSRF (nothing is writable).</li>
  * </ul>
  * On the application port this chain never matches, so the BFF chain's {@code denyAll()} keeps
@@ -45,12 +48,12 @@ class ManagementSecurityConfiguration {
     @Bean
     @Order(0)
     SecurityFilterChain managementChain(HttpSecurity http) throws Exception {
-        RequestMatcher health = EndpointRequest.to("health");   // /actuator/health and /actuator/health/**
+        RequestMatcher readable = EndpointRequest.to("health", "metrics");   // and their sub-paths
         http.securityMatcher(ManagementSecurityConfiguration::onManagementServer)
                 .authorizeHttpRequests(a -> a
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(request -> HttpMethod.GET.matches(request.getMethod())
-                                && health.matches(request)).permitAll()
+                                && readable.matches(request)).permitAll()
                         .anyRequest().denyAll())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))
