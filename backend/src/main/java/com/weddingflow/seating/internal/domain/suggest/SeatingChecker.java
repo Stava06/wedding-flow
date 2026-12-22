@@ -63,6 +63,17 @@ import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Table;
  * units wherever every rule allows; {@link #validate} (used at apply) doesn't, and reports what it
  * removed. Fixed seats are never moved; a rule only fixed seats break is left alone (the couple's
  * own doing). Deterministic: the same input gives the same output.
+ *
+ * <p><b>Fixing warnings (SEAT-23).</b> When the model's movable guests already sit somewhere
+ * ({@link SeatingModel#current()}, {@code FIX_WARNINGS}), the run never leaves one of them without a
+ * seat: a guest the checker removes and the greedy pass can't seat elsewhere goes back to the
+ * current seat, and so do the members of its household the run had moved (a fix never splits a
+ * household). A table where a movable guest sits now takes no newcomer, so it only loses guests.
+ * The only raise is {@link RaiseReason#OVER_CAPACITY}: a table that was over capacity before the
+ * run ({@link SeatingModel#overfull()}, D-107), up to the seats it held then, at most
+ * {@link SeatingModel#CAPACITY_MAX}; after the greedy pass, {@link #repair} raises it so when its
+ * guests had nowhere else to go. While the greedy pass runs, the current seats of guests not
+ * placed yet stay reserved, so putting a guest back never makes a table fuller than it was.
  */
 public final class SeatingChecker {
 
@@ -75,7 +86,12 @@ public final class SeatingChecker {
         /** {@link #friendsTable}: a table from a tag, or households that share a tag. */
         FRIENDS_TABLE,
         /** {@link #householdTogether}: the raise keeps a whole household with another household. */
-        HOUSEHOLD_TOGETHER
+        HOUSEHOLD_TOGETHER,
+        /**
+         * SEAT-23: the table was over capacity before the suggestion (D-107) and is raised, at most
+         * to the seats it held then, instead of moving its guests.
+         */
+        OVER_CAPACITY
     }
 
     /** A raised capacity: {@code from} the table's size (a slot's: the default) {@code to} the seats used. */
@@ -287,8 +303,35 @@ public final class SeatingChecker {
 
     /** As {@link #violations(SeatingModel, Map)}, with the outcome's table changes (D-115). */
     public static List<String> violations(SeatingModel model, Outcome outcome) {
+        return violations(model, outcome, model.fixing());
+    }
+
+    /** {@code fixing}: SEAT-23's rules apply (the model, or the one it was made from, fixes warnings). */
+    private static List<String> violations(SeatingModel model, Outcome outcome, boolean fixing) {
+        if (model.fixing()) {                         // SEAT-23: a guest who stays is like a fixed seat
+            Set<UUID> stay = new HashSet<>();
+            outcome.placed().forEach((g, t) -> {
+                if (t.equals(model.current().get(g))) {
+                    stay.add(g);
+                }
+            });
+            if (!stay.isEmpty()) {
+                Map<UUID, UUID> moved = new LinkedHashMap<>(outcome.placed());
+                moved.keySet().removeAll(stay);
+                return violations(model.staying(stay), new Outcome(moved, outcome.unplaced(), outcome.added(),
+                        outcome.raised(), outcome.removed()), true);
+            }
+        }
         List<String> out = new ArrayList<>();
         Map<UUID, UUID> placed = outcome.placed();
+        Set<UUID> overfull = fixing ? model.overfull() : Set.of();
+        Map<UUID, Integer> startLoad = model.startLoad();
+        Set<UUID> closed = new HashSet<>(model.current().values());   // the tables movable guests left
+        placed.forEach((g, t) -> {
+            if (overfull.contains(t) || closed.contains(t)) {
+                out.add("newcomer at a table whose guests may move: " + g);
+            }
+        });
         Map<UUID, UUID> all = new HashMap<>(model.fixed());
         Map<UUID, Table> tables = new LinkedHashMap<>();
         model.tables().forEach(t -> tables.put(t.id(), t));
@@ -340,8 +383,11 @@ public final class SeatingChecker {
             }
             List<UUID> here = all.entrySet().stream().filter(e -> e.getValue().equals(t.id()))
                     .map(Map.Entry::getKey).toList();
-            boolean justified = c.reason() == RaiseReason.FRIENDS_TABLE ? friendsTable(model, t, here)
-                    : householdTogether(model, t.id(), all, placed.keySet(), c.to() - c.from());
+            boolean justified = switch (c.reason()) {
+                case FRIENDS_TABLE -> friendsTable(model, t, here);
+                case HOUSEHOLD_TOGETHER -> householdTogether(model, t.id(), all, placed.keySet(), c.to() - c.from());
+                case OVER_CAPACITY -> overfull.contains(t.id()) && c.to() <= startLoad.getOrDefault(t.id(), 0);
+            };
             if (!justified) {
                 out.add("raise not allowed: table " + t.number());
             }
@@ -443,10 +489,18 @@ public final class SeatingChecker {
         private final List<Set<UUID>> ruleB = new ArrayList<>();
         /** D-116 (d): each guest's linked guests. */
         private final Map<UUID, Set<UUID>> linked;
+        /** SEAT-23: the tables over capacity before the run, and every table's seats then. */
+        private final Set<UUID> overfull;
+        /** SEAT-23: the tables where a movable guest sits now; they take no newcomer. */
+        private final Set<UUID> leaving;
+        private final Map<UUID, Integer> startLoad;
 
         Run(SeatingModel model) {
             this.model = model;
             this.linked = model.linkedGuests();
+            this.overfull = model.fixing() ? model.overfull() : Set.of();
+            this.leaving = new HashSet<>(model.current().values());
+            this.startLoad = model.startLoad();
             model.tables().forEach(this::open);
             closed.addAll(model.slots());
             maxCapacity = maxCapacity(model);
@@ -519,7 +573,12 @@ public final class SeatingChecker {
             } else {
                 removed.forEach((g, reason) -> unplaced.add(new Unplaced(g, reason)));
             }
-            return new Outcome(placed, unplaced, addedSlots(), raised(), removals(proposal));
+            List<Unplaced> left = unplaced;
+            if (greedy && model.fixing()) {
+                left = putBack(unplaced);
+                raiseOverfull();
+            }
+            return new Outcome(placed, left, addedSlots(), raised(), removals(proposal));
         }
 
         /** D-115: the slots the proposal names or seats someone at, in slot order. */
@@ -668,6 +727,10 @@ public final class SeatingChecker {
         }
 
         private RaiseReason reason(Table table, int over) {
+            if (model.fixing()) {                                                     // SEAT-23
+                return overfull.contains(table.id()) && table.capacity() + over <= startLoad.getOrDefault(table.id(), 0)
+                        ? RaiseReason.OVER_CAPACITY : null;
+            }
             List<UUID> here = seat.entrySet().stream().filter(e -> e.getValue().equals(table.id()))
                     .map(Map.Entry::getKey).toList();
             if (friendsTable(model, table, here)) {
@@ -781,7 +844,8 @@ public final class SeatingChecker {
             boolean anyRoom = false;
             List<Table> ordered = tables.values().stream().sorted(Comparator.comparingInt(Table::number)).toList();
             for (Table table : ordered) {
-                if (load.getOrDefault(table.id(), 0) + seats > capacity(table.id())) {
+                if (load.getOrDefault(table.id(), 0) + reserved(table.id(), unit) + seats > capacity(table.id())
+                        || newcomer(unit, table.id())) {
                     continue;
                 }
                 anyRoom = true;
@@ -953,6 +1017,85 @@ public final class SeatingChecker {
                 }
             }
             return counts.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("");
+        }
+
+        // ---- fixing warnings (SEAT-23) ----------------------------------------------------------
+
+        /**
+         * The seats held for movable guests who sit at the table now and aren't placed yet (other
+         * than the unit's own), so that putting them back never overfills it.
+         */
+        private int reserved(UUID table, List<UUID> unit) {
+            int seats = 0;
+            for (Map.Entry<UUID, UUID> c : model.current().entrySet()) {
+                if (c.getValue().equals(table) && !placed.containsKey(c.getKey()) && !unit.contains(c.getKey())
+                        && model.guests().get(c.getKey()).takesSeat()) {
+                    seats++;
+                }
+            }
+            return seats;
+        }
+
+        /** A table where a movable guest sits now takes nobody who didn't sit there. */
+        private boolean newcomer(List<UUID> unit, UUID table) {
+            return leaving.contains(table) && unit.stream().anyMatch(g -> !table.equals(model.current().get(g)));
+        }
+
+        /**
+         * Every guest the run left without a seat who has one now goes back to it, and so does every
+         * member of the same household the run had moved, until no household is split by the run.
+         */
+        private List<Unplaced> putBack(List<Unplaced> unplaced) {
+            List<Unplaced> out = new ArrayList<>();
+            java.util.ArrayDeque<UUID> home = new java.util.ArrayDeque<>();
+            for (Unplaced u : unplaced) {
+                if (model.current().get(u.guest()) == null || placed.containsKey(u.guest())) {
+                    out.add(u);
+                } else {
+                    home.add(u.guest());
+                }
+            }
+            while (!home.isEmpty()) {
+                UUID guest = home.poll();
+                UUID table = model.current().get(guest);
+                if (table.equals(placed.get(guest))) {
+                    continue;
+                }
+                if (placed.containsKey(guest)) {
+                    removeSeat(guest);
+                }
+                put(guest, table);
+                placed.put(guest, table);
+                List<UUID> household = householdMembers.get(model.guests().get(guest).household());
+                if (!exempt(household)) {
+                    household.stream().filter(g -> placed.containsKey(g) && model.current().containsKey(g)
+                            && !placed.get(g).equals(model.current().get(g))).forEach(home::add);
+                }
+            }
+            return out;
+        }
+
+        /** Takes a placed guest off its table without recording a reason (put back home). */
+        private void removeSeat(UUID guest) {
+            UUID table = placed.remove(guest);
+            seat.remove(guest);
+            if (model.guests().get(guest).takesSeat()) {
+                load.merge(table, -1, Integer::sum);
+            }
+        }
+
+        /**
+         * A table over capacity before the run that still is: its capacity is raised to the seats it
+         * holds, when that is at most {@link SeatingModel#CAPACITY_MAX} (else it stays as it is).
+         */
+        private void raiseOverfull() {
+            for (Table table : model.tables()) {
+                int used = load.getOrDefault(table.id(), 0);
+                if (overfull.contains(table.id()) && used > capacity(table.id()) && used <= SeatingModel.CAPACITY_MAX) {
+                    capacity.put(table.id(), used);
+                    raises.put(table.id(), RaiseReason.OVER_CAPACITY);
+                }
+            }
         }
 
         // ---- helpers --------------------------------------------------------------------------
