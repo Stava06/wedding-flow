@@ -120,7 +120,8 @@ test("the hall's table limit: set in the venue setup, never below the tables, an
 
   // The hall is full: a group table and a single table are refused with the reason.
   await page.goto(SEATING);
-  await page.getByRole('button', { name: isolated('New table for The Cohens') }).click();
+  await page.getByRole('button', { name: isolated('Actions for The Cohens') }).click();
+  await page.getByRole('menuitem', { name: 'New table…' }).click();
   const group = page.getByRole('dialog');
   await group.getByRole('button', { name: /^Create/ }).click();
   await expect(group.getByRole('alert')).toContainText('The hall holds at most 2 tables.');
