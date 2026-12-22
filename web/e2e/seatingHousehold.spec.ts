@@ -92,6 +92,9 @@ test('a table without room refuses the move and offers to enlarge it or move onl
   const { store, one, three, maria, tomas, lia, noah } = seed(bff);
   store.seat(noah, three);
   await page.goto(SEATING);
+  // The drop target sits low on the canvas; bring it into view first so the drag doesn't depend on
+  // the page header's height (taller since SEAT-10 added the caterer CSV button).
+  await table(page, 'Corner').scrollIntoViewIfNeeded();
 
   await table(page, 'Garden').getByRole('button', { name: isolated('Maria Rivera') }).dragTo(table(page, 'Corner'), HEADER);
   const refusal = table(page, 'Corner').getByRole('alert');

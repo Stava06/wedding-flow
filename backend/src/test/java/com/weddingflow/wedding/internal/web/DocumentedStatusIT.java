@@ -158,6 +158,7 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 "guests", List.of(Map.of("id", guest.id(), "version", 1, "fromHouseholdId", household.id())))));
         actual.put("eraseGuest", api.postJson(owner, path + "/guests/" + guest.id() + "/erasure", Map.of()));
         actual.put("exportGuests", api.get(owner, path + "/exports/guests.csv"));
+        actual.put("exportSeating", api.get(owner, path + "/exports/seating.csv"));
         actual.put("deleteGuest", api.delete(owner, path + "/guests/" + guest.id()));
         // The erasure anonymized "The Cohens" (its only member, D-78), which now takes no new members.
         Response doomed = api.postJson(owner, path + "/guests", Map.of("householdId", household.id(),

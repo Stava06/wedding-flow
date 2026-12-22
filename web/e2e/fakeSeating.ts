@@ -231,6 +231,44 @@ export class FakeSeating {
     };
   }
 
+  /**
+   * SEAT-10 (`GET …/exports/seating.csv`, API.md §B5): the caterer's CSV, as the server writes it
+   * but without meal columns (the fake keeps no meals): tables, an empty line, then seated guests.
+   */
+  exportCsv(): { status: number; raw: string; headers: Record<string, string> } {
+    const { tables, guests } = this.plan();
+    const byId = new Map(guests.map((guest) => [guest.guestId, guest]));
+    const tableLines = tables.map((table) => {
+      const seated = table.assignments.map((a) => ({ a, guest: byId.get(a.guestId) }));
+      const count = (test: (s: (typeof seated)[number]) => boolean) => String(seated.filter(test).length);
+      return [
+        String(table.number), table.name, String(table.capacity), String(table.seatsTaken),
+        count((s) => s.guest?.ageGroup === 'ADULT'), count((s) => s.guest?.ageGroup === 'CHILD'),
+        count((s) => s.guest?.ageGroup === 'INFANT' && s.a.takesSeat), count((s) => s.guest?.ageGroup === 'INFANT' && !s.a.takesSeat),
+        String(seated.length),
+      ].join(',');
+    });
+    const guestLines = tables.flatMap((table) =>
+      table.assignments.map((a) => {
+        const guest = byId.get(a.guestId);
+        const name = [guest?.firstName, guest?.lastName].filter((part) => part != null && part !== '').join(' ');
+        return [String(table.number), table.name, name, guest?.ageGroup ?? '', String(a.takesSeat), '', ''].join(',');
+      }),
+    );
+    const lines = [
+      'table_number,table_name,capacity,seats_taken,adults,children,infants_with_seat,infants_on_lap,no_meal',
+      ...tableLines,
+      '',
+      'table_number,table_name,guest_name,age_group,takes_seat,meal,dietary_notes',
+      ...guestLines,
+    ];
+    return {
+      status: 200,
+      raw: `\uFEFF${lines.join('\r\n')}\r\n`,
+      headers: { 'Content-Type': 'text/csv;charset=UTF-8', 'Content-Disposition': 'attachment; filename="seating-2026-12-22.csv"' },
+    };
+  }
+
   /** As the server: attending or seated, plus the members without an answer of a household with an attending guest (D-100). */
   private planGuests(): SeatingGuest[] {
     const all = [...this.guests.values()];

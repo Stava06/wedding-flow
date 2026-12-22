@@ -1,6 +1,6 @@
 /**
- * Read-only composition of other modules' query APIs: dashboard and guest-list export; owns no
- * tables (HLD §4.1 #8). Allowed dependencies per HLD §5.1: {@code wedding}, {@code guest},
+ * Read-only composition of other modules' query APIs: dashboard, guest-list export and the
+ * seating-chart export (SEAT-10); owns no tables (HLD §4.1 #8). Allowed dependencies per HLD §5.1: {@code wedding}, {@code guest},
  * {@code invitation}, {@code seating}, {@code audit}.
  */
 @ApplicationModule(

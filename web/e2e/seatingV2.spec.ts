@@ -2,6 +2,7 @@
 // with the suggestion and the inventory wizard, a table from a tag and from households, numbers as
 // the map's main label and "Table N · name" elsewhere, the floor map's pointer drag and keyboard
 // moves, venue items, renumbering, the printable map, rotation (D-108), and axe plus the unmirrored map in Hebrew.
+import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import type { FakeBff } from './fakeBff';
@@ -281,6 +282,31 @@ test('the printable map shows every number and name, and the guests by table (SE
   await expect(map).toBeVisible();
   await page.emulateMedia({ media: 'screen' });
   expect(await axe(page)).toEqual([]);
+});
+
+test('downloads the seating chart for the caterer as CSV with a BOM; a VIEWER has no such button (SEAT-10)', async ({ page, bff }) => {
+  const store = seating(bff);
+  const head = store.addTable('Head table', 10, 'ROUND');
+  store.addTable('Garden', 8, 'RECT', { posX: 200 });
+  store.seat(store.addGuest('Dana', 'Levi', 'The Levi family'), head);
+  await page.goto(SEATING);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download for caterer (CSV)' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^seating-\d{4}-\d{2}-\d{2}\.csv$/);
+  const bytes = await readFile(await file.path());
+  expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  const csv = bytes.subarray(3).toString('utf8');
+  expect(csv).toContain('1,Head table,10,1,1,0,0,0,1\r\n2,Garden,8,0,0,0,0,0,0\r\n\r\n');
+  expect(csv).toContain('1,Head table,Dana Levi,ADULT,true,,');
+  await expect(page.getByText('The seating chart for the caterer was downloaded.')).toBeAttached();
+  expect(bff.calls('GET', `/api/v1/weddings/${WEDDING_ID}/exports/seating.csv`)).toHaveLength(1);
+
+  // A VIEWER: the file carries dietary notes (D-42, D-57), so no button; the print map stays.
+  seating(bff, { myRole: 'VIEWER' }).addTable('Head table', 10, 'ROUND');
+  await page.goto(SEATING);
+  await expect(page.getByRole('link', { name: 'Print map' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download for caterer (CSV)' })).toHaveCount(0);
 });
 
 test('axe: venue setup in Hebrew, and the group-table and table dialogs', async ({ page, bff }) => {

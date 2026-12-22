@@ -31,7 +31,7 @@ public enum RateLimit {
     W2(30, Duration.ofMinutes(2)),
     /** {@code createImport}, per user: 20 an hour. */
     W3(20, Duration.ofMinutes(3)),
-    /** {@code exportGuests}, per user: 20 an hour. */
+    /** {@code exportGuests} and {@code exportSeating} (SEAT-10), per user, shared: 20 an hour. */
     W4(20, Duration.ofMinutes(3)),
     /** {@code revealInvitationLink}, per user: 300 an hour. */
     W5(300, Duration.ofSeconds(12)),
