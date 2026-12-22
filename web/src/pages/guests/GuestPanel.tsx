@@ -258,6 +258,7 @@ export function GuestPanel({
                 conflicts={form.conflicts}
                 onResolve={form.resolve}
               />
+              <RelationFollowsNote guest={guest} broughtCount={broughtCount} />
               {ownAllowance && (
                 <>
                   <TextInput
@@ -293,6 +294,7 @@ export function GuestPanel({
           ) : (
             <>
               {!anonymized && <GuestReadOnly values={form.values} tags={tags} relationTypes={relationTypes} />}
+              {!anonymized && <RelationFollowsNote guest={guest} broughtCount={broughtCount} />}
               {!anonymized && ownAllowance && (
                 <dl>
                   <ReadOnlyValue label={t('guest.plusOneAllowance')} value={form.values.plusOneAllowance} />
@@ -347,4 +349,20 @@ export function GuestPanel({
       </Modal>
     </ModalOverlay>
   );
+}
+
+/**
+ * D-122 (GST-16): plus-ones share their host's relation. On a guest who brought plus-ones, that
+ * their plus-ones follow; on a plus-one with a host, whose values it follows.
+ */
+function RelationFollowsNote({ guest, broughtCount }: { guest: HouseholdMemberDetail | undefined; broughtCount: number }) {
+  const { t, rich } = useI18n();
+  if (guest === undefined || guest.anonymized) return null;
+  if (guest.origin === 'PLUS_ONE' && guest.broughtByName != null) {
+    return <p className="text-sm text-fg-muted">{rich('guest.relationSameAsHost', { name: guest.broughtByName })}</p>;
+  }
+  if (broughtCount > 0) {
+    return <p className="text-sm text-fg-muted">{t('guest.relationPlusOnesFollow')}</p>;
+  }
+  return null;
 }

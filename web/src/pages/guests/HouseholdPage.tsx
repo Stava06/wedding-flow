@@ -33,6 +33,7 @@ import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { fieldDomId, HouseholdFields, HouseholdReadOnly, useFieldError, useRelationText } from './GuestFields';
 import { GuestPanel } from './GuestPanel';
+import { HouseholdRelationSection } from './HouseholdRelationSection';
 import { BroughtBy, RsvpBadge, SeatingBadge } from './guestBadges';
 import {
   describeValues,
@@ -290,6 +291,8 @@ export function HouseholdPage() {
         {data.anonymized && <p className="rounded-md bg-surface p-3">{t('household.anonymizedNote')}</p>}
         {editable ? <DetailsForm key={data.id} household={data} solo={solo} /> : <HouseholdReadOnly values={householdValues(data)} solo={solo} />}
       </section>
+
+      {!solo && !data.anonymized && <HouseholdRelationSection members={data.members} relationTypes={relationTypes.data ?? []} editable={editable} />}
 
       <section aria-labelledby="household-members" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

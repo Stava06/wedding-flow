@@ -1,0 +1,201 @@
+import { useState } from 'react';
+import { Button, Form } from 'react-aria-components';
+import { useBulkSetGuestRelations } from '../../api/generated/endpoints/guest/guest';
+import type { BulkSetRelationsRequest, HouseholdMemberDetail, RelationType } from '../../api/generated/model';
+import { ApiProblemError } from '../../api/http/problem';
+import { useRefresh } from '../../api/weddings';
+import { useEnumLabel } from '../../components/badges';
+import { primaryButton } from '../../components/buttons';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { RadioChoice, ReadOnlyValue, SelectField } from '../../components/fields';
+import { useI18n } from '../../i18n/I18nProvider';
+import { useToast } from '../../shell/Toasts';
+import { useActionError } from '../../shell/useActionError';
+import { useCurrentWedding } from '../../shell/WeddingContext';
+import { useRelationOptions } from './GuestFields';
+import { CLOSENESS, type Closeness, relationFields, relationValue, SIDES, type Side } from './guestForms';
+
+/** The members' current value differs: "Mixed", left as it is unless the couple picks a value. */
+const MIXED = '__mixed';
+
+type Values = { side: string; relation: string; closeness: string };
+type Part = keyof Values;
+const PARTS: readonly Part[] = ['side', 'relation', 'closeness'];
+
+/** Each part's common value over the members, or {@link MIXED} when they differ. */
+export function commonValues(members: readonly HouseholdMemberDetail[]): Values {
+  const common = (value: (member: HouseholdMemberDetail) => string) => {
+    const values = new Set(members.map(value));
+    const [only] = values;
+    return values.size === 1 && only !== undefined ? only : MIXED;
+  };
+  return {
+    side: common((member) => member.side ?? ''),
+    relation: common((member) => relationValue(member)),
+    closeness: common((member) => member.closeness ?? ''),
+  };
+}
+
+/**
+ * The household's relation (D-122 (b)): side, relation (or one of the couple's relation types) and
+ * closeness for every member at once, through `bulkSetGuestRelations` (no household-level field).
+ * Each part shows the members' common value, or "Mixed". Saving sends only the parts changed; when
+ * a changed part was mixed, a confirmation first. Plus-ones follow their host on the server (D-122).
+ * VIEWERs (or an erased household) see the values as text.
+ */
+export function HouseholdRelationSection({
+  members,
+  relationTypes,
+  editable,
+}: {
+  members: readonly HouseholdMemberDetail[];
+  relationTypes: readonly RelationType[];
+  editable: boolean;
+}) {
+  const { t } = useI18n();
+  const enumLabel = useEnumLabel();
+  const { wedding } = useCurrentWedding();
+  const refresh = useRefresh();
+  const toast = useToast();
+  const onActionError = useActionError(wedding.id);
+  const bulk = useBulkSetGuestRelations();
+  const relationOptions = useRelationOptions(relationTypes);
+  const live = members.filter((member) => !member.anonymized);
+  const base = commonValues(live);
+  const signature = JSON.stringify(base);
+  const [values, setValues] = useState<Values>(base);
+  const [seen, setSeen] = useState(signature);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string>();
+
+  // The page's data refreshed (this save, an edit in the guest panel, a co-owner): start again from it.
+  if (seen !== signature) {
+    setSeen(signature);
+    setValues(base);
+    setError(undefined);
+  }
+
+  if (live.length === 0) return null;
+
+  const mixed = { id: MIXED, label: t('householdRelation.mixed') };
+  const notSet = { id: '', label: t('form.notSet') };
+  const withMixed = (part: Part) => (base[part] === MIXED ? [mixed] : []);
+  const changed = PARTS.filter((part) => values[part] !== base[part]);
+  const replacesMixed = changed.some((part) => base[part] === MIXED);
+
+  const label = (part: Part, value: string) => {
+    if (value === MIXED) return t('householdRelation.mixed');
+    if (value === '') return t('form.notSet');
+    if (part === 'relation') return relationOptions.find((option) => option.id === value)?.label ?? value;
+    return enumLabel(part, value);
+  };
+
+  const save = () => {
+    const data: BulkSetRelationsRequest = { guestIds: live.map((member) => member.id) };
+    if (changed.includes('side')) data.side = values.side === '' ? null : (values.side as Side);
+    if (changed.includes('closeness')) data.closeness = values.closeness === '' ? null : (values.closeness as Closeness);
+    if (changed.includes('relation')) {
+      const fields = relationFields(values.relation);
+      if (fields.relationTypeId !== null) data.relationTypeId = fields.relationTypeId;
+      else data.relation = fields.relation;
+    }
+    bulk.mutate(
+      { weddingId: wedding.id, data },
+      {
+        onSuccess: () => {
+          setConfirm(false);
+          toast('success', t('householdRelation.saved', { count: data.guestIds.length }));
+          void refresh.wedding(wedding.id);
+        },
+        onError: (failure) => {
+          setConfirm(false);
+          if (failure instanceof ApiProblemError && (failure.code === 'STALE_VERSION' || failure.code === 'ANONYMIZED')) {
+            // A member moved, was erased or was added meanwhile: show the current members and their values.
+            setError(t('householdRelation.stale'));
+            void refresh.wedding(wedding.id);
+          } else {
+            onActionError(failure);
+          }
+        },
+      },
+    );
+  };
+
+  return (
+    <section aria-labelledby="household-relation" className="flex flex-col gap-3">
+      <h2 id="household-relation" className="text-xl font-semibold">
+        {t('householdRelation.title')}
+      </h2>
+      {editable ? (
+        <Form
+          validationBehavior="aria"
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (changed.length === 0) return;
+            if (replacesMixed) setConfirm(true);
+            else save();
+          }}
+        >
+          <p className="text-sm text-fg-muted">{t('householdRelation.help', { count: live.length })}</p>
+          {error !== undefined && (
+            <p role="alert" className="text-danger-fg">
+              {error}
+            </p>
+          )}
+          <RadioChoice
+            id="household-relation-side"
+            label={t('guest.side')}
+            value={values.side}
+            onChange={(side) => {
+              setValues({ ...values, side });
+            }}
+            choices={[...withMixed('side'), notSet, ...SIDES.map((side) => ({ id: side, label: enumLabel('side', side) }))]}
+          />
+          <SelectField
+            id="household-relation-relation"
+            label={t('guest.relation')}
+            value={values.relation}
+            onChange={(relation) => {
+              setValues({ ...values, relation });
+            }}
+            options={[...withMixed('relation'), ...relationOptions]}
+          />
+          <RadioChoice
+            id="household-relation-closeness"
+            label={t('guest.closeness')}
+            value={values.closeness}
+            onChange={(closeness) => {
+              setValues({ ...values, closeness });
+            }}
+            choices={[...withMixed('closeness'), notSet, ...CLOSENESS.map((closeness) => ({ id: closeness, label: enumLabel('closeness', closeness) }))]}
+          />
+          <div className="flex justify-end">
+            <Button type="submit" isDisabled={changed.length === 0} isPending={bulk.isPending && !confirm} className={primaryButton}>
+              {t('householdRelation.save')}
+            </Button>
+          </div>
+        </Form>
+      ) : (
+        <dl className="flex flex-col gap-2">
+          {PARTS.map((part) => (
+            <ReadOnlyValue key={part} label={t(`guest.${part}`)} value={label(part, base[part])} />
+          ))}
+        </dl>
+      )}
+      <ConfirmDialog
+        isOpen={confirm}
+        onOpenChange={(open) => {
+          if (!open) setConfirm(false);
+        }}
+        title={t('householdRelation.confirmTitle')}
+        confirmLabel={t('householdRelation.save')}
+        onConfirm={save}
+        destructive={false}
+        pending={bulk.isPending}
+      >
+        <p>{t('householdRelation.confirmBody', { count: live.length })}</p>
+      </ConfirmDialog>
+    </section>
+  );
+}
