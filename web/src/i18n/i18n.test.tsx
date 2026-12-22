@@ -171,6 +171,7 @@ const SAMPLE_VALUES = {
   claude: 'claude',
   ollama: 'ollama',
   selected: 1,
+  position: 2,
   preset: "Bride's side · Friends",
 };
 

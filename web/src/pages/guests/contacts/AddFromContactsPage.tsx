@@ -1,24 +1,17 @@
 import { useRef, useState } from 'react';
 import { Button, Form } from 'react-aria-components';
-import { Navigate, useNavigate } from 'react-router';
-import { bulkCreateSoloGuests, listGuests, useListRelationTypes, useListTags } from '../../../api/generated/endpoints/guest/guest';
-import type { BulkCreateSoloGuestsRequest, BulkCreateSoloGuestsResponse } from '../../../api/generated/model';
-import { soloName } from '../../../api/guests';
-import { ApiProblemError } from '../../../api/http/problem';
-import { isRetryableCommitError, isTerminalCommitProblem } from '../../../api/imports';
-import { useRefresh, weddingPath } from '../../../api/weddings';
+import { Navigate } from 'react-router';
+import { weddingPath } from '../../../api/weddings';
 import { primaryButton, rowButton, secondaryButton } from '../../../components/buttons';
-import { type SummaryItem, ErrorSummary } from '../../../components/ErrorSummary';
+import { ErrorSummary } from '../../../components/ErrorSummary';
 import { CheckboxField } from '../../../components/FormDialog';
 import { SelectField, TextInput } from '../../../components/fields';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { Page } from '../../../shell/Page';
-import { useToast } from '../../../shell/Toasts';
-import { useActionError } from '../../../shell/useActionError';
 import { useCurrentWedding } from '../../../shell/WeddingContext';
-import { fieldDomId, useFieldError } from '../GuestFields';
-import { GroupPresetSection, PresetSummary } from '../GroupPresetSection';
-import { type GroupPreset, recallPreset, rememberPreset, samePreset, validPreset } from '../groupPreset';
+import { batchFieldId, DuplicateBadge, existingGuestKeys, SoloBatchFooter, useSoloBatch } from '../batch/SoloBatch';
+import type { BatchField, RowErrors } from '../batch/batch';
+import { useFieldError } from '../GuestFields';
 import { GUEST_LIMITS } from '../guestForms';
 import { Breadcrumbs } from '../HouseholdPage';
 import {
@@ -27,34 +20,17 @@ import {
   CONTACTS_MAX_PER_ADD,
   defaultCountryCode,
   fromVCard,
-  guestKeys,
   isContactPickerSupported,
   pickContacts,
   type RawContact,
   rowError,
-  toNewGuests,
 } from './contacts';
 import { parseVCards, VCARD_MAX_BYTES } from './vcard';
 
 const FORM = 'contacts';
-const ADD_ATTEMPTS = 3;
-/** Pages of the guest list read for the duplicate check (100 each, so up to 5,000 guests). */
-const KEY_PAGES_MAX = 50;
 const FILTER_FROM = 10;
 
-type RowField = 'firstName' | 'lastName' | 'email' | 'phone';
-const rowFieldId = (row: ContactRow, field: RowField) => fieldDomId(FORM, `${row.id}-${field}`);
-
-/** Every guest's email and phone, for the duplicate check (read in pages; held in memory only). */
-async function existingGuestKeys(weddingId: string): Promise<Map<string, string>> {
-  const guests: { email: string | null; phone: string | null; name: string }[] = [];
-  for (let page = 0; page < KEY_PAGES_MAX; page++) {
-    const result = await listGuests(weddingId, { page, size: 100 });
-    guests.push(...result.items.filter((guest) => !guest.anonymized).map((guest) => ({ email: guest.email, phone: guest.phone, name: soloName(guest) })));
-    if ((page + 1) * result.size >= result.totalItems || result.items.length === 0) break;
-  }
-  return guestKeys(guests);
-}
+const rowFieldId = (row: ContactRow, field: BatchField) => batchFieldId(FORM, row.id, field);
 
 /**
  * Add from contacts (`/weddings/:wid/guests/from-contacts`, D-119, UX.md §6.5c). The contacts come
@@ -66,34 +42,19 @@ async function existingGuestKeys(weddingId: string): Promise<Map<string, string>
 export function AddFromContactsPage() {
   const { t } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
-  const navigate = useNavigate();
-  const refresh = useRefresh();
-  const toast = useToast();
-  const onActionError = useActionError(wedding.id);
-  const fieldError = useFieldError();
-  const tags = useListTags(wedding.id);
-  const relationTypes = useListRelationTypes(wedding.id);
+  const summaryRef = useRef<HTMLHeadingElement>(null);
+  const batch = useSoloBatch(FORM, summaryRef);
   const [stage, setStage] = useState<'choose' | 'checking' | 'review'>('choose');
   const [rows, setRows] = useState<ContactRow[]>([]);
   const [checkFailed, setCheckFailed] = useState(false);
   const [sourceProblem, setSourceProblem] = useState<string>();
   const [truncated, setTruncated] = useState(false);
   const [filter, setFilter] = useState('');
-  const [preset, setPreset] = useState<GroupPreset>(() => recallPreset(wedding.id));
-  const [errors, setErrors] = useState<Map<string, Partial<Record<RowField, string>>>>(new Map());
-  const [summary, setSummary] = useState<SummaryItem[]>([]);
-  const [pending, setPending] = useState(false);
-  const summaryRef = useRef<HTMLHeadingElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  /** One key per body: a retry of the same "Add" replays; a changed selection gets a new key. */
-  const lastKey = useRef<{ body: string; key: string } | undefined>(undefined);
   const pickerSupported = isContactPickerSupported();
 
   const selected = rows.filter((row) => row.checked);
-
-  const valid = validPreset(preset, tags.data, relationTypes.data);
-  if (!samePreset(valid, preset)) setPreset(valid);
 
   if (!permissions.canEdit) return <Navigate to={weddingPath(wedding.id, 'guests')} replace />;
 
@@ -113,8 +74,7 @@ export function AddFromContactsPage() {
       setCheckFailed(true);
     }
     setRows(buildRows(contacts, keys, defaultCountryCode(wedding.locale)));
-    setErrors(new Map());
-    setSummary([]);
+    batch.show(new Map(), []);
     setStage('review');
     requestAnimationFrame(() => reviewHeading.current?.focus());
   };
@@ -149,95 +109,24 @@ export function AddFromContactsPage() {
 
   const update = (id: string, change: Partial<ContactRow>) => {
     setRows((current) => current.map((row) => (row.id === id ? { ...row, ...change } : row)));
-    if ('firstName' in change || 'lastName' in change || 'checked' in change) {
-      setErrors((current) => {
-        if (!current.has(id)) return current;
-        const next = new Map(current);
-        next.delete(id);
-        return next;
-      });
-    }
-  };
-
-  const show = (next: Map<string, Partial<Record<RowField, string>>>, other: SummaryItem[] = []) => {
-    setErrors(next);
-    const items: SummaryItem[] = [
-      ...[...next].flatMap(([id, fields]) => {
-        const row = rows.find((candidate) => candidate.id === id);
-        if (row === undefined) return [];
-        return (Object.keys(fields) as RowField[]).map((field) => ({
-          fieldId: rowFieldId(row, field),
-          label: t('contacts.rowField', { name: row.firstName.trim() === '' ? t('contacts.noName') : `${row.firstName} ${row.lastName}`.trim(), field: t(`guest.${field}`) }),
-          message: fieldError(fields[field], GUEST_LIMITS[field]) ?? '',
-        }));
-      }),
-      ...other,
-    ];
-    setSummary(items);
-    if (items.length > 0) requestAnimationFrame(() => summaryRef.current?.focus());
+    if ('firstName' in change || 'lastName' in change || 'checked' in change) batch.clearRow(id);
   };
 
   const add = async () => {
-    const found = new Map<string, Partial<Record<RowField, string>>>();
+    const found: RowErrors = new Map();
     for (const row of selected) {
       const code = rowError(row);
       if (code !== undefined) found.set(row.id, { firstName: code });
     }
     if (found.size > 0) {
-      show(found);
+      batch.show(found, selected);
       return;
     }
-    show(new Map());
-    rememberPreset(wedding.id, preset);
-    const body: BulkCreateSoloGuestsRequest = { guests: toNewGuests(rows, preset) };
-    const text = JSON.stringify(body);
-    if (lastKey.current?.body !== text) lastKey.current = { body: text, key: crypto.randomUUID() };
-    const key = lastKey.current.key;
-    setPending(true);
-    let lastError: unknown;
-    let created: BulkCreateSoloGuestsResponse | undefined;
-    for (let attempt = 1; attempt <= ADD_ATTEMPTS && created === undefined; attempt++) {
-      try {
-        created = await bulkCreateSoloGuests(wedding.id, body, { headers: { 'Idempotency-Key': key } });
-      } catch (error) {
-        lastError = error;
-        if (!isRetryableCommitError(error)) break;
-      }
-    }
-    setPending(false);
-    if (created !== undefined) {
-      lastKey.current = undefined;
-      toast('success', t('contacts.added', { count: created.created.length }));
-      void refresh.wedding(wedding.id);
-      setRows([]);
-      setStage('choose');
-      void navigate(weddingPath(wedding.id, 'guests'), { replace: true });
-      return;
-    }
-    // Only successes are stored under a key (API.md §A6): after a 4xx the next try needs a new one.
-    if (isTerminalCommitProblem(lastError)) lastKey.current = undefined;
-    if (lastError instanceof ApiProblemError && lastError.status === 400) {
-      // `/guests/<i>/<field>`: i counts the checked rows.
-      const byRow = new Map<string, Partial<Record<RowField, string>>>();
-      const other: SummaryItem[] = [];
-      for (const item of lastError.problem.errors ?? []) {
-        const [, list, index, field] = item.pointer.split('/');
-        const row = list === 'guests' && index !== undefined ? selected[Number(index)] : undefined;
-        if (row !== undefined && (['firstName', 'lastName', 'email', 'phone'] as const).includes(field as RowField)) {
-          byRow.set(row.id, { ...byRow.get(row.id), [field as RowField]: item.code });
-        } else {
-          other.push({ fieldId: undefined, label: undefined, message: fieldError(item.code) ?? '' });
-        }
-      }
-      show(byRow, other);
-    } else {
-      onActionError(lastError);
-    }
+    await batch.send(selected, selected);
   };
 
   const query = filter.trim().toLocaleLowerCase();
   const shown = query === '' ? rows : rows.filter((row) => `${row.firstName} ${row.lastName} ${row.email} ${row.phone}`.toLocaleLowerCase().includes(query));
-  const overCap = selected.length > CONTACTS_MAX_PER_ADD;
 
   return (
     <Page titleKey="contacts.title">
@@ -300,7 +189,7 @@ export function AddFromContactsPage() {
               void add();
             }}
           >
-            <ErrorSummary ref={summaryRef} items={summary} />
+            <ErrorSummary ref={summaryRef} items={batch.summary} />
             <section aria-labelledby="contacts-review" className="flex flex-col gap-3">
               <h2 id="contacts-review" ref={reviewHeading} tabIndex={-1} className="text-xl font-semibold">
                 {t('contacts.review', { count: rows.length })}
@@ -308,7 +197,7 @@ export function AddFromContactsPage() {
               <p className="text-sm text-fg-muted">{t('contacts.reviewHelp')}</p>
               {checkFailed && (
                 <p role="status" className="rounded-md bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
-                  {t('contacts.checkFailed')}
+                  {t('soloBatch.checkFailed')}
                 </p>
               )}
               {truncated && (
@@ -333,7 +222,7 @@ export function AddFromContactsPage() {
                   onPress={() => {
                     const ids = new Set(shown.map((row) => row.id));
                     setRows((current) => current.map((row) => (ids.has(row.id) ? { ...row, checked: false } : row)));
-                    setErrors(new Map());
+                    batch.show(new Map(), []);
                   }}
                   className={rowButton}
                 >
@@ -346,7 +235,7 @@ export function AddFromContactsPage() {
                   <ContactItem
                     key={row.id}
                     row={row}
-                    errors={errors.get(row.id) ?? {}}
+                    errors={batch.errors.get(row.id) ?? {}}
                     onChange={(change) => {
                       update(row.id, change);
                     }}
@@ -355,31 +244,13 @@ export function AddFromContactsPage() {
               </ul>
             </section>
 
-            <GroupPresetSection
+            <SoloBatchFooter
               form={FORM}
-              preset={preset}
-              onChange={(next) => {
-                setPreset(next);
-                rememberPreset(wedding.id, next);
-              }}
-              tags={tags.data ?? []}
-              relationTypes={relationTypes.data ?? []}
+              batch={batch}
+              count={selected.length}
               help={t('groupPreset.helpContacts')}
+              overCapMessage={t('contacts.overCap', { max: CONTACTS_MAX_PER_ADD })}
             />
-
-            <div className="flex flex-col gap-3">
-              <PresetSummary preset={preset} tags={tags.data ?? []} relationTypes={relationTypes.data ?? []} />
-              {overCap && (
-                <p role="alert" className="text-sm text-danger-fg">
-                  {t('contacts.overCap', { max: CONTACTS_MAX_PER_ADD })}
-                </p>
-              )}
-              <div>
-                <Button type="submit" isPending={pending} isDisabled={selected.length === 0 || overCap} className={primaryButton}>
-                  {pending ? t('contacts.adding') : t('contacts.add', { count: selected.length })}
-                </Button>
-              </div>
-            </div>
           </Form>
         )}
       </div>
@@ -388,7 +259,7 @@ export function AddFromContactsPage() {
 }
 
 /** One contact in the review: a checkbox, and while checked its names and the chosen phone and email. */
-function ContactItem({ row, errors, onChange }: { row: ContactRow; errors: Partial<Record<RowField, string>>; onChange: (change: Partial<ContactRow>) => void }) {
+function ContactItem({ row, errors, onChange }: { row: ContactRow; errors: Partial<Record<BatchField, string>>; onChange: (change: Partial<ContactRow>) => void }) {
   const { t } = useI18n();
   const fieldError = useFieldError();
   const name = `${row.firstName} ${row.lastName}`.trim();
@@ -397,18 +268,13 @@ function ContactItem({ row, errors, onChange }: { row: ContactRow; errors: Parti
     <li className={`flex flex-col gap-3 rounded-md border p-3 ${row.checked ? 'border-line-strong bg-canvas' : 'border-line-subtle bg-surface'}`}>
       <div className="flex flex-wrap items-center gap-x-3">
         <CheckboxField
-          label={<span className="font-medium" dir="auto">{name === '' ? t('contacts.noName') : name}</span>}
+          label={<span className="font-medium" dir="auto">{name === '' ? t('soloBatch.noName') : name}</span>}
           checked={row.checked}
           onChange={(checked) => {
             onChange({ checked });
           }}
         />
-        {row.duplicate?.kind === 'GUEST' && (
-          <span className="rounded-sm bg-warning-subtle px-2 py-1 text-sm text-warning-fg">
-            {t('contacts.duplicateGuest', { name: row.duplicate.name })}
-          </span>
-        )}
-        {row.duplicate?.kind === 'LIST' && <span className="rounded-sm bg-warning-subtle px-2 py-1 text-sm text-warning-fg">{t('contacts.duplicateList')}</span>}
+        <DuplicateBadge duplicate={row.duplicate} />
       </div>
       {row.checked && (
         <div className="grid gap-3 sm:grid-cols-2">

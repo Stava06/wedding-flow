@@ -217,6 +217,9 @@ export function GuestListPage() {
             <Link to={weddingPath(wedding.id, 'guests/new')} className={primaryLink}>
               {t('guests.addGuest')}
             </Link>
+            <Link to={weddingPath(wedding.id, 'guests/add-several')} className={secondaryLink}>
+              {t('several.open')}
+            </Link>
             <Link to={weddingPath(wedding.id, 'households/new')} className={secondaryLink}>
               {t('guests.addHousehold')}
             </Link>

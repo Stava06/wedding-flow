@@ -3,12 +3,15 @@
 // request body. Contact data lives only in page memory until "Add N guests" (THREAT_MODEL TM-I17):
 // nothing here touches storage, the network or the logs. Pure functions, unit tested.
 import type { NewGuest } from '../../../api/generated/model';
+import { type Duplicate, emailKey, nameError, phoneKey, SOLO_BATCH_MAX, toSoloGuests } from '../batch/batch';
+import type { GroupPreset } from '../groupPreset';
 import { EMAIL_MAX, NAME_MAX } from '../guestForms';
-import { type GroupPreset, presetFields } from '../groupPreset';
 import type { VCard } from './vcard';
 
+export { type Duplicate, emailKey, guestKeys, phoneKey } from '../batch/batch';
+
 /** API.md §B4 `bulkCreateSoloGuests`: at most 200 people per request. */
-export const CONTACTS_MAX_PER_ADD = 200;
+export const CONTACTS_MAX_PER_ADD = SOLO_BATCH_MAX;
 
 /** One contact from either source, before review. */
 export interface RawContact {
@@ -98,14 +101,10 @@ export function normalizeEmail(raw: string): string | undefined {
   return value.length <= EMAIL_MAX && EMAIL.test(value) ? value : undefined;
 }
 
-/** GST-6 keys, as the server computes them (NormalizedKeys): emails lower-cased, phones digits only. */
-export const emailKey = (email: string) => `e:${email.trim().toLowerCase()}`;
-export const phoneKey = (phone: string) => `p:${phone.replace(/[^0-9]/g, '')}`;
 
 // ---------------------------------------------------------------------------------------------
 // Review rows
 
-export type Duplicate = { kind: 'GUEST'; name: string } | { kind: 'LIST' };
 
 export interface ContactRow {
   id: string;
@@ -154,33 +153,15 @@ export function buildRows(contacts: readonly RawContact[], existing: ReadonlyMap
   });
 }
 
-/** The existing guests' email and phone keys, each with the guest's name for "Already on your list: …". */
-export function guestKeys(guests: readonly { email: string | null; phone: string | null; name: string }[]): Map<string, string> {
-  const keys = new Map<string, string>();
-  for (const guest of guests) {
-    if (guest.email !== null && guest.email.trim() !== '') keys.set(emailKey(guest.email), guest.name);
-    if (guest.phone !== null && guest.phone.trim() !== '') keys.set(phoneKey(guest.phone), guest.name);
-  }
-  return keys;
-}
-
 /** A checked row's problem, as a field error code; first name is the only required value. */
 export function rowError(row: ContactRow): 'REQUIRED' | 'TOO_LONG' | undefined {
-  if (row.firstName.trim() === '') return 'REQUIRED';
-  if (row.firstName.length > NAME_MAX || row.lastName.length > NAME_MAX) return 'TOO_LONG';
-  return undefined;
+  return nameError(row.firstName, row.lastName);
 }
 
 /** The request's people: the checked rows only, each with the preset (D-119: side, relation, tags). */
 export function toNewGuests(rows: readonly ContactRow[], preset: GroupPreset): NewGuest[] {
-  const shared = presetFields(preset);
-  return rows
-    .filter((row) => row.checked)
-    .map((row) => {
-      const guest: NewGuest = { firstName: row.firstName.trim(), ...shared };
-      if (row.lastName.trim() !== '') guest.lastName = row.lastName.trim();
-      if (row.email !== '') guest.email = row.email;
-      if (row.phone !== '') guest.phone = row.phone;
-      return guest;
-    });
+  return toSoloGuests(
+    rows.filter((row) => row.checked),
+    preset,
+  );
 }
