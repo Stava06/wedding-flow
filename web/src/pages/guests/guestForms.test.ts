@@ -17,6 +17,9 @@ import {
   validateSoloGuest,
   validateHousehold,
   withAgeGroup,
+  relationFields,
+  toNewGuest,
+  relationValue,
 } from './guestForms';
 
 describe('household validation (API.md §B4)', () => {
@@ -53,6 +56,10 @@ describe('merge patches', () => {
     firstName: 'Ruth',
     lastName: 'Levi',
     ageGroup: 'ADULT' as const,
+    side: null,
+    relation: null,
+    relationTypeId: null,
+    closeness: null,
     needsSeat: true,
     email: null,
     phone: null,
@@ -79,7 +86,7 @@ describe('merge patches', () => {
 
 describe('409 merge (UX.md §8.1)', () => {
   it('keeps mine, takes theirs, and flags fields both changed', () => {
-    const base = guestValues({ firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', needsSeat: true, email: null, phone: null, notes: null, tags: [] });
+    const base = guestValues({ firstName: 'Ruth', lastName: 'Levi', ageGroup: 'ADULT', needsSeat: true, email: null, phone: null, notes: null, tags: [], side: null, relation: null, relationTypeId: null, closeness: null });
     const mine = { ...base, firstName: 'Rut', email: 'ruth@example.test' };
     const theirs = { ...base, lastName: 'Cohen', email: 'r@example.test' };
     const merged = mergeValues(GUEST_FIELDS, base, mine, theirs);
@@ -142,5 +149,25 @@ describe('solo guests (D-112)', () => {
     expect(isSolo(1)).toBe(true);
     expect(isSolo(0)).toBe(false);
     expect(isSolo(2)).toBe(false);
+  });
+});
+
+describe('D-116 relation fields', () => {
+  it('keeps a built-in relation or a relation type as one form value', () => {
+    expect(relationValue({ relation: 'FRIENDS', relationTypeId: null })).toBe('FRIENDS');
+    // A relation type's guest also reports its category as the effective relation: the type wins.
+    expect(relationValue({ relation: 'FRIENDS', relationTypeId: 't1' })).toBe('type:t1');
+    expect(relationValue({ relation: null, relationTypeId: null })).toBe('');
+    expect(relationFields('type:t1')).toEqual({ relation: null, relationTypeId: 't1' });
+    expect(relationFields('WORK')).toEqual({ relation: 'WORK', relationTypeId: null });
+    expect(relationFields('')).toEqual({ relation: null, relationTypeId: null });
+  });
+
+  it('creates and patches side, relation and closeness', () => {
+    const values = { ...emptyGuest(), firstName: 'Ron', side: 'BOTH', relation: 'type:t1', closeness: 'EXTENDED' };
+    expect(toNewGuest(values)).toMatchObject({ side: 'BOTH', relationTypeId: 't1', closeness: 'EXTENDED' });
+    expect(toNewGuest(values)).not.toHaveProperty('relation');
+    expect(guestPatch(values, { ...values, relation: 'FAMILY', side: '' }, 2)).toEqual({ version: 2, side: null, relation: 'FAMILY', relationTypeId: null });
+    expect(guestPatch(values, { ...values, relation: '' }, 2)).toEqual({ version: 2, relation: null, relationTypeId: null });
   });
 });

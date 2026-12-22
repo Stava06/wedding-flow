@@ -48,7 +48,8 @@ class GuestWeddingListeners {
     }
 
     /**
-     * PRV-2 (D-11, D-23; LLD §6.9): anonymizes every guest and household and drops import batches.
+     * PRV-2 (D-11, D-23; LLD §6.9): anonymizes every guest and household and drops import batches
+     * and guest links (D-116).
      * Durable: the publication is completed only when this commits, and the statements are
      * guarded by {@code anonymized_at IS NULL}, so a re-delivery changes nothing.
      */
@@ -58,6 +59,7 @@ class GuestWeddingListeners {
         tenant.callAs(event.weddingId(), () -> {
             sql.anonymizeAllHouseholds(event.weddingId().value(), now);                    // L3 before L4
             sql.anonymizeAllGuests(event.weddingId().value(), now);
+            sql.deleteAllLinks(event.weddingId().value());                                     // D-116
             sql.deleteImportBatches(event.weddingId().value());
             return null;
         });

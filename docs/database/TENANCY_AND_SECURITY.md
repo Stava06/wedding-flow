@@ -48,6 +48,8 @@ Scenario (US-06, third bullet): wedding A's request tries to seat guest `g_B` (o
 - Writing `wedding_id = B` instead fails the table FK `(B, plan_A, t_A)`, which is checked immediately. After slice 7.6 it also fails RLS `WITH CHECK (wedding_id = ctx)` first, with `42501`.
 - So no single row can link a table of one wedding with a guest of another, whatever ids the client sends. The app layer still catches it first (scoped lookup → 404, US-02); the FK is the backstop that makes the bad state unstorable.
 
+**D-116 (V19).** `guest.guest (wedding_id, relation_type_id) → guest.relation_type (wedding_id, id)` and `guest.guest_link (wedding_id, guest_a_id | guest_b_id) → guest.guest (wedding_id, id)` are composite in the same way: a guest can't carry another wedding's relation type, and a link can't join guests of two weddings. The app answers both with 404 first (scoped lookups under `FOR KEY SHARE`, `GuestRelationsIT`).
+
 ### 2.2 Cross-household integrity (RSVP-2)
 The public RSVP body contains guest ids, which are client-supplied. Composite FKs on `wedding_id` stop a household from answering for a guest of **another wedding**, but not for a guest of **another household in the same wedding** (an intra-wedding IDOR). Today that is enforced by the application: under the household lock, the RSVP transaction re-reads the household's members and rejects any id that isn't one of them ([CONCURRENCY §5](CONCURRENCY.md#5-household-rsvp-rsvp-4569-us-05) step 5), and test T3b covers it.
 
@@ -97,7 +99,7 @@ GRANT EXECUTE ON FUNCTION platform.ctx_wedding_id(), platform.ctx_user_id() TO w
 - `wedding_id = NULL` is never true, so a missing context matches nothing in `USING` and fails every `WITH CHECK`.
 
 ### 3.2 Policy template for wedding-owned tables
-Applied to: `wedding.meal_option`, `wedding.member_invite`, `guest.household`, `guest.guest`, `guest.tag`, `guest.guest_tag`, `guest.import_batch`, `invitation.invitation`, `invitation.rsvp_response`, `invitation.rsvp_submission`, `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13 ships its own policy, as every table after V11 must), `seating.seating_rule`, `seating.seating_pin`, `seating.seating_suggestion` (V14, the AI seating suggestion, D-101…D-104), `notification.email_message`, `notification.email_attempt`, `platform.idempotency_key`.
+Applied to: `wedding.meal_option`, `wedding.member_invite`, `guest.household`, `guest.guest`, `guest.tag`, `guest.guest_tag`, `guest.relation_type` and `guest.guest_link` (V19, D-116), `guest.import_batch`, `invitation.invitation`, `invitation.rsvp_response`, `invitation.rsvp_submission`, `seating.seating_plan`, `seating.seating_table`, `seating.seat_assignment`, `seating.venue_item` (V13 ships its own policy, as every table after V11 must), `seating.seating_rule`, `seating.seating_pin`, `seating.seating_suggestion` (V14, the AI seating suggestion, D-101…D-104), `notification.email_message`, `notification.email_attempt`, `platform.idempotency_key`.
 
 ```sql
 ALTER TABLE guest.guest ENABLE ROW LEVEL SECURITY;
@@ -338,6 +340,7 @@ No `CREATE` on any schema for `wf_app` or `wf_readonly`. No `ALTER DEFAULT PRIVI
 | `wedding.member_invite` | S I U | S | deleted only by the purge function |
 | `guest.household`, `guest.guest`, `guest.tag` | S I U D | S | |
 | `guest.guest_tag` | S I D | S | link rows are never updated |
+| `guest.relation_type`, `guest.guest_link` (V19, D-116) | S I U D | S | U: rename or re-categorize a type, a link's label; D: a type, a link, a wedding's at retention |
 | `guest.import_batch` | S I U **D** | S | D: a wedding's batches with the wedding (WED-6) and at retention (PRV-2), in the guest module's own transaction (the wedding FK is `NO ACTION`); the cross-wedding expiry purge stays a function. *Amended in slice 7.3 (V7), approved by the owner as **D-76** (2026-12-18, "Approve (Recommended)"); the design listed S I U. Why a plain `DELETE`: the wedding FK is `NO ACTION DEFERRABLE` with no cascade (D-20), so the guest module must remove the rows itself; a definer function taking a wedding id would be a cross-tenant capability callable for any wedding and would bypass RLS (V11), while a plain `DELETE` stays scoped by the tenant policy* |
 | `invitation.invitation` | S I U D | S | |
 | `invitation.rsvp_response` | S I U D | S | |

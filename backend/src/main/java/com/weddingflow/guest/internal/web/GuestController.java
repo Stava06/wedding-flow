@@ -21,18 +21,25 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import com.weddingflow.guest.AgeGroup;
 import com.weddingflow.guest.GuestOrigin;
+import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.guest.internal.app.GuestErasureService;
 import com.weddingflow.guest.internal.app.GuestInput;
 import com.weddingflow.guest.internal.app.GuestListQuery;
 import com.weddingflow.guest.internal.app.GuestListService;
 import com.weddingflow.guest.internal.app.GuestService;
+import com.weddingflow.guest.internal.app.RelationService;
+import com.weddingflow.guest.internal.domain.GuestRelations;
 import com.weddingflow.guest.internal.domain.SearchTerm;
 import com.weddingflow.guest.internal.web.GuestDtos.BulkDeleteGuestsRequest;
 import com.weddingflow.guest.internal.web.GuestDtos.BulkDeleteGuestsResponse;
+import com.weddingflow.guest.internal.web.GuestDtos.BulkSetRelationsRequest;
+import com.weddingflow.guest.internal.web.GuestDtos.BulkSetRelationsResponse;
 import com.weddingflow.guest.internal.web.GuestDtos.BulkTagRequest;
 import com.weddingflow.guest.internal.web.GuestDtos.BulkTagResponse;
 import com.weddingflow.guest.internal.web.GuestDtos.CreateGuestRequest;
@@ -41,13 +48,19 @@ import com.weddingflow.guest.internal.web.GuestDtos.GuestResponse;
 import com.weddingflow.guest.internal.web.GuestDtos.MoveGuestItem;
 import com.weddingflow.guest.internal.web.GuestDtos.MoveGuestsRequest;
 import com.weddingflow.guest.internal.web.GuestDtos.MoveGuestsResponse;
+import com.weddingflow.guest.internal.web.GuestDtos.RelationFilter;
 import com.weddingflow.guest.internal.web.GuestDtos.RsvpStatusFilter;
 import com.weddingflow.guest.internal.web.GuestDtos.SearchRequest;
 import com.weddingflow.guest.internal.web.GuestDtos.SeatingFilter;
+import com.weddingflow.guest.internal.web.GuestDtos.SideFilter;
 import com.weddingflow.guest.internal.web.GuestDtos.UpdateGuestRequest;
+import com.weddingflow.platform.web.FieldErrorMapping;
 import com.weddingflow.platform.web.MergePatch;
 import com.weddingflow.platform.web.MergePatchReader;
 import com.weddingflow.platform.web.ProblemTypes;
+import com.weddingflow.shared.DomainProblem;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.GuestId;
 import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.ProblemType;
@@ -62,14 +75,18 @@ class GuestController {
     private final GuestService guests;
     private final GuestListService list;
     private final GuestErasureService erasure;
+    private final RelationService relations;
     private final MergePatchReader patches;
+    private final JsonMapper json;
 
     GuestController(GuestService guests, GuestListService list, GuestErasureService erasure,
-                    MergePatchReader patches) {
+                    RelationService relations, MergePatchReader patches, JsonMapper json) {
         this.guests = guests;
         this.list = list;
         this.erasure = erasure;
+        this.relations = relations;
         this.patches = patches;
+        this.json = json;
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
@@ -87,11 +104,14 @@ class GuestController {
                              @RequestParam(required = false) List<SeatingFilter> seating,
                              @RequestParam(required = false) List<GuestOrigin> origin,
                              @RequestParam(required = false) List<UUID> mealOptionId,
+                             @RequestParam(required = false) List<SideFilter> side,
+                             @RequestParam(required = false) List<RelationFilter> relation,
+                             @RequestParam(required = false) List<UUID> relationTypeId,
                              @RequestParam(required = false) Integer page,
                              @RequestParam(required = false) Integer size,
                              @RequestParam(required = false) String sort) {
         return GuestListPage.of(list.list(WeddingId.of(weddingId), query(householdId, tagId, ageGroup, rsvpStatus,
-                seating, origin, mealOptionId, Optional.empty(), page, size, sort)));
+                seating, origin, mealOptionId, side, relation, relationTypeId, Optional.empty(), page, size, sort)));
     }
 
     @PostMapping(path = "/search", consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -111,12 +131,16 @@ class GuestController {
                                @RequestParam(required = false) List<SeatingFilter> seating,
                                @RequestParam(required = false) List<GuestOrigin> origin,
                                @RequestParam(required = false) List<UUID> mealOptionId,
+                               @RequestParam(required = false) List<SideFilter> side,
+                               @RequestParam(required = false) List<RelationFilter> relation,
+                               @RequestParam(required = false) List<UUID> relationTypeId,
                                @RequestParam(required = false) Integer page,
                                @RequestParam(required = false) Integer size,
                                @RequestParam(required = false) String sort,
                                @RequestBody SearchRequest request) {
         return GuestListPage.of(list.list(WeddingId.of(weddingId), query(householdId, tagId, ageGroup, rsvpStatus,
-                seating, origin, mealOptionId, Optional.of(SearchTerm.of(request.q())), page, size, sort)));
+                seating, origin, mealOptionId, side, relation, relationTypeId, Optional.of(SearchTerm.of(request.q())),
+                page, size, sort)));
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
@@ -164,6 +188,12 @@ class GuestController {
         if (patch.has("plusOneAllowance")) {
             WebParams.required(p.plusOneAllowance(), "/plusOneAllowance");
         }
+        boolean relationsChange = patch.has("side") || patch.has("relation") || patch.has("relationTypeId")
+                || patch.has("closeness");
+        if (p.relation() != null && p.relationTypeId() != null) {
+            throw FieldErrors.single("/relationTypeId", FieldErrorCode.MUTUALLY_EXCLUSIVE,
+                    "Set either relation or relationTypeId, not both.");
+        }
         return GuestResponse.of(guests.update(WeddingId.of(weddingId), GuestId.of(guestId), g -> new GuestInput(
                 patch.has("firstName") ? p.firstName() : g.firstName(),
                 patch.has("lastName") ? p.lastName() : g.lastName(),
@@ -174,8 +204,71 @@ class GuestController {
                 patch.has("phone") ? p.phone() : g.phone(),
                 patch.has("notes") ? p.notes() : g.notes(),
                 patch.has("tagIds") ? p.tagIds() : null,
-                patch.has("plusOneAllowance") ? p.plusOneAllowance() : g.plusOneAllowance()), p.version(),
+                patch.has("plusOneAllowance") ? p.plusOneAllowance() : g.plusOneAllowance(),
+                relationsChange ? patchedRelations(g.relations(), patch) : null), p.version(),
                 patch.has("plusOneAllowance")));
+    }
+
+    /**
+     * D-116: the patch's side, relation and closeness over the current ones. Setting a built-in
+     * {@code relation} clears {@code relationTypeId} and the other way round.
+     */
+    private static GuestRelations patchedRelations(GuestRelations current, MergePatch<UpdateGuestRequest> patch) {
+        UpdateGuestRequest p = patch.body();
+        RelationCategory relation = current.relation();
+        UUID type = current.relationTypeId();
+        if (patch.has("relation")) {
+            relation = p.relation();
+            if (relation != null && !patch.has("relationTypeId")) {
+                type = null;
+            }
+        }
+        if (patch.has("relationTypeId")) {
+            type = p.relationTypeId();
+            if (type != null && !patch.has("relation")) {
+                relation = null;
+            }
+        }
+        return new GuestRelations(patch.has("side") ? p.side() : current.side(), relation, type,
+                patch.has("closeness") ? p.closeness() : current.closeness());
+    }
+
+    @PostMapping(path = "/bulk-relations", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(operationId = "bulkSetGuestRelations",
+            summary = "Set side, relation and closeness on many guests (all or nothing; D-116)",
+            description = "\"Apply to the whole family\": each of side, relation (or relationTypeId) and closeness "
+                    + "present in the body is set on every listed guest; absent = unchanged, null = cleared. "
+                    + "relation and relationTypeId replace each other. Erased guests → 409 conflict, code "
+                    + "ANONYMIZED.",
+            requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
+                    mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = BulkSetRelationsRequest.class))))
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.CONFLICT, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    BulkSetRelationsResponse bulkSetGuestRelations(@PathVariable UUID weddingId, @RequestBody JsonNode body) {
+        if (body == null || !body.isObject()) {
+            throw FieldErrors.single("", FieldErrorCode.MALFORMED_BODY, "The body must be a JSON object.");
+        }
+        BulkSetRelationsRequest request;
+        try {
+            request = json.treeToValue(body, BulkSetRelationsRequest.class);
+        } catch (JacksonException e) {
+            throw new DomainProblem(ProblemType.VALIDATION_FAILED, "The request is invalid.",
+                    java.util.Map.of("errors", FieldErrorMapping.items(e)));
+        }
+        if (request.relation() != null && request.relationTypeId() != null) {
+            throw FieldErrors.single("/relationTypeId", FieldErrorCode.MUTUALLY_EXCLUSIVE,
+                    "Set either relation or relationTypeId, not both.");
+        }
+        boolean setRelation = body.has("relation") || body.has("relationTypeId");
+        GuestRelations values = new GuestRelations(request.side(), request.relation(), request.relationTypeId(),
+                request.closeness());
+        return new BulkSetRelationsResponse(relations.bulkSet(WeddingId.of(weddingId), request.guestIds(),
+                body.has("side"), setRelation, body.has("closeness"), values).stream()
+                .map(GuestResponse::of).toList());
     }
 
     @DeleteMapping("/{guestId}")
@@ -250,12 +343,14 @@ class GuestController {
 
     private static GuestListQuery query(List<UUID> householdId, List<UUID> tagId, List<AgeGroup> ageGroup,
                                         List<RsvpStatusFilter> rsvpStatus, List<SeatingFilter> seating,
-                                        List<GuestOrigin> origin, List<UUID> mealOptionId,
+                                        List<GuestOrigin> origin, List<UUID> mealOptionId, List<SideFilter> side,
+                                        List<RelationFilter> relation, List<UUID> relationTypeId,
                                         Optional<SearchTerm> term, Integer page,
                                         Integer size, String sort) {
         return new GuestListQuery(WebParams.set(householdId), WebParams.set(tagId), WebParams.set(ageGroup),
                 WebParams.set(origin), WebParams.names(rsvpStatus), WebParams.names(seating),
                 WebParams.set(mealOptionId), term,
-                WebParams.guestSort(sort), WebParams.page(page, size));
+                WebParams.guestSort(sort), WebParams.page(page, size), WebParams.names(side),
+                WebParams.names(relation), WebParams.set(relationTypeId));
     }
 }

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Form } from 'react-aria-components';
 import { Navigate, useNavigate } from 'react-router';
-import { createHousehold } from '../../api/generated/endpoints/guest/guest';
+import { createHousehold, useListRelationTypes } from '../../api/generated/endpoints/guest/guest';
 import { ApiProblemError } from '../../api/http/problem';
 import { useRefresh, weddingPath } from '../../api/weddings';
 import { primaryButton, rowButton, secondaryButton } from '../../components/buttons';
@@ -51,6 +51,7 @@ export function NewHouseholdPage() {
   const fieldError = useFieldError();
   const [values, setValues] = useState(emptyHousehold);
   const [members, setMembers] = useState<GuestValues[]>(() => [emptyGuest()]);
+  const relationTypes = useListRelationTypes(wedding.id);
   const [errors, setErrors] = useState<Errors<HouseholdField>>({});
   const [memberErrors, setMemberErrors] = useState<Map<number, Errors<GuestField>>>(new Map());
   const [summary, setSummary] = useState<SummaryItem[]>([]);
@@ -71,7 +72,10 @@ export function NewHouseholdPage() {
   if (!permissions.canEdit) return <Navigate to={weddingPath(wedding.id, 'guests')} replace />;
 
   /** Blank trailing members are dropped; a member with only a last name still needs a first name. */
-  const filled = members.filter((member) => GUEST_FIELDS.some((field) => field !== 'ageGroup' && field !== 'needsSeat' && member[field].trim() !== ''));
+  // D-116: side, relation and closeness alone don't make a member (the family shortcut copies them to blank rows).
+  const filled = members.filter((member) =>
+    GUEST_FIELDS.some((field) => !['ageGroup', 'needsSeat', 'side', 'relation', 'closeness'].includes(field) && member[field].trim() !== ''),
+  );
 
   const show = (household: Errors<HouseholdField>, byMember: Map<number, Errors<GuestField>>, other: SummaryItem[] = []) => {
     setErrors(household);
@@ -181,11 +185,26 @@ export function NewHouseholdPage() {
                 form={memberForm(index)}
                 values={member}
                 errors={memberErrors.get(index) ?? {}}
+                relationTypes={relationTypes.data ?? []}
                 compact
                 onChange={(next) => {
                   setMembers((current) => current.map((candidate, i) => (i === index ? next : candidate)));
                 }}
               />
+              {index === 0 && members.length > 1 && (
+                <div className="flex flex-col gap-1">
+                  <Button
+                    onPress={() => {
+                      // D-116: "apply to the whole family", the first member's side, relation and closeness for everyone.
+                      setMembers((current) => current.map((candidate) => ({ ...candidate, side: member.side, relation: member.relation, closeness: member.closeness })));
+                      toast('success', t('relations.copiedToFamily', { count: members.length }));
+                    }}
+                    className={rowButton}
+                  >
+                    {t('relations.applyToFamily')}
+                  </Button>
+                </div>
+              )}
               <div>
                 <Button
                   aria-label={t('household.removeMemberLabel', { number: index + 1 })}

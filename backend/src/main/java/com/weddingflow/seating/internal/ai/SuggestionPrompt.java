@@ -26,8 +26,11 @@ import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
 /**
  * Builds the request the AI sees and maps its reply back (D-102, SEAT-19). The plan goes out as
  * aliases created for this request only: guests G1…, households H1…, tables T1…, tables the
- * suggestion may add N1… (D-115), tags K1…, venue items V1…. What is sent: household groupings,
- * tag names, age groups, whether a guest takes a seat, who is already seated where, table numbers,
+ * suggestion may add N1… (D-115), tags K1…, venue items V1…, relation types R1… (D-116). What is
+ * sent: household groupings, tag names, each guest's side, relation and closeness codes and the
+ * couple's relation type names (couple-authored labels, sent as written like tag names, D-102),
+ * the pairs of linked guests in aliases (never the links' labels), age groups, whether a guest
+ * takes a seat, who is already seated where, table numbers,
  * capacities, shapes and positions, whether a table may be removed and which tag it was created
  * from, the new tables' numbers, size and positions, venue items (kind, label, position, size), the
  * couple's rules and pins in aliases, and their free-text instructions. What is never sent, because the {@link SeatingModel} doesn't even hold it: names,
@@ -48,7 +51,7 @@ public final class SuggestionPrompt {
     /** Cap on the couple's instructions (V14's CHECK). */
     public static final int INSTRUCTIONS_MAX = 2000;
 
-    private static final Pattern ALIAS = Pattern.compile("\\b([GHTKVN])(\\d{1,5})\\b");
+    private static final Pattern ALIAS = Pattern.compile("\\b([GHTKVNR])(\\d{1,5})\\b");
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}&&[^\\n]]");
 
     static final String SYSTEM_PROMPT = """
@@ -57,8 +60,8 @@ public final class SuggestionPrompt {
             and then edits it freely.
 
             The data uses opaque aliases created for this request: guests G1, G2…, households H1…, \
-            tables T1…, tags K1…, venue items V1…. You never see names. Tables also carry the number \
-            the couple sees ("number").
+            tables T1…, tags K1…, venue items V1…, relation types R1…. You never see names. Tables \
+            also carry the number the couple sees ("number").
 
             What you get:
             - tables: id, number, capacity, shape (ROUND or RECT), position x/y on the floor map \
@@ -72,7 +75,15 @@ public final class SuggestionPrompt {
             - seated: guests who already have a seat and keep it. Do not list them in your answer. \
             They count against their table's capacity.
             - toSeat: the guests to place. ageGroup is ADULT, CHILD or INFANT; takesSeat is false \
-            for an infant on a parent's lap (it uses no seat but sits with its household).
+            for an infant on a parent's lap (it uses no seat but sits with its household). side is \
+            BRIDE, GROOM or BOTH; relation is FAMILY, FRIENDS, WORK or OTHER; relationType is one \
+            of the couple's own relation types (its category is the relation); closeness is \
+            IMMEDIATE, EXTENDED or ACQUAINTANCE. Each may be "" (not set). seated guests carry \
+            the same fields.
+            - relationTypes: the couple's own relation types (for example "Army"), each with the \
+            built-in relation it belongs to.
+            - links: pairs of guests the couple linked (relatives, close friends). They prefer to \
+            sit together; a soft wish, weaker than any rule.
             - rules: TOGETHER (every guest of a and b at one table) or APART (no guest of a shares \
             a table with a guest of b). A subject is a guest, a household or a tag alias.
             - pins: a subject must sit at a given table, or at one of the tables near a venue item \
@@ -93,19 +104,28 @@ public final class SuggestionPrompt {
             only if it has removable true and your plan seats nobody there.
             6. Keep every table's capacity, except that you may raise one (never lower it, at most \
             maxCapacity, and only by the seats it needs) in two cases: a friends table (a table \
-            with fromTag set, or guests from two or more households who share a tag), or to keep a \
-            whole household together at a table with another household. List each raise in \
+            with fromTag set, or guests from two or more households that each have a guest whose \
+            relation is FRIENDS there; only when no guest there has a relation set, households \
+            that share a tag), or to keep a whole household together at a table with another \
+            household. List each raise in \
             capacityChanges with the new total capacity.
 
             Good seating, in order of importance:
             - Seat as many toSeat guests as the hard rules allow.
-            - Keep guests who share a tag together, and mix compatible groups at the same table \
-            rather than leaving tables half empty. Prefer filling tables already in use before \
+            - Fill tables with one group at a time: guests of the same side and the same \
+            relation (or relation type) together, the bride's family apart from the groom's \
+            family, the groom's work friends together. Mix groups at a table only when needed to \
+            avoid half-empty tables. Never split one side's FAMILY guests over more tables than \
+            needed.
+            - Seat each linked pair (links) at the same table when the hard rules allow.
+            - Keep guests who share a tag together. Prefer filling tables already in use before \
             opening new ones, but don't seat strangers together when a better fit exists.
             - Keep children with their household; seat groups of children or of young adults \
             together when the tags suggest it.
-            - The couple's closest family belongs at or near the couple's table, when the tags or \
-            instructions say who that is.
+            - FAMILY guests belong at or near the couple's table: IMMEDIATE family closest, then \
+            EXTENDED. New tables are listed nearest the couple's table first, so give family the \
+            first new tables (N1 first).
+            - FRIENDS guests of several households make a friends table (rule 6 may raise it).
             - Older guests (as the instructions or tags indicate) away from loud areas such as the \
             dance floor and stage, unless asked otherwise.
 
@@ -134,11 +154,14 @@ public final class SuggestionPrompt {
     private final Map<String, UUID> slotAliases = new LinkedHashMap<>();
     private final Map<UUID, String> slotOf = new HashMap<>();
     private final Map<String, String> areaLabels = new HashMap<>();
+    private final Map<UUID, String> relationTypeOf = new LinkedHashMap<>();
+    private final Map<String, String> relationTypeLabels = new HashMap<>();
     private final AdvisorRequest request;
 
-    private SuggestionPrompt(SeatingModel model, SuggestionMode mode, Map<UUID, String> tags, String instructions,
-                             JsonMapper json) {
+    private SuggestionPrompt(SeatingModel model, SuggestionMode mode, Map<UUID, String> tags,
+                             Map<UUID, String> relationTypes, String instructions, JsonMapper json) {
         aliasEverything(model, tags);
+        aliasRelationTypes(model, relationTypes);
         Map<String, Object> plan = new LinkedHashMap<>();
         plan.put("mode", mode == SuggestionMode.FILL_EMPTY
                 ? "Seat the toSeat guests; everyone in seated keeps their seat."
@@ -150,11 +173,15 @@ public final class SuggestionPrompt {
         plan.put("venueItems", model.areas().stream().map(this::area).toList());
         plan.put("tags", tagOf.entrySet().stream()
                 .map(e -> Map.of("id", e.getValue(), "name", tags.get(e.getKey()))).toList());
+        plan.put("relationTypes", relationTypeOf.entrySet().stream()
+                .map(e -> Map.of("id", e.getValue(), "name", relationTypes.get(e.getKey()),
+                        "category", category(model, e.getKey()))).toList());
         plan.put("households", households(model));
         plan.put("seated", guests(model, true));
         plan.put("toSeat", guests(model, false));
         plan.put("rules", rules(model));
         plan.put("pins", pins(model));
+        plan.put("links", links(model));
         plan.put("instructions", instructions == null ? "" : instructions);
         request = new AdvisorRequest(SYSTEM_PROMPT, "Here is the seating plan as JSON. Propose the seating.\n\n"
                 + json.writeValueAsString(plan), replySchema());
@@ -166,7 +193,45 @@ public final class SuggestionPrompt {
      */
     public static SuggestionPrompt build(SeatingModel model, SuggestionMode mode, Map<UUID, String> tags,
                                          String instructions, JsonMapper json) {
-        return new SuggestionPrompt(model, mode, tags, instructions, json);
+        return new SuggestionPrompt(model, mode, tags, Map.of(), instructions, json);
+    }
+
+    /**
+     * @param relationTypes D-116: the names of the relation types the model's guests carry
+     *                      (couple-authored labels, sent as written like tag names)
+     */
+    public static SuggestionPrompt build(SeatingModel model, SuggestionMode mode, Map<UUID, String> tags,
+                                         Map<UUID, String> relationTypes, String instructions, JsonMapper json) {
+        return new SuggestionPrompt(model, mode, tags, relationTypes, instructions, json);
+    }
+
+    /** D-116: R1… for the relation types the guests carry and whose names are known. */
+    private void aliasRelationTypes(SeatingModel model, Map<UUID, String> names) {
+        guestAliases.values().stream().map(id -> model.guests().get(id).relationType())
+                .filter(java.util.Objects::nonNull).filter(names::containsKey).distinct().sorted()
+                .forEach(t -> relationTypeOf.computeIfAbsent(t, x -> "R" + (relationTypeOf.size() + 1)));
+        relationTypeOf.forEach((id, alias) -> relationTypeLabels.put(alias, names.get(id)));
+    }
+
+    /** The relation type's category, from a guest that carries it. */
+    private static String category(SeatingModel model, UUID type) {
+        return model.guests().values().stream().filter(g -> type.equals(g.relationType()))
+                .map(g -> g.relation() == null ? "OTHER" : g.relation().name()).findFirst().orElse("OTHER");
+    }
+
+    /** D-116 (d): the linked pairs in aliases, never their labels (the model doesn't hold them). */
+    private List<List<String>> links(SeatingModel model) {
+        List<List<String>> out = new ArrayList<>();
+        for (SeatingModel.Link l : model.links()) {
+            String a = guestOf.get(l.a());
+            String b = guestOf.get(l.b());
+            if (a != null && b != null) {
+                out.add(List.of(a, b));
+            }
+        }
+        out.sort(Comparator.comparingInt((List<String> p) -> Integer.parseInt(p.get(0).substring(1)))
+                .thenComparingInt(p -> Integer.parseInt(p.get(1).substring(1))));
+        return out;
     }
 
     public AdvisorRequest request() {
@@ -293,6 +358,11 @@ public final class SuggestionPrompt {
                     m.put("ageGroup", g.ageGroup() == null ? "ADULT" : g.ageGroup().name());
                     m.put("takesSeat", g.takesSeat());
                     m.put("tags", g.tags().stream().filter(tagOf::containsKey).map(tagOf::get).sorted().toList());
+                    m.put("side", g.side() == null ? "" : g.side().name());                       // D-116
+                    m.put("relation", g.relation() == null ? "" : g.relation().name());
+                    m.put("relationType", g.relationType() == null || !relationTypeOf.containsKey(g.relationType())
+                            ? "" : relationTypeOf.get(g.relationType()));
+                    m.put("closeness", g.closeness() == null ? "" : g.closeness().name());
                     if (seated) {
                         m.put("table", tableOf.get(model.fixed().get(g.id())));
                     }
@@ -494,6 +564,8 @@ public final class SuggestionPrompt {
                 }
                 case "K" -> tagNames.containsKey(alias) ? "\"" + tagNames.get(alias) + "\"" : "a group";
                 case "V" -> areaLabels.getOrDefault(alias, "a venue item");
+                case "R" -> relationTypeLabels.containsKey(alias) ? "\"" + relationTypeLabels.get(alias) + "\""
+                        : "a group";
                 case "H" -> households.containsKey(alias)
                         ? NoteText.reference(NoteText.Kind.HOUSEHOLD, households.get(alias)) : "a household";
                 default -> guestAliases.containsKey(alias)

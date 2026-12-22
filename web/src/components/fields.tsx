@@ -15,6 +15,8 @@ import {
   RadioButton,
   RadioField,
   RadioGroup,
+  Select,
+  SelectValue,
   Text,
   TextArea,
   TextField,
@@ -283,6 +285,73 @@ export function SearchableSelect({
         </ListBox>
       </Popover>
     </ComboBox>
+  );
+}
+
+/** React Aria keys can't be empty: the '' option ("Not set") has this key inside the listbox. */
+const NONE_KEY = '__none__';
+
+/** One option of a {@link SelectField}; `group` starts a labelled section ("Your relation types"). */
+export interface SelectOption extends Choice {
+  group?: string;
+}
+
+/**
+ * A short list to pick one from (React Aria Select: a button with a listbox; ACCESSIBILITY_AND_I18N
+ * §4.4). The empty id '' is an option like any other ("Not set").
+ */
+export function SelectField({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+  error,
+  help,
+  readOnly = false,
+}: Omit<CommonProps, 'maxLength' | 'required'> & { options: readonly SelectOption[] }) {
+  return (
+    <Select
+      id={id}
+      value={value === '' ? NONE_KEY : value}
+      onChange={(key) => {
+        if (key !== null) onChange(key === NONE_KEY ? '' : String(key));
+      }}
+      isDisabled={readOnly}
+      isInvalid={error !== undefined}
+      validationBehavior="aria"
+      className="flex flex-col gap-1"
+    >
+      <Label className={labelClass}>{label}</Label>
+      <Button className="flex min-h-control w-full items-center justify-between rounded-md border border-line-strong bg-canvas px-3 text-start text-fg data-invalid:border-danger-fg">
+        <SelectValue className="truncate" />
+        <span aria-hidden="true" className="ms-2">
+          ▾
+        </span>
+      </Button>
+      {help !== undefined && (
+        <Text slot="description" className={helpClass}>
+          {help}
+        </Text>
+      )}
+      <FieldError className={errorClass}>{error}</FieldError>
+      <Popover maxHeight={320} className="z-(--wf-z-popover) w-(--trigger-width) overflow-auto rounded-md border border-line-strong bg-canvas p-1 shadow-2">
+        <ListBox className="outline-none">
+          {options.map((option, index) => (
+            <ListBoxItem
+              key={option.id === '' ? NONE_KEY : option.id}
+              id={option.id === '' ? NONE_KEY : option.id}
+              textValue={option.label}
+              className={`cursor-default rounded-sm px-3 py-2 text-sm outline-none data-focused:bg-selected data-selected:font-semibold ${
+                option.group !== undefined && options[index - 1]?.group !== option.group ? 'mt-1 border-t border-line-subtle' : ''
+              }`}
+            >
+              <span dir="auto">{option.label}</span>
+            </ListBoxItem>
+          ))}
+        </ListBox>
+      </Popover>
+    </Select>
   );
 }
 

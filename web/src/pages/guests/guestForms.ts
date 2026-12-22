@@ -34,12 +34,48 @@ const CONTROL_SINGLE_LINE = /[\u0000-\u001F\u007F-\u009F]/;
 export type AgeGroup = 'ADULT' | 'CHILD' | 'INFANT';
 export const AGE_GROUPS: readonly AgeGroup[] = ['ADULT', 'CHILD', 'INFANT'];
 
+/** D-116: whose guest, the built-in relations, and how close. */
+export type Side = 'BRIDE' | 'GROOM' | 'BOTH';
+export const SIDES: readonly Side[] = ['BRIDE', 'GROOM', 'BOTH'];
+export type Relation = 'FAMILY' | 'FRIENDS' | 'WORK' | 'OTHER';
+export const RELATIONS: readonly Relation[] = ['FAMILY', 'FRIENDS', 'WORK', 'OTHER'];
+export type Closeness = 'IMMEDIATE' | 'EXTENDED' | 'ACQUAINTANCE';
+export const CLOSENESS: readonly Closeness[] = ['IMMEDIATE', 'EXTENDED', 'ACQUAINTANCE'];
+/** API.md §B4a: relation types per wedding, and their name's length (like a tag's). */
+export const RELATION_TYPES_MAX = 50;
+const TYPE_PREFIX = 'type:';
+
+/** The form's one `relation` value for a guest's built-in relation or relation type. */
+export function relationValue(guest: { relation: string | null; relationTypeId: string | null }): string {
+  if (guest.relationTypeId !== null) return `${TYPE_PREFIX}${guest.relationTypeId}`;
+  return guest.relation ?? '';
+}
+
+/** The API's pair for the form's `relation` value: at most one of them is set. */
+export function relationFields(value: string): { relation: Relation | null; relationTypeId: string | null } {
+  if (value.startsWith(TYPE_PREFIX)) return { relation: null, relationTypeId: value.slice(TYPE_PREFIX.length) };
+  return { relation: (RELATIONS as readonly string[]).includes(value) ? (value as Relation) : null, relationTypeId: null };
+}
+
+/** The relation type a form value names, or undefined for a built-in relation or none. */
+export function relationTypeIdOf(value: string): string | undefined {
+  return value.startsWith(TYPE_PREFIX) ? value.slice(TYPE_PREFIX.length) : undefined;
+}
+
+export function relationTypeValue(id: string): string {
+  return `${TYPE_PREFIX}${id}`;
+}
+
 export const HOUSEHOLD_FIELDS = ['displayName', 'contactEmail', 'contactPhone', 'plusOneAllowance', 'notes'] as const;
 export type HouseholdField = (typeof HOUSEHOLD_FIELDS)[number];
 export type HouseholdValues = Record<HouseholdField, string>;
 
-/** `tagIds` is kept as sorted, comma-joined ids so the merge treats it like any other field. */
-export const GUEST_FIELDS = ['firstName', 'lastName', 'ageGroup', 'needsSeat', 'email', 'phone', 'tagIds', 'notes'] as const;
+/**
+ * `tagIds` is kept as sorted, comma-joined ids so the merge treats it like any other field. D-116:
+ * `relation` is a built-in code or `type:<relation type id>` (one choice, so one field to merge);
+ * `side`, `relation` and `closeness` are '' when not set.
+ */
+export const GUEST_FIELDS = ['firstName', 'lastName', 'ageGroup', 'needsSeat', 'email', 'phone', 'side', 'relation', 'closeness', 'tagIds', 'notes'] as const;
 export type GuestField = (typeof GUEST_FIELDS)[number];
 export type GuestValues = Record<GuestField, string>;
 
@@ -150,7 +186,7 @@ export function defaultNeedsSeat(ageGroup: string): boolean {
 }
 
 export function emptyGuest(lastName = ''): GuestValues {
-  return { firstName: '', lastName, ageGroup: 'ADULT', needsSeat: 'true', email: '', phone: '', tagIds: '', notes: '' };
+  return { firstName: '', lastName, ageGroup: 'ADULT', needsSeat: 'true', email: '', phone: '', side: '', relation: '', closeness: '', tagIds: '', notes: '' };
 }
 
 export function joinIds(ids: readonly string[]): string {
@@ -161,7 +197,9 @@ export function splitIds(value: string): string[] {
   return value === '' ? [] : value.split(',');
 }
 
-export function guestValues(guest: Pick<Guest, 'firstName' | 'lastName' | 'ageGroup' | 'needsSeat' | 'email' | 'phone' | 'tags' | 'notes'>): GuestValues {
+export function guestValues(
+  guest: Pick<Guest, 'firstName' | 'lastName' | 'ageGroup' | 'needsSeat' | 'email' | 'phone' | 'tags' | 'notes' | 'side' | 'relation' | 'relationTypeId' | 'closeness'>,
+): GuestValues {
   return {
     firstName: guest.firstName,
     lastName: guest.lastName ?? '',
@@ -169,6 +207,9 @@ export function guestValues(guest: Pick<Guest, 'firstName' | 'lastName' | 'ageGr
     needsSeat: String(guest.needsSeat),
     email: guest.email ?? '',
     phone: guest.phone ?? '',
+    side: guest.side ?? '',
+    relation: relationValue(guest),
+    closeness: guest.closeness ?? '',
     tagIds: joinIds(guest.tags.map((tag) => tag.id)),
     notes: guest.notes ?? '',
   };
@@ -188,6 +229,9 @@ export function validateGuest(values: GuestValues): Errors<GuestField> {
     needsSeat: values.ageGroup !== 'INFANT' && values.needsSeat !== 'true' ? 'NEEDS_SEAT_REQUIRED' : undefined,
     email: email(values.email),
     phone: phone(values.phone),
+    side: values.side === '' || (SIDES as readonly string[]).includes(values.side) ? undefined : 'UNKNOWN_VALUE',
+    relation: undefined,
+    closeness: values.closeness === '' || (CLOSENESS as readonly string[]).includes(values.closeness) ? undefined : 'UNKNOWN_VALUE',
     tagIds: splitIds(values.tagIds).length > TAGS_MAX ? 'TOO_MANY_ITEMS' : undefined,
     notes: text(values.notes, { max: NOTES_MAX, multiline: true }),
   });
@@ -204,6 +248,11 @@ export function toNewGuest(values: GuestValues): NewGuest {
   if (values.email.trim() !== '') guest.email = values.email.trim();
   if (values.phone.trim() !== '') guest.phone = normalizePhone(values.phone.trim());
   if (values.notes.trim() !== '') guest.notes = values.notes.trim();
+  if (values.side !== '') guest.side = values.side as Side;
+  const { relation, relationTypeId } = relationFields(values.relation);
+  if (relation !== null) guest.relation = relation;
+  if (relationTypeId !== null) guest.relationTypeId = relationTypeId;
+  if (values.closeness !== '') guest.closeness = values.closeness as Closeness;
   const tagIds = splitIds(values.tagIds);
   if (tagIds.length > 0) guest.tagIds = tagIds;
   return guest;
@@ -359,7 +408,10 @@ export function guestPatch(base: GuestValues, mine: GuestValues, version: number
   const body: Record<string, unknown> = { version };
   const changed = changedFields(GUEST_FIELDS, base, mine);
   if (changed.includes('ageGroup') && !changed.includes('needsSeat')) changed.push('needsSeat');
-  for (const field of changed) body[field] = guestApiValue(field, mine);
+  for (const field of changed) {
+    if (field === 'relation') Object.assign(body, relationFields(mine.relation));
+    else body[field] = guestApiValue(field, mine);
+  }
   return body as unknown as UpdateGuestRequest;
 }
 

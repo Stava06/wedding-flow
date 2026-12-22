@@ -1156,6 +1156,22 @@ sequenceDiagram
 
 **Plus-ones and their bringer** (`guest`): deleting a bringer first runs `detachPlusOnes` (origin `MANUAL`, bringer cleared; as D-38); moving a bringer adds their plus-ones to the move as followers (locked and re-checked under L3, version-checked only when listed, `ConcurrentMoveDetected` on a mismatch) and they keep the attribution; a plus-one moved without its bringer becomes `MANUAL` (D-38); erasing a bringer keeps the attribution. `updateGuest` with a new `plusOneAllowance` takes L3 first and refuses to go below the plus-ones the guest brought (`ALLOWANCE_BELOW_PLUS_ONES`).
 
+### 6.11 Guest relations and seating by them (D-116, GST-10…12, SEAT-29…32)
+
+**Data** (`guest`, V19). Each guest has `side` (BRIDE, GROOM, BOTH), either a built-in `relation` (FAMILY, FRIENDS, WORK, OTHER) or a `relation_type_id` (the couple's own type, which carries a category from the same four), never both (`ck_guest_relation_one`, `MUTUALLY_EXCLUSIVE`), and `closeness` (IMMEDIATE, EXTENDED, ACQUAINTANCE). All are optional and independent of the household. `guest_link` is a symmetric pair stored once (`guest_a_id < guest_b_id`, `uq_guest_link_pair`), with an optional label; composite FKs keep both ends in the wedding and cascade on guest delete; erasure deletes the guest's links.
+
+**Writes.** `RelationService` (EDITOR+): creating a relation type takes L1 (the wedding) for the 50-type cap; renaming is optimistic on the type's `version`; deleting a type locks its guests (L4, ascending) and gives them the type's category as their built-in relation in the same statement sequence as the delete (CONCURRENCY §7a). A guest's fields change with `updateGuest` (merge patch, L3/L4 as before). `bulkSetGuestRelations` locks the households of the listed guests in ascending id (L3), then the guests (L4), checks every version and erased state, and writes all or nothing. Links take L1 (for the 2,000-a-wedding cap), then `FOR KEY SHARE` on both guests in ascending id (L4 order) so neither is deleted before the insert.
+
+**Seating reads** go through `GuestSeating`: each attending guest carries side, its relation category and type id, closeness, and the wedding's links. `SeatingModel.group()` is the key side+relation (a type groups by itself; BOTH is its own side).
+
+**Rules in the helpers and the AI checker:**
+- (a) **Grouping.** Affinity between two households = `LINK_WEIGHT` (100) per linked pair + `FAMILY_WEIGHT` (3) when both are family of the same side + `GROUP_WEIGHT` (2) when they share a group. `GroupPacking` (first-fit decreasing plus the merge step) and the checker's greedy pass both use it, so a link outweighs any group affinity but never a rule, capacity or household-together.
+- (b) **Family near the couple.** `FamilyTables` ranks tables by the closest family seated there (immediate < extended < acquaintance < none); new tables from a group are placed with `FloorSpots.nearest` to the couple's table in rank order. Tables the couple placed keep their positions.
+- (c) **Friends table.** `SeatingChecker.friendsTable`: a table created from a tag is one; otherwise a table of two or more households is a friends table when relations are set there and every household has a guest whose relation (or type category) is FRIENDS. Only when no guest at the table has a relation does the old shared-tag rule decide. A table of one household is never a friends table.
+- (d) **Links** are soft: they change only the order of choices, never feasibility.
+
+**AI prompt** (`SuggestionPrompt`): per guest the side/relation/closeness codes, relation types as `R1…` aliases with the couple's name as written, and links as pairs of guest aliases. Labels, names and ids never go out (`SuggestionPromptTest`).
+
 ## 7. Transactions and retries
 
 ### 7.1 Boundaries

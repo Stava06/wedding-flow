@@ -15,6 +15,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.Closeness;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.seating.internal.domain.TableShape;
 import com.weddingflow.seating.internal.domain.VenueItemKind;
 import com.weddingflow.seating.internal.domain.suggest.RuleKind;
@@ -104,6 +107,46 @@ class SuggestionPromptTest {
         assertThat(infant).isNotNull();
         assertThat(infant.get("takesSeat").asBoolean()).isFalse();
         assertThat(infant.get("ageGroup").asString()).isEqualTo("INFANT");
+    }
+
+    @Test
+    void relations_go_as_codes_relation_type_names_as_written_and_links_as_alias_pairs_D116() {
+        UUID army = UUID.randomUUID();
+        Map<UUID, Guest> guests = new LinkedHashMap<>();
+        guests.put(g1, new Guest(g1, h1, Set.of(), AgeGroup.ADULT, true, GuestSide.BRIDE, RelationCategory.FAMILY,
+                null, Closeness.IMMEDIATE));
+        guests.put(g2, new Guest(g2, h2, Set.of(), AgeGroup.ADULT, true, GuestSide.GROOM, RelationCategory.FRIENDS,
+                army, null));
+        guests.put(g3, new Guest(g3, h2, Set.of(), AgeGroup.ADULT, true));
+        SeatingModel model = new SeatingModel(guests, List.of(new Table(t1, 1, 10, TableShape.ROUND, 0, 0, true)),
+                List.of(), Map.of(), Set.of(g1, g2, g3), List.of(), List.of(), List.of(),
+                List.of(new SeatingModel.Link(g1, g2)));
+
+        SuggestionPrompt prompt = SuggestionPrompt.build(model, SuggestionMode.FILL_EMPTY, Map.of(),
+                Map.of(army, "Army"), null, json);
+        String content = prompt.request().userContent();
+        JsonNode plan = json.readTree(content.substring(content.indexOf('{')));
+
+        assertThat(UUID_TEXT.matcher(content).find()).isFalse();
+        assertThat(plan.get("relationTypes")).hasSize(1);
+        assertThat(plan.get("relationTypes").get(0).get("id").asString()).isEqualTo("R1");
+        assertThat(plan.get("relationTypes").get(0).get("name").asString()).isEqualTo("Army");
+        assertThat(plan.get("relationTypes").get(0).get("category").asString()).isEqualTo("FRIENDS");
+        assertThat(plan.get("links")).hasSize(1);
+        assertThat(List.of(plan.get("links").get(0).get(0).asString(), plan.get("links").get(0).get(1).asString()))
+                .containsExactlyInAnyOrder(prompt.guestAlias(g1), prompt.guestAlias(g2));
+        Map<String, JsonNode> byAlias = new LinkedHashMap<>();
+        plan.get("toSeat").forEach(g -> byAlias.put(g.get("id").asString(), g));
+        JsonNode bride = byAlias.get(prompt.guestAlias(g1));
+        assertThat(bride.get("side").asString()).isEqualTo("BRIDE");
+        assertThat(bride.get("relation").asString()).isEqualTo("FAMILY");
+        assertThat(bride.get("closeness").asString()).isEqualTo("IMMEDIATE");
+        assertThat(bride.get("relationType").asString()).isEmpty();
+        assertThat(byAlias.get(prompt.guestAlias(g2)).get("relationType").asString()).isEqualTo("R1");
+        assertThat(byAlias.get(prompt.guestAlias(g3)).get("side").asString()).isEmpty();
+        assertThat(prompt.request().toString()).doesNotContain("Army");
+        assertThat(prompt.text("R1 sit together", 300)).isEqualTo("\"Army\" sit together");
+        assertThat(prompt.text("R7 sit together", 300)).as("an unknown alias").doesNotContain("R7");
     }
 
     @Test

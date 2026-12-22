@@ -42,4 +42,20 @@ class FloorSpotsTest {
 
         assertThat(spots).containsExactly(new Spot(-800, 0));
     }
+
+    @Test
+    void nearest_takes_the_free_cells_closest_to_the_anchor_D116() {
+        List<Box> occupied = List.of(Box.table(1000, 1000), Box.table(1200, 1000));
+
+        List<Spot> spots = FloorSpots.nearest(occupied, 1000, 1000, 3);
+
+        assertThat(spots).containsExactly(new Spot(1000, 800), new Spot(800, 1000), new Spot(1000, 1200));
+    }
+
+    @Test
+    void nearest_never_goes_left_of_or_above_the_origin_D116() {
+        List<Spot> spots = FloorSpots.nearest(List.of(Box.table(0, 0)), 0, 0, 3);
+
+        assertThat(spots).containsExactly(new Spot(200, 0), new Spot(0, 200), new Spot(200, 200));
+    }
 }

@@ -24,10 +24,13 @@ export const IMPORT_COLUMNS = [
   'household_phone',
   'plus_one_allowance',
   'notes',
+  'side',
+  'relation',
+  'closeness',
 ] as const;
 
 /** The downloadable template: the header, one synthetic family row and one solo guest (no household, D-112). */
-export const IMPORT_TEMPLATE = `${IMPORT_COLUMNS.join(',')}\r\nThe Example family,Sam,Example,ADULT,true,sam@example.com,+15555550100,Family;Friends,family@example.com,+15555550101,1,\r\n,Alex,Sample,ADULT,true,alex@example.com,,Work,,,0,\r\n`;
+export const IMPORT_TEMPLATE = `${IMPORT_COLUMNS.join(',')}\r\nThe Example family,Sam,Example,ADULT,true,sam@example.com,+15555550100,Family;Friends,family@example.com,+15555550101,1,,BRIDE,FAMILY,IMMEDIATE\r\n,Alex,Sample,ADULT,true,alex@example.com,,Work,,,0,,BOTH,FRIENDS,\r\n`;
 
 export type FileProblem = 'NOT_CSV' | 'TOO_LARGE' | 'EMPTY';
 

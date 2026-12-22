@@ -77,6 +77,8 @@ describe('ICU messages through react-intl (D-60)', () => {
 const SAMPLE_VALUES = {
   page: 'Guests',
   count: 2,
+  builtIn: 'Family, Friends, Work, Other',
+  category: 'Friends',
   guest: 'רות לוי',
   table: 'Table 4',
   taken: 7,

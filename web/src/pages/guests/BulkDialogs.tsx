@@ -1,8 +1,9 @@
-// The guest list's bulk actions (UX.md §6.5, GST-8): tag, move to another household, delete.
+// The guest list's bulk actions (UX.md §6.5, GST-8): tag, relations (D-116), move to another household, delete.
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
   bulkDeleteGuests,
+  bulkSetGuestRelations,
   bulkTagGuests,
   createTag,
   getListHouseholdsQueryKey,
@@ -11,18 +12,20 @@ import {
   moveGuests,
   searchHouseholds,
 } from '../../api/generated/endpoints/guest/guest';
-import type { GuestListItem, Tag } from '../../api/generated/model';
+import type { BulkSetRelationsRequest, GuestListItem, RelationType, Tag } from '../../api/generated/model';
 import { MOVE_MAX, usePersonName } from '../../api/guests';
 import { ApiProblemError } from '../../api/http/problem';
 import { actionErrorMessage, fieldErrorMessage, mapFieldErrors } from '../../api/problemMessages';
 import { useRefresh } from '../../api/weddings';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { CheckboxField, FormDialog } from '../../components/FormDialog';
-import { RadioChoice, TextInput } from '../../components/fields';
+import { RadioChoice, SelectField, TextInput } from '../../components/fields';
+import { useEnumLabel } from '../../components/badges';
+import { useRelationOptions } from './GuestFields';
 import { useI18n } from '../../i18n/I18nProvider';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
-import { TAG_NAME_MAX, tagNameCode } from './guestForms';
+import { CLOSENESS, type Closeness, relationFields, SIDES, type Side, TAG_NAME_MAX, tagNameCode } from './guestForms';
 
 const NAMES_SHOWN = 5;
 
@@ -303,5 +306,102 @@ export function BulkDeleteDialog(props: BulkProps) {
       <p dir="auto">{nameList(props.guests)}</p>
       <p>{t('guests.delete.body')}</p>
     </ConfirmDialog>
+  );
+}
+
+/** "Leave as is": the bulk set leaves out a part the couple doesn't choose. */
+const KEEP = 'KEEP';
+
+/**
+ * Set the side, relation and closeness of the selected guests at once (`bulkSetGuestRelations`,
+ * D-116). Each part is "Leave as is" until chosen; "Not set" clears it.
+ */
+export function BulkRelationsDialog({ relationTypes, ...props }: BulkProps & { relationTypes: readonly RelationType[] }) {
+  const { t } = useI18n();
+  const enumLabel = useEnumLabel();
+  const { wedding } = useCurrentWedding();
+  const refresh = useRefresh();
+  const onActionError = useActionError(wedding.id);
+  const relationOptions = useRelationOptions(relationTypes);
+  const [side, setSide] = useState(KEEP);
+  const [relation, setRelation] = useState(KEEP);
+  const [closeness, setCloseness] = useState(KEEP);
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const keep = { id: KEEP, label: t('relations.keep') };
+  const notSet = { id: '', label: t('form.notSet') };
+
+  const submit = async () => {
+    if (side === KEEP && relation === KEEP && closeness === KEEP) {
+      setError(t('relations.chooseOne'));
+      return;
+    }
+    const data: BulkSetRelationsRequest = { guestIds: props.guests.map((guest) => guest.id) };
+    if (side !== KEEP) data.side = side === '' ? null : (side as Side);
+    if (closeness !== KEEP) data.closeness = closeness === '' ? null : (closeness as Closeness);
+    if (relation !== KEEP) {
+      const fields = relationFields(relation);
+      if (fields.relationTypeId !== null) data.relationTypeId = fields.relationTypeId;
+      else data.relation = fields.relation;
+    }
+    setPending(true);
+    try {
+      await bulkSetGuestRelations(wedding.id, data);
+      void refresh.wedding(wedding.id);
+      props.onDone(t('relations.bulkDone', { count: data.guestIds.length }));
+    } catch (failure) {
+      if (failure instanceof ApiProblemError && failure.code === 'ANONYMIZED') setError(t('relations.anonymized'));
+      else {
+        onActionError(failure);
+        props.onClose();
+      }
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <FormDialog
+      isOpen={props.isOpen}
+      onOpenChange={(open) => {
+        if (!open) props.onClose();
+      }}
+      title={t('relations.bulkTitle', { count: props.guests.length })}
+      submitLabel={t('relations.bulkSubmit')}
+      onSubmit={() => void submit()}
+      pending={pending}
+      error={error}
+    >
+      <RadioChoice
+        id="bulk-side"
+        label={t('guest.side')}
+        value={side}
+        onChange={(value) => {
+          setSide(value);
+          setError(undefined);
+        }}
+        choices={[keep, notSet, ...SIDES.map((value) => ({ id: value, label: enumLabel('side', value) }))]}
+      />
+      <SelectField
+        id="bulk-relation"
+        label={t('guest.relation')}
+        value={relation}
+        onChange={(value) => {
+          setRelation(value);
+          setError(undefined);
+        }}
+        options={[keep, ...relationOptions]}
+      />
+      <RadioChoice
+        id="bulk-closeness"
+        label={t('guest.closeness')}
+        value={closeness}
+        onChange={(value) => {
+          setCloseness(value);
+          setError(undefined);
+        }}
+        choices={[keep, notSet, ...CLOSENESS.map((value) => ({ id: value, label: enumLabel('closeness', value) }))]}
+      />
+    </FormDialog>
   );
 }

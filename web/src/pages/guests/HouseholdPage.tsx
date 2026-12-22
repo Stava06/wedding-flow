@@ -9,6 +9,7 @@ import {
   updateHousehold,
   useGetHousehold,
   useListGuests,
+  useListRelationTypes,
   useListTags,
 } from '../../api/generated/endpoints/guest/guest';
 import type { HouseholdDetail, HouseholdMemberDetail } from '../../api/generated/model';
@@ -30,7 +31,7 @@ import { useToast } from '../../shell/Toasts';
 import { useUnsavedChanges } from '../../shell/unsavedChanges';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
-import { fieldDomId, HouseholdFields, HouseholdReadOnly, useFieldError } from './GuestFields';
+import { fieldDomId, HouseholdFields, HouseholdReadOnly, useFieldError, useRelationText } from './GuestFields';
 import { GuestPanel } from './GuestPanel';
 import { BroughtBy, RsvpBadge, SeatingBadge } from './guestBadges';
 import {
@@ -236,6 +237,8 @@ export function HouseholdPage() {
   const household = useGetHousehold(wedding.id, householdId, { query: { refetchInterval: paused ? false : GUEST_POLL_MS } });
   const states = useListGuests(wedding.id, { householdId: [householdId], size: 100 }, { query: { refetchInterval: paused ? false : GUEST_POLL_MS } });
   const tags = useListTags(wedding.id);
+  const relationTypes = useListRelationTypes(wedding.id);
+  const relationText = useRelationText();
 
   if (household.isError && household.error instanceof ApiProblemError && household.error.status === 404) return <NotFoundPage />;
   if (household.isError && household.data === undefined) {
@@ -316,6 +319,7 @@ export function HouseholdPage() {
                   <th scope="col" className="p-2 text-start">{t('guests.col.name')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.ageGroup')}</th>
                   <th scope="col" className="p-2 text-start">{t('household.col.seat')}</th>
+                  <th scope="col" className="p-2 text-start">{t('guests.col.relation')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.rsvp')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.seating')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.origin')}</th>
@@ -337,6 +341,9 @@ export function HouseholdPage() {
                       </th>
                       <td className="p-2">{enumLabel('ageGroup', member.ageGroup)}</td>
                       <td className="p-2">{member.needsSeat ? t('form.yes') : t('form.no')}</td>
+                      <td className="p-2 text-sm">
+                        <span dir="auto">{relationText(member) || '—'}</span>
+                      </td>
                       <td className="p-2">
                         <RsvpBadge status={state?.rsvpStatus ?? rsvp} />
                       </td>
@@ -396,6 +403,8 @@ export function HouseholdPage() {
           guest={panel.guest}
           solo={solo}
           tags={tags.data ?? []}
+          relationTypes={relationTypes.data ?? []}
+          memberIds={data.members.filter((member) => !member.anonymized).map((member) => member.id)}
           broughtCount={panel.guest === undefined ? 0 : data.members.filter((member) => member.broughtByGuestId === panel.guest?.id).length}
           onClose={() => {
             setPanel(undefined);

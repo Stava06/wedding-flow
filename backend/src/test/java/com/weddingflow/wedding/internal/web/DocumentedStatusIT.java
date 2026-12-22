@@ -128,6 +128,28 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 Map.of("lastName", "Levi", "version", 0)));
         actual.put("bulkTagGuests", api.postJson(owner, path + "/guests/bulk-tag",
                 Map.of("guestIds", List.of(guest.id()), "addTagIds", List.of(tag.id()))));
+        // D-116: relation types, guest links, the bulk set of relations.
+        Response type = api.postJson(owner, path + "/relation-types", Map.of("name", "Army", "category", "FRIENDS"));
+        actual.put("createRelationType", type);
+        actual.put("listRelationTypes", api.get(owner, path + "/relation-types"));
+        actual.put("updateRelationType", api.patchJson(owner, path + "/relation-types/" + type.id(),
+                Map.of("name", "Navy", "version", 0)));
+        UUID dana = null;
+        for (JsonNode m : api.get(owner, path + "/households/" + household.id()).body().get("members")) {
+            if (m.get("firstName").asString().equals("Dana")) {
+                dana = UUID.fromString(m.get("id").asString());
+            }
+        }
+        actual.put("bulkSetGuestRelations", api.postJson(owner, path + "/guests/bulk-relations",
+                Map.of("guestIds", List.of(dana), "side", "BRIDE", "relationTypeId", type.id())));
+        Response guestLink = api.postJson(owner, path + "/guest-links", Map.of("guestAId", dana,
+                "guestBId", guest.id(), "label", "Cousins"));
+        actual.put("createGuestLink", guestLink);
+        actual.put("listGuestLinks", api.get(owner, path + "/guest-links?guestId=" + dana));
+        actual.put("updateGuestLink", api.patchJson(owner, path + "/guest-links/" + guestLink.id(),
+                Map.of("label", "Best friends", "version", 0)));
+        actual.put("deleteGuestLink", api.delete(owner, path + "/guest-links/" + guestLink.id()));
+        actual.put("deleteRelationType", api.delete(owner, path + "/relation-types/" + type.id()));
         actual.put("moveGuests", api.postJson(owner, path + "/guests/move", Map.of("targetHouseholdId", other.id(),
                 "guests", List.of(Map.of("id", guest.id(), "version", 1, "fromHouseholdId", household.id())))));
         actual.put("eraseGuest", api.postJson(owner, path + "/guests/" + guest.id() + "/erasure", Map.of()));

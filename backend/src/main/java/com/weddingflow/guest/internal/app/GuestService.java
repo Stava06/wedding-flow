@@ -26,6 +26,7 @@ import com.weddingflow.guest.GuestSeatRequirementChanged;
 import com.weddingflow.guest.internal.app.Views.GuestView;
 import com.weddingflow.guest.internal.domain.Guest;
 import com.weddingflow.guest.internal.domain.GuestFields;
+import com.weddingflow.guest.internal.domain.GuestRelations;
 import com.weddingflow.guest.internal.domain.Household;
 import com.weddingflow.guest.internal.domain.HouseholdFields;
 import com.weddingflow.guest.internal.persistence.GuestRepository;
@@ -63,19 +64,21 @@ public class GuestService {
     private final GuestRepository guests;
     private final HouseholdRepository households;
     private final GuestTagging tagging;
+    private final GuestRelating relating;
     private final HouseholdAnonymization anonymization;
     private final ApplicationEventPublisher events;
     private final GuestAudit audit;
     private final Clock clock;
 
     GuestService(WeddingAccess access, GuestSql sql, GuestRepository guests, HouseholdRepository households,
-                 GuestTagging tagging, HouseholdAnonymization anonymization, ApplicationEventPublisher events,
-                 GuestAudit audit, Clock clock) {
+                 GuestTagging tagging, GuestRelating relating, HouseholdAnonymization anonymization,
+                 ApplicationEventPublisher events, GuestAudit audit, Clock clock) {
         this.access = access;
         this.sql = sql;
         this.guests = guests;
         this.households = households;
         this.tagging = tagging;
+        this.relating = relating;
         this.anonymization = anonymization;
         this.events = events;
         this.audit = audit;
@@ -97,11 +100,16 @@ public class GuestService {
         errors.throwIfAny();
         requireOpenHousehold(wedding, household.value());                                    // L3
         Set<UUID> tags = tagging.requireTags(wedding, input.tagIds() == null ? List.of() : input.tagIds());
+        GuestRelations relations = relating.require(wedding, input.relations());                 // D-116
         UUID id = Ids.newId();
         // L3 is held: a concurrent household deletion (FOR UPDATE) made requireOpenHousehold wait
         // and then find nothing (404); the FK check can't fail any more.
-        guests.saveAndFlush(Guest.create(id, wedding.value(), household.value(), fields, GuestOrigin.MANUAL,
-                allowance, null, clock.instant()));
+        Guest guest = Guest.create(id, wedding.value(), household.value(), fields, GuestOrigin.MANUAL,
+                allowance, null, clock.instant());
+        if (relations != null) {
+            guest.updateRelations(relations, clock.instant());
+        }
+        guests.saveAndFlush(guest);
         sql.addTags(wedding.value(), List.of(id), tags);
         return view(wedding, id);
     }
@@ -154,7 +162,7 @@ public class GuestService {
         GuestFields current = guest.fields();
         GuestInput patched = patch.apply(new GuestInput(current.firstName(), current.lastName(), current.ageGroup(),
                 current.needsSeat(), current.email(), current.phone(), current.notes(), null,
-                guest.plusOneAllowance()));
+                guest.plusOneAllowance(), guest.relations()));
         FieldErrors errors = new FieldErrors();
         GuestFields fields = fields(patched, "", errors);
         int allowance = plusOneAllowance(patched.plusOneAllowance(), guest.plusOneAllowance(), fields, guest.origin(),
@@ -171,6 +179,9 @@ public class GuestService {
         }
         boolean changed = guest.update(fields, now);
         changed |= guest.updatePlusOneAllowance(allowance, now);
+        if (patched.relations() != null) {                                                       // D-116
+            changed |= guest.updateRelations(relating.require(wedding, patched.relations()), now);
+        }
         if (patched.tagIds() != null) {
             Set<UUID> tags = tagging.requireTags(wedding, patched.tagIds());
             if (sql.replaceTags(wedding.value(), id.value(), tags) && !changed) {

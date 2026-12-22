@@ -878,6 +878,376 @@ paths:
       - rate-limited
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/guest-links:
+    get:
+      operationId: listGuestLinks
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: guestId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GuestLink"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The wedding's guest links, or one guest's (guestId)"
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    post:
+      description: "A guest of another wedding → 404; a self-link → 400 DUPLICATE_VALUE;\
+        \ an existing pair (either order) → 409 conflict, code LINK_EXISTS."
+      operationId: createGuestLink
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGuestLinkRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuestLink"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Request conflicts with current state
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Link two guests (symmetric; at most 2,000 per wedding)"
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - conflict
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/guest-links/{linkId}:
+    delete:
+      operationId: deleteGuestLink
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: linkId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Remove a guest link
+      tags:
+      - guest
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    patch:
+      operationId: updateGuestLink
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: linkId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/UpdateGuestLinkRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuestLink"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; Wedding is read-only
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Change a link's label (JSON Merge Patch)
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/guests:
     get:
       description: "Repeated parameters mean any of; different parameters combine\
@@ -954,6 +1324,39 @@ paths:
             - PLUS_ONE
       - in: query
         name: mealOptionId
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+      - in: query
+        name: side
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - BRIDE
+            - GROOM
+            - BOTH
+            - NONE
+      - in: query
+        name: relation
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - FAMILY
+            - FRIENDS
+            - WORK
+            - OTHER
+            - NONE
+      - in: query
+        name: relationTypeId
         required: false
         schema:
           type: array
@@ -1242,6 +1645,109 @@ paths:
       - rate-limited
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/guests/bulk-relations:
+    post:
+      description: "\"Apply to the whole family\": each of side, relation (or relationTypeId)\
+        \ and closeness present in the body is set on every listed guest; absent =\
+        \ unchanged, null = cleared. relation and relationTypeId replace each other.\
+        \ Erased guests → 409 conflict, code ANONYMIZED."
+      operationId: bulkSetGuestRelations
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkSetRelationsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkSetRelationsResponse"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Request conflicts with current state
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "Set side, relation and closeness on many guests (all or nothing; D-116)"
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - conflict
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/guests/bulk-tag:
     post:
       operationId: bulkTagGuests
@@ -1519,6 +2025,39 @@ paths:
             - PLUS_ONE
       - in: query
         name: mealOptionId
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+      - in: query
+        name: side
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - BRIDE
+            - GROOM
+            - BOTH
+            - NONE
+      - in: query
+        name: relation
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - FAMILY
+            - FRIENDS
+            - WORK
+            - OTHER
+            - NONE
+      - in: query
+        name: relationTypeId
         required: false
         schema:
           type: array
@@ -5119,6 +5658,365 @@ paths:
       - unsupported-media-type
       - stale-version
       - last-owner
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/relation-types:
+    get:
+      operationId: listRelationTypes
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RelationType"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The couple's own relation types with their guest counts, by name"
+      tags:
+      - guest
+      x-problem-types:
+      - unauthenticated
+      - not-found
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    post:
+      description: "The name may not be a built-in relation (FAMILY, FRIENDS, WORK,\
+        \ OTHER) → 409 name-taken."
+      operationId: createRelationType
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRelationTypeRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelationType"
+          description: Created
+          headers:
+            Location:
+              description: URL of the created resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only; Name already in use
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Add a relation type (at most 50 per wedding)
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - name-taken
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+  /api/v1/weddings/{weddingId}/relation-types/{relationTypeId}:
+    delete:
+      operationId: deleteRelationType
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: relationTypeId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Wedding is read-only
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Delete a relation type (its guests keep its category as their relation)
+      tags:
+      - guest
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - wedding-archived
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    patch:
+      operationId: updateRelationType
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: relationTypeId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/UpdateRelationTypeRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelationType"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Changed by someone else; Wedding is read-only; Name already
+            in use
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Rename a relation type or change its category (JSON Merge Patch)
+      tags:
+      - guest
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - stale-version
+      - wedding-archived
+      - name-taken
       - rate-limited
       - temporarily-unavailable
       - internal-error
@@ -8792,6 +9690,56 @@ components:
           format: int32
       required:
       - deleted
+    BulkSetRelationsRequest:
+      type: object
+      properties:
+        closeness:
+          type:
+          - string
+          - "null"
+          enum:
+          - IMMEDIATE
+          - EXTENDED
+          - ACQUAINTANCE
+        guestIds:
+          type: array
+          description: "1–1,000 ids"
+          items:
+            type: string
+            format: uuid
+        relation:
+          type:
+          - string
+          - "null"
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        relationTypeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        side:
+          type:
+          - string
+          - "null"
+          enum:
+          - BRIDE
+          - GROOM
+          - BOTH
+      required:
+      - guestIds
+    BulkSetRelationsResponse:
+      type: object
+      properties:
+        guests:
+          type: array
+          items:
+            $ref: "#/components/schemas/Guest"
+      required:
+      - guests
     BulkTagRequest:
       type: object
       properties:
@@ -8845,6 +9793,24 @@ components:
           format: int64
       required:
       - version
+    CreateGuestLinkRequest:
+      type: object
+      properties:
+        guestAId:
+          type: string
+          format: uuid
+        guestBId:
+          type: string
+          format: uuid
+        label:
+          type:
+          - string
+          - "null"
+          description: "Free text or a picked label, e.g. \"Cousins\""
+          maxLength: 50
+      required:
+      - guestAId
+      - guestBId
     CreateGuestRequest:
       type: object
       properties:
@@ -8855,6 +9821,15 @@ components:
           - ADULT
           - CHILD
           - INFANT
+        closeness:
+          type:
+          - string
+          - "null"
+          description: D-116
+          enum:
+          - IMMEDIATE
+          - EXTENDED
+          - ACQUAINTANCE
         email:
           type:
           - string
@@ -8893,6 +9868,31 @@ components:
             \ adult"
           maximum: 10
           minimum: 0
+        relation:
+          type:
+          - string
+          - "null"
+          description: "D-116: a built-in relation; not with relationTypeId"
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        relationTypeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-116: an owner-defined relation type; not with relation"
+        side:
+          type:
+          - string
+          - "null"
+          description: "D-116: whose guest"
+          enum:
+          - BRIDE
+          - GROOM
+          - BOTH
         tagIds:
           type: array
           items:
@@ -8967,6 +9967,24 @@ components:
       required:
       - email
       - role
+    CreateRelationTypeRequest:
+      type: object
+      properties:
+        category:
+          type: string
+          default: OTHER
+          description: The built-in relation this type belongs to; the seating helpers
+            use it
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        name:
+          type: string
+          maxLength: 50
+      required:
+      - name
     CreateSeatingPinRequest:
       type: object
       description: Give exactly one of tableId and venueItemId
@@ -9508,6 +10526,15 @@ components:
           - string
           - "null"
           description: "D-106: the bringer's full name, shown as \"<name> +1\""
+        closeness:
+          type:
+          - string
+          - "null"
+          description: "D-116: null = not set"
+          enum:
+          - IMMEDIATE
+          - EXTENDED
+          - ACQUAINTANCE
         createdAt:
           type: string
           format: date-time
@@ -9547,6 +10574,37 @@ components:
           type: integer
           format: int32
           description: "D-106: plus-ones this person may bring"
+        relation:
+          type:
+          - string
+          - "null"
+          description: "D-116: the effective relation: the built-in one, or the relation\
+            \ type's category; null = not set"
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        relationTypeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-116: the owner-defined relation type, if any"
+        relationTypeName:
+          type:
+          - string
+          - "null"
+          description: "D-116: the relation type's name"
+        side:
+          type:
+          - string
+          - "null"
+          description: "D-116: whose guest; null = not set"
+          enum:
+          - BRIDE
+          - GROOM
+          - BOTH
         tags:
           type: array
           items:
@@ -9562,6 +10620,7 @@ components:
       - anonymized
       - broughtByGuestId
       - broughtByName
+      - closeness
       - createdAt
       - email
       - firstName
@@ -9573,9 +10632,52 @@ components:
       - origin
       - phone
       - plusOneAllowance
+      - relation
+      - relationTypeId
+      - relationTypeName
+      - side
       - tags
       - updatedAt
       - version
+    GuestLink:
+      type: object
+      description: "D-116: two linked guests; symmetric (a and b in id order)"
+      properties:
+        a:
+          $ref: "#/components/schemas/GuestLinkEnd"
+        b:
+          $ref: "#/components/schemas/GuestLinkEnd"
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        label:
+          type:
+          - string
+          - "null"
+        version:
+          type: integer
+          format: int64
+      required:
+      - a
+      - b
+      - createdAt
+      - id
+      - label
+      - version
+    GuestLinkEnd:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+      - id
+      - name
     GuestListItem:
       type: object
       properties:
@@ -9599,6 +10701,15 @@ components:
           - string
           - "null"
           description: "D-106: the bringer's full name, shown as \"<name> +1\""
+        closeness:
+          type:
+          - string
+          - "null"
+          description: "D-116: null = not set"
+          enum:
+          - IMMEDIATE
+          - EXTENDED
+          - ACQUAINTANCE
         createdAt:
           type: string
           format: date-time
@@ -9646,6 +10757,28 @@ components:
           type: integer
           format: int32
           description: "D-106: plus-ones this person may bring"
+        relation:
+          type:
+          - string
+          - "null"
+          description: "D-116: the effective relation: the built-in one, or the relation\
+            \ type's category; null = not set"
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        relationTypeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-116: the owner-defined relation type, if any"
+        relationTypeName:
+          type:
+          - string
+          - "null"
+          description: "D-116: the relation type's name"
         rsvpStatus:
           type: string
           enum:
@@ -9658,6 +10791,15 @@ components:
           - SEATED
           - UNSEATED
           - NEEDS_ATTENTION
+        side:
+          type:
+          - string
+          - "null"
+          description: "D-116: whose guest; null = not set"
+          enum:
+          - BRIDE
+          - GROOM
+          - BOTH
         tableId:
           type:
           - string
@@ -9690,6 +10832,7 @@ components:
       - anonymized
       - broughtByGuestId
       - broughtByName
+      - closeness
       - createdAt
       - email
       - firstName
@@ -9703,8 +10846,12 @@ components:
       - origin
       - phone
       - plusOneAllowance
+      - relation
+      - relationTypeId
+      - relationTypeName
       - rsvpStatus
       - seating
+      - side
       - tableId
       - tableName
       - tableNumber
@@ -9865,6 +11012,15 @@ components:
           - string
           - "null"
           description: "D-106: the bringer's full name, shown as \"<name> +1\""
+        closeness:
+          type:
+          - string
+          - "null"
+          description: "D-116: null = not set"
+          enum:
+          - IMMEDIATE
+          - EXTENDED
+          - ACQUAINTANCE
         createdAt:
           type: string
           format: date-time
@@ -9904,12 +11060,43 @@ components:
           type: integer
           format: int32
           description: "D-106: plus-ones this person may bring"
+        relation:
+          type:
+          - string
+          - "null"
+          description: "D-116: the effective relation: the built-in one, or the relation\
+            \ type's category; null = not set"
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        relationTypeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-116: the owner-defined relation type, if any"
+        relationTypeName:
+          type:
+          - string
+          - "null"
+          description: "D-116: the relation type's name"
         rsvp:
           type:
           - object
           - "null"
           $ref: "#/components/schemas/GuestRsvp"
           description: null = no answer
+        side:
+          type:
+          - string
+          - "null"
+          description: "D-116: whose guest; null = not set"
+          enum:
+          - BRIDE
+          - GROOM
+          - BOTH
         tags:
           type: array
           items:
@@ -9925,6 +11112,7 @@ components:
       - anonymized
       - broughtByGuestId
       - broughtByName
+      - closeness
       - createdAt
       - email
       - firstName
@@ -9936,7 +11124,11 @@ components:
       - origin
       - phone
       - plusOneAllowance
+      - relation
+      - relationTypeId
+      - relationTypeName
       - rsvp
+      - side
       - tags
       - updatedAt
       - version
@@ -10546,6 +11738,15 @@ components:
           - ADULT
           - CHILD
           - INFANT
+        closeness:
+          type:
+          - string
+          - "null"
+          description: D-116
+          enum:
+          - IMMEDIATE
+          - EXTENDED
+          - ACQUAINTANCE
         email:
           type:
           - string
@@ -10581,6 +11782,31 @@ components:
             \ adult"
           maximum: 10
           minimum: 0
+        relation:
+          type:
+          - string
+          - "null"
+          description: "D-116: a built-in relation; not with relationTypeId"
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        relationTypeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-116: an owner-defined relation type; not with relation"
+        side:
+          type:
+          - string
+          - "null"
+          description: "D-116: whose guest"
+          enum:
+          - BRIDE
+          - GROOM
+          - BOTH
         tagIds:
           type: array
           items:
@@ -10843,6 +12069,33 @@ components:
       - status
       - title
       - type
+    RelationType:
+      type: object
+      properties:
+        category:
+          type: string
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        guestCount:
+          type: integer
+          format: int32
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        version:
+          type: integer
+          format: int64
+      required:
+      - category
+      - guestCount
+      - id
+      - name
+      - version
     RenumberTablesRequest:
       type: object
       properties:
@@ -12301,6 +13554,19 @@ components:
       required:
       - id
       - name
+    UpdateGuestLinkRequest:
+      type: object
+      properties:
+        label:
+          type:
+          - string
+          - "null"
+          maxLength: 50
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
     UpdateGuestRequest:
       type: object
       properties:
@@ -12310,6 +13576,15 @@ components:
           - ADULT
           - CHILD
           - INFANT
+        closeness:
+          type:
+          - string
+          - "null"
+          description: "D-116: null clears it"
+          enum:
+          - IMMEDIATE
+          - EXTENDED
+          - ACQUAINTANCE
         email:
           type:
           - string
@@ -12344,6 +13619,33 @@ components:
             \ adult; not below the plus-ones they already named (409 conflict ALLOWANCE_BELOW_PLUS_ONES)"
           maximum: 10
           minimum: 0
+        relation:
+          type:
+          - string
+          - "null"
+          description: "D-116: a built-in relation; setting it clears relationTypeId;\
+            \ null clears it"
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        relationTypeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "D-116: an owner-defined relation type; setting it clears relation;\
+            \ null clears it"
+        side:
+          type:
+          - string
+          - "null"
+          description: "D-116: null clears it"
+          enum:
+          - BRIDE
+          - GROOM
+          - BOTH
         tagIds:
           type: array
           description: Replaces the guest's tags
@@ -12411,6 +13713,24 @@ components:
           - VIEWER
           - EDITOR
           - OWNER
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    UpdateRelationTypeRequest:
+      type: object
+      properties:
+        category:
+          type: string
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        name:
+          type: string
+          maxLength: 50
         version:
           type: integer
           format: int64

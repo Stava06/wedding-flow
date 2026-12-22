@@ -365,6 +365,42 @@ Validation (DBD §4.3): household `displayName` 1–200, `notes` ≤ 2,000, `plu
 
 **D-106, plus-ones per person (V15):** `Guest`, `HouseholdMemberDetail` and `GuestListItem` gain `plusOneAllowance: number` (0–10), `broughtByGuestId: UUID | null` and `broughtByName: string | null` (the bringer's full name, for "Dana +1"); `SeatingGuest` gains `broughtByGuestId` and `broughtByName`. `createGuest`, `createHousehold` (`guests[]`) and `updateGuest` accept `plusOneAllowance`; above 0 only for an `ADULT` who isn't a `PLUS_ONE` (`ADULTS_ONLY`), else `OUT_OF_RANGE`. `updateGuest` lowering it below the plus-ones the guest already brought → 409 `conflict` (`code = ALLOWANCE_BELOW_PLUS_ONES`); a change takes the household's L3 first, like `updateHousehold`. The household's `plusOneAllowance` is now the **pool** for plus-ones nobody brought (existing plus-ones keep counting there), so its `ALLOWANCE_BELOW_PLUS_ONES` counts only unattributed plus-ones. `brought_by_guest_id` is set when the plus-one is named and never changes, except: `deleteGuest`/`bulkDeleteGuests` of the bringer make their plus-ones ordinary guests (origin `MANUAL`, bringer cleared, as D-38); `moveGuests` of a bringer moves their plus-ones along (re-checked under L3; they keep the attribution); a plus-one moved alone becomes `MANUAL` (D-38); erasing the bringer keeps the attribution (`broughtByName` then shows whatever the erasure left of the name). The export gains `guest_plus_one_allowance` and `brought_by` (export-only on import).
 
+### B4a. Relations, relation types and guest links (GST-10…12, D-116)
+
+| operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
+|---|---|---|---|---|---|---|
+| `listRelationTypes` | `GET …/relation-types` | V · R | 200 `RelationType[]` (by name) | — | ≤ 50 per wedding | GST-11 |
+| `createRelationType` | `POST …/relation-types` | E · W | 201 `RelationType`, `Location` | 409 `name-taken` (also a built-in name: Family, Friends, Work, Other); 400 `LIMIT_REACHED` (pointer `""`) | L1 for the cap. `category` defaults to `OTHER` | GST-11 |
+| `updateRelationType` | `PATCH …/relation-types/{relationTypeId}` (merge patch) | E · W | 200 `RelationType` | 409 `name-taken`; 409 `stale-version` | Rename or re-categorize; the guests follow (their effective relation is the category) | GST-11 |
+| `deleteRelationType` | `DELETE …/relation-types/{relationTypeId}` | E · W | 204 | — | Its guests keep the type's category as their relation, versions bumped (L4 asc, then the type; CONCURRENCY §7a) | GST-11 |
+| `bulkSetGuestRelations` | `POST …/guests/bulk-relations` | E · W | 200 `{ guests: Guest[] }` | 404 (any id unknown or in another wedding, or the relation type); 409 `conflict` `ANONYMIZED`; 409 `stale-version` (a guest moved meanwhile) | "Apply to the whole family" and "Set relation". Only the fields present are set (`null` clears); at least one. L3 asc, L4 asc; only the rows that change get a new version; all-or-nothing | GST-10 |
+| `listGuestLinks` | `GET …/guest-links?guestId` | V · R | 200 `GuestLink[]` | — | Without `guestId`, the wedding's links; with it, the links of that guest on either end | GST-12 |
+| `createGuestLink` | `POST …/guest-links` | E · W | 201 `GuestLink`, `Location` | 404 a guest of another wedding or unknown; 400 `DUPLICATE_VALUE` at `/guestBId` (a guest linked to themselves); 409 `conflict` `LINK_EXISTS` (the pair, in either order); 400 `LIMIT_REACHED` (2,000) | Symmetric: stored once, `a` the lower id | GST-12 |
+| `updateGuestLink` | `PATCH …/guest-links/{linkId}` (merge patch) | E · W | 200 `GuestLink` | 409 `stale-version` | The label only | GST-12 |
+| `deleteGuestLink` | `DELETE …/guest-links/{linkId}` | E · W | 204 | — | Also deleted with either guest, on erasure and at retention | GST-12 |
+
+```ts
+type GuestSide = 'BRIDE' | 'GROOM' | 'BOTH';
+type RelationCategory = 'FAMILY' | 'FRIENDS' | 'WORK' | 'OTHER';
+type Closeness = 'IMMEDIATE' | 'EXTENDED' | 'ACQUAINTANCE';
+// Guest, HouseholdMemberDetail and GuestListItem gain:
+//   side: GuestSide | null; relation: RelationCategory | null /* effective: built-in, or the type's category */;
+//   relationTypeId: UUID | null; relationTypeName: string | null; closeness: Closeness | null
+// NewGuest and UpdateGuestRequest gain side?, relation?, relationTypeId?, closeness? (null clears on update);
+// relation and relationTypeId are mutually exclusive (400 MUTUALLY_EXCLUSIVE at /relationTypeId), and on update
+// setting one clears the other.
+type RelationType = { id: UUID; name: string /* 1..50, as tag names */; category: RelationCategory; guestCount: number; version: number };
+type CreateRelationTypeRequest = { name: string; category?: RelationCategory /* OTHER */ };
+type UpdateRelationTypeRequest = { name?: string; category?: RelationCategory; version: number };
+type BulkSetRelationsRequest = { guestIds: UUID[] /* 1..1000 */; side?: GuestSide | null; relation?: RelationCategory | null;
+                                 relationTypeId?: UUID | null; closeness?: Closeness | null };
+type GuestLink = { id: UUID; a: { id: UUID; name: string }; b: { id: UUID; name: string }; label: string | null /* ≤ 50 */;
+                   version: number; createdAt: Instant };
+type CreateGuestLinkRequest = { guestAId: UUID; guestBId: UUID; label?: string | null };
+type UpdateGuestLinkRequest = { label?: string | null; version: number };
+```
+`listGuests` / `searchGuests` also take `side` ∈ `BRIDE|GROOM|BOTH|NONE`, `relation` ∈ `FAMILY|FRIENDS|WORK|OTHER|NONE` (the effective relation; `NONE` = not set) and `relationTypeId` (each repeatable, any-of). The CSV (§B5) has `side`, `relation` and `closeness` after `notes`: `relation` holds a built-in code or a relation type's name (an unknown name is created as an `OTHER` type at commit, under the cap); bad codes are `UNKNOWN_VALUE` per row. The AI seating suggestion (§B9a) gets the codes, the relation type names and the links by alias, never a link's label.
+
 ### B5. CSV import and export (GST-5/6/7, US-03)
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |

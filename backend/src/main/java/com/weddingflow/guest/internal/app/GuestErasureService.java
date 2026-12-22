@@ -70,6 +70,7 @@ public class GuestErasureService {
             throw new ConcurrentMoveDetected();
         }
         if (sql.eraseGuest(wedding.value(), id.value(), now) == 1) {
+            sql.deleteLinksOf(wedding.value(), id.value());                                     // D-116
             // D-78: once no un-erased member remains (however the others were erased), the
             // household is anonymized too, and with it the invitation link revoked (D-77).
             boolean lastMember = anonymization.anonymizeIfNoUnerasedMember(wedding, household, now);

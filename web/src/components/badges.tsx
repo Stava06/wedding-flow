@@ -6,7 +6,7 @@ import { badgeClass } from './surfaces';
 /** Enum labels from the catalog; a value from a newer API renders as "Other" (API.md §A2). */
 export function useEnumLabel() {
   const { t } = useI18n();
-  return (prefix: 'role' | 'weddingStatus' | 'inviteStatus' | 'ageGroup' | 'rsvpStatus' | 'seating' | 'origin' | 'invitationState', value: string) => {
+  return (prefix: 'role' | 'weddingStatus' | 'inviteStatus' | 'ageGroup' | 'rsvpStatus' | 'seating' | 'origin' | 'invitationState' | 'side' | 'relation' | 'closeness', value: string) => {
     const key = `${prefix}.${value}`;
     return isMessageKey(key) ? t(key) : t('enum.other');
   };

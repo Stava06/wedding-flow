@@ -93,7 +93,9 @@ class HouseholdController {
     ResponseEntity<HouseholdDetailResponse> createHousehold(@PathVariable UUID weddingId,
                                                             @RequestBody CreateHouseholdRequest request) {
         List<GuestInput> members = request.guests() == null ? List.of()
-                : request.guests().stream().map(g -> WebParams.required(g, "/guests").toInput()).toList();
+                : java.util.stream.IntStream.range(0, request.guests().size())
+                        .mapToObj(i -> WebParams.required(request.guests().get(i), "/guests")
+                                .toInput("/guests/" + i)).toList();
         HouseholdDetailResponse created = HouseholdDetailResponse.of(
                 households.create(WeddingId.of(weddingId), request.toInput(), members));
         return ResponseEntity.created(WebParams.location(weddingId, "households", created.id())).body(created);

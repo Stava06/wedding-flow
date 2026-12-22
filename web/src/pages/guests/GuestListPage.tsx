@@ -6,6 +6,7 @@ import {
   getListGuestsQueryKey,
   listGuests,
   searchGuests,
+  useListRelationTypes,
   useListTags,
 } from '../../api/generated/endpoints/guest/guest';
 import type { GuestListItem, ListGuestsParams } from '../../api/generated/model';
@@ -21,7 +22,8 @@ import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
-import { BulkDeleteDialog, BulkMoveDialog, BulkTagDialog } from './BulkDialogs';
+import { BulkDeleteDialog, BulkMoveDialog, BulkRelationsDialog, BulkTagDialog } from './BulkDialogs';
+import { useRelationText } from './GuestFields';
 import { BroughtBy, RsvpBadge, SeatingBadge } from './guestBadges';
 import { isSolo } from './guestForms';
 
@@ -31,6 +33,9 @@ const FILTERS = [
   { param: 'seating', prefix: 'seating', values: ['SEATED', 'UNSEATED', 'NEEDS_ATTENTION'] },
   { param: 'ageGroup', prefix: 'ageGroup', values: ['ADULT', 'CHILD', 'INFANT'] },
   { param: 'origin', prefix: 'origin', values: ['MANUAL', 'IMPORT', 'PLUS_ONE'] },
+  // D-116: NONE = not set.
+  { param: 'side', prefix: 'side', values: ['BRIDE', 'GROOM', 'BOTH', 'NONE'] },
+  { param: 'relation', prefix: 'relation', values: ['FAMILY', 'FRIENDS', 'WORK', 'OTHER', 'NONE'] },
 ] as const;
 
 const SORTS = ['lastName,asc', 'firstName,asc', 'householdName,asc', 'createdAt,desc'] as const;
@@ -38,7 +43,7 @@ const SEARCH_MIN = 2;
 const SEARCH_MAX = 100;
 const TAGS_SHOWN = 3;
 
-type Dialog = 'addTag' | 'removeTag' | 'move' | 'delete' | undefined;
+type Dialog = 'addTag' | 'removeTag' | 'relations' | 'move' | 'delete' | undefined;
 
 /** The list parameters from the query string (unknown values are dropped; the API would 400). */
 function paramsFrom(search: URLSearchParams): ListGuestsParams {
@@ -48,7 +53,7 @@ function paramsFrom(search: URLSearchParams): ListGuestsParams {
     const values = search.getAll(filter.param).filter((value) => (filter.values as readonly string[]).includes(value));
     if (values.length > 0) facets[filter.param] = values;
   }
-  for (const param of ['tagId', 'householdId'] as const) {
+  for (const param of ['tagId', 'householdId', 'relationTypeId'] as const) {
     const ids = search.getAll(param).filter((id) => /^[0-9a-f-]{36}$/i.test(id));
     if (ids.length > 0) params[param] = ids;
   }
@@ -59,7 +64,7 @@ function paramsFrom(search: URLSearchParams): ListGuestsParams {
   return params;
 }
 
-const FILTER_PARAMS = [...FILTERS.map((filter) => filter.param), 'tagId', 'householdId'];
+const FILTER_PARAMS = [...FILTERS.map((filter) => filter.param), 'tagId', 'householdId', 'relationTypeId'];
 
 /**
  * The guest list (UX.md §6.5, GST-3, GST-8): name search (POST body, never in a URL: G-4, §12),
@@ -77,6 +82,8 @@ export function GuestListPage() {
   const enumLabel = useEnumLabel();
   const personName = usePersonName();
   const tags = useListTags(wedding.id);
+  const relationTypes = useListRelationTypes(wedding.id);
+  const relationText = useRelationText();
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [selected, setSelected] = useState<Map<string, GuestListItem>>(new Map());
@@ -299,6 +306,21 @@ export function GuestListPage() {
                 ))}
               </fieldset>
             )}
+            {(relationTypes.data ?? []).length > 0 && (
+              <fieldset className="flex max-h-64 flex-col overflow-auto">
+                <legend className="font-medium">{t('guests.filter.relationTypeId')}</legend>
+                {(relationTypes.data ?? []).map((type) => (
+                  <CheckboxField
+                    key={type.id}
+                    label={<span dir="auto">{type.name}</span>}
+                    checked={search.getAll('relationTypeId').includes(type.id)}
+                    onChange={(on) => {
+                      toggleValue('relationTypeId', type.id, on);
+                    }}
+                  />
+                ))}
+              </fieldset>
+            )}
           </div>
         </div>
       )}
@@ -321,6 +343,9 @@ export function GuestListPage() {
           </Button>
           <Button onPress={() => { setDialog('removeTag'); }} className={rowButton}>
             {t('guests.bulk.removeTag')}
+          </Button>
+          <Button onPress={() => { setDialog('relations'); }} className={rowButton}>
+            {t('guests.bulk.relations')}
           </Button>
           <Button onPress={() => { setDialog('move'); }} className={rowButton}>
             {t('guests.bulk.move')}
@@ -378,6 +403,7 @@ export function GuestListPage() {
                   <th scope="col" className="p-2 text-start">{t('guests.col.household')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.rsvp')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.seating')}</th>
+                  <th scope="col" className="p-2 text-start">{t('guests.col.relation')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.ageGroup')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.tags')}</th>
                   <th scope="col" className="p-2 text-start">{t('guests.col.origin')}</th>
@@ -428,6 +454,9 @@ export function GuestListPage() {
                       <td className="p-2">
                         <SeatingBadge seating={guest.seating} tableName={guest.tableName} tableNumber={guest.tableNumber} />
                       </td>
+                      <td className="p-2 text-sm">
+                        <span dir="auto">{relationText(guest) || '—'}</span>
+                      </td>
                       <td className="p-2">{enumLabel('ageGroup', guest.ageGroup)}</td>
                       <td className="p-2">
                         <ul className="flex flex-wrap gap-1" aria-label={t('guests.col.tags')}>
@@ -469,6 +498,17 @@ export function GuestListPage() {
           isOpen
           guests={selectedGuests}
           tags={tags.data ?? []}
+          onClose={() => {
+            setDialog(undefined);
+          }}
+          onDone={done}
+        />
+      )}
+      {dialog === 'relations' && (
+        <BulkRelationsDialog
+          isOpen
+          guests={selectedGuests}
+          relationTypes={relationTypes.data ?? []}
           onClose={() => {
             setDialog(undefined);
           }}

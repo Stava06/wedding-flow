@@ -9,17 +9,25 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.Closeness;
 import com.weddingflow.guest.GuestOrigin;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.guest.internal.app.GuestInput;
 import com.weddingflow.guest.internal.app.HouseholdInput;
 import com.weddingflow.guest.internal.app.Views.GuestListItemView;
 import com.weddingflow.guest.internal.app.Views.GuestView;
 import com.weddingflow.guest.internal.app.Views.HouseholdDetailView;
 import com.weddingflow.guest.internal.app.Views.MemberView;
+import com.weddingflow.guest.internal.domain.GuestRelations;
+import com.weddingflow.guest.internal.persistence.GuestRelationSql.LinkRow;
+import com.weddingflow.guest.internal.persistence.GuestRelationSql.RelationTypeRow;
 import com.weddingflow.guest.internal.persistence.GuestSql.GuestRow;
 import com.weddingflow.guest.internal.persistence.GuestSql.HouseholdRow;
 import com.weddingflow.guest.internal.persistence.GuestSql.TagRef;
 import com.weddingflow.guest.internal.persistence.GuestSql.TagRow;
+import com.weddingflow.shared.FieldErrorCode;
+import com.weddingflow.shared.FieldErrors;
 import com.weddingflow.shared.Page;
 
 /**
@@ -46,6 +54,19 @@ final class GuestDtos {
     @Schema(name = "SearchRequest")
     record SearchRequest(@Schema(requiredMode = RequiredMode.REQUIRED, minLength = 2, maxLength = 100,
             description = "Name search: a substring of the normalized name (GST-6)") String q) {
+    }
+
+    /**
+     * D-116: side, relation and closeness of a new guest; a built-in {@code relation} and a
+     * {@code relationTypeId} at once → 400 {@code MUTUALLY_EXCLUSIVE} at {@code prefix/relationTypeId}.
+     */
+    static GuestRelations relations(GuestSide side, RelationCategory relation, UUID relationTypeId,
+                                    Closeness closeness, String prefix) {
+        if (relation != null && relationTypeId != null) {
+            throw FieldErrors.single(prefix + "/relationTypeId", FieldErrorCode.MUTUALLY_EXCLUSIVE,
+                    "Set either relation or relationTypeId, not both.");
+        }
+        return new GuestRelations(side, relation, relationTypeId, closeness);
     }
 
     // ---- households -----------------------------------------------------------------------------
@@ -119,7 +140,18 @@ final class GuestDtos {
                     description = "D-106: the member who brought this plus-one; null for anyone else and for "
                             + "a plus-one of the household's pool") UUID broughtByGuestId,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
-                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName) {
+                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: whose guest; null = not set") GuestSide side,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: the effective relation: the built-in one, or the relation type's "
+                            + "category; null = not set") RelationCategory relation,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-116: the owner-defined relation type, if any") UUID relationTypeId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: the relation type's name") String relationTypeName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: null = not set") Closeness closeness) {
 
         static HouseholdMemberResponse of(MemberView member) {
             GuestRow g = member.guest().guest();
@@ -130,7 +162,8 @@ final class GuestDtos {
             return new HouseholdMemberResponse(g.id(), g.householdId(), g.firstName(), g.lastName(), g.ageGroup(),
                     g.needsSeat(), g.email(), g.phone(), g.notes(), g.origin(), TagRefResponse.of(member.guest().tags()),
                     g.anonymized(), g.version(), g.createdAt(), g.updatedAt(), rsvp, g.plusOneAllowance(),
-                    g.broughtByGuestId(), g.broughtByName());
+                    g.broughtByGuestId(), g.broughtByName(), g.side(), g.relation(), g.relationTypeId(),
+                    g.relationTypeName(), g.closeness());
         }
     }
 
@@ -171,11 +204,18 @@ final class GuestDtos {
             @ArraySchema(maxItems = 200) List<UUID> tagIds,
             @Schema(minimum = "0", maximum = "10", defaultValue = "0",
                     description = "D-106: plus-ones this person may bring; above 0 only for an adult")
-            Integer plusOneAllowance) {
+            Integer plusOneAllowance,
+            @Schema(types = {"string", "null"}, description = "D-116: whose guest") GuestSide side,
+            @Schema(types = {"string", "null"},
+                    description = "D-116: a built-in relation; not with relationTypeId") RelationCategory relation,
+            @Schema(types = {"string", "null"}, format = "uuid",
+                    description = "D-116: an owner-defined relation type; not with relation") UUID relationTypeId,
+            @Schema(types = {"string", "null"}, description = "D-116") Closeness closeness) {
 
-        GuestInput toInput() {
+        GuestInput toInput(String prefix) {
             return new GuestInput(firstName, lastName, ageGroup, needsSeat, email, phone, notes,
-                    tagIds == null ? List.of() : tagIds, plusOneAllowance);
+                    tagIds == null ? List.of() : tagIds, plusOneAllowance,
+                    relations(side, relation, relationTypeId, closeness, prefix));
         }
     }
 
@@ -231,14 +271,26 @@ final class GuestDtos {
                     description = "D-106: the member who brought this plus-one; null for anyone else and for "
                             + "a plus-one of the household's pool") UUID broughtByGuestId,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
-                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName) {
+                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: whose guest; null = not set") GuestSide side,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: the effective relation: the built-in one, or the relation type's "
+                            + "category; null = not set") RelationCategory relation,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-116: the owner-defined relation type, if any") UUID relationTypeId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: the relation type's name") String relationTypeName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: null = not set") Closeness closeness) {
 
         static GuestResponse of(GuestView view) {
             GuestRow g = view.guest();
             return new GuestResponse(g.id(), g.householdId(), g.firstName(), g.lastName(), g.ageGroup(),
                     g.needsSeat(), g.email(), g.phone(), g.notes(), g.origin(), TagRefResponse.of(view.tags()),
                     g.anonymized(), g.version(), g.createdAt(), g.updatedAt(), g.plusOneAllowance(),
-                    g.broughtByGuestId(), g.broughtByName());
+                    g.broughtByGuestId(), g.broughtByName(), g.side(), g.relation(), g.relationTypeId(),
+                    g.relationTypeName(), g.closeness());
         }
     }
 
@@ -277,7 +329,18 @@ final class GuestDtos {
                     description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Members of the guest's household now, "
                     + "erased members excluded (D-84); 1 = a solo guest, shown without household wording (D-112)")
-            int householdMemberCount) {
+            int householdMemberCount,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: whose guest; null = not set") GuestSide side,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: the effective relation: the built-in one, or the relation type's "
+                            + "category; null = not set") RelationCategory relation,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
+                    description = "D-116: the owner-defined relation type, if any") UUID relationTypeId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: the relation type's name") String relationTypeName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116: null = not set") Closeness closeness) {
 
         static GuestListItemResponse of(GuestListItemView view) {
             GuestRow g = view.guest();
@@ -287,7 +350,8 @@ final class GuestDtos {
                     RsvpStatusFilter.valueOf(view.rsvpStatus()), SeatingFilter.valueOf(view.seating()),
                     view.mealOptionId().orElse(null), view.tableId().orElse(null), view.tableName().orElse(null),
                     view.tableNumber().orElse(null), g.plusOneAllowance(), g.broughtByGuestId(), g.broughtByName(),
-                    view.householdMemberCount());
+                    view.householdMemberCount(), g.side(), g.relation(), g.relationTypeId(), g.relationTypeName(),
+                    g.closeness());
         }
     }
 
@@ -317,11 +381,18 @@ final class GuestDtos {
             @ArraySchema(maxItems = 200) List<UUID> tagIds,
             @Schema(minimum = "0", maximum = "10", defaultValue = "0",
                     description = "D-106: plus-ones this person may bring; above 0 only for an adult")
-            Integer plusOneAllowance) {
+            Integer plusOneAllowance,
+            @Schema(types = {"string", "null"}, description = "D-116: whose guest") GuestSide side,
+            @Schema(types = {"string", "null"},
+                    description = "D-116: a built-in relation; not with relationTypeId") RelationCategory relation,
+            @Schema(types = {"string", "null"}, format = "uuid",
+                    description = "D-116: an owner-defined relation type; not with relation") UUID relationTypeId,
+            @Schema(types = {"string", "null"}, description = "D-116") Closeness closeness) {
 
         GuestInput toInput() {
             return new GuestInput(firstName, lastName, ageGroup, needsSeat, email, phone, notes,
-                    tagIds == null ? List.of() : tagIds, plusOneAllowance);
+                    tagIds == null ? List.of() : tagIds, plusOneAllowance,
+                    relations(side, relation, relationTypeId, closeness, ""));
         }
     }
 
@@ -341,6 +412,12 @@ final class GuestDtos {
                     description = "D-106: plus-ones this person may bring; above 0 only for an adult; not below "
                             + "the plus-ones they already named (409 conflict ALLOWANCE_BELOW_PLUS_ONES)")
             Integer plusOneAllowance,
+            @Schema(types = {"string", "null"}, description = "D-116: null clears it") GuestSide side,
+            @Schema(types = {"string", "null"}, description = "D-116: a built-in relation; setting it clears "
+                    + "relationTypeId; null clears it") RelationCategory relation,
+            @Schema(types = {"string", "null"}, format = "uuid", description = "D-116: an owner-defined relation "
+                    + "type; setting it clears relation; null clears it") UUID relationTypeId,
+            @Schema(types = {"string", "null"}, description = "D-116: null clears it") Closeness closeness,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 
@@ -402,6 +479,78 @@ final class GuestDtos {
                             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
     }
 
+    // ---- relations (D-116) ----------------------------------------------------------------------
+
+    @Schema(name = "RelationType")
+    record RelationTypeResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+                                @Schema(requiredMode = RequiredMode.REQUIRED) String name,
+                                @Schema(requiredMode = RequiredMode.REQUIRED) RelationCategory category,
+                                @Schema(requiredMode = RequiredMode.REQUIRED) int guestCount,
+                                @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+
+        static RelationTypeResponse of(RelationTypeRow row) {
+            return new RelationTypeResponse(row.id(), row.name(), row.category(), row.guestCount(), row.version());
+        }
+    }
+
+    @Schema(name = "CreateRelationTypeRequest")
+    record CreateRelationTypeRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, maxLength = 50) String name,
+            @Schema(defaultValue = "OTHER", description = "The built-in relation this type belongs to; the "
+                    + "seating helpers use it") RelationCategory category) {
+    }
+
+    @Schema(name = "UpdateRelationTypeRequest")
+    record UpdateRelationTypeRequest(@Schema(maxLength = 50) String name,
+                                     RelationCategory category,
+                                     @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+    }
+
+    @Schema(name = "GuestLinkEnd")
+    record GuestLinkEnd(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+                        @Schema(requiredMode = RequiredMode.REQUIRED) String name) {
+    }
+
+    @Schema(name = "GuestLink", description = "D-116: two linked guests; symmetric (a and b in id order)")
+    record GuestLinkResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+                             @Schema(requiredMode = RequiredMode.REQUIRED) GuestLinkEnd a,
+                             @Schema(requiredMode = RequiredMode.REQUIRED) GuestLinkEnd b,
+                             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) String label,
+                             @Schema(requiredMode = RequiredMode.REQUIRED) long version,
+                             @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt) {
+
+        static GuestLinkResponse of(LinkRow row) {
+            return new GuestLinkResponse(row.id(), new GuestLinkEnd(row.guestAId(), row.guestAName()),
+                    new GuestLinkEnd(row.guestBId(), row.guestBName()), row.label(), row.version(), row.createdAt());
+        }
+    }
+
+    @Schema(name = "CreateGuestLinkRequest")
+    record CreateGuestLinkRequest(@Schema(requiredMode = RequiredMode.REQUIRED) UUID guestAId,
+                                  @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestBId,
+                                  @Schema(types = {"string", "null"}, maxLength = 50,
+                                          description = "Free text or a picked label, e.g. \"Cousins\"") String label) {
+    }
+
+    @Schema(name = "UpdateGuestLinkRequest")
+    record UpdateGuestLinkRequest(@Schema(types = {"string", "null"}, maxLength = 50) String label,
+                                  @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
+    }
+
+    /** Absent = unchanged, {@code null} = cleared (the merge-patch rule, on many guests at once). */
+    @Schema(name = "BulkSetRelationsRequest")
+    record BulkSetRelationsRequest(
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "1–1,000 ids") List<UUID> guestIds,
+            @Schema(types = {"string", "null"}) GuestSide side,
+            @Schema(types = {"string", "null"}) RelationCategory relation,
+            @Schema(types = {"string", "null"}, format = "uuid") UUID relationTypeId,
+            @Schema(types = {"string", "null"}) Closeness closeness) {
+    }
+
+    @Schema(name = "BulkSetRelationsResponse")
+    record BulkSetRelationsResponse(@Schema(requiredMode = RequiredMode.REQUIRED) List<GuestResponse> guests) {
+    }
+
     // ---- list parameters ------------------------------------------------------------------------
 
     /** {@code rsvpStatus} filter and list value (API.md §B4). */
@@ -409,4 +558,10 @@ final class GuestDtos {
 
     /** {@code seating} filter and list value (API.md §B4). */
     enum SeatingFilter { SEATED, UNSEATED, NEEDS_ATTENTION }
+
+    /** D-116 {@code side} filter: a side, or {@code NONE} (not set). */
+    enum SideFilter { BRIDE, GROOM, BOTH, NONE }
+
+    /** D-116 {@code relation} filter: an effective relation, or {@code NONE} (not set). */
+    enum RelationFilter { FAMILY, FRIENDS, WORK, OTHER, NONE }
 }

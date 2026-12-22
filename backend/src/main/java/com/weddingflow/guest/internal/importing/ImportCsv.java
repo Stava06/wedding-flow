@@ -42,7 +42,7 @@ public final class ImportCsv {
     /** The import template, in export order (API.md §B5). */
     public static final List<String> TEMPLATE = List.of("household", "first_name", "last_name", "age_group",
             "needs_seat", "email", "phone", "tags", "household_email", "household_phone", "plus_one_allowance",
-            "notes");
+            "notes", "side", "relation", "closeness");
     /** The export's read-only columns: accepted in a header so an export can be re-imported, and ignored. */
     public static final Set<String> EXPORT_ONLY = Set.of("rsvp_status", "meal", "dietary_notes", "table", "origin",
             "guest_plus_one_allowance", "brought_by");

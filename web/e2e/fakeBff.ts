@@ -197,7 +197,7 @@ export class FakeBff {
     const guests = new FakeGuests();
     this.guests.set(wedding.id, guests);
     this.invitations.set(wedding.id, new FakeInvitations(guests, this.rsvp));
-    this.seating.set(wedding.id, new FakeSeating());
+    this.seating.set(wedding.id, new FakeSeating(guests));
     return wedding;
   }
 
@@ -400,7 +400,7 @@ export class FakeBff {
       this.meals.set(weddingId, meals.map((m) => (m.id === option.id ? updated : m)));
       return { status: 200, body: updated };
     }
-    if (/^(guests|households|tags|imports|exports)(\/|$)/.test(rest)) {
+    if (/^(guests|households|tags|imports|exports|relation-types|guest-links)(\/|$)/.test(rest)) {
       const store = this.guests.get(weddingId) ?? new FakeGuests();
       this.guests.set(weddingId, store);
       const reply = store.handle({ method, rest, url, body, request, requireRole, requireWritable });
@@ -415,7 +415,7 @@ export class FakeBff {
       return reply ?? this.unknown(method, path);
     }
     if (/^seating(\/|$)/.test(rest)) {
-      const seating = this.seating.get(weddingId) ?? new FakeSeating();
+      const seating = this.seating.get(weddingId) ?? new FakeSeating(this.guests.get(weddingId));
       this.seating.set(weddingId, seating);
       const reply = seating.handle({ method, rest, body, query: url.searchParams, requireRole, requireWritable });
       return reply ?? this.unknown(method, path);

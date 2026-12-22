@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Form } from 'react-aria-components';
 import { Navigate, useNavigate } from 'react-router';
-import { createHousehold, useListTags } from '../../api/generated/endpoints/guest/guest';
+import { createHousehold, useListRelationTypes, useListTags } from '../../api/generated/endpoints/guest/guest';
 import { usePersonName } from '../../api/guests';
 import { ApiProblemError } from '../../api/http/problem';
 import { useRefresh, weddingPath } from '../../api/weddings';
@@ -49,6 +49,7 @@ export function NewGuestPage() {
   const fieldError = useFieldError();
   const personName = usePersonName();
   const tags = useListTags(wedding.id);
+  const relationTypes = useListRelationTypes(wedding.id);
   const [values, setValues] = useState(emptyGuest);
   const [plusOnes, setPlusOnes] = useState('0');
   const [errors, setErrors] = useState<Errors<SoloField>>({});
@@ -125,6 +126,7 @@ export function NewGuestPage() {
           values={values}
           errors={errors}
           tags={tags.data ?? []}
+          relationTypes={relationTypes.data ?? []}
           emailHelp={t('guestNew.emailHelp')}
           onChange={(next) => {
             setValues(next);

@@ -19,7 +19,7 @@ RFC 9457 rules this design relies on [src: RFC 9457, https://www.rfc-editor.org/
 | `status` | The HTTP status |
 | `detail` | Safe, occurrence-specific English sentence for logs and developers. Never PII, ids of other weddings, SQL, constraint names, class names or stack traces |
 | `instance` | The request path (Spring's default). For the public chain it is always `/api/v1/public/rsvp`; the token is never part of a path (D-22) |
-| `code` (ext.) | UPPER_SNAKE machine code. Equal to the slug (`STALE_VERSION`) unless a row lists sub-codes (`forbidden`: `ROLE`, `CSRF`; `stale-version`: `PREVIEW_CHANGED`; `conflict`: `ALLOWANCE_BELOW_PLUS_ONES`, `ANONYMIZED`). **For `validation-failed` it is always `VALIDATION_FAILED`**; the specific reasons are in `errors[].code` (§5). Where API.md writes "400 `code = X`" (`VERSION_REQUIRED`, `CONFIRMATION_MISMATCH`, `CSV_*`, …), `X` is an `errors[].code` |
+| `code` (ext.) | UPPER_SNAKE machine code. Equal to the slug (`STALE_VERSION`) unless a row lists sub-codes (`forbidden`: `ROLE`, `CSRF`; `stale-version`: `PREVIEW_CHANGED`; `conflict`: `ALLOWANCE_BELOW_PLUS_ONES`, `ANONYMIZED`, `LINK_EXISTS`). **For `validation-failed` it is always `VALIDATION_FAILED`**; the specific reasons are in `errors[].code` (§5). Where API.md writes "400 `code = X`" (`VERSION_REQUIRED`, `CONFIRMATION_MISMATCH`, `CSV_*`, …), `X` is an `errors[].code` |
 | `errors` (ext.) | `validation-failed` only, never empty: `[{ pointer, code, detail }]`, `pointer` = RFC 6901 JSON Pointer into the body (`""` = the whole body), or `#/query/<name>`, `#/header/<name>`, `#/path/<name>`; `code` from §5 |
 | `traceId` (ext.) | The request's trace id (also in `X-Trace-Id`, [API.md §A9](API.md#a9-correlation-ids)), so support can find the log line |
 | type-specific (ext.) | Listed per row; ids only from the caller's own wedding |
@@ -73,7 +73,7 @@ Headers on every Problem: `Content-Type: application/problem+json`, `Cache-Contr
 | `infant-without-family` | An infant sits with their family | `assignSeat` or `moveSeat` of an `INFANT` guest to a table where no non-infant member of the infant's household is seated (D-111). A household made only of infants is exempt. (Moving or unseating the last non-infant member takes the household's infants at that table along instead of failing; a move whose destination can't hold them all is `capacity-exceeded`.) Checked under L6 on the table (CONC §2a) | `guestId`, `householdId`, `tableId` | Explain with the names: "Seat Dana with their family: no one from The Cohens is at Table 4" | SEAT-24 |
 | `invite-pending` | An invite is already pending | 23505 on the one-pending-invite-per-address index (a concurrent `createMemberInvite`) | — | Refetch invites | IAM-6 |
 | `invitation-revoked` | Link was revoked | `revealInvitationLink` on a revoked invitation | `invitationId` | Offer "regenerate" | INV-5, INV-6 |
-| `conflict` | Request conflicts with current state | Other state rules: `ALLOWANCE_BELOW_PLUS_ONES` (household allowance below its plus-ones), `ANONYMIZED` (edit of an anonymized/erased record, or `regenerateInvitationLink` on a link anonymized for good, slice 7.4); and any **unmapped** 23505 (logged as a bug) | — | Show `detail` | — |
+| `conflict` | Request conflicts with current state | Other state rules: `ALLOWANCE_BELOW_PLUS_ONES` (household allowance below its plus-ones), `ANONYMIZED` (edit of an anonymized/erased record, or `regenerateInvitationLink` on a link anonymized for good, slice 7.4), `LINK_EXISTS` (the two guests are already linked, D-116); and any **unmapped** 23505 (logged as a bug) | — | Show `detail` | — |
 
 ### 2.3 Idempotency, rate limits, server errors
 
@@ -138,6 +138,7 @@ X-Content-Type-Options: nosniff
 | `LIMIT_REACHED` | A per-wedding cap would be exceeded | ≤ 20 active meal options, ≤ 200 tags (pointer `""`; CSV `tags` when the import would pass the tag cap); ≤ 150 tables and ≤ 30 venue items per seating plan (pointer `""`, D-95, D-99) | 7.2, 7.3, seating v2 |
 | `TOO_MANY_PLUS_ONES` | More plus-ones than the household's allowance, or (D-106) more than a member's own allowance | `/plusOnes` in `submitPublicRsvp` | 7.5 |
 | `ADULTS_ONLY` | D-106: a plus-one allowance above 0 for a child, an infant or a plus-one; only an adult who isn't a plus-one may bring one | `/plusOneAllowance` in `createGuest`, `updateGuest`, `createHousehold` (`/guests/{i}/plusOneAllowance`) | D-106 |
+| `MUTUALLY_EXCLUSIVE` | D-116: a built-in `relation` and a `relationTypeId` in the same request; a guest has at most one | `/relationTypeId` in `createGuest`, `updateGuest`, `createHousehold` (`/guests/{i}/relationTypeId`), `bulkSetGuestRelations` | D-116 |
 | `MEAL_NOT_ACTIVE` | The meal option is retired, or isn't one of this wedding's | `mealOptionId` in `submitPublicRsvp` | 7.5 |
 | `ONLY_WHEN_ATTENDING` | `mealOptionId` or `dietaryNotes` sent with `attending: false` | those fields in `submitPublicRsvp` | 7.5 |
 | `VERSION_REQUIRED` | A merge patch without `version` (API.md §A5); programming error | `/version` | 7.2 |

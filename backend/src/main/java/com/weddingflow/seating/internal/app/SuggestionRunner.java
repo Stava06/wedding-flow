@@ -32,6 +32,7 @@ import com.weddingflow.seating.internal.ai.AdvisorReply;
 import com.weddingflow.seating.internal.ai.SeatingAdvisor;
 import com.weddingflow.seating.internal.ai.SeatingAiProperties;
 import com.weddingflow.seating.internal.ai.SuggestionPrompt;
+import com.weddingflow.seating.internal.domain.suggest.FamilyTables;
 import com.weddingflow.seating.internal.domain.suggest.SeatingChecker;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
 import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
@@ -171,7 +172,8 @@ public class SuggestionRunner implements DisposableBean {
             return;
         }
         SuggestionPrompt.Mapped mapped = prepared.prompt().map(reply);
-        SeatingChecker.Outcome outcome = SeatingChecker.repair(prepared.model(), mapped.proposal());
+        SeatingChecker.Outcome outcome = FamilyTables.arrange(prepared.model(),                       // D-116 (b)
+                SeatingChecker.repair(prepared.model(), mapped.proposal()));
         SuggestionDraft draft = draft(mapped, outcome);
         String result = json.writeValueAsString(draft);
         Integer updated = inWedding(wedding, () -> suggestions.markReady(wedding.value(), suggestion, result,
@@ -235,9 +237,12 @@ public class SuggestionRunner implements DisposableBean {
             return new Prepared(null, null, "NO_TABLES");                // the venue's table limit leaves no room
         }
         SeatingModel model = SuggestionModels.build(tables, items, details, movable, fixed,
-                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots);
+                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots,
+                guests.linksAmong(wedding, involved));                                                // D-116 (d)
         Map<java.util.UUID, String> tagNames = guests.tagNames(wedding, SuggestionModels.tagIds(model));
-        SuggestionPrompt prompt = SuggestionPrompt.build(model, row.mode(), tagNames,
+        Map<java.util.UUID, String> relationTypeNames = guests.relationTypeNames(wedding,
+                SuggestionModels.relationTypeIds(model));                                             // D-116
+        SuggestionPrompt prompt = SuggestionPrompt.build(model, row.mode(), tagNames, relationTypeNames,
                 suggestions.instructions(wedding.value()).orElse(null), json);
         return new Prepared(model, prompt, null);
     }
