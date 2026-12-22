@@ -18,6 +18,7 @@ import com.weddingflow.guest.GuestRsvp;
 import com.weddingflow.guest.GuestSeatRequirementChanged;
 import com.weddingflow.guest.internal.domain.Guest;
 import com.weddingflow.guest.internal.domain.GuestFields;
+import com.weddingflow.guest.internal.domain.GuestRelations;
 import com.weddingflow.guest.internal.persistence.GuestRepository;
 import com.weddingflow.guest.internal.persistence.GuestSql;
 import com.weddingflow.guest.internal.persistence.GuestSql.GuestRow;
@@ -37,12 +38,15 @@ class GuestRsvpService implements GuestRsvp {
 
     private final GuestSql sql;
     private final GuestRepository guests;
+    private final GuestRelating relating;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    GuestRsvpService(GuestSql sql, GuestRepository guests, ApplicationEventPublisher events, Clock clock) {
+    GuestRsvpService(GuestSql sql, GuestRepository guests, GuestRelating relating, ApplicationEventPublisher events,
+                     Clock clock) {
         this.sql = sql;
         this.guests = guests;
+        this.relating = relating;
         this.events = events;
         this.clock = clock;
     }
@@ -73,9 +77,16 @@ class GuestRsvpService implements GuestRsvp {
     public GuestId addPlusOne(WeddingId wedding, HouseholdId household, PlusOneDetails details,
                               Optional<GuestId> broughtBy) {
         UUID id = Ids.newId();
+        Instant now = clock.instant();
         // The bringer FK (V15) keeps the bringer in this household; the caller holds L3.
-        guests.saveAndFlush(Guest.create(id, wedding.value(), household.value(), fields(details, null),
-                GuestOrigin.PLUS_ONE, 0, broughtBy.map(GuestId::value).orElse(null), clock.instant()));
+        Guest guest = Guest.create(id, wedding.value(), household.value(), fields(details, null),
+                GuestOrigin.PLUS_ONE, 0, broughtBy.map(GuestId::value).orElse(null), now);
+        // D-122: the host's side, relation and closeness (a pool plus-one: the adults' shared ones).
+        GuestRelations inherited = relating.inheritedBy(wedding, household.value(), broughtBy.map(GuestId::value));
+        if (!inherited.equals(GuestRelations.NONE)) {
+            guest.updateRelations(inherited, now);
+        }
+        guests.saveAndFlush(guest);
         return GuestId.of(id);
     }
 

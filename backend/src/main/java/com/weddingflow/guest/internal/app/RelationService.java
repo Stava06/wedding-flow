@@ -1,6 +1,8 @@
 package com.weddingflow.guest.internal.app;
 
 import java.time.Clock;
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -174,15 +176,24 @@ public class RelationService {
         if (guestSql.lockHouseholds(wedding.value(), households).size() != households.size()) {      // L3 asc
             throw new ConcurrentMoveDetected();
         }
-        Map<UUID, Boolean> locked = sql.lockGuestsForEdit(wedding.value(), householdOf);             // L4 asc
-        if (locked.size() != ids.size()) {
+        // D-122: the plus-ones the listed guests brought get the same parts. They are in their
+        // bringer's household (L3 held, so the set is final) and are locked with the guests.
+        Map<UUID, UUID> plusOnes = relating.plusOnesOf(wedding, ids);
+        Map<UUID, UUID> toLock = new HashMap<>(householdOf);
+        toLock.putAll(plusOnes);
+        Map<UUID, Boolean> locked = sql.lockGuestsForEdit(wedding.value(), toLock);                 // L4 asc
+        if (locked.size() != toLock.size()) {
             throw new ConcurrentMoveDetected();
         }
-        if (locked.containsValue(Boolean.TRUE)) {
+        if (ids.stream().anyMatch(locked::get)) {
             throw GuestProblems.anonymized();
         }
         relating.require(wedding, values);                                                         // type KEY SHARE
-        sql.setRelations(wedding.value(), ids, setSide, setRelation, setCloseness, values, clock.instant());
+        Instant now = clock.instant();
+        sql.setRelations(wedding.value(), ids, setSide, setRelation, setCloseness, values, now);
+        List<UUID> followers = plusOnes.keySet().stream().filter(p -> !locked.get(p)).toList();     // erased: skipped
+        relating.followHost(wedding, followers, new GuestRelating.Parts(setSide, setRelation, setCloseness), values,
+                now);
         return ids.stream().sorted().map(id -> guests.view(wedding, id)).toList();
     }
 
