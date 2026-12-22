@@ -167,6 +167,8 @@ infra/seed/seed.sh                                     # optional: synthetic use
 
 Or create a single user without the email step: `infra/seed/create-user.sh dana@example.test Dana Test` (password `wf-local-stack-test-user-only`). You can also register through *Create account*: Mailpit catches the verification email.
 
+**Demo data, a realistic wedding** (optional, re-runnable; needs Node 26, no `pnpm install`): `pnpm --dir web seed:demo` (`--reset` deletes it and seeds again, `--delete` only deletes it). It creates "Demo wedding: Maya & Daniel", owned by `alice.seed@example.test`, with about 120 synthetic guests, tags, RSVPs (about 70 % attending), a venue with 12 tables and half the attending guests seated, and a rule and a pin for the AI seating assistant, all through the real login and API, and only on `localhost`. Details: [infra/seed/README.md](infra/seed/README.md).
+
 **AI seating (optional).** It is off by default. For a free, offline model, install [Ollama](https://ollama.com), run `ollama pull qwen3:8b`, set `WF_SEATING_AI_PROVIDER=ollama` in `.env`, and run the `up` command again. The app reaches the host's Ollama at `http://host.docker.internal:11434`. Setting `ANTHROPIC_API_KEY` instead uses the Claude API, which is paid. Details: [`backend/README.md`](backend/README.md#ai-seating-suggestion-with-a-local-model-ollama-d-113).
 
 **Run the tests.**
