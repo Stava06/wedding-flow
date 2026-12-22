@@ -46,6 +46,7 @@ import { useRefresh, weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
 import { linkClass, primaryButton, rowButton, secondaryButton } from '../../components/buttons';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { modalClass, overlayClass } from '../../components/surfaces';
 import { CheckboxField } from '../../components/FormDialog';
 import { useI18n } from '../../i18n/I18nProvider';
 import { formatInstantDate } from '../../i18n/format';
@@ -55,25 +56,16 @@ import { useToast } from '../../shell/Toasts';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { isSolo } from '../guests/guestForms';
+import { STATE_LOOK } from './invitationStates';
+import { CheckIcon } from '../../shell/icons';
 
-const BADGE = 'inline-flex items-center gap-1 rounded-full px-2 text-sm font-medium';
-
-/** The display state (INV-3): text plus a symbol, never colour alone (1.4.1; DESIGN_TOKENS §1.2). */
+/** The display state (INV-3): text plus an icon, never colour alone (1.4.1; DESIGN_TOKENS §1.2). */
 export function InvitationStateBadge({ state }: { state: string }) {
   const label = useEnumLabel();
-  const [tone, symbol] =
-    state === 'RESPONDED'
-      ? ['bg-success-subtle text-success-fg', '✓']
-      : state === 'FAILED'
-        ? ['bg-warning-subtle text-warning-fg', '⚠']
-        : state === 'REVOKED'
-          ? ['bg-surface text-fg-muted', '⊘']
-          : state === 'NOT_SENT'
-            ? ['bg-surface text-fg-muted', '○']
-            : ['bg-info-subtle text-info-fg', '●'];
+  const look = (STATE_LOOK as Partial<Record<string, (typeof STATE_LOOK)[keyof typeof STATE_LOOK]>>)[state] ?? STATE_LOOK.NOT_SENT;
   return (
-    <span className={`${BADGE} ${tone}`}>
-      <span aria-hidden="true">{symbol}</span>
+    <span className={look.badge}>
+      {look.icon}
       {label('invitationState', state)}
     </span>
   );
@@ -166,15 +158,15 @@ function ActionModal({
       }}
       isDismissable={!pending}
       isKeyboardDismissDisabled={pending}
-      className="fixed inset-0 z-(--wf-z-dialog) flex items-center justify-center bg-sunken/80 p-4"
+      className={overlayClass}
     >
-      <Modal className="max-h-[90vh] w-full max-w-narrow overflow-auto rounded-lg bg-canvas p-6 shadow-3">
+      <Modal className={`${modalClass} max-w-narrow`}>
         <Dialog className="flex flex-col gap-4 outline-none">
-          <Heading slot="title" className="text-xl font-semibold">
+          <Heading slot="title" className="text-xl font-semibold tracking-tight text-balance">
             {title}
           </Heading>
-          <div className="flex flex-col gap-3">{children}</div>
-          <div className="flex flex-wrap justify-end gap-2">{buttons}</div>
+          <div className="flex flex-col gap-3 text-pretty">{children}</div>
+          <div className="flex flex-wrap justify-end gap-2 border-t border-line-subtle pt-4">{buttons}</div>
         </Dialog>
       </Modal>
     </ModalOverlay>
@@ -195,7 +187,7 @@ function NameList({ names, total = names.length, pending = false }: { names: str
   // a neutral placeholder keeps the list from jumping (PR #58 review).
   if (pending) {
     return (
-      <ul className="ms-5 list-disc text-sm" aria-busy="true">
+      <ul className="mt-1 list-disc rounded-md bg-surface py-2 pe-3 ps-8 text-sm" aria-busy="true">
         {shown.map((name, index) => (
           <li key={`${name}-${String(index)}`}>
             <bdi>{name}</bdi>
@@ -206,7 +198,7 @@ function NameList({ names, total = names.length, pending = false }: { names: str
     );
   }
   return (
-    <ul className="ms-5 list-disc text-sm">
+    <ul className="mt-1 list-disc rounded-md bg-surface py-2 pe-3 ps-8 text-sm">
       {shown.map((name, index) => (
         <li key={`${name}-${String(index)}`}>
           <bdi>{name}</bdi>
@@ -381,7 +373,7 @@ function SendDialog({
           </Button>
         }
       >
-        <p>{t('invitations.send.queued', { count: queued })}</p>
+        <p className="text-lg font-medium">{t('invitations.send.queued', { count: queued })}</p>
         {SKIP_REASONS.map(({ reason, key }) => {
           const skipped = skippedBy(reason);
           if (skipped.length === 0) return null;
@@ -428,7 +420,7 @@ function SendDialog({
       }
     >
       {phase === 'unsure' && (
-        <p role="alert" className="text-danger-fg">
+        <p role="alert" className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">
           {t('invitations.send.unsure')}
         </p>
       )}
@@ -436,7 +428,7 @@ function SendDialog({
         phase !== 'unsure' && phase !== 'expired' && <p>{t('invitations.resume.body', { count })}</p>
       ) : (
         <>
-          <p>{count === 0 ? t('invitations.send.nothing') : t('invitations.send.willSend', { count })}</p>
+          <p className="text-lg font-medium">{count === 0 ? t('invitations.send.nothing') : t('invitations.send.willSend', { count })}</p>
           {check.already.length > 0 && (
             <div className="flex flex-col gap-1">
               <CheckboxField
@@ -457,7 +449,7 @@ function SendDialog({
           {check.noEmail.length > 0 && (
             <div>
               <p>{t('invitations.send.skipped.NO_CONTACT_EMAIL', { count: check.noEmail.length })}</p>
-              <ul className="ms-5 list-disc text-sm">
+              <ul className="mt-1 list-disc rounded-md bg-surface py-2 pe-3 ps-8 text-sm">
                 {check.noEmail.slice(0, 5).map((invitation) => (
                   <li key={invitation.id} className="py-1">
                     <span className="flex flex-wrap items-center gap-2">
@@ -491,11 +483,11 @@ function SendDialog({
               <NameList names={check.unreadable.map((invitation) => invitation.householdName)} />
             </div>
           )}
-          {count > SEND_MAX && <p className="text-danger-fg">{t('invitations.send.tooMany', { max: SEND_MAX })}</p>}
+          {count > SEND_MAX && <p className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">{t('invitations.send.tooMany', { max: SEND_MAX })}</p>}
         </>
       )}
       {error !== undefined && (
-        <p role="alert" className="text-danger-fg">
+        <p role="alert" className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">
           {error}
         </p>
       )}
@@ -506,7 +498,7 @@ function SendDialog({
         </p>
       )}
       {blocked !== undefined && (
-        <div role="alert" className="flex flex-col items-start gap-2 text-warning-fg">
+        <div role="alert" className="flex flex-col items-start gap-2 rounded-md bg-warning-subtle px-3 py-3 text-warning-fg">
           <p>{t('invitations.send.blocked', { count: blocked.ids.length })}</p>
           <Button
             onPress={() => {
@@ -618,7 +610,10 @@ function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: LinkTar
       )}
       {reveal.status === 'ready' && (
         <>
-          <p className={reveal.copied ? 'text-success-fg' : ''}>{reveal.copied ? t('invitations.copy.copied') : t('invitations.copy.manual')}</p>
+          <p className={reveal.copied ? 'flex items-center gap-2 font-medium text-success-fg' : ''}>
+            {reveal.copied && <CheckIcon />}
+            {reveal.copied ? t('invitations.copy.copied') : t('invitations.copy.manual')}
+          </p>
           <label className="flex flex-col gap-1">
             <span className="font-medium">{t('invitations.copy.field')}</span>
             <input
@@ -628,19 +623,19 @@ function CopyLinkDialog({ invitation, onClose, onSwitch }: { invitation: LinkTar
               onFocus={(event) => {
                 event.currentTarget.select();
               }}
-              className="min-h-control rounded-md border border-line-strong bg-surface px-3 font-mono text-sm text-fg"
+              className="min-h-control w-full rounded-md border border-line-strong bg-surface px-3 font-mono text-sm text-fg"
             />
           </label>
           <p className="text-sm">{isSolo(invitation.memberCount) ? t('invitations.copy.warningSolo') : t('invitations.copy.warning')}</p>
         </>
       )}
       {reveal.status === 'revoked' && (
-        <p role="alert" className="text-danger-fg">
+        <p role="alert" className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">
           {t('invitations.error.revoked')}
         </p>
       )}
       {reveal.status === 'failed' && (
-        <p role="alert" className="text-danger-fg">
+        <p role="alert" className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">
           {reveal.message}
         </p>
       )}
@@ -837,7 +832,7 @@ export function FailureNote({ invitation, onRegenerate }: { invitation: LinkTarg
   const unreadable = linkUnreadable(invitation);
   if (invitation.displayState !== 'FAILED' && !unreadable) return null;
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="mt-1 flex flex-col items-start gap-1">
       <p className="text-sm text-warning-fg">{t(failureMessageKey(invitation.lastFailureCode))}</p>
       {unreadable && onRegenerate !== undefined && permissions.canUseInvitationLinks && canRegenerate(invitation) && (
         <Button
@@ -857,5 +852,5 @@ export function LinksDeadNotice() {
   const { t } = useI18n();
   const { wedding } = useCurrentWedding();
   if (wedding.status !== 'COMPLETED') return null;
-  return <p className="rounded-md border border-info-fg bg-info-subtle p-3 text-info-fg">{t('invitations.completed')}</p>;
+  return <p className="rounded-md bg-info-subtle px-4 py-3 text-info-fg">{t('invitations.completed')}</p>;
 }

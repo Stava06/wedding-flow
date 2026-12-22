@@ -10,6 +10,7 @@ import { DEFAULT_RETRY_SECONDS, Message, RateLimited, useDeadline } from './part
 import { RsvpForm } from './RsvpForm';
 import type { RsvpToken } from './token';
 import { linkButton, primaryAction, secondaryAction } from './styles';
+import { CalendarIcon, RingsMark } from '../shell/icons';
 
 type Load =
   | { kind: 'loading' }
@@ -66,7 +67,7 @@ export function RsvpApp({ token }: { token: RsvpToken }) {
         // Until the page is first shown, wait for the wedding's own language (no flash of another
         // one). Afterwards a language switch keeps the current text until the new catalog arrives.
         !ready || (!settled && !revealed) ? (
-          <div aria-busy="true" className="min-h-dvh bg-canvas" />
+          <div aria-busy="true" className="min-h-dvh bg-app" />
         ) : (
           <RsvpShell
             load={load}
@@ -172,20 +173,25 @@ function RsvpShell({
   }
 
   return (
-    <div className="flex min-h-dvh flex-col bg-canvas text-lg text-fg">
+    <div className="flex min-h-dvh flex-col bg-app text-lg text-fg">
       <a
         href="#rsvp-main"
         className="sr-only focus:not-sr-only focus:absolute focus:start-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-canvas focus:p-2"
       >
         {t('rsvp.skipToContent')}
       </a>
-      <header className="border-b border-line-subtle px-4 py-3">
+      <header className="px-4 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="mx-auto flex max-w-narrow flex-wrap items-center justify-between gap-3">
-          <p className="text-xl font-semibold">{couple === undefined ? t('rsvp.appName') : <bdi>{couple}</bdi>}</p>
+          <p className="flex min-w-0 items-center gap-2 font-display text-lg font-medium tracking-tight">
+            <span aria-hidden="true" className="inline-flex text-fg-accent">
+              <RingsMark />
+            </span>
+            {couple === undefined ? t('rsvp.appName') : <bdi className="truncate">{couple}</bdi>}
+          </p>
           <LanguageToggle />
         </div>
       </header>
-      <main id="rsvp-main" tabIndex={-1} className="mx-auto flex w-full max-w-narrow flex-1 flex-col gap-6 p-4 outline-none">
+      <main id="rsvp-main" tabIndex={-1} className="wf-enter mx-auto flex w-full max-w-narrow flex-1 flex-col gap-6 px-4 pb-6 pt-2 outline-none">
         {body}
       </main>
       {couple !== undefined && <Footer couple={couple} />}
@@ -207,14 +213,14 @@ function InvalidLink() {
 function LanguageToggle() {
   const { t, locale, setOverride } = useRsvpI18n();
   return (
-    <div role="group" aria-label={t('rsvp.language')} className="flex gap-1">
+    <div role="group" aria-label={t('rsvp.language')} className="flex gap-1 rounded-md bg-sunken p-1">
       {RSVP_LOCALES.map((option) => (
         <button
           key={option}
           type="button"
           lang={option}
           aria-pressed={locale === option}
-          className="min-h-target rounded-md border border-line-strong px-3 text-base aria-pressed:bg-selected aria-pressed:font-semibold"
+          className="wf-press min-h-target-row rounded-sm px-3 text-md text-fg-muted hover:text-fg aria-pressed:bg-canvas aria-pressed:font-medium aria-pressed:text-fg aria-pressed:shadow-1"
           onClick={() => {
             setOverride(option);
           }}
@@ -264,11 +270,17 @@ function EventDetails({ page }: { page: RsvpPage }) {
   };
 
   return (
-    <section aria-labelledby="rsvp-event" className="flex flex-col gap-3">
-      <h1 id="rsvp-event" className="text-3xl font-semibold">
+    // The invitation itself: a raised card on the linen page, centred like a printed card, the couple's
+    // names in the display face (D-117).
+    <section aria-labelledby="rsvp-event" className="flex flex-col items-center gap-4 rounded-lg border border-line-subtle bg-canvas px-5 py-8 text-center shadow-2">
+      <span aria-hidden="true" className="inline-flex size-12 items-center justify-center rounded-full bg-selected text-fg-accent">
+        <RingsMark />
+      </span>
+      <h1 id="rsvp-event" className="font-display text-[2.5rem]/[1.15] font-medium tracking-tight text-balance">
         <bdi>{wedding.displayName}</bdi>
       </h1>
-      <p>
+      <span aria-hidden="true" className="h-px w-16 bg-line" />
+      <p className="text-fg">
         {time === undefined
           ? date
           : zone === undefined
@@ -276,14 +288,14 @@ function EventDetails({ page }: { page: RsvpPage }) {
             : t('rsvp.event.dateTimeZone', { date, time, zone })}
       </p>
       {(wedding.venueName !== null || wedding.venueAddress !== null) && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col items-center gap-1">
           {wedding.venueName !== null && <p className="font-medium" dir="auto">{wedding.venueName}</p>}
           {wedding.venueAddress !== null && (
             <>
-              <p className="whitespace-pre-line" dir="auto">
+              <p className="whitespace-pre-line text-fg-muted" dir="auto">
                 {wedding.venueAddress}
               </p>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-col items-center gap-1 pt-2">
                 <button
                   type="button"
                   className={secondaryAction}
@@ -293,7 +305,7 @@ function EventDetails({ page }: { page: RsvpPage }) {
                 >
                   {t('rsvp.event.copyAddress')}
                 </button>
-                <span role="status" className="text-base text-fg-muted">
+                <span role="status" className="text-md text-fg-muted">
                   {copied === 'copied' ? t('rsvp.event.addressCopied') : copied === 'failed' ? t('rsvp.event.copyFailed') : ''}
                 </span>
               </div>
@@ -303,11 +315,16 @@ function EventDetails({ page }: { page: RsvpPage }) {
       )}
       {wedding.invitationMessage !== null && wedding.invitationMessage !== '' && (
         // Escaped plain text (React text node), line breaks kept (UX.md §6.15; TM-I6).
-        <p className="whitespace-pre-line rounded-lg bg-surface p-4" dir="auto">
+        <p className="w-full whitespace-pre-line rounded-md bg-surface px-4 py-3 font-display text-lg" dir="auto">
           {wedding.invitationMessage}
         </p>
       )}
-      {deadline !== undefined && !page.closed && <p className="font-semibold">{t('rsvp.deadline', { date: deadline })}</p>}
+      {deadline !== undefined && !page.closed && (
+        <p className="flex items-center gap-2 rounded-md bg-selected px-3 py-2 text-md font-medium text-fg-accent text-balance">
+          <CalendarIcon />
+          {t('rsvp.deadline', { date: deadline })}
+        </p>
+      )}
     </section>
   );
 }
@@ -329,8 +346,8 @@ function Footer({ couple }: { couple: string }) {
     else element.removeAttribute('open');
   };
   return (
-    <footer className="border-t border-line-subtle px-4 py-4">
-      <div className="mx-auto flex max-w-narrow flex-col items-start gap-2 text-base">
+    <footer className="px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4">
+      <div className="mx-auto flex max-w-narrow flex-col items-start gap-2 border-t border-line pt-4 text-md text-fg-muted">
         <p>{rich('rsvp.footer.questions', { couple })}</p>
         <button type="button" className={linkButton} onClick={open}>
           {t('rsvp.privacy.link')}
@@ -339,10 +356,10 @@ function Footer({ couple }: { couple: string }) {
       <dialog
         ref={dialog}
         aria-labelledby="rsvp-privacy-title"
-        className="m-auto max-w-narrow rounded-lg bg-canvas p-6 text-fg shadow-3 backdrop:bg-sunken/80"
+        className="m-auto max-w-[min(36rem,calc(100vw-2rem))] rounded-lg border border-line-subtle bg-canvas p-6 text-fg shadow-3 backdrop:bg-backdrop"
       >
         <div className="flex flex-col gap-4">
-          <h2 id="rsvp-privacy-title" className="text-xl font-semibold">
+          <h2 id="rsvp-privacy-title" className="font-display text-xl font-medium tracking-tight">
             {t('rsvp.privacy.title')}
           </h2>
           <p>{rich('rsvp.privacy.body', { couple })}</p>

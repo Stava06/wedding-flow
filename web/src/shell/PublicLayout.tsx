@@ -1,4 +1,4 @@
-import { Outlet } from 'react-router';
+import { Outlet, useLocation } from 'react-router';
 import { useI18n } from '../i18n/I18nProvider';
 import { RingsMark } from './icons';
 import { MAIN_ID, SkipLink } from './SkipLink';
@@ -10,6 +10,8 @@ import { MAIN_ID, SkipLink } from './SkipLink';
  */
 export function PublicLayout() {
   const { t } = useI18n();
+  // The landing page is the one wide public page (a hero with screenshots); the rest stay narrow.
+  const wide = useLocation().pathname === '/';
   return (
     <div className="flex min-h-dvh flex-col bg-app text-fg">
       <SkipLink />
@@ -21,7 +23,7 @@ export function PublicLayout() {
           {t('app.name')}
         </span>
       </header>
-      <main id={MAIN_ID} tabIndex={-1} className="mx-auto w-full max-w-narrow flex-1 px-4 py-8 sm:py-12">
+      <main id={MAIN_ID} tabIndex={-1} className={`mx-auto w-full flex-1 px-4 py-8 sm:py-12 ${wide ? 'max-w-content lg:px-6' : 'max-w-narrow'}`}>
         <Outlet />
       </main>
     </div>

@@ -78,9 +78,9 @@ export function PersonalLinks({
           <SwitchButton className="group flex min-h-target-min cursor-default items-center gap-3 outline-none">
             <span
               aria-hidden="true"
-              className="flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-line-strong bg-surface px-0.5 transition-colors group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-offset-2 group-data-[focus-visible]:outline-focus group-data-[selected]:border-accent group-data-[selected]:bg-accent"
+              className="flex h-6 w-[2.75rem] shrink-0 items-center rounded-full border-2 border-line-strong bg-surface px-[2px] group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-offset-2 group-data-[focus-visible]:outline-focus group-data-[selected]:border-accent group-data-[selected]:bg-accent"
             >
-              <span className="size-4 rounded-full bg-fg-muted transition-transform group-data-[selected]:translate-x-5 group-data-[selected]:bg-canvas rtl:group-data-[selected]:-translate-x-5" />
+              <span className="size-4 rounded-full bg-fg-muted transition-transform duration-(--wf-motion-duration-fast) ease-out group-data-[selected]:translate-x-5 group-data-[selected]:bg-canvas rtl:group-data-[selected]:-translate-x-5" />
             </span>
             <span className="font-medium">{t('personalLinks.switch')}</span>
           </SwitchButton>

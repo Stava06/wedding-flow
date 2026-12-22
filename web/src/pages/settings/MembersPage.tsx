@@ -20,6 +20,7 @@ import { useRefresh } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
 import { primaryButton, rowButton } from '../../components/buttons';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { badgeClass, cardClass, menuCheckClass, menuItemClass, popoverClass } from '../../components/surfaces';
 import { RadioChoice, TextInput } from '../../components/fields';
 import { formatInstantDate } from '../../i18n/format';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -28,6 +29,7 @@ import { Page } from '../../shell/Page';
 import { useToast } from '../../shell/Toasts';
 import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
+import { CheckIcon, ChevronDownIcon } from '../../shell/icons';
 import { SettingsBreadcrumb, SettingsNav } from './SettingsNav';
 
 const ROLES = ['OWNER', 'EDITOR', 'VIEWER'] as const;
@@ -52,6 +54,11 @@ function useMemberName() {
   return (member: Member) => member.displayName?.trim() || member.email || t('members.unnamed');
 }
 
+/** The avatar's letter: the first character of the member's name (decorative; the name is next to it). */
+function initialOf(name: string): string {
+  return (Array.from(name.trim())[0] ?? '').toLocaleUpperCase();
+}
+
 type Pending =
   | { kind: 'remove'; member: Member }
   | { kind: 'leave'; member: Member }
@@ -73,19 +80,20 @@ function RoleSelect({ member, onChange, isDisabled }: { member: Member; onChange
       <Label className="sr-only">{t('members.roleOf', { name: name(member) })}</Label>
       <Button className={rowButton}>
         <SelectValue />
-        <span aria-hidden="true" className="ms-2">
-          ▾
-        </span>
+        <ChevronDownIcon />
       </Button>
-      <Popover className="z-(--wf-z-popover) rounded-md border border-line-strong bg-canvas p-1 shadow-2">
+      <Popover className={popoverClass}>
         <ListBox className="outline-none">
           {ROLES.map((role) => (
             <ListBoxItem
               key={role}
               id={role}
-              className="cursor-default rounded-sm px-3 py-2 text-sm outline-none data-focused:bg-selected data-selected:font-semibold"
+              className={menuItemClass}
             >
               {label('role', role)}
+              <span className={menuCheckClass}>
+                <CheckIcon />
+              </span>
             </ListBoxItem>
           ))}
         </ListBox>
@@ -183,7 +191,7 @@ function InviteForm({ onSent }: { onSent: () => void }) {
         choices={INVITE_ROLES.map((id) => ({ id, label: label('role', id) }))}
       />
       {formError !== undefined && (
-        <p role="alert" className="text-danger-fg">
+        <p role="alert" className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">
           {formError}
         </p>
       )}
@@ -211,13 +219,13 @@ function PendingInvites({ onRevoke }: { onRevoke: (invite: MemberInvite) => void
   if (invites.data.length === 0) return <p className="text-fg-muted">{t('invites.none')}</p>;
 
   return (
-    <ul className="flex flex-col gap-2">
+    <ul className={`${cardClass} flex flex-col`}>
       {invites.data.map((invite) => (
-        <li key={invite.id} className="flex flex-wrap items-center gap-3 rounded-md border border-line-subtle p-3">
+        <li key={invite.id} className="flex flex-wrap items-center gap-3 border-t border-line-subtle px-4 py-3 first:border-t-0">
           <span dir="ltr" className="min-w-0 grow basis-label-min [overflow-wrap:anywhere]">
             {invite.email}
           </span>
-          <span>{label('role', invite.role)}</span>
+          <span className={badgeClass.neutral}>{label('role', invite.role)}</span>
           <span className="text-sm text-fg-muted">
             {invite.status === 'EXPIRED'
               ? t('invites.expired')
@@ -417,10 +425,10 @@ export function MembersPage() {
     <Page titleKey="members.title">
       <SettingsBreadcrumb current="members.title" />
       <SettingsNav />
-      {readOnlyLine !== undefined && <p className="rounded-md bg-readonly-bg p-3 text-readonly-fg">{readOnlyLine}</p>}
+      {readOnlyLine !== undefined && <p className="rounded-md bg-readonly-bg px-4 py-3 text-readonly-fg">{readOnlyLine}</p>}
 
       <section aria-labelledby="members-heading" className="flex flex-col gap-3">
-        <h2 id="members-heading" className="text-xl font-semibold">
+        <h2 id="members-heading" className="text-lg font-medium">
           {t('members.heading')}
         </h2>
         {members.isError ? (
@@ -430,11 +438,17 @@ export function MembersPage() {
             {t('members.loading')}
           </p>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ul className={`${cardClass} flex flex-col`}>
             {list.map((member) => {
               const isMe = member.userId === myId;
               return (
-                <li key={member.userId} className="flex flex-wrap items-center gap-3 rounded-md border border-line-subtle p-3">
+                <li key={member.userId} className="flex flex-wrap items-center gap-3 border-t border-line-subtle px-4 py-3 first:border-t-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-selected font-display text-lg text-fg-accent"
+                  >
+                    {initialOf(name(member))}
+                  </span>
                   <div className="flex min-w-0 grow basis-label-min flex-col">
                     <span dir="auto" className="font-medium">
                       {name(member)}
@@ -445,7 +459,7 @@ export function MembersPage() {
                       </span>
                     )}
                   </div>
-                  <span>
+                  <span className={member.role === 'OWNER' ? badgeClass.accent : badgeClass.neutral}>
                     {isMe ? t('members.roleYou', { role: label('role', member.role) }) : label('role', member.role)}
                   </span>
                   {isMe ? (
@@ -484,9 +498,17 @@ export function MembersPage() {
             })}
           </ul>
         )}
-        <details className="rounded-md border border-line-subtle p-3">
-          <summary className="cursor-pointer font-medium">{t('members.rolesExplained')}</summary>
-          <dl className="mt-2 flex flex-col gap-2">
+        <details className="group rounded-lg bg-surface px-4 py-3">
+          <summary className="flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden">
+            {/* Points to the end side while closed (mirrored in RTL), down while open; it turns instantly. */}
+            <span aria-hidden="true" data-mirror="" className="inline-flex text-fg-muted">
+              <span className="inline-flex -rotate-90 group-open:rotate-0">
+                <ChevronDownIcon />
+              </span>
+            </span>
+            {t('members.rolesExplained')}
+          </summary>
+          <dl className="mt-3 flex flex-col gap-3 ps-6">
             {ROLES.map((role) => (
               <div key={role}>
                 <dt className="font-medium">{label('role', role)}</dt>
@@ -499,8 +521,8 @@ export function MembersPage() {
 
       {permissions.canSeeInvites && (
         <>
-          <section aria-labelledby="invite-heading" className="flex max-w-narrow flex-col gap-3">
-            <h2 id="invite-heading" className="text-xl font-semibold">
+          <section aria-labelledby="invite-heading" className={`${cardClass} flex max-w-narrow flex-col gap-4 p-5`}>
+            <h2 id="invite-heading" className="text-lg font-medium">
               {t('invites.heading')}
             </h2>
             {permissions.canInvite ? (
@@ -511,7 +533,7 @@ export function MembersPage() {
           </section>
           {permissions.canInvite && (
             <section aria-labelledby="pending-heading" className="flex flex-col gap-3">
-              <h2 id="pending-heading" className="text-xl font-semibold">
+              <h2 id="pending-heading" className="text-lg font-medium">
                 {t('invites.pendingHeading')}
               </h2>
               <PendingInvites

@@ -26,7 +26,8 @@ import {
   type PlusOneDraft,
   type RsvpDraft,
 } from './draft';
-import { linkButton, primaryAction, secondaryAction, textInput } from './styles';
+import { answerCard, answerLegend, choiceTile, linkButton, primaryAction, secondaryAction, textInput } from './styles';
+import { CheckIcon } from '../shell/icons';
 
 /** Meal options as radios up to this many, else a select (UX.md §6.15). */
 const MEAL_RADIO_MAX = 5;
@@ -227,7 +228,7 @@ export function RsvpForm({
         if (!saving && !(formError !== undefined && 'rateLimited' in formError)) void submit();
       }}
     >
-      <h2 id="rsvp-form-title" className="text-2xl font-semibold">
+      <h2 id="rsvp-form-title" className="font-display text-2xl font-medium tracking-tight text-balance">
         {t('rsvp.form.for', { household: page.householdName })}
       </h2>
 
@@ -269,8 +270,8 @@ export function RsvpForm({
         const source = memberByGuestId.get(member.guestId);
         const name = source === undefined ? '' : fullName(source);
         return (
-          <fieldset key={member.guestId} className="flex flex-col gap-4 rounded-lg border border-line-strong p-4">
-            <legend className="px-1 text-xl font-semibold">
+          <fieldset key={member.guestId} className={answerCard}>
+            <legend className={answerLegend}>
               <bdi>{name}</bdi>
             </legend>
             <AnswerFields
@@ -295,12 +296,12 @@ export function RsvpForm({
 
       {(limits.total > 0 || draft.plusOnes.length > 0) && (
         <section aria-labelledby="rsvp-guests" className="flex flex-col gap-4">
-          <h3 id="rsvp-guests" className="text-xl font-semibold">
+          <h3 id="rsvp-guests" className="font-display text-xl font-medium tracking-tight">
             {t('rsvp.plusOne.title')}
           </h3>
           <p>{t('rsvp.plusOne.allowance', { count: limits.total })}</p>
           {limits.own.size > 0 && (
-            <ul className="ms-5 list-disc text-base text-fg-muted">
+            <ul className="ms-5 list-disc text-md text-fg-muted">
               {[...limits.own].map(([guestId, allowance]) => (
                 <li key={guestId}>{t('rsvp.plusOne.ownAllowance', { name: firstNameOf(guestId) ?? '', count: allowance })}</li>
               ))}
@@ -308,7 +309,7 @@ export function RsvpForm({
             </ul>
           )}
           {errors['/plusOnes'] !== undefined && (
-            <p id={fieldId('/plusOnes')} className="text-danger-fg">
+            <p id={fieldId('/plusOnes')} className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">
               {t('rsvp.error.TOO_MANY_PLUS_ONES', { count: limits.total })}
             </p>
           )}
@@ -359,7 +360,7 @@ export function RsvpForm({
               {t('rsvp.plusOne.add')}
             </button>
             {atLimit && limits.total > 0 && (
-              <p id="rsvp-plus-one-limit" className="text-base text-fg-muted">
+              <p id="rsvp-plus-one-limit" className="text-md text-fg-muted">
                 {t('rsvp.plusOne.limit', { count: limits.total })}
               </p>
             )}
@@ -384,7 +385,7 @@ export function RsvpForm({
         ))}
 
       {/* Sticky on mobile; `scroll-padding` (main.tsx) keeps it from covering the focused field (2.4.11). */}
-      <div className="sticky bottom-0 -mx-4 border-t border-line-subtle bg-canvas px-4 py-3">
+      <div className="sticky bottom-0 -mx-4 border-t border-line bg-app px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
         <button
           type="submit"
           className={`${primaryAction} w-full text-lg`}
@@ -416,7 +417,7 @@ function FieldError({ id, pointer, code }: { id: string; pointer: string; code: 
   const { t } = useRsvpI18n();
   if (code === undefined) return null;
   return (
-    <p id={id} className="text-base text-danger-fg">
+    <p id={id} className="text-md text-danger-fg">
       {t(errorKey(pointer, code), { max: pointer.endsWith('/dietaryNotes') ? NOTES_MAX : NAME_MAX })}
     </p>
   );
@@ -452,7 +453,7 @@ function AnswerFields({
   const notesError = errors[`${pointer}/dietaryNotes`];
   const base = fieldId(pointer);
   const radio = (value: boolean, label: string) => (
-    <label className="flex min-h-target flex-1 cursor-pointer items-center gap-3 rounded-md border border-line-strong px-4 has-checked:border-accent has-checked:bg-selected">
+    <label className={choiceTile}>
       <input
         id={`${base}-attending-${value ? 'yes' : 'no'}`}
         type="radio"
@@ -512,7 +513,7 @@ function AnswerFields({
           <label htmlFor={`${base}-dietaryNotes`} className="font-medium">
             {t('rsvp.notes.label')}
           </label>
-          <p id={`${base}-dietaryNotes-help`} className="text-base text-fg-muted">
+          <p id={`${base}-dietaryNotes-help`} className="text-md text-fg-muted">
             {t('rsvp.notes.help')}
           </p>
           <textarea
@@ -586,7 +587,7 @@ function MealField({
       {meals.map((meal, index) => (
         <label
           key={meal.id}
-          className="flex min-h-target cursor-pointer items-center gap-3 rounded-md border border-line-strong px-4 has-checked:border-accent has-checked:bg-selected"
+          className={choiceTile}
         >
           <input
             id={index === 0 ? `${base}-mealOptionId` : undefined}
@@ -646,8 +647,8 @@ function PlusOneCard({
   const firstNameError = errors[`${pointer}/firstName`];
   const lastNameError = errors[`${pointer}/lastName`];
   return (
-    <fieldset className="flex flex-col gap-4 rounded-lg border border-line-strong p-4">
-      <legend className="px-1 text-xl font-semibold">
+    <fieldset className={answerCard}>
+      <legend className={answerLegend}>
         <bdi>{name}</bdi>
       </legend>
       {bringerChoices.length > 1 ? (
@@ -671,7 +672,7 @@ function PlusOneCard({
           </select>
         </div>
       ) : (
-        bringerName !== undefined && <p className="text-base text-fg-muted">{t('rsvp.plusOne.broughtBy', { name: bringerName })}</p>
+        bringerName !== undefined && <p className="text-md text-fg-muted">{t('rsvp.plusOne.broughtBy', { name: bringerName })}</p>
       )}
       <div className="flex flex-col gap-1">
         <label htmlFor={`${base}-firstName`} className="font-medium">
@@ -765,7 +766,7 @@ function AnswerSummary({ page }: { page: RsvpPage }) {
   return (
     <ul className="flex flex-col gap-2">
       {page.members.map((member) => (
-        <li key={member.guestId} className="rounded-md bg-surface p-3">
+        <li key={member.guestId} className="rounded-md bg-surface px-4 py-3">
           <span className="font-medium">
             <bdi>{fullName(member)}</bdi>
           </span>
@@ -786,7 +787,7 @@ function ClosedSummary({ page }: { page: RsvpPage }) {
   const deadline = useDeadline(page);
   return (
     <section aria-labelledby="rsvp-closed" className="flex flex-col gap-4">
-      <h2 id="rsvp-closed" className="text-2xl font-semibold">
+      <h2 id="rsvp-closed" className="font-display text-2xl font-medium tracking-tight">
         {t('rsvp.closed.title')}
       </h2>
       <p>{deadline === undefined ? t('rsvp.closed.bodyNoDate') : t('rsvp.closed.body', { date: deadline })}</p>
@@ -804,8 +805,12 @@ function Confirmation({ page, emailSent, onChange }: { page: RsvpPage; emailSent
     heading.current?.focus();
   }, []);
   return (
-    <section aria-labelledby="rsvp-confirmation" className="flex flex-col gap-4">
-      <h2 id="rsvp-confirmation" ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
+    <section aria-labelledby="rsvp-confirmation" className="flex flex-col gap-4 rounded-lg border border-line-subtle bg-canvas p-5 shadow-2">
+      {/* The one moment of delight on the page: a check that settles in once (styles/motion.css `wf-arrive`). */}
+      <span aria-hidden="true" className="wf-arrive inline-flex size-12 items-center justify-center rounded-full bg-success-subtle text-success-fg [&>svg]:size-6">
+        <CheckIcon />
+      </span>
+      <h2 id="rsvp-confirmation" ref={heading} tabIndex={-1} className="font-display text-2xl font-medium tracking-tight outline-none">
         {t('rsvp.confirmation.title')}
       </h2>
       <AnswerSummary page={page} />

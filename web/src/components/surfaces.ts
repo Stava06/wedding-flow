@@ -23,7 +23,7 @@ export const cardClass = 'rounded-lg border border-line-subtle bg-canvas shadow-
 export const panelClass = 'rounded-lg bg-surface';
 
 /** Badges: text and an icon, never colour alone (WCAG 1.4.1). */
-const badgeBase = 'inline-flex items-center gap-1 rounded-full px-2 text-xs/6 font-medium whitespace-nowrap';
+const badgeBase = 'inline-flex items-center gap-1 rounded-full px-2 text-xs/[1.5rem] font-medium whitespace-nowrap';
 export const badgeClass = {
   neutral: `${badgeBase} bg-surface text-fg-muted`,
   accent: `${badgeBase} bg-selected text-fg-accent`,
