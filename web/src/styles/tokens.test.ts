@@ -53,6 +53,7 @@ function contrast(a: string, b: string): number {
 
 const BACKGROUNDS = ['bg-app', 'bg-canvas', 'bg-surface', 'bg-sunken', 'bg-selected'];
 const STATUS = ['success', 'warning', 'danger', 'info'];
+const GROUPS = [...Array.from({ length: 10 }, (_, index) => `group-${String(index + 1)}`), 'group-none'];
 
 /** DESIGN_TOKENS §1.3: every pair a screen uses, with its WCAG threshold (text 4.5, non-text 3). */
 type Pair = readonly [foreground: string, background: string, needed: number];
@@ -79,6 +80,8 @@ const PAIRS: Pair[] = [
     ['border-strong', `status-${status}-subtle`, 3],
   ]),
   ['action-primary', 'bg-selected', 3],
+  // D-121: the relation group dots are non-text marks: 3:1 on every background they sit on.
+  ...GROUPS.flatMap((group) => BACKGROUNDS.map((bg): Pair => [group, bg, 3])),
   ['status-warning-text', 'bg-sunken', 3],
 ];
 
