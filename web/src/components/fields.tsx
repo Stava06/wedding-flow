@@ -2,7 +2,7 @@
 // label text, help and error text linked by aria-describedby (React Aria), aria-invalid on error.
 // `validationBehavior="aria"`: the browser's own validation bubbles never block a submit; the
 // form validates first and shows the catalog's texts (UX.md §7 rule 1).
-import { useRef, type ReactNode } from 'react';
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useRef } from 'react';
 import {
   Button,
   ComboBox,
@@ -71,13 +71,19 @@ export function TextInput({
   inputMode,
   autoComplete = 'off',
   onBlur,
+  onKeyDown,
+  onPaste,
   readOnly = false,
 }: CommonProps & {
   type?: 'text' | 'email' | 'date' | 'time' | 'number';
   dir?: 'auto' | 'ltr';
-  inputMode?: 'text' | 'email' | 'numeric';
+  inputMode?: 'text' | 'email' | 'numeric' | 'tel';
   autoComplete?: string;
   onBlur?: () => void;
+  /** For list editors: Enter in the last row adds a row. */
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+  /** For list editors: pasting several lines fills several rows. */
+  onPaste?: (event: ClipboardEvent<HTMLInputElement>) => void;
 }) {
   return (
     <TextField
@@ -95,7 +101,13 @@ export function TextInput({
       className="flex flex-col gap-1"
     >
       <FieldLabel label={label} required={required} />
-      <Input dir={dir} className={inputClass} {...(maxLength === undefined ? {} : { maxLength })} />
+      <Input
+        dir={dir}
+        className={inputClass}
+        {...(maxLength === undefined ? {} : { maxLength })}
+        {...(onKeyDown === undefined ? {} : { onKeyDown })}
+        {...(onPaste === undefined ? {} : { onPaste })}
+      />
       {help !== undefined && (
         <Text slot="description" className={helpClass}>
           {help}

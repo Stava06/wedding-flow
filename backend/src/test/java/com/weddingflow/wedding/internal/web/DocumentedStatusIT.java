@@ -128,6 +128,10 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 Map.of("lastName", "Levi", "version", 0)));
         actual.put("bulkTagGuests", api.postJson(owner, path + "/guests/bulk-tag",
                 Map.of("guestIds", List.of(guest.id()), "addTagIds", List.of(tag.id()))));
+        // D-119: solo guests from contacts, under an Idempotency-Key.
+        actual.put("bulkCreateSoloGuests", api.postJson(owner, path + "/guests/bulk-create",
+                Map.of("guests", List.of(Map.of("firstName", "Maya", "tagIds", List.of(tag.id())))),
+                Map.of("Idempotency-Key", "documented-status-contacts")));
         // D-116: relation types, guest links, the bulk set of relations.
         Response type = api.postJson(owner, path + "/relation-types", Map.of("name", "Army", "category", "FRIENDS"));
         actual.put("createRelationType", type);

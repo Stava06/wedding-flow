@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Form } from 'react-aria-components';
 import { Navigate, useNavigate } from 'react-router';
-import { createHousehold, useListRelationTypes } from '../../api/generated/endpoints/guest/guest';
+import { createHousehold, useListRelationTypes, useListTags } from '../../api/generated/endpoints/guest/guest';
 import { ApiProblemError } from '../../api/http/problem';
 import { useRefresh, weddingPath } from '../../api/weddings';
 import { primaryButton, rowButton, secondaryButton } from '../../components/buttons';
@@ -31,6 +31,8 @@ import {
   validateGuest,
   validateHousehold,
 } from './guestForms';
+import { GroupPresetSection, PresetSummary } from './GroupPresetSection';
+import { type GroupPreset, recallPreset, rememberPreset, samePreset, validPreset, withPreset } from './groupPreset';
 import { Breadcrumbs } from './HouseholdPage';
 
 const FORM = 'new-household';
@@ -50,8 +52,12 @@ export function NewHouseholdPage() {
   const onActionError = useActionError(wedding.id);
   const fieldError = useFieldError();
   const [values, setValues] = useState(emptyHousehold);
-  const [members, setMembers] = useState<GuestValues[]>(() => [emptyGuest()]);
+  // D-119: "Add them to…" gives each new member its side, relation and tags; a member's own side
+  // and relation fields still override it.
+  const [preset, setPreset] = useState<GroupPreset>(() => recallPreset(wedding.id));
+  const [members, setMembers] = useState<GuestValues[]>(() => [withPreset(emptyGuest(), preset)]);
   const relationTypes = useListRelationTypes(wedding.id);
+  const tags = useListTags(wedding.id);
   const [errors, setErrors] = useState<Errors<HouseholdField>>({});
   const [memberErrors, setMemberErrors] = useState<Map<number, Errors<GuestField>>>(new Map());
   const [summary, setSummary] = useState<SummaryItem[]>([]);
@@ -69,12 +75,24 @@ export function NewHouseholdPage() {
       : undefined,
   );
 
+  const valid = validPreset(preset, tags.data, relationTypes.data);
+  if (!samePreset(valid, preset)) {
+    setPreset(valid);
+    setMembers((current) => current.map((member) => withPreset(member, valid)));
+  }
+  const changePreset = (next: GroupPreset) => {
+    setPreset(next);
+    rememberPreset(wedding.id, next);
+    setMembers((current) => current.map((member) => withPreset(member, next)));
+  };
+
   if (!permissions.canEdit) return <Navigate to={weddingPath(wedding.id, 'guests')} replace />;
 
   /** Blank trailing members are dropped; a member with only a last name still needs a first name. */
-  // D-116: side, relation and closeness alone don't make a member (the family shortcut copies them to blank rows).
+  // D-116: side, relation and closeness alone don't make a member (the family shortcut copies them to blank rows);
+  // nor do the preset's tags (D-119).
   const filled = members.filter((member) =>
-    GUEST_FIELDS.some((field) => !['ageGroup', 'needsSeat', 'side', 'relation', 'closeness'].includes(field) && member[field].trim() !== ''),
+    GUEST_FIELDS.some((field) => !['ageGroup', 'needsSeat', 'side', 'relation', 'closeness', 'tagIds'].includes(field) && member[field].trim() !== ''),
   );
 
   const show = (household: Errors<HouseholdField>, byMember: Map<number, Errors<GuestField>>, other: SummaryItem[] = []) => {
@@ -164,6 +182,14 @@ export function NewHouseholdPage() {
             }}
           />
         </section>
+        <GroupPresetSection
+          form={FORM}
+          preset={preset}
+          onChange={changePreset}
+          tags={tags.data ?? []}
+          relationTypes={relationTypes.data ?? []}
+          help={t('groupPreset.helpHousehold')}
+        />
         <section aria-labelledby="new-household-members" className="flex flex-col gap-4">
           <h2 id="new-household-members" className="text-xl font-semibold">
             {t('household.members', { count: members.length })}
@@ -224,7 +250,7 @@ export function NewHouseholdPage() {
               <Button
                 onPress={() => {
                   const lastName = members.find((member) => member.lastName.trim() !== '')?.lastName ?? '';
-                  setMembers((current) => [...current, emptyGuest(lastName)]);
+                  setMembers((current) => [...current, withPreset(emptyGuest(lastName), preset)]);
                   const next = members.length;
                   requestAnimationFrame(() => memberHeading.current[next]?.focus());
                 }}
@@ -237,6 +263,7 @@ export function NewHouseholdPage() {
             <p className="text-fg-muted">{t('household.membersMax', { max: MEMBERS_MAX })}</p>
           )}
         </section>
+        <PresetSummary preset={preset} tags={tags.data ?? []} relationTypes={relationTypes.data ?? []} />
         <div>
           <Button type="submit" isPending={pending} className={primaryButton}>
             {pending ? t('form.saving') : t('household.create')}

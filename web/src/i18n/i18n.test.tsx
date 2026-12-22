@@ -173,6 +173,9 @@ const SAMPLE_VALUES = {
   setting: 'WF_SEATING_AI_PROVIDER',
   claude: 'claude',
   ollama: 'ollama',
+  selected: 1,
+  position: 2,
+  preset: "Bride's side · Friends",
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */
