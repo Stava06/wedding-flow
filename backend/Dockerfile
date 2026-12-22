@@ -6,7 +6,7 @@
 # time, so no layer holds one.
 
 # ---- build: Maven wrapper (checksum-pinned Maven 3.9.16, D-48) on the Temurin 25 JDK ----
-FROM eclipse-temurin:25.0.5.1_2-jdk-noble@sha256:0538ad255ad3893e3598b0b46f0314ae258481d483428c28f0ec3743602ac210 AS build
+FROM eclipse-temurin:26.0.2.1_1-jdk-noble@sha256:9c0e8eddecccc0d5679b317b0c90fa7103ad25cae33df1c00280675eb681c7f8 AS build
 # The wrapper unpacks the Maven zip with unzip (and checks its SHA-256); without unzip it would fetch
 # the .tar.gz, whose checksum isn't the pinned one. Build stage only; not in the runtime image.
 RUN apt-get update \
@@ -27,7 +27,7 @@ RUN ./mvnw -B -ntp -DskipTests package \
  && java -Djarmode=tools -jar app.jar extract --layers --launcher --destination extracted
 
 # ---- runtime: Temurin 25 JRE, non-root, layered (dependencies change less often than our code) ----
-FROM eclipse-temurin:25.0.5.1_2-jre-noble@sha256:4d4dcd22a86e89648ddee73ca484ae307df38d26c33a7475fe0b0458d2da2c0e
+FROM eclipse-temurin:26.0.2.1_1-jre-noble@sha256:adfd44c114916dc79fa9a24087fbac34252096edb9892d1c2d9d82db3f8947b3
 RUN groupadd --system --gid 10001 weddingflow \
  && useradd --system --uid 10001 --gid weddingflow --no-create-home --home-dir /nonexistent \
       --shell /usr/sbin/nologin weddingflow
