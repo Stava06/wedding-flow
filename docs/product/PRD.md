@@ -203,7 +203,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 |---|---|---|
 | RSVP-1 | The guest-facing page opens from the token link. No account is needed | M |
 | RSVP-2 | The page shows only: public wedding details, the household's members and its current answers. No other guest data is reachable | M |
-| RSVP-3 | Each member answers attending (yes/no), meal (from the wedding's options) and dietary notes (free text, 500 characters max) | M |
+| RSVP-3 | Each member answers attending (yes/no), meal (from the wedding's options) and dietary notes (free text, 500 characters max). A member whose meal was retired keeps it, shown as "no longer offered", until they change it; it isn't offered to anyone else | M |
 | RSVP-4 | The guest may name extra guests up to the household's allowance. Each one becomes a guest record with origin `PLUS_ONE` | M |
 | RSVP-5 | Answers can be changed until the RSVP deadline (in the wedding's timezone). After that the page is read-only | M |
 | RSVP-6 | Concurrent submissions for one household are serialized. A submission based on stale data is rejected with a "reload" message, so it can't silently overwrite another family member's answers | M |

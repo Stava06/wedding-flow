@@ -142,7 +142,7 @@ X-Content-Type-Options: nosniff
 | `TOO_MANY_PLUS_ONES` | More plus-ones than the household's allowance, or (D-106) more than a member's own allowance | `/plusOnes` in `submitPublicRsvp` | 7.5 |
 | `ADULTS_ONLY` | D-106: a plus-one allowance above 0 for a child, an infant or a plus-one; only an adult who isn't a plus-one may bring one | `/plusOneAllowance` in `createGuest`, `updateGuest`, `createHousehold` (`/guests/{i}/plusOneAllowance`) | D-106 |
 | `MUTUALLY_EXCLUSIVE` | D-116: a built-in `relation` and a `relationTypeId` in the same request; a guest has at most one | `/relationTypeId` in `createGuest`, `updateGuest`, `createHousehold` (`/guests/{i}/relationTypeId`), `bulkSetGuestRelations` | D-116 |
-| `MEAL_NOT_ACTIVE` | The meal option is retired, or isn't one of this wedding's | `mealOptionId` in `submitPublicRsvp` | 7.5 |
+| `MEAL_NOT_ACTIVE` | The meal option is retired (and isn't that member's stored meal, sent back unchanged), or isn't one of this wedding's | `mealOptionId` in `submitPublicRsvp` | 7.5 |
 | `ONLY_WHEN_ATTENDING` | `mealOptionId` or `dietaryNotes` sent with `attending: false` | those fields in `submitPublicRsvp` | 7.5 |
 | `VERSION_REQUIRED` | A merge patch without `version` (API.md §A5); programming error | `/version` | 7.2 |
 | `IDEMPOTENCY_KEY_REQUIRED` | `Idempotency-Key` missing on `sendInvitations` or `commitImport` (D-33); programming error | `#/header/Idempotency-Key` | 7.3 |

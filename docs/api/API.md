@@ -506,7 +506,7 @@ type RsvpPage = {
   deadline: LocalDate | null; householdName: string; plusOneAllowance: number; rsvpVersion: number;
   members: { guestId: UUID; firstName: string; lastName: string | null; ageGroup: AgeGroup; origin: GuestOrigin;
              answer: { attending: boolean; mealOptionId: UUID | null; dietaryNotes: string | null } | null }[];
-  mealOptions: { id: UUID; name: string }[];      // active options only
+  mealOptions: { id: UUID; name: string; retired: boolean }[];  // active options, plus a retired one a member on this form still has
   confirmationEmailSent: boolean | null;          // G-7: null on GET; on PUT, true iff this save queued (or merged into) the D-18 summary email
 };
 type RsvpSubmission = {
@@ -516,7 +516,7 @@ type RsvpSubmission = {
               mealOptionId?: UUID; dietaryNotes?: string }[];   // the full desired set (LLD §3.4)
 };
 ```
-Validation: `mealOptionId` and `dietaryNotes` only when `attending` (DB CHECKs), meal must be active (`isActiveMealOption`); `dietaryNotes` ≤ 500 (RSVP-3); `plusOnes.length ≤ plusOneAllowance`; plus-one names as guest names; a `guestId` not in the household, or a member missing → 409 `stale-rsvp` (the household changed under the form, CONC §5 step 5).
+Validation: `mealOptionId` and `dietaryNotes` only when `attending` (DB CHECKs), meal must be active (`isActiveMealOption`), or the member's stored meal sent back unchanged (a retired option stays with whoever chose it, WED-5; a new choice of it is `MEAL_NOT_ACTIVE`); `dietaryNotes` ≤ 500 (RSVP-3); `plusOnes.length ≤ plusOneAllowance`; plus-one names as guest names; a `guestId` not in the household, or a member missing → 409 `stale-rsvp` (the household changed under the form, CONC §5 step 5).
 
 **Built in slice 7.5 (V9):** both operations, with the `invitationToken` security scheme in the contract. As built:
 - The public chain lives in `invitation` (`internal.publicweb`), next to the token logic; `identity` keeps the BFF chain. One `InvitationTokenFilter` does LLD §9.3: P1, a 32 KB limit on the received body (413; `Content-Length` only until the pre-deploy hardening PR), the header and the definer lookup (a failure charges P2 and answers 404, or 429 once P2 is empty; a valid link is never refused by P2 since that PR), then P3 (and P4 for `PUT`); a 404 from the service (revoked or regenerated in between, wedding not `PLANNING`) charges P2 after the request too. The P3/P4 key is the invitation id and generation (one per live token), not the hash.
