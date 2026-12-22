@@ -34,7 +34,7 @@ services:
       start_period: 10s
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.3
+    image: quay.io/keycloak/keycloak:26.8.4-1
     # The synthetic realm (no users) is imported on first start only: an existing realm is
     # never overwritten. infra/keycloak/sync-realm-clients.sh adds clients that a kept volume
     # lacks; other changes: backend/README.md, "Updating the realm on an existing Keycloak volume".
