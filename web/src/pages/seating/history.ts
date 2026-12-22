@@ -321,11 +321,12 @@ export interface HouseholdMove {
 }
 
 /**
- * A household moved to one table (D-123): one step. Redo moves the same members again, each from
- * where the undo left it, in one `seatHousehold` call (all or nothing). Undo sends each group back
- * unseats the members who were unseated before, infants first, each only at the target
- * (`fromTableId`), then sends each group back to the table it came from with `seatHousehold` (one
- * call per source table).
+ * A household moved to one table (D-123): one history step. Redo moves the same members again,
+ * each from where the undo left it, in one `seatHousehold` call (all or nothing). Undo is one step
+ * but not atomic, like `compositeCommand`: it first unseats the members who were unseated before,
+ * infants first, each only at the target (`fromTableId`), then sends each group back to the table
+ * it came from with one `seatHousehold` call per source table; a failure partway leaves the rest
+ * where they are.
  */
 export function householdCommand(householdId: string, household: string, to: TableRef, moved: readonly HouseholdMove[]): SeatingCommand {
   return {

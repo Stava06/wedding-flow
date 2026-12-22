@@ -237,17 +237,19 @@ export interface HouseholdRefusal {
   needed: number;
   /** The capacity "Enlarge" sets: the seats taken plus the ones needed. */
   enlargeTo: number;
+  /** The members the user chose ("Seat … at…", "Move only some…"); "Enlarge" moves only them. Absent: the whole household. */
+  only?: readonly string[];
 }
 
 /** The refusal from a 409 `not-enough-seats`; undefined for any other error. */
-export function householdRefusal(error: unknown, table: Pick<SeatingTable, 'id' | 'capacity' | 'seatsTaken'> | undefined, guest: Pick<SeatingGuest, 'guestId' | 'householdId' | 'householdName'>): HouseholdRefusal | undefined {
+export function householdRefusal(error: unknown, table: Pick<SeatingTable, 'id' | 'capacity' | 'seatsTaken'> | undefined, guest: Pick<SeatingGuest, 'guestId' | 'householdId' | 'householdName'>, only?: readonly string[]): HouseholdRefusal | undefined {
   if (!(error instanceof ApiProblemError) || error.code !== 'NOT_ENOUGH_SEATS' || table === undefined) return undefined;
   const free = error.problem.extensions.freeSeats;
   const needed = error.problem.extensions.needed;
   const capacity = error.problem.extensions.capacity;
   if (typeof free !== 'number' || typeof needed !== 'number') return undefined;
   const cap = typeof capacity === 'number' ? capacity : table.capacity;
-  return { tableId: table.id, householdId: guest.householdId, household: guest.householdName, guestId: guest.guestId, freeSeats: free, needed, enlargeTo: cap - free + needed };
+  return { tableId: table.id, householdId: guest.householdId, household: guest.householdName, guestId: guest.guestId, freeSeats: free, needed, enlargeTo: cap - free + needed, ...(only === undefined ? {} : { only }) };
 }
 
 export interface Rejection {

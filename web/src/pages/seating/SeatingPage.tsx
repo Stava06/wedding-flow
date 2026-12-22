@@ -472,7 +472,7 @@ export function SeatingPage() {
         return true;
       } catch (error) {
         queryClient.setQueryData(planKey, current);
-        const refused = householdRefusal(error, table, guest);
+        const refused = householdRefusal(error, table, guest, only);
         if (refused !== undefined) {
           setRefusal(refused);
         } else {
@@ -545,7 +545,7 @@ export function SeatingPage() {
           } finally {
             setInFlight((count) => count - 1);
           }
-          await placeHousehold(current.guestId, current.tableId);
+          await placeHousehold(current.guestId, current.tableId, current.only);
         })();
       },
     }),

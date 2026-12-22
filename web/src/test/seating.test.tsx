@@ -552,4 +552,29 @@ describe('a household moves as one (D-123)', () => {
     expect(patches).toEqual([{ capacity: 11, version: 1 }]);
     expect(within(tableFour).queryByRole('alert')).toBeNull();
   });
+
+  it('"Enlarge" after "Seat … at…" moves only the members that were chosen, not the seated ones', async () => {
+    const user = userEvent.setup();
+    const ANA = '0190a1b2-0000-7000-8000-0000000000g3';
+    current = twoTables([...riveras(), guest(ANA, 'Ana', 'Rivera', 'hr', 'The Riveras')]);
+    const requests: unknown[] = [];
+    api.routes.set(`POST ${BASE}/seating/households/hr/seat`, ({ init }) => {
+      requests.push(JSON.parse(init.body as string));
+      if (requests.length === 1) return problem(409, 'NOT_ENOUGH_SEATS', { tableId: T4, householdId: 'hr', capacity: 10, freeSeats: 1, needed: 2 });
+      return json({ tableId: T4, moved: [{ guestId: DAN, fromTableId: null }, { guestId: ANA, fromTableId: null }], skippedNotAttending: 0, skippedInfantsWithoutFamily: 0 });
+    });
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T4}`, () => json({ ...twoTables([]).tables[1], capacity: 11, version: 2 }));
+    renderApp(PAGE);
+    const panel = await screen.findByRole('region', { name: /^Unseated/ });
+    await user.click(within(panel).getByRole('button', { name: isolated('Actions for The Riveras') }));
+    await user.click(await screen.findByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
+    const alert = await within(screen.getByRole('region', { name: isolated('Table 4') })).findByRole('alert');
+    await user.click(within(alert).getByRole('button', { name: isolated('Enlarge Table 4 to 11') }));
+    await waitFor(() => {
+      expect(requests).toHaveLength(2);
+    });
+    // Maria, already seated at Table 2, stays there: both requests name only Tomas and Ana.
+    const chosen = { tableId: T4, guests: [{ guestId: DAN, fromTableId: null }, { guestId: ANA, fromTableId: null }] };
+    expect(requests).toEqual([chosen, chosen]);
+  });
 });
