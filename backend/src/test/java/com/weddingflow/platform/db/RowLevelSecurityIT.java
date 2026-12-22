@@ -59,6 +59,7 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
     private static final Set<String> FILLED = Set.of(
             "wedding.wedding", "wedding.wedding_member", "wedding.meal_option", "wedding.member_invite",
             "guest.household", "guest.guest", "guest.tag", "guest.guest_tag", "guest.import_batch",
+            "guest.relation_type", "guest.guest_link",
             "invitation.invitation", "invitation.rsvp_submission", "invitation.rsvp_response",
             "invitation.personal_invitation",
             "seating.seating_plan", "seating.seating_table", "seating.seat_assignment",
@@ -298,8 +299,15 @@ class RowLevelSecurityIT extends AbstractPostgresIT {
                 "household,first_name\nThe Mizrahis,Avi\n".getBytes(StandardCharsets.UTF_8)));
 
         // An invitation with an address: sent (email queue + idempotency key), revealed, answered.
-        created(api.postJson(owner, path + "/households", Map.of("displayName", "The Peretz",
-                "contactEmail", "peretz@example.test", "guests", List.of(Map.of("firstName", "Noa")))));
+        Response peretz = api.postJson(owner, path + "/households", Map.of("displayName", "The Peretz",
+                "contactEmail", "peretz@example.test", "guests", List.of(Map.of("firstName", "Noa"))));
+        created(peretz);
+        // D-116: a relation type on Dana and a link between Dana and Noa.
+        UUID army = created(api.postJson(owner, path + "/relation-types", Map.of("name", "Army")));
+        assertThat(api.postJson(owner, path + "/guests/bulk-relations", Map.of("guestIds", List.of(guest),
+                "side", "GROOM", "relationTypeId", army)).status()).isEqualTo(200);
+        UUID noaGuest = UUID.fromString(peretz.body().get("members").get(0).get("id").asString());
+        created(api.postJson(owner, path + "/guest-links", Map.of("guestAId", guest, "guestBId", noaGuest)));
         String invitations = path + "/invitations";
         String invitation = api.postJson(owner, invitations + "/search", Map.of("q", "peretz"))
                 .body().get("items").get(0).get("id").asString();

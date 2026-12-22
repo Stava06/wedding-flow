@@ -13,6 +13,7 @@
 // the id of its current incarnation. New kinds of steps (rotation, D-108) are one more factory
 // returning a `SeatingCommand`; the stack doesn't need to know them.
 import type {
+  AppliedSeatingSuggestion,
   GroupTablesResult,
   RestoreSeatingRequest,
   RestoreSeatingResult,
@@ -102,7 +103,8 @@ export type StepKey =
   | 'seating.history.step.groupTables'
   | 'seating.history.step.resetAll'
   | 'seating.history.step.resetAllDelete'
-  | 'seating.history.step.resetTag';
+  | 'seating.history.step.resetTag'
+  | 'seating.history.step.aiApply';
 
 /** What an undo or redo couldn't put back: seats skipped by the restore (guest gone, seated elsewhere…). */
 export interface StepOutcome {
@@ -563,4 +565,83 @@ export async function runResetByTag(history: SeatingHistory, tagId: string, tag:
     return resetByTagCommand(tagId, tag, applied);
   });
   return applied as SeatingResetResult;
+}
+
+/**
+ * An applied AI draft (D-115, UX.md §6.10a "Undo"; the owner's "Undo-able"). Undo, from what apply
+ * returned: unseat every seat it wrote (conditionally, at that table; infants first, so the server
+ * never unseats them along with their family, D-111), delete the tables it added, re-create the
+ * tables it removed and put back the seats it replaced (`restoreSeating`, which skips what changed
+ * meanwhile), then lower each raised capacity with the version the apply left. Redo does the same
+ * the other way round. A partner's change meanwhile stops the step as a conflict, as every other
+ * step does (`seat-changed`, `table-not-empty`, `stale-version`, `capacity-below-assigned`).
+ */
+export function aiApplyCommand(result: AppliedSeatingSuggestion, infants: ReadonlySet<string>): SeatingCommand {
+  const infantsFirst = <T extends { guestId: string }>(seats: readonly T[]) =>
+    [...seats].sort((a, b) => Number(infants.has(b.guestId)) - Number(infants.has(a.guestId)));
+  const written = infantsFirst(result.seatChanges.flatMap((c) => (c.toTableId === null ? [] : [{ guestId: c.guestId, tableId: c.toTableId }])));
+  const replaced = infantsFirst(result.seatChanges.flatMap((c) => (c.fromTableId === null ? [] : [{ guestId: c.guestId, tableId: c.fromTableId }])));
+  const added: TableDefinition[] = result.addedTables.map((table) => ({
+    id: table.tableId,
+    number: table.number,
+    name: null,
+    capacity: table.capacity,
+    shape: table.shape,
+    posX: table.posX,
+    posY: table.posY,
+    rotation: 0,
+    coupleTable: false,
+    groupTagId: null,
+    groupIndex: null,
+  }));
+  const removed: TableDefinition[] = result.removedTables.map((table) => ({
+    id: table.id,
+    number: table.number,
+    name: null,
+    capacity: table.capacity,
+    shape: table.shape,
+    posX: table.posX,
+    posY: table.posY,
+    rotation: table.rotation,
+    coupleTable: false,
+    groupTagId: table.groupTagId,
+    groupIndex: table.groupIndex,
+  }));
+  const addedIds = new Set(result.addedTables.map((table) => table.tableId));
+  // A raise of a table the apply created goes with that table.
+  const raised = result.capacityChanges.filter((change) => !addedIds.has(change.tableId));
+  const unseat = async ({ api, ids }: CommandContext, seats: readonly SeatRef[]) => {
+    for (const seat of seats) await api.unassign(seat.guestId, ids.resolve(seat.tableId));
+  };
+  return {
+    label: { key: 'seating.history.step.aiApply' },
+    undo: async (context) => {
+      await unseat(context, written);
+      if (added.length > 0) await context.api.deleteEmptyTables(added.map((table) => context.ids.resolve(table.id)));
+      let skipped = 0;
+      if (removed.length > 0 || replaced.length > 0) skipped = (await restore(context, removed, replaced)).skipped.length;
+      for (const change of raised) await patchTable(context, change.tableId, { capacity: change.from });
+      return { skipped };
+    },
+    redo: async (context) => {
+      await unseat(context, replaced);
+      if (removed.length > 0) await context.api.deleteEmptyTables(removed.map((table) => context.ids.resolve(table.id)));
+      for (const change of raised) await patchTable(context, change.tableId, { capacity: change.to });
+      const restored = await restore(context, added, written);
+      return { skipped: restored.skipped.length };
+    },
+  };
+}
+
+/**
+ * Records an AI apply that already happened (the assistant page applies it) as one step of the
+ * wedding's history, with the versions the apply left on the raised tables.
+ */
+export function recordAiApply(history: SeatingHistory, result: AppliedSeatingSuggestion, infants: ReadonlySet<string>): SeatingCommand {
+  for (const change of result.capacityChanges) {
+    if (change.version !== null) history.context.versions.set(change.tableId, change.version);
+  }
+  const command = aiApplyCommand(result, infants);
+  history.record(command);
+  return command;
 }

@@ -78,7 +78,10 @@ class GuestQueriesService implements GuestQueries {
                         Optional.ofNullable(r.email()), Optional.ofNullable(r.phone()), r.tags(),
                         Optional.ofNullable(r.householdEmail()), Optional.ofNullable(r.householdPhone()),
                         r.plusOneAllowance(), Optional.ofNullable(r.notes()), r.origin(), r.guestPlusOneAllowance(),
-                        Optional.ofNullable(r.broughtByName())))
+                        Optional.ofNullable(r.broughtByName()), Optional.ofNullable(r.side()),
+                        Optional.ofNullable(r.relationTypeName() != null ? r.relationTypeName()
+                                : r.relation() == null ? null : r.relation().name()),
+                        Optional.ofNullable(r.closeness())))
                 .toList();
     }
 

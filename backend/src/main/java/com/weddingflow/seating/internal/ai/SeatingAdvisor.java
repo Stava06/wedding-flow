@@ -17,6 +17,15 @@ public interface SeatingAdvisor {
     boolean available();
 
     /**
+     * The longest one {@link #propose} call may take, every retry included (its wall-clock bound).
+     * The runner starts a call only while this much time is left before {@code stale-after}, so a
+     * run that waited for a permit never pays for an answer it would have to drop (#84 review).
+     */
+    default java.time.Duration maxCallTime() {
+        return java.time.Duration.ZERO;
+    }
+
+    /**
      * One proposal. Blocking; may take a minute. Never called inside a database transaction.
      *
      * @throws AdvisorException with the closed failure code; the message never carries PII

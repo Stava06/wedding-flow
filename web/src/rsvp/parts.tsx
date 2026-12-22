@@ -10,8 +10,8 @@ export const DEFAULT_RETRY_SECONDS = 60;
 
 export function Message({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="rsvp-message">
-      <h1 id="rsvp-message" className="text-2xl font-semibold">
+    <section className="flex flex-col gap-4 rounded-lg border border-line-subtle bg-canvas p-5 shadow-2" aria-labelledby="rsvp-message">
+      <h1 id="rsvp-message" className="font-display text-2xl font-medium tracking-tight">
         {title}
       </h1>
       {children}

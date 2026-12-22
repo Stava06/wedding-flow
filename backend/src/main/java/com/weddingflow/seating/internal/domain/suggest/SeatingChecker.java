@@ -12,6 +12,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import com.weddingflow.guest.Closeness;
+import com.weddingflow.guest.RelationCategory;
+import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Group;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Guest;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Pin;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel.Rule;
@@ -201,10 +204,14 @@ public final class SeatingChecker {
     }
 
     /**
-     * D-115 (a), the one definition of a <b>friends table</b>: a table created from a tag (D-96,
-     * {@code group_tag_id}), or one whose guests come from two or more households that all share
-     * at least one tag (every household there has a guest at the table with it). A table of one
-     * household is a family table, never a friends table, unless it was created from a tag.
+     * D-115 (a) as amended by D-116 (c), the one definition of a <b>friends table</b>: a table
+     * created from a tag (D-96, {@code group_tag_id}), or one whose guests come from two or more
+     * households that are all friends: every household there has a guest at the table whose
+     * relation is {@link RelationCategory#FRIENDS} (a built-in FRIENDS or a relation type of that
+     * category; a plus-one counts through its bringer's household). Only when no guest at the
+     * table has a relation set does the old tag rule decide (every household there has a guest
+     * with one shared tag). A table of one household is a family table, never a friends table,
+     * unless it was created from a tag.
      *
      * @param seated the guests at the table (fixed and proposed)
      */
@@ -213,12 +220,20 @@ public final class SeatingChecker {
             return true;
         }
         Map<UUID, Set<UUID>> tagsByHousehold = new HashMap<>();
+        Map<UUID, Boolean> friendsByHousehold = new HashMap<>();
+        boolean relationsSet = false;
         for (UUID g : seated) {
             Guest guest = model.guests().get(g);
             tagsByHousehold.computeIfAbsent(guest.household(), h -> new HashSet<>()).addAll(guest.tags());
+            friendsByHousehold.merge(guest.household(), guest.relation() == RelationCategory.FRIENDS,
+                    Boolean::logicalOr);
+            relationsSet |= guest.relation() != null;
         }
         if (tagsByHousehold.size() < 2) {
             return false;
+        }
+        if (relationsSet) {
+            return !friendsByHousehold.containsValue(Boolean.FALSE);
         }
         Set<UUID> shared = null;
         for (Set<UUID> tags : tagsByHousehold.values()) {
@@ -398,6 +413,12 @@ public final class SeatingChecker {
         }
     }
 
+    /** D-116: the weights of the greedy pass's soft preferences ({@code Run#affinity}). */
+    /** A link outweighs any group affinity at one table (at most 30 seats × {@code FAMILY_WEIGHT}). */
+    static final int LINK_WEIGHT = 100;
+    static final int FAMILY_WEIGHT = 3;
+    static final int GROUP_WEIGHT = 2;
+
     /** One checker run over a mutable placement. */
     private static final class Run {
 
@@ -420,9 +441,12 @@ public final class SeatingChecker {
         private final Map<UUID, Set<UUID>> pinAllowed = new HashMap<>();
         private final List<Set<UUID>> ruleA = new ArrayList<>();
         private final List<Set<UUID>> ruleB = new ArrayList<>();
+        /** D-116 (d): each guest's linked guests. */
+        private final Map<UUID, Set<UUID>> linked;
 
         Run(SeatingModel model) {
             this.model = model;
+            this.linked = model.linkedGuests();
             model.tables().forEach(this::open);
             closed.addAll(model.slots());
             maxCapacity = maxCapacity(model);
@@ -720,7 +744,11 @@ public final class SeatingChecker {
                 done.addAll(unit);
                 units.add(unit);
             }
+            // D-116: constrained units first, then family by closeness (so they get the first new
+            // tables, nearest the couple's), then group by group (a), then the largest first.
             units.sort(Comparator.comparing((List<UUID> u) -> constrained(u) ? 0 : 1)
+                    .thenComparing(this::familyRank)
+                    .thenComparing(u -> groupKey(u))
                     .thenComparing(u -> -model.seats(u))
                     .thenComparing(u -> model.guests().get(u.getFirst()).household())
                     .thenComparing(List::getFirst));
@@ -749,7 +777,7 @@ public final class SeatingChecker {
         private UnplacedReason place(List<UUID> unit) {
             int seats = model.seats(unit);
             Table best = null;
-            int bestAffinity = -1;
+            int bestAffinity = Integer.MIN_VALUE;
             boolean anyRoom = false;
             List<Table> ordered = tables.values().stream().sorted(Comparator.comparingInt(Table::number)).toList();
             for (Table table : ordered) {
@@ -858,14 +886,73 @@ public final class SeatingChecker {
             return false;
         }
 
-        /** Seated guests at the table who share a tag with the unit. */
+        /**
+         * How well the unit fits the guests already at the table (soft preferences, never a rule):
+         * per guest there, {@value #LINK_WEIGHT} when linked to a unit guest (D-116 d), else
+         * {@value #FAMILY_WEIGHT} when of the same side and FAMILY relation (c: family stays
+         * together) or {@value #GROUP_WEIGHT} for the same side and relation (a), else 1 when they
+         * share a tag. {@code -1} when the unit has a group and the table's guests all have other
+         * groups and nothing in common with it: an empty table is then preferred, and the unit
+         * mixes in only when no empty table is left (a: mix only when needed).
+         */
         private int affinity(List<UUID> unit, UUID table) {
             Set<UUID> tags = unit.stream().flatMap(g -> model.guests().get(g).tags().stream()).collect(Collectors.toSet());
-            if (tags.isEmpty()) {
-                return 0;
+            Set<Group> groups = unit.stream().map(g -> model.guests().get(g).group()).filter(java.util.Objects::nonNull)
+                    .collect(Collectors.toSet());
+            Set<UUID> links = unit.stream().flatMap(g -> linked.getOrDefault(g, Set.of()).stream())
+                    .collect(Collectors.toSet());
+            int score = 0;
+            boolean here = false;
+            boolean foreign = true;
+            for (Map.Entry<UUID, UUID> e : seat.entrySet()) {
+                if (!e.getValue().equals(table)) {
+                    continue;
+                }
+                here = true;
+                Guest other = model.guests().get(e.getKey());
+                Group group = other.group();
+                int s;
+                if (links.contains(other.id())) {
+                    s = LINK_WEIGHT;
+                } else if (group != null && groups.contains(group)) {
+                    s = other.relation() == RelationCategory.FAMILY ? FAMILY_WEIGHT : GROUP_WEIGHT;
+                } else if (other.tags().stream().anyMatch(tags::contains)) {
+                    s = 1;
+                } else {
+                    s = 0;
+                }
+                score += s;
+                foreign &= s == 0 && group != null;
             }
-            return (int) seat.entrySet().stream().filter(e -> e.getValue().equals(table))
-                    .filter(e -> model.guests().get(e.getKey()).tags().stream().anyMatch(tags::contains)).count();
+            return here && score == 0 && foreign && !groups.isEmpty() ? -1 : score;
+        }
+
+        /**
+         * D-116 (b): family units by closeness (immediate first) before everyone else, so the
+         * greedy pass opens their tables first, and those are the new tables nearest the couple's
+         * table ({@code SuggestionModels.slots}).
+         */
+        private int familyRank(List<UUID> unit) {
+            int rank = Integer.MAX_VALUE;
+            for (UUID g : unit) {
+                Guest guest = model.guests().get(g);
+                if (guest.relation() == RelationCategory.FAMILY) {
+                    rank = Math.min(rank, Closeness.rank(guest.closeness()));
+                }
+            }
+            return rank;
+        }
+
+        /** The unit's most common group, as text for a stable order; "" without one. */
+        private String groupKey(List<UUID> unit) {
+            Map<String, Integer> counts = new java.util.TreeMap<>();
+            for (UUID g : unit) {
+                Group group = model.guests().get(g).group();
+                if (group != null) {
+                    counts.merge(group.side() + "/" + group.relation(), 1, Integer::sum);
+                }
+            }
+            return counts.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("");
         }
 
         // ---- helpers --------------------------------------------------------------------------

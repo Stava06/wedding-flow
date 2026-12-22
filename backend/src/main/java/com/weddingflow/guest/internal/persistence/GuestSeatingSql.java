@@ -11,6 +11,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.Closeness;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 
 /**
  * The guest module's statements for {@code seating} (slice 7.8; CONCURRENCY §2): the unlocked
@@ -52,7 +55,9 @@ public class GuestSeatingSql {
 
     /** {@code broughtByGuestId}, {@code broughtByName}: D-106 ("Dana Levi +1"); {@code null} without a bringer. */
     public record SeatingGuestRow(UUID id, String firstName, String lastName, UUID householdId, String householdName,
-                                  AgeGroup ageGroup, boolean needsSeat, UUID broughtByGuestId, String broughtByName) {
+                                  AgeGroup ageGroup, boolean needsSeat, UUID broughtByGuestId, String broughtByName,
+                                  GuestSide side, RelationCategory relation, UUID relationTypeId,
+                                  Closeness closeness) {
     }
 
     /** The listed guests with their household's name, by household name, then last and first name, then id. */
@@ -63,10 +68,12 @@ public class GuestSeatingSql {
         return jdbc.sql("""
                 SELECT g.id, g.first_name, g.last_name, g.household_id, h.display_name, g.age_group, g.needs_seat,
                        g.brought_by_guest_id,
-                       CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END
+                       CASE WHEN b.id IS NOT NULL THEN concat_ws(' ', b.first_name, b.last_name) END,
+                       g.side, coalesce(g.relation, rt.category), g.relation_type_id, g.closeness
                   FROM guest.guest g
                   JOIN guest.household h ON h.wedding_id = g.wedding_id AND h.id = g.household_id
                   LEFT JOIN guest.guest b ON b.wedding_id = g.wedding_id AND b.id = g.brought_by_guest_id
+                  LEFT JOIN guest.relation_type rt ON rt.wedding_id = g.wedding_id AND rt.id = g.relation_type_id
                  WHERE g.wedding_id = :wedding AND g.id = ANY (:ids)
                  ORDER BY lower(h.display_name), h.id, lower(g.last_name) NULLS FIRST, lower(g.first_name), g.id
                 """)
@@ -74,7 +81,10 @@ public class GuestSeatingSql {
                 .param("ids", guests.stream().sorted().toArray(UUID[]::new))
                 .query((rs, row) -> new SeatingGuestRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getObject(4, UUID.class), rs.getString(5), AgeGroup.valueOf(rs.getString(6)),
-                        rs.getBoolean(7), rs.getObject(8, UUID.class), rs.getString(9)))
+                        rs.getBoolean(7), rs.getObject(8, UUID.class), rs.getString(9),
+                        GuestSql.enumOf(GuestSide.class, rs.getString(10)),
+                        GuestSql.enumOf(RelationCategory.class, rs.getString(11)), rs.getObject(12, UUID.class),
+                        GuestSql.enumOf(Closeness.class, rs.getString(13))))
                 .list();
     }
 
@@ -220,6 +230,21 @@ public class GuestSeatingSql {
         jdbc.sql("SELECT id, display_name FROM guest.household WHERE wedding_id = :wedding AND id = ANY (:households)")
                 .param("wedding", wedding)
                 .param("households", households.stream().sorted().toArray(UUID[]::new))
+                .query(rs -> {
+                    names.put(rs.getObject(1, UUID.class), rs.getString(2));
+                });
+        return names;
+    }
+
+    /** D-116: the listed relation types' names. */
+    public Map<UUID, String> relationTypeNames(UUID wedding, Collection<UUID> types) {
+        Map<UUID, String> names = new HashMap<>();
+        if (types.isEmpty()) {
+            return names;
+        }
+        jdbc.sql("SELECT id, name FROM guest.relation_type WHERE wedding_id = :wedding AND id = ANY (:types)")
+                .param("wedding", wedding)
+                .param("types", types.stream().sorted().toArray(UUID[]::new))
                 .query(rs -> {
                     names.put(rs.getObject(1, UUID.class), rs.getString(2));
                 });

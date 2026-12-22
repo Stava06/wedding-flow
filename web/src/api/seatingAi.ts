@@ -7,6 +7,8 @@ import type {
   SeatingPlan,
   SeatingSubjectRef,
   SeatingSuggestion,
+  SeatingSuggestionAddedTable,
+  SeatingSuggestionCapacityChangeReason,
   SeatingSuggestionStatus,
   SeatingTable,
   Tag,
@@ -78,7 +80,7 @@ export interface SubjectChoice {
 /**
  * The rule and pin pickers' choices (UX.md §6.10a): the plan's guests (attending, seated, or
  * waiting for an answer in an attending household, D-100), their households, and the wedding's
- * tags, each sorted by name. One combobox lists all three; the type is shown next to the name.
+ * tags, each sorted by name. The picker groups them under a heading per type (SubjectPicker).
  */
 export function subjectChoices(
   plan: SeatingPlan,
@@ -108,16 +110,34 @@ export interface DraftSeat {
   fromTableId: string | null;
 }
 
+/** What the draft does to a table (D-115): nothing, adds it, or removes it. */
+export type DraftTableChange = 'kept' | 'added' | 'removed';
+
+export interface DraftRaise {
+  from: number;
+  to: number;
+  reason: SeatingSuggestionCapacityChangeReason;
+}
+
 export interface DraftTable {
-  /** The table as it would be: `seatsTaken` and `assignments` after the draft. */
+  /**
+   * The table as it would be: `seatsTaken`, `assignments` and a raised `capacity` after the draft.
+   * An added table (D-115) is built from the draft (its id becomes the real table's on apply).
+   */
   table: SeatingTable;
   seats: DraftSeat[];
   note: string | null;
   newCount: number;
+  change: DraftTableChange;
+  /** D-115: the draft gives the table more seats. */
+  raise: DraftRaise | null;
 }
 
 export interface DraftPreview {
+  /** Every table after the draft, the plan's and the added ones, in number order; removed ones excluded. */
   tables: DraftTable[];
+  /** D-115: the plan tables the draft removes (empty after it), in number order. */
+  removed: DraftTable[];
   /** Guests the draft seats who have no seat now. */
   newSeats: number;
   /** Guests the draft moves to another table. */
@@ -126,12 +146,40 @@ export interface DraftPreview {
   unseated: string[];
   /** Guests seated after the draft (seat-taking or not). */
   seatedAfter: number;
+  /** D-115: how many tables it adds, removes and enlarges. */
+  added: number;
+  enlarged: number;
+}
+
+/** An added table (D-115) as the seating page's `SeatingTable`, before it exists. */
+function addedTable(added: SeatingSuggestionAddedTable): SeatingTable {
+  return {
+    id: added.tableId,
+    number: added.number,
+    name: added.name,
+    nameSource: added.nameSource,
+    nameGroups: added.nameGroups,
+    capacity: added.capacity,
+    shape: added.shape,
+    posX: added.posX,
+    posY: added.posY,
+    rotation: 0,
+    coupleTable: false,
+    version: 0,
+    seatsTaken: 0,
+    assignments: [],
+  };
 }
 
 /**
  * The plan as the draft would leave it (API.md §B9a "Modes"): `FILL_EMPTY` adds the draft's seats to
  * the current ones; `START_OVER` keeps only the seats that need attention (D-15) or belong to guests
- * not attending, and seats everyone else where the draft says. Tables keep their number order.
+ * not attending, and seats everyone else where the draft says (a lone infant the draft moves to its
+ * family, D-111, follows the draft). With D-115 the draft also adds tables (their seats count like
+ * any other), removes empty ones and raises capacities. Tables keep their number order.
+ *
+ * With `FILL_EMPTY` after a plan change, a draft seat of a guest seated meanwhile shows as "moved";
+ * apply skips it (§B9a) and the "changed" banner says so (PR #91 review).
  */
 export function draftPreview(plan: SeatingPlan, tables: readonly SeatingTable[], suggestion: SeatingSuggestion): DraftPreview {
   const guests = new Map(plan.guests.map((guest) => [guest.guestId, guest]));
@@ -144,9 +192,15 @@ export function draftPreview(plan: SeatingPlan, tables: readonly SeatingTable[],
   }
   for (const seat of suggestion.assignments) after.set(seat.guestId, seat.tableId);
   const notes = new Map(suggestion.tableNotes.map((note) => [note.tableId, note.note]));
+  const raises = new Map(suggestion.capacityChanges.map((change) => [change.tableId, { from: change.from, to: change.to, reason: change.reason }]));
+  const removedIds = new Set(suggestion.removedTableIds);
+  const all: { table: SeatingTable; change: DraftTableChange }[] = [
+    ...tables.map((table) => ({ table, change: removedIds.has(table.id) ? ('removed' as const) : ('kept' as const) })),
+    ...suggestion.addedTables.map((added) => ({ table: addedTable(added), change: 'added' as const })),
+  ];
   let newSeats = 0;
   let moves = 0;
-  const result: DraftTable[] = tables.map((table) => {
+  const entries: DraftTable[] = all.map(({ table, change: tableChange }) => {
     const seats: DraftSeat[] = [];
     for (const [guestId, tableId] of after) {
       if (tableId !== table.id) continue;
@@ -167,8 +221,29 @@ export function draftPreview(plan: SeatingPlan, tables: readonly SeatingTable[],
       attentionReason: null,
       attentionSince: null,
     }));
-    return { table: { ...table, seatsTaken, assignments }, seats, note: notes.get(table.id) ?? null, newCount: seats.filter((seat) => seat.change === 'new').length };
+    const raise = raises.get(table.id) ?? null;
+    // An added table's capacity already includes its raise; a plan table's grows here.
+    const capacity = raise !== null && tableChange === 'kept' ? Math.max(table.capacity, raise.to) : table.capacity;
+    return {
+      table: { ...table, capacity, seatsTaken, assignments },
+      seats,
+      note: notes.get(table.id) ?? null,
+      newCount: seats.filter((seat) => seat.change === 'new').length,
+      change: tableChange,
+      raise: raise !== null && tableChange !== 'removed' ? raise : null,
+    };
   });
+  const byNumber = (a: DraftTable, b: DraftTable) => a.table.number - b.table.number;
   const unseated = plan.guests.filter((guest) => guest.tableId !== null && !after.has(guest.guestId)).map((guest) => guest.guestId);
-  return { tables: result, newSeats, moves, unseated, seatedAfter: after.size };
+  const kept = entries.filter((entry) => entry.change !== 'removed').sort(byNumber);
+  return {
+    tables: kept,
+    removed: entries.filter((entry) => entry.change === 'removed').sort(byNumber),
+    newSeats,
+    moves,
+    unseated,
+    seatedAfter: after.size,
+    added: suggestion.addedTables.length,
+    enlarged: kept.filter((entry) => entry.raise !== null).length,
+  };
 }

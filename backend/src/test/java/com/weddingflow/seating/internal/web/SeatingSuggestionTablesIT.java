@@ -183,6 +183,76 @@ class SeatingSuggestionTablesIT extends AbstractPostgresIT {
                 .contains("\"tablesAdded\": 2", "\"tablesRemoved\": 1", "\"capacitiesRaised\": 1");
         JsonNode plan = api.get(alice, path).body();
         assertThat(plan.get("tables")).extracting(t -> t.get("number").asInt()).containsExactly(1, 3, 4, 5);
+
+        // What an undo needs (D-110, UX.md §6.10a): every seat changed, the raised table's version,
+        // and where the added tables went.
+        JsonNode result = applied.body();
+        assertThat(result.get("seatChanges")).hasSize(13);
+        result.get("seatChanges").forEach(change -> assertThat(change.get("fromTableId").isNull()).isTrue());
+        assertThat(result.get("capacityChanges").get(0).get("version").asLong()).isEqualTo(1);
+        assertThat(result.get("addedTables").get(0).get("shape").asString()).isEqualTo("ROUND");
+        assertThat(result.get("addedTables").get(0).has("posX")).isTrue();
+
+        // The SPA's undo, step by step: unseat what apply seated, delete the added tables, re-create
+        // the removed one, lower the raise with its version. The plan is as it was before.
+        for (JsonNode change : result.get("seatChanges")) {
+            assertThat(api.delete(alice, path + "/assignments/" + change.get("guestId").asString() + "?fromTableId="
+                    + change.get("toTableId").asString()).status()).isEqualTo(204);
+        }
+        List<String> addedIds = new ArrayList<>();
+        result.get("addedTables").forEach(t -> addedIds.add(t.get("tableId").asString()));
+        assertThat(api.postJson(alice, path + "/tables/bulk-delete", Map.of("tableIds", addedIds)).status())
+                .isEqualTo(204);
+        JsonNode removed = result.get("removedTables").get(0);
+        Map<String, Object> definition = new HashMap<>();
+        definition.put("id", removed.get("id").asString());
+        definition.put("number", removed.get("number").asInt());
+        definition.put("name", null);
+        definition.put("capacity", removed.get("capacity").asInt());
+        definition.put("shape", removed.get("shape").asString());
+        definition.put("posX", removed.get("posX").asInt());
+        definition.put("posY", removed.get("posY").asInt());
+        definition.put("rotation", removed.get("rotation").asInt());
+        definition.put("coupleTable", false);
+        definition.put("groupTagId", null);
+        definition.put("groupIndex", null);
+        Response restored = api.postJson(alice, path + "/restore", Map.of("tables", List.of(definition),
+                "assignments", List.of()));
+        assertThat(restored.status()).as(restored.body().toString()).isEqualTo(200);
+        assertThat(api.patchJson(alice, path + "/tables/" + t1, Map.of("capacity", 4, "version",
+                result.get("capacityChanges").get(0).get("version").asLong())).status()).isEqualTo(200);
+        JsonNode undone = api.get(alice, path).body();
+        assertThat(undone.get("tables")).extracting(t -> t.get("number").asInt()).containsExactly(1, 2, 3);
+        assertThat(undone.get("tables").get(0).get("capacity").asInt()).isEqualTo(4);
+        assertThat(count("SELECT count(*) FROM seating.seat_assignment WHERE wedding_id = ?", wedding)).isZero();
+    }
+
+    /**
+     * #100 review: when a table now covers the draft's cell for a new table, apply places the new
+     * table in the next free cell (D-99), like a taken number gets the next free one.
+     */
+    @Test
+    void applyMovesANewTableWhoseCellWasTakenMeanwhile() throws Exception {
+        UUID t1 = table(Map.of("capacity", 2));
+        attendance.attending(household("Big", 4, null));
+        UUID id = suggest("FILL_EMPTY");
+        JsonNode draft = await(id);
+        JsonNode drafted = draft.get("addedTables").get(0);
+        int x = drafted.get("posX").asInt();
+        int y = drafted.get("posY").asInt();
+        long version = api.get(alice, path).body().get("tables").get(0).get("version").asLong();
+        assertThat(api.patchJson(alice, path + "/tables/" + t1, Map.of("posX", x, "posY", y, "version", version))
+                .status()).isEqualTo(200);                                    // a partner moves T1 there
+
+        Response applied = api.postJson(alice, path + "/suggestions/" + id + "/apply", Map.of());
+
+        assertThat(applied.status()).as(applied.body().toString()).isEqualTo(200);
+        JsonNode added = applied.body().get("addedTables").get(0);
+        assertThat(List.of(added.get("posX").asInt(), added.get("posY").asInt())).isNotEqualTo(List.of(x, y));
+        assertThat(rows("SELECT pos_x, pos_y FROM seating.seating_table WHERE id = ?",
+                UUID.fromString(added.get("tableId").asString())).getFirst())
+                .containsEntry("pos_x", String.valueOf(added.get("posX").asInt()))
+                .containsEntry("pos_y", String.valueOf(added.get("posY").asInt()));
     }
 
     @Test

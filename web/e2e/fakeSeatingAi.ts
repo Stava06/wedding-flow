@@ -36,6 +36,12 @@ export class FakeSeatingAi {
   readonly suggestions = new Map<string, Stored>();
   /** The AI's summary of the next draft. */
   summary = 'Families stay together; the rest fill the lowest-numbered tables.';
+  /**
+   * D-115: the draft may change tables. A household that fits nowhere gets a table raised by up to 2
+   * seats (HOUSEHOLD_TOGETHER) or, failing that, a new table of the default size; "Start over"
+   * removes unnamed tables it leaves empty.
+   */
+  tableChanges = false;
 
   constructor(private readonly seating: FakeSeating) {}
 
@@ -79,7 +85,9 @@ export class FakeSeatingAi {
   }
 
   /** The stand-in for Claude and the checker: households together at the lowest-numbered table with room. */
-  private draft(mode: 'FILL_EMPTY' | 'START_OVER'): Pick<SeatingSuggestion, 'assignments' | 'unplaced' | 'tableNotes' | 'repaired'> {
+  private draft(
+    mode: 'FILL_EMPTY' | 'START_OVER',
+  ): Pick<SeatingSuggestion, 'assignments' | 'unplaced' | 'tableNotes' | 'repaired' | 'addedTables' | 'removedTableIds' | 'capacityChanges'> {
     const guests = [...this.seating.guests.values()].filter((guest) => guest.rsvpStatus === 'ATTENDING');
     const flagged = this.seating.flagged;
     const seats = new Map<string, string | null>();
@@ -87,16 +95,53 @@ export class FakeSeatingAi {
       const keep = mode === 'FILL_EMPTY' || flagged.has(guest.guestId) || guest.rsvpStatus !== 'ATTENDING';
       seats.set(guest.guestId, keep ? guest.tableId : null);
     }
-    const tables = [...this.seating.tables.values()].sort((a, b) => a.number - b.number);
+    const tables: { id: string; number: number; capacity: number }[] = [...this.seating.tables.values()]
+      .sort((a, b) => a.number - b.number)
+      .map((table) => ({ id: table.id, number: table.number, capacity: table.capacity }));
     const households = new Map<string, SeatingGuest[]>();
     for (const guest of guests.filter((candidate) => seats.get(candidate.guestId) === null)) {
       households.set(guest.householdId, [...(households.get(guest.householdId) ?? []), guest]);
     }
     const assignments: SeatingSuggestion['assignments'] = [];
     const unplaced: SeatingSuggestion['unplaced'] = [];
+    const addedTables: SeatingSuggestion['addedTables'] = [];
+    const capacityChanges: SeatingSuggestion['capacityChanges'] = [];
+    const free = (table: { id: string; capacity: number }) => table.capacity - this.taken(table.id, seats);
+    const nextNumber = () => {
+      const used = new Set(tables.map((table) => table.number));
+      let number = 1;
+      while (used.has(number)) number += 1;
+      return number;
+    };
+    const baseY = this.seating.tables.size === 0 ? 0 : Math.max(...[...this.seating.tables.values()].map((table) => table.posY)) + 200;
     for (const members of households.values()) {
       const need = members.filter((guest) => this.takes(guest)).length;
-      const table = tables.find((candidate) => candidate.capacity - this.taken(candidate.id, seats) >= need);
+      let table = tables.find((candidate) => free(candidate) >= need);
+      if (table === undefined && this.tableChanges) {
+        const raisable = tables.find((candidate) => !addedTables.some((added) => added.tableId === candidate.id) && free(candidate) > 0 && need - free(candidate) <= 2);
+        if (raisable !== undefined) {
+          const to = raisable.capacity + need - free(raisable);
+          capacityChanges.push({ tableId: raisable.id, tableNumber: raisable.number, from: raisable.capacity, to, reason: 'HOUSEHOLD_TOGETHER' });
+          raisable.capacity = to;
+          table = raisable;
+        } else {
+          const capacity = Math.max(need, this.seating.defaultTableCapacity);
+          const added = { id: newId(), number: nextNumber(), capacity };
+          tables.push(added);
+          addedTables.push({
+            tableId: added.id,
+            number: added.number,
+            name: members[0]?.householdName ?? `Table ${String(added.number)}`,
+            nameSource: 'GROUPS',
+            nameGroups: [members[0]?.householdName ?? ''],
+            capacity,
+            shape: 'ROUND',
+            posX: (addedTables.length % 8) * 200,
+            posY: baseY,
+          });
+          table = added;
+        }
+      }
       for (const guest of members) {
         if (table === undefined) {
           unplaced.push({ guestId: guest.guestId, reason: 'NO_ROOM', note: null });
@@ -106,9 +151,14 @@ export class FakeSeatingAi {
         assignments.push({ guestId: guest.guestId, tableId: table.id, tableNumber: table.number, currentTableId: guest.tableId });
       }
     }
-    const used = new Set(assignments.map((seat) => seat.tableId));
-    const tableNotes = tables.filter((table) => used.has(table.id)).map((table) => ({ tableId: table.id, tableNumber: table.number, note: 'Households kept together.' }));
-    return { assignments, unplaced, tableNotes, repaired: 0 };
+    const used = new Set([...seats.values()].filter((id): id is string => id !== null));
+    const removedTableIds =
+      this.tableChanges && mode === 'START_OVER'
+        ? [...this.seating.tables.values()].filter((table) => table.customName === null && !table.coupleTable && !used.has(table.id)).map((table) => table.id)
+        : [];
+    const noted = new Set(assignments.map((seat) => seat.tableId));
+    const tableNotes = tables.filter((table) => noted.has(table.id)).map((table) => ({ tableId: table.id, tableNumber: table.number, note: 'Households kept together.' }));
+    return { assignments, unplaced, tableNotes, repaired: 0, addedTables, removedTableIds, capacityChanges };
   }
 
   private view(stored: Stored): SeatingSuggestion {
@@ -244,6 +294,7 @@ export class FakeSeatingAi {
       if (stored.status !== 'READY') return problem(409, 'SUGGESTION_NOT_READY', { suggestionStatus: stored.status });
       const changed = stored.fingerprint !== this.fingerprint();
       if (changed && stored.mode === 'START_OVER') return problem(409, 'SUGGESTION_OUTDATED');
+      const before = new Map([...this.seating.guests.values()].map((guest) => [guest.guestId, guest.tableId]));
       let unseated = 0;
       if (stored.mode === 'START_OVER') {
         for (const guest of this.seating.guests.values()) {
@@ -253,6 +304,42 @@ export class FakeSeatingAi {
           }
         }
       }
+      // D-115: removed tables (empty now), added tables (the draft's ids), raised capacities.
+      const removedTables = stored.removedTableIds.flatMap((id) => {
+        const table = this.seating.tables.get(id);
+        if (table === undefined || [...this.seating.guests.values()].some((guest) => guest.tableId === id)) return [];
+        this.seating.tables.delete(id);
+        const { number, capacity, shape, posX, posY, rotation } = table;
+        return [{ id, number, capacity, shape, posX, posY, rotation, groupTagId: table.seed?.tagId ?? null, groupIndex: table.seed?.index ?? null }];
+      });
+      const addedTables = stored.addedTables.map((added) => {
+        const taken = new Set([...this.seating.tables.values()].map((table) => table.number));
+        let number = added.number;
+        while (taken.has(number)) number += 1;
+        this.seating.planId ??= newId();
+        this.seating.tables.set(added.tableId, {
+          id: added.tableId,
+          number,
+          customName: null,
+          seed: null,
+          coupleTable: false,
+          capacity: added.capacity,
+          shape: added.shape,
+          posX: added.posX,
+          posY: added.posY,
+          rotation: 0,
+          version: 0,
+        });
+        return { tableId: added.tableId, number, capacity: added.capacity, shape: added.shape, posX: added.posX, posY: added.posY };
+      });
+      const capacityChanges = stored.capacityChanges.flatMap((change) => {
+        const table = this.seating.tables.get(change.tableId);
+        if (table === undefined || stored.addedTables.some((added) => added.tableId === change.tableId)) return [];
+        if (table.capacity >= change.to) return [];
+        table.capacity = change.to;
+        table.version += 1;
+        return [{ tableId: table.id, from: change.from, to: change.to, version: table.version }];
+      });
       const seats = new Map([...this.seating.guests.values()].map((guest) => [guest.guestId, guest.tableId]));
       const skipped: { guestId: string; reason: 'NO_ROOM' }[] = [];
       let seated = 0;
@@ -268,8 +355,15 @@ export class FakeSeatingAi {
         seats.set(seat.guestId, seat.tableId);
         seated += 1;
       }
+      const seatChanges = [...this.seating.guests.values()].flatMap((guest) => {
+        const from = before.get(guest.guestId) ?? null;
+        return from === guest.tableId ? [] : [{ guestId: guest.guestId, fromTableId: from, toTableId: guest.tableId }];
+      });
       Object.assign(stored, { status: 'APPLIED', appliedAt: NOW });
-      return { status: 200, body: { suggestionId: stored.id, seated, unseated: Math.max(0, unseated - seated), skipped, planChanged: changed, addedTables: [], removedTables: [], capacityChanges: [] } };
+      return {
+        status: 200,
+        body: { suggestionId: stored.id, seated, unseated: Math.max(0, unseated - seated), skipped, planChanged: changed, addedTables, removedTables, capacityChanges, seatChanges },
+      };
     }
     return undefined;
   }

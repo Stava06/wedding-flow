@@ -82,7 +82,7 @@ function TagRow({ tag, canEdit, onDelete }: { tag: Tag; canEdit: boolean; onDele
 
   if (editing !== undefined) {
     return (
-      <li className="flex flex-col gap-2 rounded-md border border-line-strong p-3">
+      <li className="flex flex-col gap-2 rounded-md border border-accent bg-canvas px-4 py-3 shadow-2">
         <Form
           validationBehavior="aria"
           className="flex flex-col gap-2"
@@ -123,7 +123,7 @@ function TagRow({ tag, canEdit, onDelete }: { tag: Tag; canEdit: boolean; onDele
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md border border-line-subtle p-3">
+    <li className="flex flex-wrap items-center gap-2 rounded-md border border-line-subtle bg-canvas px-4 py-3 shadow-1">
       <span className="min-w-0 flex-1">
         <span dir="auto">{tag.name}</span> <span className="text-sm text-fg-muted">{t('tags.guestCount', { count: tag.guestCount })}</span>
       </span>

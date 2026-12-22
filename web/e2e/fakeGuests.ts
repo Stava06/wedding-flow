@@ -1,9 +1,16 @@
 // The guest module of the in-memory BFF (slice 7.3; API.md §B4–§B5, contracts/openapi.yaml):
 // households, guests, tags, bulk actions, the CSV import (preview → commit with Idempotency-Key)
-// and the export. Synthetic data only; the parsing is deliberately simple (no quoted CSV fields).
+// and the export; D-116: side, relation and closeness, relation types, guest links and the bulk set. Synthetic data only; the parsing is deliberately simple (no quoted CSV fields).
 import type { Request } from '@playwright/test';
 import type {
   BulkDeleteGuestsRequest,
+  BulkSetRelationsRequest,
+  CreateGuestLinkRequest,
+  CreateRelationTypeRequest,
+  GuestLink,
+  RelationType,
+  UpdateGuestLinkRequest,
+  UpdateRelationTypeRequest,
   BulkTagRequest,
   CommitImportRequest,
   CreateGuestRequest,
@@ -34,6 +41,10 @@ const NEW_GUEST: Shape<NewGuest> = {
   phone: 'optional',
   plusOneAllowance: 'optional',
   tagIds: 'optional',
+  side: 'optional',
+  relation: 'optional',
+  relationTypeId: 'optional',
+  closeness: 'optional',
 };
 const CREATE_HOUSEHOLD: Shape<CreateHouseholdRequest> = {
   contactEmail: 'optional',
@@ -61,6 +72,12 @@ const BULK_DELETE: Shape<BulkDeleteGuestsRequest> = { guestIds: 'required' };
 const MOVE: Shape<MoveGuestsRequest> = { guests: 'required', targetHouseholdId: 'required' };
 const COMMIT: Shape<CommitImportRequest> = { excludedRows: 'optional', version: 'required' };
 const SEARCH: Shape<SearchRequest> = { q: 'required' };
+const CREATE_TYPE: Shape<CreateRelationTypeRequest> = { name: 'required', category: 'optional' };
+const UPDATE_TYPE: Shape<UpdateRelationTypeRequest> = { name: 'optional', category: 'optional', version: 'required' };
+const CREATE_LINK: Shape<CreateGuestLinkRequest> = { guestAId: 'required', guestBId: 'required', label: 'optional' };
+const UPDATE_LINK: Shape<UpdateGuestLinkRequest> = { label: 'optional', version: 'required' };
+const BULK_RELATIONS: Shape<BulkSetRelationsRequest> = { guestIds: 'required', side: 'optional', relation: 'optional', relationTypeId: 'optional', closeness: 'optional' };
+const CLOSENESS_RANK = { IMMEDIATE: 0, EXTENDED: 1, ACQUAINTANCE: 2 } as const;
 
 const PHONE = /^\+[1-9][0-9]{1,14}$/;
 
@@ -72,8 +89,17 @@ function soloName(firstName: string, lastName: string | null | undefined): strin
 const NOW = '2026-12-17T10:00:00Z';
 const BOM = '\uFEFF';
 
+/** `relation` is the built-in one only; a relation type's category is added by `toGuest` (D-116). */
 interface StoredGuest extends Guest {
   tagIds: string[];
+}
+
+/** D-116, what the seating helpers read of a guest: its group "SIDE/RELATION", family and closeness. */
+export interface SeatingRelation {
+  group: string | null;
+  side: string | null;
+  family: boolean;
+  closenessRank: number;
 }
 
 interface StoredImport {
@@ -97,6 +123,8 @@ export class FakeGuests {
   readonly households = new Map<string, Household>();
   readonly guests = new Map<string, StoredGuest>();
   readonly tags = new Map<string, Tag>();
+  readonly relationTypes = new Map<string, RelationType>();
+  readonly links = new Map<string, GuestLink>();
   readonly imports = new Map<string, StoredImport>();
   /** Idempotency-Key → the commit's reply (D-33). */
   readonly commitKeys = new Map<string, Reply>();
@@ -121,6 +149,37 @@ export class FakeGuests {
     return id;
   }
 
+  /** D-116: sets a guest's relation fields (synthetic seeding). */
+  setRelation(guestId: string, fields: Partial<Pick<Guest, 'side' | 'relation' | 'relationTypeId' | 'closeness'>>): void {
+    const guest = this.guests.get(guestId);
+    if (guest === undefined) throw new Error(`no guest ${guestId}`);
+    this.guests.set(guestId, { ...guest, ...fields, version: guest.version + 1 });
+  }
+
+  /** The household's guest ids, in insertion order. */
+  memberIds(householdId: string): string[] {
+    return this.membersOf(householdId).map((guest) => guest.id);
+  }
+
+  /** D-116: a guest's seating group, for the seating fake's group tables. */
+  seatingRelation(guestId: string): SeatingRelation | undefined {
+    const stored = this.guests.get(guestId);
+    if (stored === undefined) return undefined;
+    const guest = this.toGuest(stored);
+    if (guest.relation === null) return { group: null, side: guest.side, family: false, closenessRank: 3 };
+    return {
+      group: `${guest.side ?? ''}/${guest.relationTypeId ?? guest.relation}`,
+      side: guest.side,
+      family: guest.relation === 'FAMILY',
+      closenessRank: guest.closeness === null ? 3 : CLOSENESS_RANK[guest.closeness],
+    };
+  }
+
+  /** D-116: every link as a pair of guest ids. */
+  linkPairs(): [string, string][] {
+    return [...this.links.values()].map((link) => [link.a.id, link.b.id]);
+  }
+
   addTag(name: string): string {
     const id = newId();
     this.tags.set(id, { id, name, guestCount: 0, version: 1 });
@@ -139,6 +198,9 @@ export class FakeGuests {
     if (rest === 'guests/bulk-delete' && method === 'POST') return invalidBody(body, BULK_DELETE) ?? write() ?? this.bulkDelete(body as BulkDeleteGuestsRequest);
     if (rest === 'guests/bulk-tag' && method === 'POST') return invalidBody(body, BULK_TAG) ?? write() ?? this.bulkTag(body as BulkTagRequest);
     if (rest === 'guests/move' && method === 'POST') return invalidBody(body, MOVE) ?? write() ?? this.move(body as MoveGuestsRequest);
+    if (rest === 'guests/bulk-relations' && method === 'POST') return invalidBody(body, BULK_RELATIONS) ?? write() ?? this.bulkRelations(body as BulkSetRelationsRequest);
+    const relations = this.handleRelations(context, write);
+    if (relations !== undefined) return relations;
     const guestMatch = /^guests\/([^/]+)(\/erasure)?$/.exec(rest);
     if (guestMatch !== null) {
       const guest = this.guests.get(guestMatch[1] ?? '');
@@ -148,6 +210,7 @@ export class FakeGuests {
         if (guest === undefined) return problem(404, 'NOT_FOUND');
         const erased = { ...guest, firstName: 'Erased', lastName: null, email: null, phone: null, notes: null, anonymized: true, version: guest.version + 1 };
         this.guests.set(guest.id, erased);
+        this.dropLinks(guest.id);
         return { status: 200, body: this.toGuest(erased) };
       }
       if (method === 'GET') return guest === undefined ? problem(404, 'NOT_FOUND') : { status: 200, body: this.toGuest(guest) };
@@ -157,6 +220,7 @@ export class FakeGuests {
         if (refused !== undefined) return refused;
         if (guest === undefined) return problem(404, 'NOT_FOUND');
         this.guests.delete(guest.id);
+        this.dropLinks(guest.id);
         return { status: 204 };
       }
     }
@@ -259,6 +323,11 @@ export class FakeGuests {
       origin,
       tags: [],
       tagIds: input.tagIds ?? [],
+      side: input.side ?? null,
+      relation: input.relation ?? null,
+      relationTypeId: input.relationTypeId ?? null,
+      relationTypeName: null,
+      closeness: input.closeness ?? null,
       anonymized: false,
       plusOneAllowance: input.plusOneAllowance ?? 0,
       broughtByGuestId: null,
@@ -280,7 +349,14 @@ export class FakeGuests {
 
   private toGuest(guest: StoredGuest): Guest {
     const { tagIds, ...rest } = guest;
-    return { ...rest, tags: this.tagRefs(tagIds) };
+    const type = guest.relationTypeId === null ? undefined : this.relationTypes.get(guest.relationTypeId);
+    return {
+      ...rest,
+      tags: this.tagRefs(tagIds),
+      relation: type?.category ?? guest.relation,
+      relationTypeId: type?.id ?? null,
+      relationTypeName: type?.name ?? null,
+    };
   }
 
   private toHousehold(household: Household): Household {
@@ -312,7 +388,12 @@ export class FakeGuests {
     const params = url.searchParams;
     const any = (name: string, value: string) => params.getAll(name).length === 0 || params.getAll(name).includes(value);
     const tagIds = params.getAll('tagId');
+    const typeIds = params.getAll('relationTypeId');
     const items = [...this.guests.values()]
+      .filter((guest) => {
+        const shown = this.toGuest(guest);
+        return any('side', shown.side ?? 'NONE') && any('relation', shown.relation ?? 'NONE') && (typeIds.length === 0 || typeIds.includes(shown.relationTypeId ?? ''));
+      })
       .filter((guest) => any('householdId', guest.householdId) && any('ageGroup', guest.ageGroup) && any('origin', guest.origin))
       .filter(() => any('rsvpStatus', 'NO_ANSWER') && any('seating', 'UNSEATED'))
       .filter((guest) => tagIds.length === 0 || guest.tagIds.some((id) => tagIds.includes(id)))
@@ -379,6 +460,15 @@ export class FakeGuests {
     if (guest.anonymized) return problem(409, 'CONFLICT', { code: 'ANONYMIZED' });
     const { version, tagIds, ...changes } = request;
     if (version !== guest.version) return problem(409, 'STALE_VERSION', { currentVersion: guest.version });
+    if (changes.relation != null && changes.relationTypeId != null) {
+      return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/relationTypeId', code: 'MUTUALLY_EXCLUSIVE', detail: 'x' }] });
+    }
+    // D-116: a relation and a relation type replace each other.
+    if (changes.relation != null) changes.relationTypeId = null;
+    if (changes.relationTypeId != null) {
+      if (!this.relationTypes.has(changes.relationTypeId)) return problem(404, 'NOT_FOUND');
+      changes.relation = null;
+    }
     const updated: StoredGuest = { ...guest, ...(changes as Partial<StoredGuest>), tagIds: tagIds ?? guest.tagIds, version: guest.version + 1 };
     this.guests.set(guest.id, updated);
     // D-112: a solo guest's household follows their name while it still carries the automatic one.
@@ -427,6 +517,138 @@ export class FakeGuests {
       return [this.toGuest(updated)];
     });
     return { status: 200, body: { moved } };
+  }
+
+  // ---- D-116: relation types, links, the bulk set -------------------------------------------
+
+  private handleRelations(context: GuestRequestContext, write: () => Reply | undefined): Reply | undefined {
+    const { method, rest, body } = context;
+    if (rest === 'relation-types' && method === 'GET') return { status: 200, body: this.typeList() };
+    if (rest === 'relation-types' && method === 'POST') return invalidBody(body, CREATE_TYPE) ?? write() ?? this.createType(body as CreateRelationTypeRequest);
+    const typeMatch = /^relation-types\/([^/]+)$/.exec(rest);
+    if (typeMatch !== null) {
+      const type = this.relationTypes.get(typeMatch[1] ?? '');
+      if (method === 'PATCH') {
+        const refused = invalidBody(body, UPDATE_TYPE) ?? write();
+        if (refused !== undefined) return refused;
+        if (type === undefined) return problem(404, 'NOT_FOUND');
+        const { name, category, version } = body as UpdateRelationTypeRequest;
+        if (version !== type.version) return problem(409, 'STALE_VERSION', { currentVersion: type.version });
+        if (name !== undefined && this.typeTaken(name, type.id)) return problem(409, 'NAME_TAKEN', { field: 'name' });
+        const updated = { ...type, name: name?.trim() ?? type.name, category: category ?? type.category, version: type.version + 1 };
+        this.relationTypes.set(type.id, updated);
+        return { status: 200, body: { ...updated, guestCount: this.typeCount(type.id) } };
+      }
+      if (method === 'DELETE') {
+        const refused = write();
+        if (refused !== undefined) return refused;
+        if (type === undefined) return problem(404, 'NOT_FOUND');
+        // Its guests keep the type's category as their relation.
+        for (const guest of this.guests.values()) {
+          if (guest.relationTypeId === type.id) this.guests.set(guest.id, { ...guest, relationTypeId: null, relation: type.category, version: guest.version + 1 });
+        }
+        this.relationTypes.delete(type.id);
+        return { status: 204 };
+      }
+    }
+    if (rest === 'guest-links' && method === 'GET') {
+      const guestId = context.url.searchParams.get('guestId');
+      const links = [...this.links.values()].filter((link) => guestId === null || link.a.id === guestId || link.b.id === guestId);
+      return { status: 200, body: links.map((link) => this.linkView(link)) };
+    }
+    if (rest === 'guest-links' && method === 'POST') return invalidBody(body, CREATE_LINK) ?? write() ?? this.createLink(body as CreateGuestLinkRequest);
+    const linkMatch = /^guest-links\/([^/]+)$/.exec(rest);
+    if (linkMatch !== null) {
+      const link = this.links.get(linkMatch[1] ?? '');
+      if (method === 'PATCH') {
+        const refused = invalidBody(body, UPDATE_LINK) ?? write();
+        if (refused !== undefined) return refused;
+        if (link === undefined) return problem(404, 'NOT_FOUND');
+        const { label, version } = body as UpdateGuestLinkRequest;
+        if (version !== link.version) return problem(409, 'STALE_VERSION', { currentVersion: link.version });
+        const updated = { ...link, label: label === undefined ? link.label : label, version: link.version + 1 };
+        this.links.set(link.id, updated);
+        return { status: 200, body: this.linkView(updated) };
+      }
+      if (method === 'DELETE') {
+        const refused = write();
+        if (refused !== undefined) return refused;
+        if (link === undefined) return problem(404, 'NOT_FOUND');
+        this.links.delete(link.id);
+        return { status: 204 };
+      }
+    }
+    return undefined;
+  }
+
+  private typeCount(typeId: string): number {
+    return [...this.guests.values()].filter((guest) => guest.relationTypeId === typeId).length;
+  }
+
+  private typeList(): RelationType[] {
+    return [...this.relationTypes.values()].map((type) => ({ ...type, guestCount: this.typeCount(type.id) })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  private typeTaken(name: string, except?: string): boolean {
+    const wanted = name.trim().toLowerCase();
+    return ['family', 'friends', 'work', 'other'].includes(wanted) || [...this.relationTypes.values()].some((type) => type.id !== except && type.name.toLowerCase() === wanted);
+  }
+
+  private createType({ name, category }: CreateRelationTypeRequest): Reply {
+    if (name.includes(';')) return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/name', code: 'INVALID_CHARACTERS', detail: 'x' }] });
+    if (this.typeTaken(name)) return problem(409, 'NAME_TAKEN', { field: 'name' });
+    const id = newId();
+    const type: RelationType = { id, name: name.trim(), category: category ?? 'OTHER', guestCount: 0, version: 0 };
+    this.relationTypes.set(id, type);
+    return { status: 201, body: type, headers: { Location: `relation-types/${id}` } };
+  }
+
+  private linkView(link: GuestLink): GuestLink {
+    const end = (id: string) => {
+      const guest = this.guests.get(id);
+      return { id, name: guest === undefined ? '' : soloName(guest.firstName, guest.lastName) };
+    };
+    return { ...link, a: end(link.a.id), b: end(link.b.id) };
+  }
+
+  private createLink({ guestAId, guestBId, label }: CreateGuestLinkRequest): Reply {
+    if (guestAId === guestBId) return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '/guestBId', code: 'DUPLICATE_VALUE', detail: 'x' }] });
+    if (!this.guests.has(guestAId) || !this.guests.has(guestBId)) return problem(404, 'NOT_FOUND');
+    const [a, b] = [guestAId, guestBId].sort() as [string, string];
+    if ([...this.links.values()].some((link) => link.a.id === a && link.b.id === b)) return problem(409, 'CONFLICT', { code: 'LINK_EXISTS' });
+    const id = newId();
+    const link: GuestLink = { id, a: { id: a, name: '' }, b: { id: b, name: '' }, label: label?.trim() || null, version: 0, createdAt: NOW };
+    this.links.set(id, link);
+    return { status: 201, body: this.linkView(link), headers: { Location: `guest-links/${id}` } };
+  }
+
+  private dropLinks(guestId: string): void {
+    for (const link of [...this.links.values()]) if (link.a.id === guestId || link.b.id === guestId) this.links.delete(link.id);
+  }
+
+  private bulkRelations(request: BulkSetRelationsRequest): Reply {
+    const { guestIds, ...fields } = request;
+    if (Object.keys(fields).length === 0) return problem(400, 'VALIDATION_FAILED', { errors: [{ pointer: '', code: 'REQUIRED', detail: 'x' }] });
+    if (guestIds.some((id) => !this.guests.has(id))) return problem(404, 'NOT_FOUND');
+    if (guestIds.some((id) => this.guests.get(id)?.anonymized === true)) return problem(409, 'CONFLICT', { code: 'ANONYMIZED' });
+    const changes: Partial<StoredGuest> = {};
+    if ('side' in fields) changes.side = fields.side ?? null;
+    if ('closeness' in fields) changes.closeness = fields.closeness ?? null;
+    if ('relationTypeId' in fields && fields.relationTypeId != null) {
+      if (!this.relationTypes.has(fields.relationTypeId)) return problem(404, 'NOT_FOUND');
+      changes.relationTypeId = fields.relationTypeId;
+      changes.relation = null;
+    } else if ('relation' in fields || 'relationTypeId' in fields) {
+      changes.relation = fields.relation ?? null;
+      changes.relationTypeId = null;
+    }
+    const guests = guestIds.map((id) => {
+      const guest = this.guests.get(id) as StoredGuest;
+      const updated = { ...guest, ...changes, version: guest.version + 1 };
+      this.guests.set(id, updated);
+      return this.toGuest(updated);
+    });
+    return { status: 200, body: { guests } };
   }
 
   private tagList(): Tag[] {

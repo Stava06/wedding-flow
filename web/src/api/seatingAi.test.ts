@@ -63,6 +63,46 @@ describe('draftPreview (API.md §B9a modes)', () => {
     expect(moved.moves).toBe(1);
     expect(moved.unseated).toEqual([]);
   });
+
+  it('counts the seats at tables the draft adds, with no plan table at all (owner: "it didnt created anything")', () => {
+    const people = ['g1', 'g2', 'g3', 'g4'].map((id) => guest(id, `h-${id}`));
+    const empty: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, maxTables: null, planVersion: 1, tables: [], guests: people, venueItems: [] };
+    const draft: SeatingSuggestion = {
+      ...suggestion('START_OVER', [
+        { guestId: 'g1', tableId: 'n1', tableNumber: 1, currentTableId: null },
+        { guestId: 'g2', tableId: 'n1', tableNumber: 1, currentTableId: null },
+        { guestId: 'g3', tableId: 'n2', tableNumber: 2, currentTableId: null },
+        { guestId: 'g4', tableId: 'n2', tableNumber: 2, currentTableId: null },
+      ]),
+      tableNotes: [],
+      addedTables: [
+        { tableId: 'n2', number: 2, name: 'Table 2', nameSource: 'NUMBER', nameGroups: [], capacity: 10, shape: 'ROUND', posX: 200, posY: 0 },
+        { tableId: 'n1', number: 1, name: 'Table 1', nameSource: 'NUMBER', nameGroups: [], capacity: 10, shape: 'RECT', posX: 0, posY: 0 },
+      ],
+    };
+    const preview = draftPreview(empty, empty.tables, draft);
+    expect(preview.tables.map((entry) => [entry.table.id, entry.change, entry.table.seatsTaken])).toEqual([['n1', 'added', 2], ['n2', 'added', 2]]);
+    expect(preview.tables[0]?.table).toMatchObject({ number: 1, shape: 'RECT', capacity: 10 });
+    expect(preview).toMatchObject({ newSeats: 4, moves: 0, seatedAfter: 4, added: 2, removed: [], enlarged: 0 });
+  });
+
+  it('lists a removed plan table apart, and raises a kept table with the reason', () => {
+    const current = plan();
+    const draft: SeatingSuggestion = {
+      ...suggestion('START_OVER', [
+        { guestId: 'a', tableId: 't2', tableNumber: 2, currentTableId: 't1' },
+        { guestId: 'c', tableId: 't2', tableNumber: 2, currentTableId: null },
+      ]),
+      removedTableIds: ['t1'],
+      capacityChanges: [{ tableId: 't2', tableNumber: 2, from: 4, to: 6, reason: 'HOUSEHOLD_TOGETHER' }],
+    };
+    const preview = draftPreview(current, current.tables, draft);
+    expect(preview.tables.map((entry) => entry.table.id)).toEqual(['t2']);
+    expect(preview.tables[0]?.table.capacity).toBe(6);
+    expect(preview.tables[0]?.raise).toEqual({ from: 4, to: 6, reason: 'HOUSEHOLD_TOGETHER' });
+    expect(preview.removed.map((entry) => [entry.table.id, entry.change, entry.raise])).toEqual([['t1', 'removed', null]]);
+    expect(preview).toMatchObject({ added: 0, enlarged: 1, moves: 1, newSeats: 1 });
+  });
 });
 
 describe('the picker and the job', () => {

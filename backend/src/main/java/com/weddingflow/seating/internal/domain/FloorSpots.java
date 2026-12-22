@@ -64,6 +64,59 @@ public final class FloorSpots {
         return out;
     }
 
+    /** How many grid steps around the anchor {@link #nearest} searches. */
+    static final int NEAREST_RADIUS = 12;
+
+    /**
+     * D-116 (b): {@code count} free cells nearest the anchor (the couple's table's top-left
+     * corner), closest first by distance between the cells' corners, ties top to bottom then left
+     * to right. Cells are aligned to the anchor's grid, never left of or above 0 (the canvas's
+     * origin), and miss every occupied box. When the search window around the anchor runs out,
+     * the rest come from {@link #free}. Deterministic.
+     */
+    public static List<Spot> nearest(Collection<Box> occupied, int anchorX, int anchorY, int count) {
+        List<long[]> taken = new ArrayList<>();
+        for (Box box : occupied) {
+            taken.add(bounds(box));
+        }
+        List<long[]> candidates = new ArrayList<>();
+        for (int dy = -NEAREST_RADIUS; dy <= NEAREST_RADIUS; dy++) {
+            for (int dx = -NEAREST_RADIUS; dx <= NEAREST_RADIUS; dx++) {
+                long x = anchorX + (long) dx * STEP;
+                long y = anchorY + (long) dy * STEP;
+                if (x < 0 || y < 0 || x + STEP > SeatingTable.POSITION_LIMIT || y + STEP > SeatingTable.POSITION_LIMIT) {
+                    continue;
+                }
+                candidates.add(new long[] {x, y, (long) dx * dx + (long) dy * dy, dy, dx});
+            }
+        }
+        candidates.sort(java.util.Comparator.<long[]>comparingLong(c -> c[2]).thenComparingLong(c -> c[3])
+                .thenComparingLong(c -> c[4]));
+        List<Spot> out = new ArrayList<>(count);
+        List<Box> boxes = new ArrayList<>(occupied);
+        for (long[] c : candidates) {
+            if (out.size() == count) {
+                break;
+            }
+            long[] cell = {c[0], c[1], c[0] + STEP, c[1] + STEP};
+            if (taken.stream().noneMatch(b -> overlaps(b, cell))) {
+                taken.add(cell);
+                out.add(new Spot((int) c[0], (int) c[1]));
+                boxes.add(Box.table((int) c[0], (int) c[1]));
+            }
+        }
+        if (out.size() < count) {
+            out.addAll(free(boxes, count - out.size()));
+        }
+        return out;
+    }
+
+    /** Whether {@code box} misses every occupied rectangle. */
+    public static boolean isFree(Collection<Box> occupied, Box box) {
+        long[] cell = bounds(box);
+        return occupied.stream().noneMatch(b -> overlaps(bounds(b), cell));
+    }
+
     /** {minX, minY, maxX, maxY} of the box, turned about its centre. */
     static long[] bounds(Box box) {
         if (box.rotation() % 180 == 0) {

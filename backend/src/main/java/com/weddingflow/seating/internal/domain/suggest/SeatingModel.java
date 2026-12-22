@@ -10,6 +10,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.Closeness;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.seating.internal.domain.TableShape;
 import com.weddingflow.seating.internal.domain.VenueItemKind;
 
@@ -26,9 +29,10 @@ import com.weddingflow.seating.internal.domain.VenueItemKind;
  * @param slots   D-115: the tables the suggestion may add, in the order they are opened, each of the
  *                plan's default size, with its number and floor-map position already chosen; as
  *                many as the venue's table limit leaves (empty: the suggestion adds none)
+ * @param links   D-116 (d): guest links among the model's guests (others are dropped)
  */
 public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Area> areas, Map<UUID, UUID> fixed,
-                           Set<UUID> movable, List<Rule> rules, List<Pin> pins, List<Table> slots) {
+                           Set<UUID> movable, List<Rule> rules, List<Pin> pins, List<Table> slots, List<Link> links) {
 
     /** The largest capacity the checker may raise a table to (SEAT-2's limit, DB CHECK). */
     public static final int CAPACITY_MAX = 30;   // = SeatingTable.CAPACITY_MAX (a test keeps them equal)
@@ -36,11 +40,19 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
     /** A model whose suggestion may not add tables. */
     public SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Area> areas, Map<UUID, UUID> fixed,
                         Set<UUID> movable, List<Rule> rules, List<Pin> pins) {
-        this(guests, tables, areas, fixed, movable, rules, pins, List.of());
+        this(guests, tables, areas, fixed, movable, rules, pins, List.of(), List.of());
+    }
+
+    /** A model without guest links (D-116). */
+    public SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Area> areas, Map<UUID, UUID> fixed,
+                        Set<UUID> movable, List<Rule> rules, List<Pin> pins, List<Table> slots) {
+        this(guests, tables, areas, fixed, movable, rules, pins, slots, List.of());
     }
 
     public SeatingModel {
         guests = Map.copyOf(guests);
+        Map<UUID, Guest> known = guests;
+        links = links.stream().filter(l -> known.containsKey(l.a()) && known.containsKey(l.b())).toList();
         tables = List.copyOf(tables);
         slots = List.copyOf(slots);
         areas = List.copyOf(areas);
@@ -67,16 +79,49 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
     }
 
     /**
-     * @param household the guest's household
-     * @param tags      the guest's tags
-     * @param takesSeat whether the guest takes a seat (D-19: a seatless infant doesn't)
+     * @param household    the guest's household
+     * @param tags         the guest's tags
+     * @param takesSeat    whether the guest takes a seat (D-19: a seatless infant doesn't)
+     * @param side         D-116: whose guest, or null (not set)
+     * @param relation     D-116: the effective relation (built-in, or the type's category), or null
+     * @param relationType D-116: the owner-defined relation type, or null
+     * @param closeness    D-116: or null
      */
-    public record Guest(UUID id, UUID household, Set<UUID> tags, AgeGroup ageGroup, boolean takesSeat) {
+    public record Guest(UUID id, UUID household, Set<UUID> tags, AgeGroup ageGroup, boolean takesSeat,
+                        GuestSide side, RelationCategory relation, UUID relationType, Closeness closeness) {
 
         public Guest {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(household, "household");
             tags = Set.copyOf(tags);
+        }
+
+        public Guest(UUID id, UUID household, Set<UUID> tags, AgeGroup ageGroup, boolean takesSeat) {
+            this(id, household, tags, ageGroup, takesSeat, null, null, null, null);
+        }
+
+        /**
+         * D-116 (a): the guest's seating group, side plus relation (an owner-defined type is its own
+         * relation); null when no relation is set, so unknown guests group with nobody.
+         */
+        public Group group() {
+            if (relation == null) {
+                return null;
+            }
+            return new Group(side, relationType != null ? relationType.toString() : relation.name());
+        }
+    }
+
+    /** D-116 (a): a side (null = not set) and a relation key (a built-in code or a relation type id). */
+    public record Group(GuestSide side, String relation) {
+    }
+
+    /** D-116 (d): two linked guests (a soft preference to sit together). */
+    public record Link(UUID a, UUID b) {
+
+        public Link {
+            Objects.requireNonNull(a, "a");
+            Objects.requireNonNull(b, "b");
         }
     }
 
@@ -168,6 +213,21 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
         Set<UUID> near = new java.util.HashSet<>(Proximity.near(area, tables));
         slots.stream().filter(s -> Proximity.within(area, s)).forEach(s -> near.add(s.id()));
         return Set.copyOf(near);
+    }
+
+    /** D-116 (d): each guest's linked guests in the model. */
+    public Map<UUID, Set<UUID>> linkedGuests() {
+        Map<UUID, Set<UUID>> out = new java.util.HashMap<>();
+        for (Link l : links) {
+            out.computeIfAbsent(l.a(), k -> new java.util.HashSet<>()).add(l.b());
+            out.computeIfAbsent(l.b(), k -> new java.util.HashSet<>()).add(l.a());
+        }
+        return out;
+    }
+
+    /** The couple's table, or null. */
+    public Table coupleTable() {
+        return tables.stream().filter(Table::coupleTable).findFirst().orElse(null);
     }
 
     /** The seats a group of guests needs. */

@@ -93,7 +93,7 @@ describe('table numbers and automatic names (D-97, D-98)', () => {
   it('names the table in the needs-attention line by number', async () => {
     current = plan([table(T1, 4, { name: 'Cohen', nameSource: 'GROUPS', nameGroups: ['Cohen'], seatsTaken: 1 })], [guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { rsvpStatus: 'DECLINED', tableId: T1, tableNumber: 4 })]);
     api.routes.set(`GET ${BASE}/seating/attention`, () =>
-      json([{ guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T1, tableName: 'Cohen', tableNumber: 4 }]),
+      json([{ guestId: DAN, guestName: { firstName: 'Dan', lastName: 'Levi' }, reason: 'DECLINED', since: '2027-06-05T09:00:00Z', tableId: T1, tableName: 'Cohen', tableNumber: 4, tableNameSource: 'GROUPS', tableNameGroups: ['Cohen'] }]),
     );
     renderApp(PAGE);
     const section = await screen.findByRole('region', { name: /Needs attention/ });

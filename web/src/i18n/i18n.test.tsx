@@ -77,6 +77,8 @@ describe('ICU messages through react-intl (D-60)', () => {
 const SAMPLE_VALUES = {
   page: 'Guests',
   count: 2,
+  builtIn: 'Family, Friends, Work, Other',
+  category: 'Friends',
   guest: 'רות לוי',
   table: 'Table 4',
   taken: 7,
@@ -123,6 +125,8 @@ const SAMPLE_VALUES = {
   partner2: 'Alex',
   household: 'The Levi family',
   answer: 'Attending, Fish',
+  mark: 'New',
+  label: 'Who',
   meal: 'Fish',
   couple: 'Dana & Alex',
   when: 'Jun 5, 2027, 2:02 PM',

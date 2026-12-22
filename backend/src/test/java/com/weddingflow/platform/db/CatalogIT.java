@@ -79,6 +79,9 @@ class CatalogIT extends AbstractPostgresIT {
             Map.entry("guest.guest_tag", Map.of(
                     "wf_app", Set.of("SELECT", "INSERT", "DELETE"), "wf_readonly", Set.of("SELECT"))),
             Map.entry("guest.import_batch", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            // V19 (D-116).
+            Map.entry("guest.relation_type", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
+            Map.entry("guest.guest_link", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             // V8 (slice 7.3, D-34).
             Map.entry("invitation.invitation", Map.of("wf_app", SIUD, "wf_readonly", Set.of("SELECT"))),
             // V9 (slice 7.5, RSVP).

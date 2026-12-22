@@ -15,6 +15,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.Closeness;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.seating.internal.domain.TableShape;
 import com.weddingflow.seating.internal.domain.VenueItemKind;
 import com.weddingflow.seating.internal.domain.suggest.RuleKind;
@@ -107,6 +110,46 @@ class SuggestionPromptTest {
     }
 
     @Test
+    void relations_go_as_codes_relation_type_names_as_written_and_links_as_alias_pairs_D116() {
+        UUID army = UUID.randomUUID();
+        Map<UUID, Guest> guests = new LinkedHashMap<>();
+        guests.put(g1, new Guest(g1, h1, Set.of(), AgeGroup.ADULT, true, GuestSide.BRIDE, RelationCategory.FAMILY,
+                null, Closeness.IMMEDIATE));
+        guests.put(g2, new Guest(g2, h2, Set.of(), AgeGroup.ADULT, true, GuestSide.GROOM, RelationCategory.FRIENDS,
+                army, null));
+        guests.put(g3, new Guest(g3, h2, Set.of(), AgeGroup.ADULT, true));
+        SeatingModel model = new SeatingModel(guests, List.of(new Table(t1, 1, 10, TableShape.ROUND, 0, 0, true)),
+                List.of(), Map.of(), Set.of(g1, g2, g3), List.of(), List.of(), List.of(),
+                List.of(new SeatingModel.Link(g1, g2)));
+
+        SuggestionPrompt prompt = SuggestionPrompt.build(model, SuggestionMode.FILL_EMPTY, Map.of(),
+                Map.of(army, "Army"), null, json);
+        String content = prompt.request().userContent();
+        JsonNode plan = json.readTree(content.substring(content.indexOf('{')));
+
+        assertThat(UUID_TEXT.matcher(content).find()).isFalse();
+        assertThat(plan.get("relationTypes")).hasSize(1);
+        assertThat(plan.get("relationTypes").get(0).get("id").asString()).isEqualTo("R1");
+        assertThat(plan.get("relationTypes").get(0).get("name").asString()).isEqualTo("Army");
+        assertThat(plan.get("relationTypes").get(0).get("category").asString()).isEqualTo("FRIENDS");
+        assertThat(plan.get("links")).hasSize(1);
+        assertThat(List.of(plan.get("links").get(0).get(0).asString(), plan.get("links").get(0).get(1).asString()))
+                .containsExactlyInAnyOrder(prompt.guestAlias(g1), prompt.guestAlias(g2));
+        Map<String, JsonNode> byAlias = new LinkedHashMap<>();
+        plan.get("toSeat").forEach(g -> byAlias.put(g.get("id").asString(), g));
+        JsonNode bride = byAlias.get(prompt.guestAlias(g1));
+        assertThat(bride.get("side").asString()).isEqualTo("BRIDE");
+        assertThat(bride.get("relation").asString()).isEqualTo("FAMILY");
+        assertThat(bride.get("closeness").asString()).isEqualTo("IMMEDIATE");
+        assertThat(bride.get("relationType").asString()).isEmpty();
+        assertThat(byAlias.get(prompt.guestAlias(g2)).get("relationType").asString()).isEqualTo("R1");
+        assertThat(byAlias.get(prompt.guestAlias(g3)).get("side").asString()).isEmpty();
+        assertThat(prompt.request().toString()).doesNotContain("Army");
+        assertThat(prompt.text("R1 sit together", 300)).isEqualTo("\"Army\" sit together");
+        assertThat(prompt.text("R7 sit together", 300)).as("an unknown alias").doesNotContain("R7");
+    }
+
+    @Test
     void the_reply_maps_back_to_real_ids_and_drops_unknown_or_repeated_aliases() {
         SuggestionPrompt prompt = prompt();
         String a1 = prompt.guestAlias(g1);
@@ -125,9 +168,10 @@ class SuggestionPromptTest {
 
         assertThat(mapped.proposed()).containsExactly(entry(g1, t1), entry(g2, t1));
         assertThat(mapped.droppedAliases()).isEqualTo(3);
-        assertThat(mapped.unplacedNotes()).containsEntry(baby, "Sits with a guest at Table 1");
+        assertThat(mapped.unplacedNotes().get(baby)).contains("⟦G:" + g1 + "⟧").doesNotContain("Guest");
+        assertThat(shown(mapped.unplacedNotes().get(baby), Map.of(t1, 1))).isEqualTo("Sits with a guest at Table 1");
         assertThat(mapped.tableNotes()).containsEntry(t1, "\"School friends\" together near dance floor");
-        assertThat(mapped.summary()).isEqualTo("Everyone from a household is at Table 1.");
+        assertThat(shown(mapped.summary(), Map.of(t1, 1))).isEqualTo("Everyone from a household is at Table 1.");
     }
 
     /** D-115: a model whose suggestion may add tables; t2 was created from the tag and t1 is the couple's. */
@@ -192,7 +236,7 @@ class SuggestionPromptTest {
         assertThat(mapped.capacities()).containsExactly(entry(s1, 12));
         assertThat(mapped.droppedAliases()).isEqualTo(4);                  // N9, T77, T1 without a number, X5
         assertThat(mapped.tableNotes()).containsEntry(s1, "New Table for \"School friends\"");
-        assertThat(mapped.summary()).isEqualTo("Table 3 is new.");
+        assertThat(shown(mapped.summary(), Map.of(s1, 3))).isEqualTo("Table 3 is new.");
         assertThat(mapped.proposal().newTables()).containsExactly(s1);
     }
 
@@ -218,7 +262,7 @@ class SuggestionPromptTest {
     void ai_text_is_cleaned_and_capped() {
         SuggestionPrompt prompt = prompt();
 
-        assertThat(prompt.text("a\u0000b\u202Ec\tG1", 300)).isEqualTo("a b c a guest");
+        assertThat(shown(prompt.text("a\u0000b\u202Ec\tG1 ⟦G:x⟧", 300), Map.of())).isEqualTo("a b c a guest G:x");
         String longText = "x".repeat(SuggestionPrompt.NOTE_MAX + 50);
         String capped = prompt.text(longText, SuggestionPrompt.NOTE_MAX);
         assertThat(capped).hasSize(SuggestionPrompt.NOTE_MAX).endsWith("…");
@@ -252,5 +296,11 @@ class SuggestionPromptTest {
         assertThat(plan.get("rules")).isEmpty();
         assertThat(plan.get("pins")).isEmpty();
         assertThat(plan.get("instructions").asString()).isEmpty();
+    }
+
+    /** The stored text as the couple reads it, with unknown names (generic words) and these table numbers. */
+    private static String shown(String stored, Map<UUID, Integer> numbers) {
+        return NoteText.resolve(stored, kind -> id -> kind == NoteText.Kind.TABLE && numbers.containsKey(id)
+                ? "Table " + numbers.get(id) : null, 2000);
     }
 }

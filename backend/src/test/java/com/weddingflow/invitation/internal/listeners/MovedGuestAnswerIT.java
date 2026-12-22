@@ -95,7 +95,7 @@ class MovedGuestAnswerIT extends AbstractPostgresIT {
         assertThat(after.get("attendingWithoutMeal")).isEqualTo(before.get("attendingWithoutMeal"));
 
         // The export shows the answer under the new household.
-        assertThat(export()).contains("The Cohens,Dana,,ADULT,,,,,,,0,,ATTENDING,Fish,No nuts,,MANUAL,0,");
+        assertThat(export()).contains("The Cohens,Dana,,ADULT,,,,,,,0,,,,,ATTENDING,Fish,No nuts,,MANUAL,0,");
 
         // The new household's link shows the answer; the old one no longer lists the guest.
         JsonNode cohensPage = get(cohensToken).body();

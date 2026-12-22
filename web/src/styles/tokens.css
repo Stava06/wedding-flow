@@ -122,6 +122,8 @@
   --wf-motion-duration-slow: 320ms;
   --wf-motion-duration-drawer: 320ms;
   --wf-motion-duration-toast: 360ms;
+  --wf-motion-duration-fill: 560ms;
+  --wf-motion-duration-arrive: 420ms;
   --wf-motion-easing-out: cubic-bezier(0.23, 1, 0.32, 1);
   --wf-motion-easing-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --wf-motion-easing-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -130,6 +132,7 @@
   --wf-motion-press-scale: 0.97;
   --wf-motion-popover-scale: 0.95;
   --wf-motion-dialog-scale: 0.96;
+  --wf-motion-arrive-scale: 0.9;
   --wf-motion-rise: 8px;
   --wf-motion-toast-offset: 100%;
   --wf-motion-drawer-offset: 100%;
@@ -235,6 +238,7 @@
     --wf-motion-press-scale: 1;
     --wf-motion-popover-scale: 1;
     --wf-motion-dialog-scale: 1;
+    --wf-motion-arrive-scale: 1;
     --wf-motion-rise: 0px;
     --wf-motion-toast-offset: 0px;
     --wf-motion-drawer-offset: 0px;
@@ -257,4 +261,6 @@
   --wf-motion-duration-slow: 0s;
   --wf-motion-duration-drawer: 0s;
   --wf-motion-duration-toast: 0s;
+  --wf-motion-duration-fill: 0s;
+  --wf-motion-duration-arrive: 0s;
 }

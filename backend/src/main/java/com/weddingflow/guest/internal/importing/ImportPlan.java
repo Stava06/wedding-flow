@@ -21,7 +21,8 @@ import com.weddingflow.guest.internal.importing.ImportRowValidator.Validated;
  * guest: a household of its own named after the guest ({@link HouseholdFields#nameFor}), whose
  * contact email and phone fall back to the guest's own.
  */
-public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames, int rowsImported) {
+public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames, int rowsImported,
+                         Set<String> relationTypeNames) {
 
     public record PlannedHousehold(HouseholdFields fields, List<ImportedGuest> guests) {
     }
@@ -38,6 +39,7 @@ public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames
         // Keyed by the household value, or by the row for a solo guest (never equal to a value).
         Map<Object, List<ImportedGuest>> groups = new LinkedHashMap<>();
         Map<String, String> tagNames = new LinkedHashMap<>();
+        Map<String, String> typeNames = new LinkedHashMap<>();
         int imported = 0;
         for (ImportPreview.Row row : preview.rows()) {
             if (row.status() != ImportPreview.Status.VALID || excludedRows.contains(row.rowNo())) {
@@ -51,12 +53,17 @@ public record ImportPlan(List<PlannedHousehold> households, Set<String> tagNames
             Object key = v.guest().household() == null ? Integer.valueOf(row.rowNo()) : v.guest().household();
             groups.computeIfAbsent(key, k -> new ArrayList<>()).add(v.guest());
             v.guest().tags().forEach(t -> tagNames.putIfAbsent(ImportRowValidator.tagKey(t), t));
+            if (v.guest().relationTypeName() != null) {                                        // D-116
+                typeNames.putIfAbsent(ImportRowValidator.tagKey(v.guest().relationTypeName()),
+                        v.guest().relationTypeName());
+            }
             imported++;
         }
         List<PlannedHousehold> households = new ArrayList<>(groups.size());
         groups.forEach((key, guests) -> households.add(new PlannedHousehold(
                 key instanceof String name ? fields(name, guests) : solo(guests.getFirst()), List.copyOf(guests))));
-        return new ImportPlan(List.copyOf(households), new LinkedHashSet<>(tagNames.values()), imported);
+        return new ImportPlan(List.copyOf(households), new LinkedHashSet<>(tagNames.values()), imported,
+                new LinkedHashSet<>(typeNames.values()));
     }
 
     private static HouseholdFields solo(ImportedGuest guest) {

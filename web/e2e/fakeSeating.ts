@@ -34,6 +34,7 @@ import type {
   VenueItem,
 } from '../src/api/generated/model';
 import { invalidBody, newId, problem, type Reply, type Shape } from './fakeBff';
+import type { SeatingRelation } from './fakeGuests';
 import { FakeSeatingAi } from './fakeSeatingAi';
 
 const CREATE: Shape<CreateTableRequest> = { name: 'optional', capacity: 'required', shape: 'optional', posX: 'optional', posY: 'optional', number: 'optional', coupleTable: 'optional', rotation: 'optional' };
@@ -79,7 +80,15 @@ export interface SeatingRequestContext {
   requireWritable: () => Reply | undefined;
 }
 
+/** D-116: what group tables read of the guest module (the same guest ids when the test seeds both). */
+export interface SeatingRelations {
+  seatingRelation(guestId: string): SeatingRelation | undefined;
+  linkPairs(): [string, string][];
+}
+
 export class FakeSeating {
+  constructor(private readonly relations?: SeatingRelations) {}
+
   readonly guests = new Map<string, SeatingGuest>();
   readonly tables = new Map<string, StoredTable>();
   readonly venueItems = new Map<string, VenueItem>();
@@ -98,7 +107,7 @@ export class FakeSeating {
   readonly ai = new FakeSeatingAi(this);
 
   addGuest(firstName: string, lastName: string | null, householdName: string, overrides: Partial<SeatingGuest> = {}): string {
-    const guestId = newId();
+    const guestId = overrides.guestId ?? newId();
     this.guests.set(guestId, {
       guestId,
       firstName,
@@ -249,7 +258,20 @@ export class FakeSeating {
       const guest = this.guests.get(guestId);
       const table = guest?.tableId == null ? undefined : this.tables.get(guest.tableId);
       if (guest === undefined || table === undefined) return [];
-      return [{ guestId, tableId: table.id, reason: this.reason(guestId), since, guestName: { firstName: guest.firstName, lastName: guest.lastName }, tableName: this.naming(table).name, tableNumber: table.number }];
+      const naming = this.naming(table);
+      return [
+        {
+          guestId,
+          tableId: table.id,
+          reason: this.reason(guestId),
+          since,
+          guestName: { firstName: guest.firstName, lastName: guest.lastName },
+          tableName: naming.name,
+          tableNameSource: naming.nameSource,
+          tableNameGroups: naming.nameGroups,
+          tableNumber: table.number,
+        },
+      ];
     });
   }
 
@@ -310,9 +332,50 @@ export class FakeSeating {
       if (seats > 30) return problem(409, 'HOUSEHOLD_TOO_LARGE', { householdId, seatsNeeded: seats, maxCapacity: 30 });
     }
     const bins: { capacity: number; free: number; guests: SeatingGuest[] }[] = [];
-    for (const guests of [...households.values()].sort((a, b) => b.length - a.length)) {
+    // D-116 (the server's GroupPacking): family first by closeness, then by group; a household joins
+    // the bin it scores best with (a link 100, its family 3, its group 2), never one of strangers only.
+    const info = (guests: SeatingGuest[]) => {
+      const relations = guests.map((guest) => this.relations?.seatingRelation(guest.guestId));
+      const groups = relations.map((relation) => relation?.group ?? null).filter((group): group is string => group !== null);
+      const family = relations.filter((relation) => relation?.family === true).length * 2 > groups.length && groups.length > 0;
+      return {
+        group: groups.sort().find((group, _, all) => all.filter((g) => g === group).length * 2 >= all.length) ?? null,
+        family,
+        rank: family ? Math.min(...relations.map((relation) => relation?.closenessRank ?? 3)) : Number.MAX_SAFE_INTEGER,
+      };
+    };
+    const links = this.relations?.linkPairs() ?? [];
+    const linked = (a: SeatingGuest[], b: SeatingGuest[]) =>
+      links.some(([x, y]) => (a.some((g) => g.guestId === x) && b.some((g) => g.guestId === y)) || (a.some((g) => g.guestId === y) && b.some((g) => g.guestId === x)));
+    const score = (guests: SeatingGuest[], bin: SeatingGuest[]) => {
+      const mine = info(guests);
+      let total = 0;
+      let foreign = bin.length > 0;
+      for (const other of households.values()) {
+        if (!bin.includes(other[0] as SeatingGuest)) continue;
+        const theirs = info(other);
+        const s = linked(guests, other) ? 100 : mine.group !== null && mine.group === theirs.group ? (mine.family && theirs.family ? 3 : 2) : 0;
+        total += s;
+        foreign &&= s === 0 && theirs.group !== null;
+      }
+      return mine.group !== null && foreign && total === 0 ? -1 : total;
+    };
+    const ordered = [...households.values()].sort((a, b) => {
+      const [x, y] = [info(a), info(b)];
+      return x.rank - y.rank || (x.group ?? '').localeCompare(y.group ?? '') || b.length - a.length;
+    });
+    for (const guests of ordered) {
       const seats = guests.filter((guest) => this.takes(guest)).length;
-      const bin = bins.find((candidate) => candidate.free >= seats);
+      let bin: (typeof bins)[number] | undefined;
+      let best = -1;
+      for (const candidate of bins) {
+        if (candidate.free < seats) continue;
+        const s = score(guests, candidate.guests);
+        if (s > best) {
+          best = s;
+          bin = candidate;
+        }
+      }
       if (bin === undefined) bins.push({ capacity: Math.max(capacity, seats), free: Math.max(capacity, seats) - seats, guests: [...guests] });
       else {
         bin.free -= seats;

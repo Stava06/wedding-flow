@@ -7,6 +7,7 @@ import { ApiProblemError } from '../../api/http/problem';
 import { mapFieldErrors } from '../../api/problemMessages';
 import { useRefresh } from '../../api/weddings';
 import { primaryButton, secondaryButton } from '../../components/buttons';
+import { cardClass } from '../../components/surfaces';
 import { ErrorSummary, type SummaryItem } from '../../components/ErrorSummary';
 import { fieldId, ReadOnlyValue } from '../../components/fields';
 import { currencyName, formatLocalDate } from '../../i18n/format';
@@ -67,7 +68,7 @@ function LostChanges({ text, onDismiss }: { text: string; onDismiss: () => void 
   const announce = useAnnounce();
   const [copied, setCopied] = useState(false);
   return (
-    <section aria-labelledby="lost-changes" className="flex flex-col gap-2 rounded-md border border-warning-fg bg-warning-subtle p-4">
+    <section aria-labelledby="lost-changes" className="flex flex-col gap-2 rounded-md bg-warning-subtle p-4">
       <h3 id="lost-changes" className="font-semibold text-warning-fg">
         {t('details.lost.title')}
       </h3>
@@ -278,7 +279,7 @@ export function WeddingDetailsSection() {
   return (
     <div className="flex flex-col gap-4">
       {banner !== undefined && (
-        <div ref={bannerRef} tabIndex={-1} role="alert" className="rounded-md border border-warning-fg bg-warning-subtle p-4 text-warning-fg">
+        <div ref={bannerRef} tabIndex={-1} role="alert" className="rounded-md bg-warning-subtle px-4 py-3 text-warning-fg">
           {banner === 'conflicts' && t('details.conflict.both')}
           {banner === 'merged' && t('details.conflict.merged')}
           {banner === 'deleted' && t('details.conflict.deleted')}
@@ -287,7 +288,7 @@ export function WeddingDetailsSection() {
       <ErrorSummary ref={summaryHeading} items={summary} />
       <Form
         validationBehavior="aria"
-        className="flex max-w-narrow flex-col gap-6"
+        className={`${cardClass} flex max-w-narrow flex-col gap-6 p-5 sm:p-6`}
         onSubmit={(event) => {
           event.preventDefault();
           save();
@@ -302,8 +303,8 @@ export function WeddingDetailsSection() {
           conflicts={conflictProps}
           readOnly={update.isPending}
         />
-        {scheduleChanged && <p className="rounded-md bg-info-subtle p-3 text-info-fg">{t('details.scheduleNote')}</p>}
-        <div className="flex flex-wrap items-center gap-3">
+        {scheduleChanged && <p className="rounded-md bg-info-subtle px-4 py-3 text-info-fg">{t('details.scheduleNote')}</p>}
+        <div className="flex flex-wrap items-center gap-3 border-t border-line-subtle pt-5">
           <Button type="submit" isPending={update.isPending} className={primaryButton}>
             {update.isPending ? t('form.saving') : t('details.save')}
           </Button>

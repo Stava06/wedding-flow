@@ -95,15 +95,29 @@ public interface GuestQueries {
      */
     List<GuestExportRow> exportRows(WeddingId wedding);
 
-    /** One export line: the import template's columns (API.md §B5), so a round trip works. */
+    /**
+     * One export line: the import template's columns (API.md §B5), so a round trip works. D-116:
+     * {@code relation} is a built-in code ({@code FAMILY}…) or the relation type's name.
+     */
     record GuestExportRow(GuestId guestId, HouseholdId householdId, String household, String firstName,
                           Optional<String> lastName, AgeGroup ageGroup, boolean needsSeat, Optional<String> email,
                           Optional<String> phone, List<String> tags, Optional<String> householdEmail,
                           Optional<String> householdPhone, int plusOneAllowance, Optional<String> notes,
-                          GuestOrigin origin, int guestPlusOneAllowance, Optional<String> broughtBy) {
+                          GuestOrigin origin, int guestPlusOneAllowance, Optional<String> broughtBy,
+                          Optional<GuestSide> side, Optional<String> relation, Optional<Closeness> closeness) {
 
         public GuestExportRow {
             tags = List.copyOf(tags);
+        }
+
+        public GuestExportRow(GuestId guestId, HouseholdId householdId, String household, String firstName,
+                              Optional<String> lastName, AgeGroup ageGroup, boolean needsSeat, Optional<String> email,
+                              Optional<String> phone, List<String> tags, Optional<String> householdEmail,
+                              Optional<String> householdPhone, int plusOneAllowance, Optional<String> notes,
+                              GuestOrigin origin, int guestPlusOneAllowance, Optional<String> broughtBy) {
+            this(guestId, householdId, household, firstName, lastName, ageGroup, needsSeat, email, phone, tags,
+                    householdEmail, householdPhone, plusOneAllowance, notes, origin, guestPlusOneAllowance, broughtBy,
+                    Optional.empty(), Optional.empty(), Optional.empty());
         }
     }
 }
