@@ -23,6 +23,7 @@ function plan(seated: boolean, seatsTaken = seated ? 1 : 0): SeatingPlan {
   return {
     planId: 'p',
     defaultTableCapacity: 10,
+    maxTables: null,
     planVersion: 0,
     venueItems: [],
     tables: [
@@ -187,7 +188,7 @@ function twoTables(guests: SeatingGuest[], attention: readonly string[] = []): S
       })),
     };
   };
-  return { planId: 'p', defaultTableCapacity: 10, planVersion: 0, venueItems: [], tables: [table(T2, 'Table 2', 0), table(T4, 'Table 4', 200)], guests };
+  return { planId: 'p', defaultTableCapacity: 10, maxTables: null, planVersion: 0, venueItems: [], tables: [table(T2, 'Table 2', 0), table(T4, 'Table 4', 200)], guests };
 }
 
 function pollInterval(queryClient: QueryClient) {

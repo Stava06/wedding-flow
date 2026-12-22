@@ -87,7 +87,7 @@ describe('seating helpers', () => {
   });
 
   it('applies a placement optimistically: assign, move and unseat', () => {
-    const plan: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, planVersion: 0, venueItems: [], tables: [table('t1'), table('t2')], guests: [guest('a'), guest('i', { ageGroup: 'INFANT', needsSeat: false })] };
+    const plan: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, maxTables: null, planVersion: 0, venueItems: [], tables: [table('t1'), table('t2')], guests: [guest('a'), guest('i', { ageGroup: 'INFANT', needsSeat: false })] };
     const seated = applyPlacement(plan, 'a', 't1');
     expect(seated.tables[0]).toMatchObject({ seatsTaken: 1, assignments: [{ guestId: 'a', takesSeat: true }] });
     const moved = applyPlacement(seated, 'a', 't2');
@@ -102,7 +102,7 @@ describe('seating helpers', () => {
       { guestId: 'dana', tableId: 't1', tableNumber: 1, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null },
       { guestId: 'baby', tableId: 't1', tableNumber: 1, takesSeat: false, needsAttention: false, attentionReason: null, attentionSince: null },
     ] });
-    const plan: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, planVersion: 0, venueItems: [], tables: [t1, table('t2', { capacity: 10 })], guests: [
+    const plan: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, maxTables: null, planVersion: 0, venueItems: [], tables: [t1, table('t2', { capacity: 10 })], guests: [
       guest('dana', { tableId: 't1', tableNumber: 1 }),
       guest('baby', { ageGroup: 'INFANT', needsSeat: false, tableId: 't1', tableNumber: 1 }),
       guest('solo', { householdId: 'twins', ageGroup: 'INFANT', needsSeat: false }),

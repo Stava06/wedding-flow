@@ -21,6 +21,7 @@ function plan(): SeatingPlan {
   return {
     planId: 'p',
     defaultTableCapacity: 4,
+    maxTables: null,
     planVersion: 1,
     tables: [table('t1', 1, { seatsTaken: 1, assignments: [seat('a', 't1')] }), table('t2', 2, { seatsTaken: 2, assignments: [seat('b', 't2', true), seat('e', 't2')] })],
     guests: [
