@@ -8,16 +8,21 @@ import { DISPLAY_STATES } from '../../api/invitations';
 import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
 import { linkClass, rowButton, secondaryLink } from '../../components/buttons';
+import { badgeClass, cardClass } from '../../components/surfaces';
 import { useI18n } from '../../i18n/I18nProvider';
 import { formatLocalDate } from '../../i18n/format';
 import { ErrorPanel } from '../../shell/ErrorPanel';
 import { useAnnounce } from '../../shell/LiveRegions';
 import { Page } from '../../shell/Page';
 import { useCurrentWedding } from '../../shell/WeddingContext';
+import { AlertIcon, CalendarIcon, CheckIcon, CircleIcon, ClockIcon, CrossIcon, EnvelopeIcon } from '../../shell/icons';
+import { STATE_SWATCH } from '../invitations/invitationStates';
 
 const STILL_LOADING_MS = 10_000;
-const panel = 'flex flex-col gap-3 rounded-md border border-line-subtle bg-canvas p-4';
-const panelHeading = 'text-lg font-semibold';
+const panel = `${cardClass} flex flex-col gap-4 p-5`;
+const panelHeading = 'text-lg font-medium';
+/** Figures in the display face (D-117): calm, legible numbers with tabular digits. */
+const figure = 'font-display font-medium tracking-tight';
 
 /** Where each checklist step is done (UX.md §6.4); the invitations step opens the not-sent filter. */
 const STEP_PATHS: Record<ChecklistStep, string> = {
@@ -28,22 +33,15 @@ const STEP_PATHS: Record<ChecklistStep, string> = {
   tables: 'seating',
 };
 
-/** The display-state symbols of the invitation badge (InvitationActions), so colour is never alone (1.4.1). */
-const STATE_STYLE: Record<(typeof DISPLAY_STATES)[number], { symbol: string; bar: string }> = {
-  NOT_SENT: { symbol: '○', bar: 'bg-line-strong' },
-  SENDING: { symbol: '●', bar: 'bg-info-subtle' },
-  SENT: { symbol: '●', bar: 'bg-info-fg' },
-  OPENED: { symbol: '●', bar: 'bg-accent' },
-  RESPONDED: { symbol: '✓', bar: 'bg-success-fg' },
-  FAILED: { symbol: '⚠', bar: 'bg-warning-fg' },
-  REVOKED: { symbol: '⊘', bar: 'bg-fg-muted' },
-};
-
-/** A horizontal bar that fills from the inline start (ACCESSIBILITY_AND_I18N §3); the text next to it carries the number. */
-function Bar({ percent }: { percent: number }) {
+/**
+ * A progress bar that fills from the inline start (ACCESSIBILITY_AND_I18N §3); the text next to it
+ * carries the number, so the bar is decoration for assistive technology. The fill is a `scaleX`
+ * (styles/motion.css `wf-fill`): it grows in once when it mounts and glides when a poll changes it.
+ */
+function Bar({ percent, tone = 'bg-accent', size = 'h-2' }: { percent: number; tone?: string; size?: string }) {
   return (
-    <div aria-hidden="true" className="flex h-2 w-full overflow-hidden rounded-full bg-sunken">
-      <div className="h-full rounded-full bg-accent" style={{ width: `${String(percent)}%` }} />
+    <div aria-hidden="true" className={`flex ${size} w-full overflow-hidden rounded-full bg-sunken`}>
+      <div className={`wf-fill h-full w-full ${tone}`} style={{ transform: `scaleX(${String(percent / 100)})` }} />
     </div>
   );
 }
@@ -59,7 +57,7 @@ function Freshness({ generatedAt, onRefresh }: { generatedAt: string; onRefresh:
   const now = useNow();
   const seconds = secondsSince(generatedAt, now);
   return (
-    <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+    <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted" data-numeric="">
       <span>{seconds < 60 ? t('dashboard.updatedSeconds', { seconds }) : t('dashboard.updatedMinutes', { minutes: Math.floor(seconds / 60) })}</span>
       <span aria-hidden="true">·</span>
       <Button
@@ -91,12 +89,16 @@ function DashboardSkeleton() {
   return (
     <div aria-busy="true" className="flex flex-col gap-4">
       <p className="text-fg-muted">{slow ? t('dashboard.stillLoading') : t('dashboard.loading')}</p>
-      <div aria-hidden="true" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div aria-hidden="true" className="grid grid-cols-2 gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="wf-skeleton col-span-2 h-[7.5rem] rounded-lg lg:col-span-1 lg:row-span-2 lg:h-auto" />
         {[0, 1, 2, 3].map((key) => (
-          <div key={key} className="h-24 rounded-md bg-sunken" />
+          <div key={key} className="wf-skeleton h-[6.5rem] rounded-lg" />
         ))}
       </div>
-      <div aria-hidden="true" className="h-40 rounded-md bg-sunken" />
+      <div aria-hidden="true" className="grid gap-4 lg:grid-cols-2">
+        <div className="wf-skeleton h-[10rem] rounded-lg" />
+        <div className="wf-skeleton h-[10rem] rounded-lg" />
+      </div>
     </div>
   );
 }
@@ -130,12 +132,18 @@ function Checklist({ dashboard }: { dashboard: Dashboard }) {
           {t('dashboard.checklist.dismiss')}
         </Button>
       </div>
-      <ul className="flex flex-wrap gap-x-6 gap-y-2">
+      <Bar percent={percentOf(done, steps.length)} size="h-[6px]" />
+      <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {steps.map(({ step, done: stepDone }) => (
           <li key={step} className="flex items-center gap-2">
-            <span aria-hidden="true">{stepDone ? '✓' : '○'}</span>
+            <span
+              aria-hidden="true"
+              className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full ${stepDone ? 'bg-success-subtle text-success-fg' : 'border border-line text-fg-muted'}`}
+            >
+              {stepDone && <CheckIcon />}
+            </span>
             {stepDone ? (
-              <span>
+              <span className="text-fg-muted">
                 {t(`dashboard.checklist.${step}`)} <span className="sr-only">{t('dashboard.checklist.done')}</span>
               </span>
             ) : (
@@ -150,12 +158,17 @@ function Checklist({ dashboard }: { dashboard: Dashboard }) {
   );
 }
 
-function Card({ label, value, detail }: { label: string; value: string; detail?: ReactNode }) {
+/** A compact figure: an icon in its tone (never colour alone: the label names it), the label, the number. */
+function Stat({ label, value, icon, tone }: { label: string; value: string; icon: ReactNode; tone: string }) {
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-line-subtle bg-canvas p-4">
-      <dt className="text-sm text-fg-muted">{label}</dt>
-      <dd className="text-2xl font-semibold">{value}</dd>
-      {detail !== undefined && <dd className="text-sm text-fg-muted">{detail}</dd>}
+    <div className={`${cardClass} flex flex-col gap-2 p-4`}>
+      <dt className="flex items-center gap-2 text-sm font-medium text-fg-muted">
+        <span aria-hidden="true" className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full ${tone}`}>
+          {icon}
+        </span>
+        {label}
+      </dt>
+      <dd className={`${figure} text-3xl`}>{value}</dd>
     </div>
   );
 }
@@ -166,34 +179,44 @@ function deadlineText(t: ReturnType<typeof useI18n>['t'], days: number): string 
   return t('dashboard.deadline.passed', { days: -days });
 }
 
-/** Headline cards (DSH-1, DSH-3, D-44): with no guest the figures read "—", not "0 %" (UX.md §6.4). */
+/**
+ * Headline figures (DSH-1, DSH-3, D-44): the response rate leads, with its progress and the deadline;
+ * four compact figures follow. With no guest the figures read "—", not "0 %" (UX.md §6.4).
+ */
 function Headline({ dashboard }: { dashboard: Dashboard }) {
   const { t, locale } = useI18n();
   const { guests, households } = dashboard;
   const empty = guests.invited === 0;
   const number = (value: number) => (empty ? '—' : t('dashboard.number', { n: value }));
+  const days = dashboard.daysUntilDeadline;
   return (
-    <dl className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-      <Card label={t('dashboard.attending')} value={number(guests.attending)} />
-      <Card label={t('dashboard.declined')} value={number(guests.declined)} />
-      <Card label={t('dashboard.noAnswer')} value={number(guests.noAnswer)} />
-      <Card label={t('dashboard.invited')} value={number(guests.invited)} />
-      <Card
-        label={t('dashboard.responseRate')}
-        value={households.invited === 0 ? '—' : t('dashboard.rate', { rate: dashboard.responseRate })}
-        detail={
-          <>
-            {t('dashboard.householdsAnswered', { responded: households.responded, invited: households.invited })}
-            {dashboard.daysUntilDeadline !== null && dashboard.rsvpDeadline !== null && (
-              <>
-                <br />
-                {deadlineText(t, dashboard.daysUntilDeadline)}{' '}
-                <span>({formatLocalDate(locale, dashboard.rsvpDeadline)})</span>
-              </>
-            )}
-          </>
-        }
-      />
+    <dl className="grid grid-cols-2 gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
+      <div className={`${cardClass} col-span-2 flex flex-col gap-3 p-5 lg:col-span-1 lg:row-span-2`}>
+        <dt className="text-sm font-medium text-fg-muted">{t('dashboard.responseRate')}</dt>
+        <dd className={`${figure} text-[2.75rem] leading-none text-fg-accent`}>
+          {households.invited === 0 ? '—' : t('dashboard.rate', { rate: dashboard.responseRate })}
+        </dd>
+        <dd className="mt-auto flex flex-col gap-2">
+          <Bar percent={percentOf(households.responded, households.invited)} size="h-[10px]" />
+          <p className="text-sm text-fg-muted">{t('dashboard.householdsAnswered', { responded: households.responded, invited: households.invited })}</p>
+        </dd>
+        {days !== null && dashboard.rsvpDeadline !== null && (
+          <dd>
+            <span
+              className={`inline-flex items-center gap-2 rounded-md px-2 py-1 text-sm ${days < 0 ? 'bg-warning-subtle text-warning-fg' : days <= 7 ? 'bg-selected text-fg-accent' : 'bg-surface text-fg-muted'}`}
+            >
+              <CalendarIcon />
+              <span>
+                {deadlineText(t, days)} <span>({formatLocalDate(locale, dashboard.rsvpDeadline)})</span>
+              </span>
+            </span>
+          </dd>
+        )}
+      </div>
+      <Stat label={t('dashboard.attending')} value={number(guests.attending)} icon={<CheckIcon />} tone="bg-success-subtle text-success-fg" />
+      <Stat label={t('dashboard.declined')} value={number(guests.declined)} icon={<CrossIcon />} tone="bg-surface text-fg-muted" />
+      <Stat label={t('dashboard.noAnswer')} value={number(guests.noAnswer)} icon={<ClockIcon />} tone="bg-warning-subtle text-warning-fg" />
+      <Stat label={t('dashboard.invited')} value={number(guests.invited)} icon={<EnvelopeIcon />} tone="bg-selected text-fg-accent" />
     </dl>
   );
 }
@@ -206,7 +229,7 @@ function Headcount({ dashboard }: { dashboard: Dashboard }) {
       <h2 id="headcount-heading" className={panelHeading}>
         {t('dashboard.headcount')}
       </h2>
-      <dl className="flex flex-wrap gap-x-6 gap-y-1">
+      <dl className="grid grid-cols-3 gap-3">
         {(
           [
             ['dashboard.adults', adult],
@@ -214,9 +237,9 @@ function Headcount({ dashboard }: { dashboard: Dashboard }) {
             ['dashboard.infants', infant],
           ] as const
         ).map(([key, value]) => (
-          <div key={key} className="flex gap-2">
-            <dt>{t(key)}</dt>
-            <dd className="font-semibold">{t('dashboard.number', { n: value })}</dd>
+          <div key={key} className="flex flex-col gap-1 rounded-md bg-surface px-3 py-2">
+            <dt className="text-sm text-fg-muted">{t(key)}</dt>
+            <dd className={`${figure} text-2xl`}>{t('dashboard.number', { n: value })}</dd>
           </div>
         ))}
       </dl>
@@ -244,20 +267,24 @@ function Meals({ dashboard }: { dashboard: Dashboard }) {
           )}
         </p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul className="flex flex-col gap-3">
           {dashboard.meals.map((meal) => (
-            <li key={meal.mealOptionId} className="flex flex-col gap-1">
+            <li key={meal.mealOptionId} className="flex flex-col gap-[6px]">
               <span className="flex justify-between gap-2">
-                <span dir="auto">{meal.retired ? t('dashboard.meals.retired', { name: meal.name }) : meal.name}</span>
-                <span className="font-semibold">{t('dashboard.number', { n: meal.count })}</span>
+                <span dir="auto" className={meal.retired ? 'text-fg-muted' : undefined}>
+                  {meal.retired ? t('dashboard.meals.retired', { name: meal.name }) : meal.name}
+                </span>
+                <span className="font-medium" data-numeric="">
+                  {t('dashboard.number', { n: meal.count })}
+                </span>
               </span>
-              <Bar percent={percentOf(meal.count, max)} />
+              <Bar percent={percentOf(meal.count, max)} tone={meal.retired ? 'bg-line-strong' : 'bg-accent'} />
             </li>
           ))}
         </ul>
       )}
       {dashboard.attendingWithoutMeal > 0 && (
-        <Link to={weddingPath(wedding.id, 'guests?rsvpStatus=ATTENDING')} className={linkClass}>
+        <Link to={weddingPath(wedding.id, 'guests?rsvpStatus=ATTENDING')} className={`${linkClass} mt-auto self-start`}>
           {t('dashboard.meals.without', { count: dashboard.attendingWithoutMeal })}
         </Link>
       )}
@@ -272,6 +299,7 @@ function Invitations({ dashboard }: { dashboard: Dashboard }) {
   const enumLabel = useEnumLabel();
   const counts = dashboard.invitations;
   const total = DISPLAY_STATES.reduce((sum, state) => sum + counts[state], 0);
+  const shown = DISPLAY_STATES.filter((state) => counts[state] > 0);
   return (
     <section aria-labelledby="invitations-heading" className={panel}>
       <h2 id="invitations-heading" className={panelHeading}>
@@ -281,17 +309,25 @@ function Invitations({ dashboard }: { dashboard: Dashboard }) {
         <p className="text-fg-muted">{t('dashboard.invitations.none')}</p>
       ) : (
         <>
-          <div aria-hidden="true" className="flex h-3 w-full overflow-hidden rounded-full bg-sunken">
-            {DISPLAY_STATES.filter((state) => counts[state] > 0).map((state) => (
-              <div key={state} className={`h-full ${STATE_STYLE[state].bar}`} style={{ width: `${String(percentOf(counts[state], total))}%` }} />
-            ))}
+          <div aria-hidden="true" className="h-3 w-full overflow-hidden rounded-full bg-sunken">
+            <div className="wf-fill flex h-full w-full gap-[2px]">
+              {shown.map((state) => (
+                <div key={state} className={`h-full ${STATE_SWATCH[state]}`} style={{ width: `${String(percentOf(counts[state], total))}%` }} />
+              ))}
+            </div>
           </div>
-          <ul className="flex flex-wrap gap-x-4 gap-y-1">
-            {DISPLAY_STATES.filter((state) => counts[state] > 0).map((state) => (
+          {/* The legend: a swatch that matches the bar, then the state's name and count (the text carries the meaning). */}
+          <ul className="flex flex-wrap gap-x-1 gap-y-1">
+            {shown.map((state) => (
               <li key={state}>
-                <Link to={weddingPath(wedding.id, `invitations?state=${state}`)} className={linkClass}>
-                  <span aria-hidden="true">{STATE_STYLE[state].symbol} </span>
-                  {t('dashboard.invitations.item', { state: enumLabel('invitationState', state), count: counts[state] })}
+                <Link
+                  to={weddingPath(wedding.id, `invitations?state=${state}`)}
+                  className="wf-press inline-flex min-h-target-min items-center gap-2 rounded-full px-[10px] py-1 text-sm text-fg hover:bg-surface"
+                >
+                  <span aria-hidden="true" className={`size-[10px] shrink-0 rounded-full ${STATE_SWATCH[state]}`} />
+                  <span className="underline decoration-line-strong underline-offset-[0.2em]">
+                    {t('dashboard.invitations.item', { state: enumLabel('invitationState', state), count: counts[state] })}
+                  </span>
                 </Link>
               </li>
             ))}
@@ -316,19 +352,19 @@ function Seating({ dashboard }: { dashboard: Dashboard }) {
       {totalCapacity === 0 ? (
         <p className="text-fg-muted">{t('dashboard.seating.noTables')}</p>
       ) : (
-        <>
+        <div className="flex flex-col gap-2">
           <p>{t('dashboard.seating.seated', { seated: attendingSeated, attending })}</p>
-          <Bar percent={percentOf(attendingSeated, attending)} />
-          <p>{t('dashboard.seating.seats', { taken: seatsTaken, capacity: totalCapacity })}</p>
-        </>
+          <Bar percent={percentOf(attendingSeated, attending)} tone="bg-success-fg" size="h-[10px]" />
+          <p className="text-sm text-fg-muted">{t('dashboard.seating.seats', { taken: seatsTaken, capacity: totalCapacity })}</p>
+        </div>
       )}
       {needsAttention > 0 && (
-        <p className="flex items-center gap-2 text-warning-fg">
-          <span aria-hidden="true">⚠</span>
+        <p className={`${badgeClass.warning} self-start py-[2px]`}>
+          <AlertIcon />
           {t('dashboard.seating.attention', { count: needsAttention })}
         </p>
       )}
-      <Link to={weddingPath(wedding.id, 'seating')} className={linkClass}>
+      <Link to={weddingPath(wedding.id, 'seating')} className={`${linkClass} mt-auto self-start`}>
         {t('dashboard.seating.open')}
       </Link>
     </section>
@@ -341,8 +377,11 @@ function EmptyGuests() {
   const { wedding, permissions } = useCurrentWedding();
   if (!permissions.canEdit) return <p className="text-fg-muted">{t('guests.emptyReadOnly')}</p>;
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p>{t('guests.empty')}</p>
+    <div className={`${cardClass} flex flex-wrap items-center gap-3 p-5`}>
+      <span aria-hidden="true" className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-selected text-fg-accent">
+        <CircleIcon />
+      </span>
+      <p className="me-auto">{t('guests.empty')}</p>
       <Link to={weddingPath(wedding.id, 'guests/new')} className={secondaryLink}>
         {t('dashboard.addGuest')}
       </Link>
@@ -360,6 +399,9 @@ function EmptyGuests() {
  * The couple-portal dashboard (`/weddings/:wid`, UX.md §6.4, DSH-1…4): `getDashboard` polled every
  * 15 s while the tab is visible, with the five screen states of UX.md §4. A failed poll keeps the
  * last figures on screen and says they may be out of date (stale), with a retry.
+ *
+ * Hierarchy (D-117): the freshness line sits in the page header; the response rate leads the
+ * figures; the panels follow. The page rises in once (Page), and the bars fill once as they mount.
  */
 export function DashboardPage() {
   const { t, locale } = useI18n();
@@ -368,10 +410,9 @@ export function DashboardPage() {
   const dashboard = query.data;
 
   return (
-    <Page titleKey="dashboard.title">
-      {dashboard !== undefined && <Freshness generatedAt={dashboard.generatedAt} onRefresh={() => query.refetch()} />}
+    <Page titleKey="dashboard.title" actions={dashboard === undefined ? undefined : <Freshness generatedAt={dashboard.generatedAt} onRefresh={() => query.refetch()} />}>
       {wedding.status === 'COMPLETED' && (
-        <p className="rounded-md border border-info-fg bg-info-subtle p-3 text-info-fg">
+        <p className="rounded-md bg-info-subtle px-4 py-3 text-info-fg">
           {t('dashboard.archivesOn', { date: formatLocalDate(locale, addDays(wedding.eventDate, 30)) })}
         </p>
       )}
@@ -384,8 +425,9 @@ export function DashboardPage() {
       ) : (
         <>
           {query.isError && (
-            <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-warning-fg bg-warning-subtle p-3 text-warning-fg">
-              <p>{t('dashboard.stale')}</p>
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-warning-subtle px-4 py-3 text-warning-fg">
+              <AlertIcon />
+              <p className="me-auto">{t('dashboard.stale')}</p>
               <Button onPress={() => void query.refetch()} className={rowButton}>
                 {t('error.tryAgain')}
               </Button>
@@ -395,14 +437,13 @@ export function DashboardPage() {
           {dashboard.guests.invited === 0 && <EmptyGuests />}
           <Headline dashboard={dashboard} />
           <div className="grid gap-4 lg:grid-cols-2">
-            <Headcount dashboard={dashboard} />
-            <Meals dashboard={dashboard} />
-            <Invitations dashboard={dashboard} />
             <Seating dashboard={dashboard} />
+            <Invitations dashboard={dashboard} />
+            <Meals dashboard={dashboard} />
+            <Headcount dashboard={dashboard} />
           </div>
         </>
       )}
     </Page>
   );
 }
-
