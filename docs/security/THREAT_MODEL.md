@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **ACCEPTED** (Phase 4, combined Phase 3+4 gate approved 2026-12-16; with [API.md](../api/API.md) and [PROBLEM_TYPES](../api/PROBLEM_TYPES.md)) |
-| Last updated | 2026-12-22 (add from contacts, D-119: TM-I17, §5, §8.2); 2026-12-21 (AI seating suggestion, D-101…D-104: A11, TB5, TM-T11, TM-I16, TM-D6, §5, §8; the local Ollama provider, D-113: TM-I16, §8) |
+| Last updated | 2026-12-22 (mitigation status after the PR #114 audit, §4 "Mitigation status"; the D-106 personal-link row renumbered from a duplicate TM-I16 to TM-I18); 2026-12-22 (add from contacts, D-119: TM-I17, §5, §8.2); 2026-12-21 (AI seating suggestion, D-101…D-104: A11, TB5, TM-T11, TM-I16, TM-D6, §5, §8; the local Ollama provider, D-113: TM-I16, §8) |
 | Scope | The MVP of [PRD §7](../product/PRD.md#7-mvp-scope) on the hosted-demo topology ([ADR-006](../adr/ADR-006-hosted-demo-topology.md)). Phase 11 mobile Bearer path is out of scope (not registered, HLD §7.5) |
 | Method | STRIDE per trust boundary; every mitigation traces to a decision (D-xx), an ADR/design section, and a test. Test ids: `T1…T14` = [TENANCY §7](../database/TENANCY_AND_SECURITY.md#7-tests-that-prove-isolation); `CONC §n` = the tests of that [CONCURRENCY](../database/CONCURRENCY.md) section; `S1…S12` = [LLD §12](../architecture/LLD.md#12-phase-6-spike-items) spikes; `AT-nn` = API security tests defined in §7 below |
 
@@ -134,8 +134,8 @@ flowchart LR
 | TM-I15 | A `VIEWER` reads guests' dietary notes (health or religion, §8.2) | Withheld on the server by role: notes not even selected for a `VIEWER`; `dietaryNotes: null` + `dietaryNotesRedacted: true` on every answer, so existence isn't revealed; `dietaryNotes` entries filtered out of the RSVP history in SQL (`jsonb_path_query_array`, never selected); a notes-only edit shows a `VIEWER` an empty diff, indistinguishable from a no-op save because every `PUT` records a submission (CONC §5 step 7); export `EDITOR`+ | D-57, D-67, D-42, API.md §B10; AT-18 |
 | TM-I16 | Guest personal data sent to the AI provider (Anthropic as a sub-processor, §8.1) | Data minimization (D-102): per-request aliases (G1, H1, T1…, never real UUIDs), household groupings, tag names, age groups, takes-a-seat, table numbers/capacities/shapes/positions (with D-115: whether a table may be removed, the tag alias it was created from, and the numbers and positions of the tables it may add, N1…), venue items, rules, pins and the couple's instructions only; with D-116 the side, relation and closeness codes, the couple's relation type names (as `R1…` with the name as written) and links as pairs of guest aliases; never a table name the couple typed or a link label. Never names, emails, phones, notes, dietary notes, meal choices or RSVP data. The instructions box tells couples not to enter personal details. The request's `toString` is redacted; logs carry the suggestion id, token counts and outcome only. The local provider (D-113, `provider: ollama`, development only) sends the same aliased request to an Ollama server on the developer's own machine: nothing leaves the machine as long as `ollama.base-url` points at it, and no third party is a sub-processor | D-102, D-113, SEAT-19; `SuggestionPromptTest`, `SeatingSuggestionIT` (the prompt holds no name, email, note or id), `OllamaSeatingAdvisorTest` (the Ollama body is that prompt and nothing more) |
 
-| TM-I16 | D-106: a personal RSVP link, forwarded or leaked, exposes the family; or the holder reads relatives' answers | A personal page shows only its person and the plus-ones they brought: no other member's name or answer (PQ-106: "Only themselves (Recommended)"); same token handling as the household link (256-bit, hashed + sealed, fragment only, never logged, generic 404 for every invalid cause, P1–P4 per link); revoke/regenerate per person; the switch off kills every personal link of the household at once; links die with INV-7, the guest's erasure or deletion, a move to a household without the switch, and retention. The confirmation email goes only to the person's own address. Residual: a holder can still add plus-ones within their own allowance, as the household link can | RSVP-2, INV-10…13, API.md §B7, CONCURRENCY §5a; `PersonalLinkIT` |
 | TM-I17 | D-119, "Add from contacts": the browser reads the user's phone contacts or a `.vcf` file, so a whole address book could reach the server, the logs or storage | The Contact Picker returns only the contacts the user picks, with only name, email and phone (`properties`); a `.vcf` file is parsed in the browser (no upload). Everything stays in page memory until the user presses "Add N guests": the duplicate check runs in the browser against the guest list the user can already read, never by sending contacts to the server. Only the checked rows' first name, last name, one email and one phone (plus the couple's preset) are sent, to `bulkCreateSoloGuests`; nothing is written to `localStorage`/`sessionStorage`, and the list is dropped when the page closes. The idempotency row stores ids only; no contact data in logs (the request body is never logged) | GST-13…15, API.md §B4; `SoloGuestBatchIT` (stored body has no name, email or phone), `contacts.test.tsx` |
+| TM-I18 | D-106: a personal RSVP link, forwarded or leaked, exposes the family; or the holder reads relatives' answers | A personal page shows only its person and the plus-ones they brought: no other member's name or answer (PQ-106: "Only themselves (Recommended)"); same token handling as the household link (256-bit, hashed + sealed, fragment only, never logged, generic 404 for every invalid cause, P1–P4 per link); revoke/regenerate per person; the switch off kills every personal link of the household at once; links die with INV-7, the guest's erasure or deletion, a move to a household without the switch, and retention. The confirmation email goes only to the person's own address. Residual: a holder can still add plus-ones within their own allowance, as the household link can | RSVP-2, INV-10…13, API.md §B7, CONCURRENCY §5a; `PersonalLinkIT` |
 
 ### Denial of service
 | ID | Threat | Mitigation | Trace |
@@ -166,6 +166,35 @@ flowchart LR
 | TM-A3 | A compromised owner session deletes the wedding | Typed confirmation; CSRF; audit survives (D-20); restore from backup (D-31) | WED-6, D-28 |
 | TM-A4 | Account deletion triggered by mistake or stale view | Typed `DELETE` + `previewHash` must match the recomputed preview | PRV-4, LLD §6.8 |
 | TM-A5 | The platform used as a spam/phishing relay (invitations to arbitrary addresses, links in `invitationMessage`, co-owner invite floods) | W1/W2 + provider daily quota; fixed template (INV-8), message as plain text, not linkified; no-reply sender with `Reply-To` the couple (A-09); SPF/DKIM/DMARC at deployment | INV-8, A-09, ADR-006, API.md §A8 |
+
+### Mitigation status (audit of 2026-12-22)
+From the hardening audit of PR #114, updated with PRs #113 (logs), #120 (TM-I17) and the review-notes cleanup. **Done** = built and covered by the tests in the threat's Trace column (and named here when the audit added them); **gap** = not built yet; **accepted** = a residual risk of §9.
+
+| ID | Status | Notes |
+|---|---|---|
+| TM-S1 | done; gap | Cookie flags, rotation, 24 h idle / 7 d absolute, back-channel logout (`BffLoginFlowIT`); CSRF cookie SameSite fixed in #114. **Gap:** "account deletion deletes all sessions" waits for `deleteAccount` (PRV-4, not built) |
+| TM-S2 | done (config); gap (test) | `google-idp.json.example` never auto-links. **Gap:** the AT-17 realm test against Keycloak |
+| TM-S3 | done; gap (test) | Realm brute-force detection and D-43 policy; L1/L2 (`RateLimitsIT`). **Gap:** AT-17 |
+| TM-S4…S7 | done | `TokenCodecTest`, `RsvpEndpointIT`, `PersonalLinkIT`, `MemberInviteEndpointIT`, `ForwardedHeadersIT`, `BffLoginFlowIT` |
+| TM-T1 | done | `csrf.spa()`, `__Host-XSRF-TOKEN`, SameSite (#114); `MeEndpointIT` (AT-01) |
+| TM-T2 | done | `EndpointAuthorizationIT` (#114): every wedding-scoped mapping → 404 for a non-member; `RowLevelSecurityIT` |
+| TM-T3…T8, T10, T11 | done | As traced |
+| TM-T9 | done | 1 MB / 2,000 rows, strict UTF-8, formula escaping; multipart capped at 1 MB + 64 KB in `application.yml` too (chunked bodies included), besides Caddy's 2 MB and the declared-length check |
+| TM-R1…R3 | done | As traced |
+| TM-I1 | done | `EndpointAuthorizationIT` (#114) |
+| TM-I2…I4, I6…I9, I11…I15 | done | As traced; TM-I7 test extended in #114 |
+| TM-I5 | done | `ProblemDetailsAdvice`; `ErrorResponseLeakIT` (#114). Requests the firewall rejects before Spring MVC now get a catalog Problem from `ProblemErrorController` (`no-store`, nosniff). Tomcat's own connector rejections (a malformed request line or header) keep Tomcat's minimal error page, which names nothing |
+| TM-I10 | done | Ids-only events (ArchUnit R10), ECS JSON logs with ids only and the logging guards (#113); records that hold personal data print no name, contact or note in `toString` (`PersonalDataToStringTest`) |
+| TM-I16 | done | `SuggestionPromptTest`, `SeatingSuggestionIT`, `AiPromptDataMinimizationTest` (#114) |
+| TM-I17 | done | `SoloGuestBatchIT`, `contacts.test.tsx` (#120) |
+| TM-I18 | done | `PersonalLinkIT` |
+| TM-D1, D2, D4…D6 | done | As traced; TM-D1 has no edge limit (D-41, accepted) |
+| TM-D3 | done | BFF JSON body cap 256 KB (`RequestBodyLimitFilter`, #114) |
+| TM-E1 | done | `EndpointAuthorizationIT` (#114): every §5 "VIEWER 403" operation → 403 `ROLE`, nothing written |
+| TM-E2…E5, E7 | done | As traced |
+| TM-E6 | accepted | Serialized session attributes (TEN §5), Phase 10 residual |
+| TM-A1…A4 | done | As traced |
+| TM-A5 | done in the app; gap at deploy | W1/W2 and a plain-text message; SPF, DKIM and DMARC at deployment |
 
 ## 5. Authorization matrix
 
