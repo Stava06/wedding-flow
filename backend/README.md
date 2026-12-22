@@ -64,10 +64,11 @@ any path it can't classify runs everything, and pushes to `main` always run ever
 
 | Job | What it checks |
 |---|---|
-| Workflow and script lint | actionlint (checksum-verified release binary) on every workflow, with shellcheck on each workflow `run:` script (not the composite action in `.github/actions/`); shellcheck on `.github/scripts/*.sh` |
+| Workflow and script lint | actionlint (checksum-verified release binary) on every workflow, with shellcheck on each workflow `run:` script (not the composite action in `.github/actions/`); shellcheck on `.github/scripts/*.sh` and `infra/backup/*.sh` |
 | Backend build and tests | Temurin 25, `./mvnw -B verify` on `ubuntu-latest` with the runner's Docker for Testcontainers. `TESTCONTAINERS_REUSE_ENABLE=false` (no reuse in CI, MIGRATIONS §5.2). Then the OpenAPI drift check: `contracts/openapi.yaml` must equal the springdoc output that `OpenApiContractIT` wrote to `target/openapi/openapi.yaml` (D-12; the IT fails on drift, the step prints the diff). Surefire, Failsafe and OpenAPI outputs are uploaded as the `backend-test-reports` artifact when the job fails |
 | Migration conventions and immutability | `.github/scripts/check-migrations.sh`. Always: every file is `db/migration/<module>/V<n>__<module>_<what>.sql`, `<module>` is one of `spring.flyway.schemas`, versions are unique, no `R__`/`U__` scripts. On PRs also: a migration that exists at the merge base with `main` may not be modified, renamed or deleted; only added files pass (MIGRATIONS §1 rule 2) |
 | Compose file is valid | `docker compose config -q` with `.env.example` copied to `.env` |
+| Stack images build | Builds the `app` and `web` images of the full stack (never pushed), validates the Caddyfile, then runs the backup and restore drill `infra/backup/drill.sh` with the new app image: a throwaway Compose project is migrated, seeded, backed up and restored into a new database that must match the backup exactly ([OPERATIONS §2.4](../docs/database/OPERATIONS.md#24-backups-and-restore-runbook-as-built-phase-10-part-1)) |
 
 Run the migration check locally before pushing (any bash, including macOS's 3.2):
 
