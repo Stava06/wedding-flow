@@ -570,6 +570,12 @@ function InvitationRows({
           {select(person, t('invitations.selectPerson', { name: person.householdName }))}
           <th scope="row" className={`py-3 pe-4 ps-8 text-start font-regular ${stickyName(canSend)}`}>
             <span aria-hidden="true" className="me-1 text-fg-muted rtl:-scale-x-100 inline-block">↳</span>
+            {/* Says what the row is, so an adult named like the household doesn't read as a duplicate;
+                hidden from assistive tech, whose name for the row ends with `invitations.personalOf`. */}
+            <span aria-hidden="true" className="text-sm text-fg-muted">
+              {t('invitations.personalLink')}
+              <span className="mx-1">·</span>
+            </span>
             <span dir="auto">{person.householdName}</span>
             <span className="sr-only">{t('invitations.personalOf', { household: invitation.householdName })}</span>
           </th>
@@ -583,7 +589,9 @@ function InvitationRows({
             />
           </td>
           <td className={cell}>{person.hasContactEmail ? t('form.yes') : t('invitations.noEmail')}</td>
-          <td className={`${cell} text-sm text-fg-muted`}>{t('invitations.personalLink')}</td>
+          <td className={cell}>
+            {person.displayState === 'RESPONDED' && (person.attendingCount > 0 ? t('rsvpStatus.ATTENDING') : t('rsvpStatus.DECLINED'))}
+          </td>
           <td className={cell}>{instantDate(person.lastSentAt)}</td>
           <td className={cell}>{instantDate(person.lastRespondedAt)}</td>
           {permissions.canManageInvitations && (
