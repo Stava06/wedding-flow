@@ -86,6 +86,23 @@ public final class SeatingProblems {
                         SeatingTable.CAPACITY_MAX));
     }
 
+    /**
+     * D-118: the hall's table limit ({@code maxTables}) would be exceeded by {@code requested} new
+     * tables; nothing is created.
+     */
+    static DomainProblem hallTableLimitReached(int maxTables, int tables, int requested) {
+        return new DomainProblem(ProblemType.HALL_TABLE_LIMIT_REACHED,
+                "The hall holds at most " + maxTables + " tables. Raise the hall's table limit in the venue setup.",
+                Map.of("maxTables", maxTables, "tables", tables, "requested", requested));
+    }
+
+    /** D-118: the hall's table limit can't be set below the plan's current table count. */
+    static DomainProblem hallTableLimitBelowTables(int maxTables, int tables) {
+        return new DomainProblem(ProblemType.HALL_TABLE_LIMIT_BELOW_TABLES,
+                "The plan has " + tables + " tables, more than this limit. Remove empty tables first.",
+                Map.of("maxTables", maxTables, "tables", tables));
+    }
+
     /** SEAT-11, SEAT-16: the plan's caps on tables (150) and venue items (30). */
     static DomainProblem limitReached(String what, int max) {
         return FieldErrors.single("", FieldErrorCode.LIMIT_REACHED,

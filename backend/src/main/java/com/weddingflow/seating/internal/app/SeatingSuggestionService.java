@@ -353,7 +353,7 @@ public class SeatingSuggestionService {
         fixedGuests.removeAll(details.keySet());
         Map<GuestId, SeatingGuest> all = new LinkedHashMap<>(details);
         all.putAll(guests.seatingGuests(wedding, fixedGuests));
-        List<SeatingModel.Table> slots = slotsFor(draft, tables);
+        List<SeatingModel.Table> slots = slotsFor(draft, tables, TableService.tableLimit(plan));  // D-118 under L5a
         SeatingModel model = SuggestionModels.build(tables, sql.venueItems(wedding.value()), all, movable, fixed,
                 suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots);
         Map<UUID, Integer> capacities = new LinkedHashMap<>();
@@ -408,18 +408,23 @@ public class SeatingSuggestionService {
                         "skipped", outcome.unplaced().size(), "unseated", unseated,
                         "tablesAdded", added.size(), "tablesRemoved", removedTables.size(),
                         "capacitiesRaised", raised.size()))));
-        return new ApplyResult(id, outcome.placed().size(), unseated, outcome.unplaced(), changed, added,
+        int tablesAfter = tables.size() - removedTables.size() + added.size();
+        List<SeatingChecker.Unplaced> skipped = outcome.unplaced().stream()
+                .map(u -> new SeatingChecker.Unplaced(u.guest(), u.reason().inHall(plan.maxTables(), tablesAfter)))
+                .toList();
+        return new ApplyResult(id, outcome.placed().size(), unseated, skipped, changed, added,
                 removedTables, raised);
     }
 
     /**
      * D-115: the draft's added tables as the slots apply may open, under L5a: each keeps its number
      * unless a table took it meanwhile (then the smallest free one), and no more of them than the
-     * venue's table limit leaves room for now ({@link TableService#MAX_TABLES}); the rest are left
-     * out, so their guests are skipped ({@code TABLE_GONE}).
+     * venue's table limit leaves room for now ({@code limit}: the hall's limit, D-118, else
+     * {@link TableService#MAX_TABLES}); the rest are left out, so their guests are skipped
+     * ({@code TABLE_GONE}).
      */
-    private static List<SeatingModel.Table> slotsFor(SuggestionDraft draft, List<TableRow> tables) {
-        int room = Math.max(0, TableService.MAX_TABLES - tables.size());
+    private static List<SeatingModel.Table> slotsFor(SuggestionDraft draft, List<TableRow> tables, int limit) {
+        int room = Math.max(0, limit - tables.size());
         Set<Integer> used = new HashSet<>(tables.stream().map(TableRow::number).toList());
         List<SeatingModel.Table> out = new ArrayList<>();
         for (SuggestionDraft.AddedTable t : draft.addedTables()) {

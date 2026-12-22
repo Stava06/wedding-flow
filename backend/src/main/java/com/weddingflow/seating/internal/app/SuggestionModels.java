@@ -80,12 +80,12 @@ final class SuggestionModels {
 
     /**
      * D-115: up to {@code count} tables a suggestion may add, under the venue's table limit
-     * ({@link TableService#MAX_TABLES}): fresh ids (the real table keeps it at apply), the smallest
+     * {@code limit} ({@link TableService#tableLimit}: the hall's, D-118, else the plan cap): fresh ids (the real table keeps it at apply), the smallest
      * free numbers (D-98), the plan's default size, round, and free cells of the floor map that
      * miss every table and venue item ({@link FloorSpots}).
      */
-    static List<Table> slots(List<TableRow> tables, List<VenueItemRow> items, int count, int capacity) {
-        int room = Math.max(0, Math.min(count, TableService.MAX_TABLES - tables.size()));
+    static List<Table> slots(List<TableRow> tables, List<VenueItemRow> items, int count, int capacity, int limit) {
+        int room = Math.max(0, Math.min(count, limit - tables.size()));
         if (room == 0) {
             return List.of();
         }

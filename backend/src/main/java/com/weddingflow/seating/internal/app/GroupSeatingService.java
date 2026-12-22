@@ -162,9 +162,7 @@ public class GroupSeatingService {
             throw SeatingProblems.householdTooLarge(e.household().id(), e.household().seats());
         }
         List<Integer> used = sql.tableNumbers(wedding.value());
-        if (used.size() + bins.size() > TableService.MAX_TABLES) {
-            throw SeatingProblems.limitReached("tables", TableService.MAX_TABLES);
-        }
+        TableService.requireTableRoom(plan, used.size(), bins.size());       // D-118, SEAT-11
         List<Integer> numbers = TableNumbers.free(used, bins.size());
         Map<GuestId, Boolean> takesSeat = new LinkedHashMap<>();
         eligible.forEach(r -> takesSeat.put(r.guest(), r.needsSeat()));

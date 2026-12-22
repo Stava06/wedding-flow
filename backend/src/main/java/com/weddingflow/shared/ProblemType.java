@@ -39,6 +39,8 @@ public enum ProblemType {
     TABLE_NOT_EMPTY("table-not-empty", 409, "Table has guests"),
     NO_GUESTS_TO_SEAT("no-guests-to-seat", 409, "No guests to seat"),
     HOUSEHOLD_TOO_LARGE("household-too-large", 409, "Household is larger than any table"),
+    HALL_TABLE_LIMIT_REACHED("hall-table-limit-reached", 409, "The hall holds no more tables"),
+    HALL_TABLE_LIMIT_BELOW_TABLES("hall-table-limit-below-tables", 409, "The plan has more tables than this limit"),
     SEATING_RULE_EXISTS("seating-rule-exists", 409, "A rule for these guests already exists"),
     AI_SUGGESTIONS_UNAVAILABLE("ai-suggestions-unavailable", 409, "AI seating suggestions are off"),
     SUGGESTION_IN_PROGRESS("suggestion-in-progress", 409, "A seating suggestion is already running"),
