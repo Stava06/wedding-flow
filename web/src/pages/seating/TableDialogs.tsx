@@ -3,7 +3,7 @@ import { Button } from 'react-aria-components';
 import { createTable, deleteTable, updateTable } from '../../api/generated/endpoints/seating/seating';
 import type { SeatingTable } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
-import { fieldErrorMessage, mapFieldErrors } from '../../api/problemMessages';
+import { actionErrorMessage, fieldErrorMessage, mapFieldErrors } from '../../api/problemMessages';
 import { CAPACITY_MAX, CAPACITY_MIN, nextGridSpot, NUMBER_MAX, NUMBER_MIN, TABLE_NAME_MAX, TABLE_SHAPES, TABLES_MAX } from '../../api/seating';
 import { rowButton } from '../../components/buttons';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -172,6 +172,9 @@ export function TableFormDialog({
         }
         resetFrom(fresh);
         setFormError(t('seating.table.stale', { table: labels.label(fresh) }));
+      } else if (error.code === 'HALL_TABLE_LIMIT_REACHED') {
+        const message = actionErrorMessage(error);       // D-118: the hall holds no more tables
+        setFormError(t(message.key, message.values));
       } else if (error.status === 400) {
         const mapped = mapFieldErrors(error, ['name', 'number', 'capacity', 'shape'] as const);
         if (mapped.other.some((item) => item.code === 'LIMIT_REACHED')) setFormError(t('seating.table.limit', { max: TABLES_MAX }));

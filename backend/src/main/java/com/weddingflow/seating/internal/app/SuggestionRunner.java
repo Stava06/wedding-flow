@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -151,7 +152,8 @@ public class SuggestionRunner implements DisposableBean {
         }
     }
 
-    private record Prepared(SeatingModel model, SuggestionPrompt prompt, String failure) {
+    /** {@code maxTables}: the hall's table limit when one is set (D-118), for {@code HALL_FULL}. */
+    private record Prepared(SeatingModel model, SuggestionPrompt prompt, String failure, Integer maxTables) {
     }
 
     private void generate(WeddingId wedding, UUID suggestion) {
@@ -174,7 +176,7 @@ public class SuggestionRunner implements DisposableBean {
         SuggestionPrompt.Mapped mapped = prepared.prompt().map(reply);
         SeatingChecker.Outcome outcome = FamilyTables.arrange(prepared.model(),                       // D-116 (b)
                 SeatingChecker.repair(prepared.model(), mapped.proposal()));
-        SuggestionDraft draft = draft(mapped, outcome);
+        SuggestionDraft draft = draft(mapped, outcome, prepared.maxTables(), prepared.model().tables().size());
         String result = json.writeValueAsString(draft);
         Integer updated = inWedding(wedding, () -> suggestions.markReady(wedding.value(), suggestion, result,
                 mapped.summary().isBlank() ? null : mapped.summary(), tokens(reply.usage().inputTokens()),
@@ -195,7 +197,7 @@ public class SuggestionRunner implements DisposableBean {
         }
         Instant now = clock.instant();
         if (row.createdAt().isBefore(startCutoff(now))) {
-            return new Prepared(null, null, "TIMED_OUT");                 // waited too long for a permit
+            return new Prepared(null, null, "TIMED_OUT", null);              // waited too long for a permit
         }
         List<TableRow> tables = sql.tables(wedding.value());
         List<AssignmentRow> seats = sql.assignments(wedding.value());
@@ -228,13 +230,19 @@ public class SuggestionRunner implements DisposableBean {
         }
         seats.stream().filter(s -> !movable.containsKey(s.guestId())).forEach(fixed::add);
         if (movable.isEmpty()) {
-            return new Prepared(null, null, "NOTHING_TO_SEAT");
+            return new Prepared(null, null, "NOTHING_TO_SEAT", null);
         }
         List<SeatingSql.VenueItemRow> items = sql.venueItems(wedding.value());
-        List<SeatingModel.Table> slots = SuggestionModels.slots(tables, items, slotCount(movable, details,
-                defaultCapacity(wedding)), defaultCapacity(wedding));
+        Optional<SeatingSql.PlanRow> plan = sql.plan(wedding.value());
+        int capacity = plan.map(SeatingSql.PlanRow::defaultTableCapacity)
+                .orElse(SeatingPlanService.DEFAULT_TABLE_CAPACITY);
+        Integer maxTables = plan.map(SeatingSql.PlanRow::maxTables).orElse(null);
+        // D-118: never more tables than the hall's limit (unlocked read; apply re-checks under L5a).
+        int limit = plan.map(TableService::tableLimit).orElse(TableService.MAX_TABLES);
+        List<SeatingModel.Table> slots = SuggestionModels.slots(tables, items, slotCount(movable, details, capacity),
+                capacity, limit);
         if (tables.isEmpty() && slots.isEmpty()) {
-            return new Prepared(null, null, "NO_TABLES");                // the venue's table limit leaves no room
+            return new Prepared(null, null, "NO_TABLES", null);          // the venue's table limit leaves no room
         }
         SeatingModel model = SuggestionModels.build(tables, items, details, movable, fixed,
                 suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots,
@@ -244,12 +252,7 @@ public class SuggestionRunner implements DisposableBean {
                 SuggestionModels.relationTypeIds(model));                                             // D-116
         SuggestionPrompt prompt = SuggestionPrompt.build(model, row.mode(), tagNames, relationTypeNames,
                 suggestions.instructions(wedding.value()).orElse(null), json);
-        return new Prepared(model, prompt, null);
-    }
-
-    private int defaultCapacity(WeddingId wedding) {
-        return sql.plan(wedding.value()).map(SeatingSql.PlanRow::defaultTableCapacity)
-                .orElse(SeatingPlanService.DEFAULT_TABLE_CAPACITY);
+        return new Prepared(model, prompt, null, maxTables);
     }
 
     /**
@@ -264,11 +267,14 @@ public class SuggestionRunner implements DisposableBean {
         return (int) Math.min(Integer.MAX_VALUE, households + (seats + capacity - 1) / Math.max(1, capacity));
     }
 
-    private static SuggestionDraft draft(SuggestionPrompt.Mapped mapped, SeatingChecker.Outcome outcome) {
+    private static SuggestionDraft draft(SuggestionPrompt.Mapped mapped, SeatingChecker.Outcome outcome,
+                                         Integer maxTables, int tables) {
         List<SuggestionDraft.Seat> seats = outcome.placed().entrySet().stream()
                 .map(e -> new SuggestionDraft.Seat(e.getKey(), e.getValue())).toList();
+        int tablesAfter = tables - outcome.removed().size() + outcome.added().size();
         List<SuggestionDraft.Unseated> unplaced = outcome.unplaced().stream()
-                .map(u -> new SuggestionDraft.Unseated(u.guest(), u.reason(), mapped.unplacedNotes().get(u.guest())))
+                .map(u -> new SuggestionDraft.Unseated(u.guest(), u.reason().inHall(maxTables, tablesAfter),
+                        mapped.unplacedNotes().get(u.guest())))
                 .toList();
         Set<UUID> usedTables = new HashSet<>(outcome.placed().values());
         List<SuggestionDraft.TableNote> notes = mapped.tableNotes().entrySet().stream()

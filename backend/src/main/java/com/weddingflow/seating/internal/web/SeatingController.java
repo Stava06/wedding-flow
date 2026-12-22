@@ -37,6 +37,7 @@ import com.weddingflow.platform.web.ProblemTypes;
 import com.weddingflow.seating.internal.app.AssignmentService;
 import com.weddingflow.seating.internal.app.GroupSeatingService;
 import com.weddingflow.seating.internal.app.SeatingPlanService;
+import com.weddingflow.seating.internal.app.SeatingPlanService.MaxTablesChange;
 import com.weddingflow.seating.internal.app.SeatingResetService;
 import com.weddingflow.seating.internal.app.SeatingResetService.RestoreSeat;
 import com.weddingflow.seating.internal.app.SeatingResetService.RestoreTable;
@@ -147,8 +148,8 @@ class SeatingController {
                     + "smallest free one (D-98).")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
-            ProblemType.TABLE_NUMBER_TAKEN, ProblemType.COUPLE_TABLE_EXISTS, ProblemType.TEMPORARILY_UNAVAILABLE,
-            ProblemType.INTERNAL_ERROR})
+            ProblemType.TABLE_NUMBER_TAKEN, ProblemType.COUPLE_TABLE_EXISTS, ProblemType.HALL_TABLE_LIMIT_REACHED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     ResponseEntity<SeatingTableResponse> createTable(@PathVariable UUID weddingId,
                                                      @RequestBody CreateTableRequest request) {
         if (request.number() != null) {
@@ -213,24 +214,31 @@ class SeatingController {
     }
 
     @PatchMapping(consumes = MergePatchReader.MEDIA_TYPE, produces = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(operationId = "updateSeatingPlan", summary = "Edit the plan's settings: the default table size (D-95)",
-            description = "Creates the plan if needed (its version is then 0).",
+    @Operation(operationId = "updateSeatingPlan",
+            summary = "Edit the plan's settings: the default table size (D-95) and the hall's table limit (D-118)",
+            description = "Creates the plan if needed (its version is then 0). A table limit below the plan's "
+                    + "current table count is refused.",
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
                     mediaType = MergePatchReader.MEDIA_TYPE,
                     schema = @Schema(implementation = UpdateSeatingPlanRequest.class))))
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.STALE_VERSION,
-            ProblemType.WEDDING_ARCHIVED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.HALL_TABLE_LIMIT_BELOW_TABLES, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     SeatingPlanSettingsResponse updateSeatingPlan(@PathVariable UUID weddingId, @RequestBody JsonNode body) {
         MergePatch<UpdateSeatingPlanRequest> patch = patches.read(body, UpdateSeatingPlanRequest.class);
         UpdateSeatingPlanRequest p = patch.body();
+        FieldErrors errors = new FieldErrors();
         if (patch.has("defaultTableCapacity")) {
-            FieldErrors errors = new FieldErrors();
             TableFields.checkCapacity(p.defaultTableCapacity(), "/defaultTableCapacity", errors);
-            errors.throwIfAny();
         }
+        if (p.maxTables() != null && (p.maxTables() < 1 || p.maxTables() > TableService.MAX_TABLES)) {
+            errors.add("/maxTables", FieldErrorCode.OUT_OF_RANGE);
+        }
+        errors.throwIfAny();
         return SeatingPlanSettingsResponse.of(plans.updateSettings(WeddingId.of(weddingId),
-                patch.has("defaultTableCapacity") ? p.defaultTableCapacity() : null, p.version()));
+                patch.has("defaultTableCapacity") ? p.defaultTableCapacity() : null,
+                patch.has("maxTables") ? new MaxTablesChange(p.maxTables()) : null, p.version()));
     }
 
     @GetMapping(path = "/suggestion", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -254,10 +262,11 @@ class SeatingController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(operationId = "createTables", summary = "The table inventory: add count × capacity × shape rows (D-95)",
             description = "All or nothing. The tables are named automatically, numbered with the smallest free "
-                    + "numbers and laid out below the existing ones. At most 150 tables per plan.")
+                    + "numbers and laid out below the existing ones. At most 150 tables per plan, or the hall's table "
+                    + "limit when one is set (D-118).")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.HALL_TABLE_LIMIT_REACHED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     SeatingTableListResponse createTables(@PathVariable UUID weddingId, @RequestBody CreateTablesRequest request) {
         FieldErrors errors = new FieldErrors();
         List<InventoryRowRequest> rows = request.rows() == null ? List.of() : request.rows();
@@ -312,7 +321,7 @@ class SeatingController {
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
             ProblemType.NO_GUESTS_TO_SEAT, ProblemType.HOUSEHOLD_TOO_LARGE, ProblemType.GUEST_ALREADY_SEATED,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.HALL_TABLE_LIMIT_REACHED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     GroupTablesResponse createTablesFromHouseholds(@PathVariable UUID weddingId,
                                                    @RequestBody CreateTablesFromHouseholdsRequest request) {
         Set<UUID> households = distinctIds(request.householdIds(), "/householdIds", MAX_GROUP_HOUSEHOLDS);
@@ -331,7 +340,7 @@ class SeatingController {
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
             ProblemType.NO_GUESTS_TO_SEAT, ProblemType.HOUSEHOLD_TOO_LARGE, ProblemType.GUEST_ALREADY_SEATED,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.HALL_TABLE_LIMIT_REACHED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     GroupTablesResponse createTablesFromTag(@PathVariable UUID weddingId,
                                             @RequestBody CreateTablesFromTagRequest request) {
         UUID tag = required(request.tagId(), "/tagId");
@@ -508,10 +517,11 @@ class SeatingController {
                     + "→ new tables → L7. Seats that can't be restored (guest gone, seated elsewhere, not attending, "
                     + "table gone or full, an infant whose family isn't at the table, D-111) are skipped and "
                     + "listed, never failed; the family is seated before its infants. A taken number gets the "
-                    + "smallest free one; a second couple's table loses its flag.")
+                    + "smallest free one; a second couple's table loses its flag. The new tables must fit the hall's "
+                    + "table limit (D-118), else nothing is restored.")
     @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
             ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
-            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+            ProblemType.HALL_TABLE_LIMIT_REACHED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     RestoreSeatingResponse restoreSeating(@PathVariable UUID weddingId, @RequestBody RestoreSeatingRequest request) {
         List<TableDefinition> defs = request.tables() == null ? List.of() : request.tables();
         List<SeatRef> seats = request.assignments() == null ? List.of() : request.assignments();

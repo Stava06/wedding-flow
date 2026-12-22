@@ -47,7 +47,7 @@ function guest(guestId: string, firstName: string, lastName: string, householdId
 }
 
 function plan(tables: SeatingTable[], guests: SeatingGuest[] = [], venueItems: VenueItem[] = []): SeatingPlan {
-  return { planId: 'p', defaultTableCapacity: 12, planVersion: 5, tables, guests, venueItems };
+  return { planId: 'p', defaultTableCapacity: 12, maxTables: null, planVersion: 5, tables, guests, venueItems };
 }
 
 const bodyOf = (init: RequestInit) => JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<string, unknown>;
@@ -200,7 +200,8 @@ describe('a table from a group (D-96)', () => {
       return json({ tables: [created(2)], seatedGuestIds: [RUTH], skippedNotAttending: 1, skippedAlreadySeated: 1 });
     });
     renderApp(PAGE);
-    await user.click(await screen.findByRole('button', { name: isolated('New table for The Levi family') }));
+    await user.click(await screen.findByRole('button', { name: isolated('Actions for The Levi family') }));
+    await user.click(await screen.findByRole('menuitem', { name: 'New table…' }));
     const dialog = await screen.findByRole('dialog', { name: isolated('New table for The Levi family') });
     expect(dialog).toHaveTextContent(isolated('Seats 2 attending guests of The Levi family at 1 new table of 12. A household is never split.'));
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
@@ -218,7 +219,8 @@ describe('a table from a group (D-96)', () => {
     const answers = [problem(409, 'GUEST_ALREADY_SEATED'), problem(409, 'GUEST_ALREADY_SEATED'), problem(409, 'NO_GUESTS_TO_SEAT', { notAttending: 2, alreadySeated: 0 }), problem(409, 'HOUSEHOLD_TOO_LARGE', { householdId: 'h1', seatsNeeded: 31, maxCapacity: 30 })];
     api.routes.set(`POST ${BASE}/seating/tables/from-households`, () => answers.shift() ?? problem(500, 'INTERNAL'));
     renderApp(PAGE);
-    await user.click(await screen.findByRole('button', { name: isolated('New table for The Levi family') }));
+    await user.click(await screen.findByRole('button', { name: isolated('Actions for The Levi family') }));
+    await user.click(await screen.findByRole('menuitem', { name: 'New table…' }));
     const dialog = await screen.findByRole('dialog');
     const reads = callsTo(`GET ${BASE}/seating`);
     await user.click(within(dialog).getByRole('button', { name: 'Create table' }));
@@ -249,6 +251,9 @@ describe('a table from a group (D-96)', () => {
     renderApp(PAGE);
     await user.click(await screen.findByRole('checkbox', { name: isolated('Select The Levi family') }));
     await user.click(screen.getByRole('checkbox', { name: isolated('Select The Cohens') }));
+    // The selection bar appears at the bottom of the panel only while something is selected.
+    const panel = screen.getByRole('region', { name: /^Unseated/ });
+    expect(within(panel).getByText('2 selected')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'New table for the selected invitations (2)' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent(isolated('Seats 3 attending guests of The Levi family and The Cohens'));
@@ -263,6 +268,60 @@ describe('a table from a group (D-96)', () => {
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Create table' }));
     await waitFor(() => {
       expect(tag).toBe('tag-school');
+    });
+  });
+});
+
+describe('the unseated panel (household cards)', () => {
+  const levi = [guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family'), guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family', { ageGroup: 'CHILD' })];
+
+  it('shows the selection bar only while households are selected, and clears it', async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1)], [...levi, guest(AVI, 'Avi', 'Cohen', 'h2', 'The Cohens')]);
+    renderApp(PAGE);
+    const panel = await screen.findByRole('region', { name: /^Unseated/ });
+    await within(panel).findByRole('heading', { name: isolated('The Levi family') });
+    expect(within(panel).queryByRole('button', { name: /^New table for the selected invitations/ })).toBeNull();
+
+    await user.click(within(panel).getByRole('checkbox', { name: isolated('Select The Levi family') }));
+    expect(within(panel).getByText('1 selected')).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'New table for the selected invitations (1)' })).toBeInTheDocument();
+    await user.click(within(panel).getByRole('checkbox', { name: isolated('Select The Cohens') }));
+    expect(within(panel).getByText('2 selected')).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole('button', { name: 'Clear selection' }));
+    expect(within(panel).queryByText('2 selected')).toBeNull();
+    expect(within(panel).queryByRole('button', { name: /^New table for the selected invitations/ })).toBeNull();
+    expect(within(panel).getByRole('checkbox', { name: isolated('Select The Levi family') })).not.toBeChecked();
+  });
+
+  it('lists the members as rows with their badges, and opens the household actions from the keyboard', async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1)], levi);
+    const seated: string[] = [];
+    api.routes.set(`POST ${BASE}/seating/assignments`, ({ init }) => {
+      const body = bodyOf(init) as unknown as { guestId: string; tableId: string };
+      seated.push(body.guestId);
+      return json({ ...body, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+    });
+    renderApp(PAGE);
+    const members = await screen.findByRole('list', { name: isolated('Unseated in The Levi family') });
+    // Each member is one row: the guest's menu button, named with the details.
+    expect(within(members).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(members).getByRole('button', { name: isolated('Dan Levi (child)') })).toBeInTheDocument();
+    expect(within(members).getByText('child')).toBeInTheDocument();
+    expect(screen.getByText('2 guests')).toBeInTheDocument();
+
+    // The "⋯" menu: Enter opens it, "New table…" first, then the tables to seat the household at.
+    screen.getByRole('button', { name: isolated('Actions for The Levi family') }).focus();
+    await user.keyboard('{Enter}');
+    const menu = await screen.findByRole('menu', { name: isolated('Actions for The Levi family') });
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items[0]).toHaveTextContent('New table…');
+    expect(within(menu).getByText(isolated('Seat The Levi family (2 guests) at…'))).toBeInTheDocument();
+    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(() => {
+      expect(seated.sort()).toEqual([DAN, RUTH].sort());
     });
   });
 });
@@ -679,7 +738,7 @@ describe('venue setup (D-95, SEAT-11)', () => {
     });
     api.routes.set(`PATCH ${BASE}/seating`, ({ init }) => {
       size = bodyOf(init);
-      return json({ planId: 'p', defaultTableCapacity: 10, version: 6 });
+      return json({ planId: 'p', defaultTableCapacity: 10, maxTables: null, version: 6 });
     });
     renderApp(SETUP);
     expect(await screen.findByText(isolated("You expect 290 guests (240 attending, 50 haven't answered). At 12 per table that's 25 tables."))).toBeInTheDocument();
@@ -710,6 +769,68 @@ describe('venue setup (D-95, SEAT-11)', () => {
     await waitFor(() => {
       expect(size).toEqual({ defaultTableCapacity: 10, version: 5 });
     });
+  });
+
+  it("sets and clears the hall's table limit, never below the tables it has, and explains a full hall (D-118)", async () => {
+    const user = userEvent.setup();
+    current = plan([table(T1, 1, { capacity: 12 }), table(T2, 2, { capacity: 12 })]);
+    const sent: Record<string, unknown>[] = [];
+    api.routes.set(`PATCH ${BASE}/seating`, ({ init }) => {
+      const body = bodyOf(init);
+      sent.push(body);
+      if (body.maxTables === 2) return problem(409, 'HALL_TABLE_LIMIT_BELOW_TABLES', { maxTables: 2, tables: 3 });
+      return json({ planId: 'p', defaultTableCapacity: 12, maxTables: body.maxTables ?? null, version: 6 });
+    });
+    renderApp(SETUP);
+    const field = await screen.findByRole('spinbutton', { name: /^Max tables this hall fits/ });
+    expect(field).toHaveAccessibleDescription(/Optional, from 1 to 150\./);
+
+    // Below the 2 tables the plan has: refused before any request.
+    await user.type(field, '1');
+    await user.click(screen.getByRole('button', { name: 'Save limit' }));
+    expect(await screen.findByText(/The plan already has 2 tables\. Remove empty tables first, or set at least 2\./)).toBeInTheDocument();
+    expect(sent).toEqual([]);
+
+    // A partner added a table meanwhile: the server refuses with the count it has.
+    await user.clear(field);
+    await user.type(field, '2');
+    await user.click(screen.getByRole('button', { name: 'Save limit' }));
+    expect(await screen.findByText(/The plan already has 3 tables\./)).toBeInTheDocument();
+
+    await user.clear(field);
+    await user.type(field, '4');
+    await user.click(screen.getByRole('button', { name: 'Save limit' }));
+    await waitFor(() => {
+      expect(sent.at(-1)).toEqual({ maxTables: 4, version: 5 });
+    });
+
+    await user.clear(screen.getByRole('spinbutton', { name: /^Max tables this hall fits/ }));
+    await user.click(screen.getByRole('button', { name: 'Save limit' }));
+    await waitFor(() => {
+      expect(sent.at(-1)).toEqual({ maxTables: null, version: 5 });
+    });
+  });
+
+  it("stops the inventory at the hall limit, and shows the server's hall-full answer (D-118)", async () => {
+    const user = userEvent.setup();
+    current = { ...plan([table(T1, 1, { capacity: 12 }), table(T2, 2, { capacity: 12 })]), maxTables: 3 };
+    api.routes.set(`POST ${BASE}/seating/tables/bulk-create`, () => problem(409, 'HALL_TABLE_LIMIT_REACHED', { maxTables: 3, tables: 3, requested: 1 }));
+    renderApp(SETUP);
+    expect(await screen.findByText('2 of 3 tables used.')).toBeInTheDocument();
+    await user.type(screen.getByRole('spinbutton', { name: /^Tables \(row 1\)/ }), '2');
+    await user.click(screen.getByRole('button', { name: 'Create 2 tables' }));
+    expect(await screen.findByText(/The hall holds at most 3 tables\. Raise its table limit in the venue setup/)).toBeInTheDocument();
+    expect(callsTo(`POST ${BASE}/seating/tables/bulk-create`)).toBe(0);
+
+    // One more fits by the cached plan, but a partner took the last spot: the server's 409.
+    const rowCount = screen.getByRole('spinbutton', { name: /^Tables \(row 1\)/ });
+    await user.clear(rowCount);
+    await user.type(rowCount, '1');
+    await user.click(screen.getByRole('button', { name: 'Create 1 table' }));
+    await waitFor(() => {
+      expect(callsTo(`POST ${BASE}/seating/tables/bulk-create`)).toBe(1);
+    });
+    expect((await screen.findAllByRole('alert')).some((alert) => alert.textContent.includes('The hall holds at most 3 tables.'))).toBe(true);
   });
 
   it('removes empty tables highest number first, and removes none when one filled up meanwhile', async () => {

@@ -86,6 +86,62 @@ test('venue setup: the suggestion, the inventory wizard and removing empty table
   await expect(page.getByRole('region', { name: isolated('Table 3') })).toContainText('0 / 24');
 });
 
+test("the hall's table limit: set in the venue setup, never below the tables, and every add stops at it (D-118)", async ({ page, bff }) => {
+  const store = seating(bff);
+  schoolFriends(store);
+  store.addTable(null, 12, 'ROUND');
+  await page.goto(`${SEATING}/setup`);
+  const limit = page.getByRole('spinbutton', { name: /^Max tables this hall fits/ });
+  await expect(limit).toHaveValue('');
+
+  await limit.fill('0');
+  await page.getByRole('button', { name: 'Save limit' }).click();
+  await expect(page.getByText('Enter a whole number from 1 to 150.')).toBeVisible();
+  await limit.fill('2');
+  await page.getByRole('button', { name: 'Save limit' }).click();
+  await expect(page.getByText('1 of 2 tables used.').first()).toBeVisible();
+  expect(store.maxTables).toBe(2);
+  expect(bff.calls('PATCH', API).at(-1)?.body).toEqual({ maxTables: 2, version: 0 });
+
+  // The wizard stops before asking for more than the hall holds.
+  await page.getByRole('spinbutton', { name: /^Tables \(row 1\)/ }).fill('2');
+  await page.getByRole('button', { name: 'Create 2 tables' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'hall holds' })).toContainText('The hall holds at most 2 tables.');
+  expect(bff.calls('POST', `${API}/tables/bulk-create`)).toHaveLength(0);
+  await page.getByRole('spinbutton', { name: /^Tables \(row 1\)/ }).fill('1');
+  await page.getByRole('button', { name: 'Create 1 table' }).click();
+  await expect(page.getByText('2 of 2 tables used.').first()).toBeVisible();
+
+  // Lowering it below the 2 tables is refused.
+  await limit.fill('1');
+  await page.getByRole('button', { name: 'Save limit' }).click();
+  await expect(page.getByText('The plan already has 2 tables. Remove empty tables first, or set at least 2.')).toBeVisible();
+  expect(store.maxTables).toBe(2);
+
+  // The hall is full: a group table and a single table are refused with the reason.
+  await page.goto(SEATING);
+  await page.getByRole('button', { name: isolated('Actions for The Cohens') }).click();
+  await page.getByRole('menuitem', { name: 'New table…' }).click();
+  const group = page.getByRole('dialog');
+  await group.getByRole('button', { name: /^Create/ }).click();
+  await expect(group.getByRole('alert')).toContainText('The hall holds at most 2 tables.');
+  expect(store.tables.size).toBe(2);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Add table' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a table' });
+  await dialog.getByRole('spinbutton', { name: /^Seats/ }).fill('8');
+  await dialog.getByRole('button', { name: 'Add table' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('The hall holds at most 2 tables.');
+  expect(store.tables.size).toBe(2);
+
+  // Cleared, the plan cap applies again.
+  await page.goto(`${SEATING}/setup`);
+  await page.getByRole('spinbutton', { name: /^Max tables this hall fits/ }).fill('');
+  await page.getByRole('button', { name: 'Save limit' }).click();
+  await expect(page.getByText("The hall's table limit is removed.").first()).toBeVisible();
+  expect(store.maxTables).toBeNull();
+});
+
 test('a table from a tag splits and numbers the group; from a household; names follow the guests (D-96, D-97)', async ({ page, bff }) => {
   const store = seating(bff);
   schoolFriends(store);
@@ -104,7 +160,8 @@ test('a table from a tag splits and numbers the group; from a household; names f
 
   // The Cohens get a table named after them; moving a guest renames it automatically.
   await page.getByRole('combobox', { name: 'Tag' }).selectOption('');
-  await page.getByRole('button', { name: isolated('New table for The Cohens') }).click();
+  await page.getByRole('button', { name: isolated('Actions for The Cohens') }).click();
+  await page.getByRole('menuitem', { name: 'New table…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Create table' }).click();
   const cohens = page.getByRole('region', { name: isolated('Table 4 · The Cohens') });
   await expect(cohens).toContainText('2 / 10');
@@ -238,10 +295,18 @@ test('axe: venue setup in Hebrew, and the group-table and table dialogs', async 
   expect(await axe(page)).toEqual([]);
 
   await page.goto(SEATING);
-  await page.getByRole('button', { name: isolated('שולחן חדש עבור The Cohens') }).click();
+  // The household card's "⋯" menu, then its "New table…".
+  await page.getByRole('button', { name: isolated('פעולות עבור The Cohens') }).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+  await page.getByRole('menuitem', { name: 'שולחן חדש…' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(await axe(page)).toEqual([]);
   await page.keyboard.press('Escape');
+  // The selection bar at the bottom of the unseated panel.
+  await page.getByRole('checkbox', { name: isolated('בחירת The Cohens') }).check();
+  await expect(page.getByRole('button', { name: 'שולחן חדש להזמנות שנבחרו (1)' })).toBeVisible();
+  expect(await axe(page)).toEqual([]);
   await page.getByRole('button', { name: isolated('פעולות עבור שולחן 1') }).click();
   await page.getByRole('menuitem').first().click();
   await expect(page.getByRole('dialog')).toBeVisible();

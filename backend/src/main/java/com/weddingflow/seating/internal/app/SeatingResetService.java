@@ -237,9 +237,7 @@ public class SeatingResetService {
 
         // New tables (L6 rows nobody else sees yet): requested numbers when free, else the smallest free.
         List<Integer> used = sql.tableNumbers(wedding.value());
-        if (used.size() + newTables.size() > TableService.MAX_TABLES) {
-            throw SeatingProblems.limitReached("tables", TableService.MAX_TABLES);
-        }
+        TableService.requireTableRoom(plan, used.size(), newTables.size());       // D-118, SEAT-11
         List<Integer> numbers = TableNumbers.keepOrFree(used, newTables.stream().map(RestoreTable::number).toList());
         boolean coupleTaken = !newTables.isEmpty() && sql.hasCoupleTable(wedding.value());
         boolean coupleDropped = false;
