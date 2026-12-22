@@ -143,12 +143,31 @@ public final class SuggestionPrompt {
             - tableNotes: for each table you use, one short sentence on why these guests sit \
             together.
             - summary: two or three sentences on the overall plan.
+            - moveNotes: only when the mode is FIX_WARNINGS (else empty), one short sentence per \
+            guest you move, {guest, why}.
             A note or the summary describes only what your answer does: never claim a shape, a \
             size or a seat your answer doesn't set, and don't state a new table's number of seats \
             (it is sized after your plan). \
             Write notes and the summary in plain English for the couple. Refer to groups by their \
             tag names and to tables as "Table <number>"; never invent names. Do not include \
             internal or system XML tags in your answer.
+
+            When the mode is FIX_WARNINGS, the plan is already made and you fix its warnings with \
+            the fewest changes; this replaces "Seat as many toSeat guests" above:
+            - toSeat lists the guests you may move. Each already sits at currentTable and keeps \
+            that seat unless you move them; list in assignments only the guests you move, with \
+            the table they move to. Unseated is never an option: leave unplaced empty.
+            - warnings lists what to fix: OVER_CAPACITY tables (more guests taking a seat than \
+            capacity; freeSeats is 0) and INFANT_WITHOUT_FAMILY infants seated away from their \
+            household. Move whole households (an infant with its household; a plus-one with the \
+            guest who brings them) off an over-capacity table until it fits, choosing the fewest \
+            guests; move each such infant to the table where its household sits.
+            - Never move anyone to an over-capacity table. Move guests to a table with freeSeats \
+            that suits them, else to a new table (newTables).
+            - Instead of moving guests, you may raise an over-capacity table's capacity in \
+            capacityChanges, at most to the guests seated there now and at most maxCapacity; \
+            prefer that when only one or two seats are missing and nobody fits elsewhere well.
+            - Remove no table (removeTables stays empty).
             """;
 
     private final Map<String, UUID> guestAliases = new LinkedHashMap<>();
@@ -165,16 +184,22 @@ public final class SuggestionPrompt {
     private final Map<String, String> areaLabels = new HashMap<>();
     private final Map<UUID, String> relationTypeOf = new LinkedHashMap<>();
     private final Map<String, String> relationTypeLabels = new HashMap<>();
+    /** SEAT-23: the model fixes warnings ({@code FIX_WARNINGS}): its movable guests are seated. */
+    private final boolean fixing;
     private final AdvisorRequest request;
 
     private SuggestionPrompt(SeatingModel model, SuggestionMode mode, Map<UUID, String> tags,
                              Map<UUID, String> relationTypes, String instructions, JsonMapper json) {
+        fixing = mode == SuggestionMode.FIX_WARNINGS;
         aliasEverything(model, tags);
         aliasRelationTypes(model, relationTypes);
         Map<String, Object> plan = new LinkedHashMap<>();
-        plan.put("mode", mode == SuggestionMode.FILL_EMPTY
-                ? "Seat the toSeat guests; everyone in seated keeps their seat."
-                : "Plan the whole room: seat every toSeat guest; seated lists only seats that must stay.");
+        plan.put("mode", switch (mode) {
+            case FILL_EMPTY -> "Seat the toSeat guests; everyone in seated keeps their seat.";
+            case START_OVER -> "Plan the whole room: seat every toSeat guest; seated lists only seats that must stay.";
+            case FIX_WARNINGS -> "FIX_WARNINGS: fix the warnings with the fewest moves; toSeat guests stay at "
+                    + "currentTable unless you move them.";
+        });
         plan.put("tables", tables(model));
         plan.put("newTables", slots(model));
         plan.put("newTableCapacity", model.slots().isEmpty() ? 0 : model.slots().getFirst().capacity());
@@ -191,6 +216,9 @@ public final class SuggestionPrompt {
         plan.put("rules", rules(model));
         plan.put("pins", pins(model));
         plan.put("links", links(model));
+        if (fixing) {
+            plan.put("warnings", warnings(model));                                                  // SEAT-23
+        }
         plan.put("instructions", instructions == null ? "" : instructions);
         request = new AdvisorRequest(SYSTEM_PROMPT, "Here is the seating plan as JSON. Propose the seating.\n\n"
                 + json.writeValueAsString(plan), replySchema());
@@ -289,8 +317,8 @@ public final class SuggestionPrompt {
     }
 
     private List<Map<String, Object>> tables(SeatingModel model) {
-        Map<UUID, Integer> load = new HashMap<>();
-        model.fixed().forEach((g, t) -> load.merge(t, model.guests().get(g).takesSeat() ? 1 : 0, Integer::sum));
+        Map<UUID, Integer> load = model.startLoad();       // SEAT-23: the movable guests' current seats count
+        Set<UUID> overfull = model.overfull();
         return model.tables().stream().map(t -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", tableOf.get(t.id()));
@@ -302,7 +330,11 @@ public final class SuggestionPrompt {
             m.put("y", t.y());
             m.put("coupleTable", t.coupleTable());
             m.put("fromTag", t.groupTag() == null || !tagOf.containsKey(t.groupTag()) ? "" : tagOf.get(t.groupTag()));
-            m.put("removable", !model.keeps(t) && !load.containsKey(t.id()) && !model.fixed().containsValue(t.id()));
+            m.put("removable", !fixing && !model.keeps(t) && !load.containsKey(t.id())
+                    && !model.fixed().containsValue(t.id()));
+            if (fixing) {
+                m.put("overCapacity", overfull.contains(t.id()));
+            }
             return m;
         }).toList();
     }
@@ -374,9 +406,39 @@ public final class SuggestionPrompt {
                     m.put("closeness", g.closeness() == null ? "" : g.closeness().name());
                     if (seated) {
                         m.put("table", tableOf.get(model.fixed().get(g.id())));
+                    } else if (fixing) {
+                        m.put("currentTable", tableOf.get(model.current().get(g.id())));
                     }
                     return m;
                 }).toList();
+    }
+
+    /**
+     * SEAT-23: what to fix: the tables over capacity, and each movable infant that sits where no one
+     * of its household sits (D-111).
+     */
+    private List<Map<String, Object>> warnings(SeatingModel model) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Map<UUID, Integer> load = model.startLoad();
+        model.tables().stream().filter(t -> model.overfull().contains(t.id())).forEach(t -> out.add(Map.of(
+                "kind", "OVER_CAPACITY", "table", tableOf.get(t.id()), "capacity", t.capacity(),
+                "seated", load.getOrDefault(t.id(), 0))));
+        Map<UUID, UUID> seat = new HashMap<>(model.fixed());
+        seat.putAll(model.current());
+        guestAliases.forEach((alias, id) -> {
+            Guest g = model.guests().get(id);
+            UUID table = model.current().get(id);
+            if (table == null || g.ageGroup() != com.weddingflow.guest.AgeGroup.INFANT) {
+                return;
+            }
+            boolean family = seat.entrySet().stream().anyMatch(e -> !e.getKey().equals(id) && e.getValue().equals(table)
+                    && model.guests().get(e.getKey()).household().equals(g.household())
+                    && model.guests().get(e.getKey()).ageGroup() != com.weddingflow.guest.AgeGroup.INFANT);
+            if (!family) {
+                out.add(Map.of("kind", "INFANT_WITHOUT_FAMILY", "guest", alias, "table", tableOf.get(table)));
+            }
+        });
+        return out;
     }
 
     private List<Map<String, Object>> rules(SeatingModel model) {
@@ -432,7 +494,8 @@ public final class SuggestionPrompt {
                 "summary", string(),
                 "newTables", array(object(Map.of("table", string(), "shape", shape()))),   // D-120 (c)
                 "removeTables", array(string()),
-                "capacityChanges", array(object(Map.of("table", string(), "capacity", integer())))));
+                "capacityChanges", array(object(Map.of("table", string(), "capacity", integer()))),
+                "moveNotes", array(object(Map.of("guest", string(), "why", string())))));      // SEAT-23
     }
 
     private static Map<String, Object> object(Map<String, Object> properties) {
@@ -473,7 +536,18 @@ public final class SuggestionPrompt {
      */
     public record Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
                          String summary, int droppedAliases, List<UUID> newTables, Map<UUID, Integer> capacities,
-                         Set<UUID> removals, Map<UUID, TableShape> shapes) {
+                         Set<UUID> removals, Map<UUID, TableShape> shapes, Map<UUID, String> moveNotes) {
+
+        public Mapped {
+            moveNotes = moveNotes == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(moveNotes));
+        }
+
+        public Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
+                      String summary, int droppedAliases, List<UUID> newTables, Map<UUID, Integer> capacities,
+                      Set<UUID> removals, Map<UUID, TableShape> shapes) {
+            this(proposed, unplacedNotes, tableNotes, summary, droppedAliases, newTables, capacities, removals, shapes,
+                    Map.of());
+        }
 
         public Mapped(Map<UUID, UUID> proposed, Map<UUID, String> unplacedNotes, Map<UUID, String> tableNotes,
                       String summary, int droppedAliases) {
@@ -566,8 +640,15 @@ public final class SuggestionPrompt {
                 capacities.putIfAbsent(table, c.capacity());
             }
         }
+        Map<UUID, String> moveNotes = new LinkedHashMap<>();                  // SEAT-23
+        for (AdvisorReply.MoveNote n : reply.moveNotes()) {
+            UUID guest = n.guest() == null ? null : guestAliases.get(n.guest().trim());
+            if (guest != null && n.why() != null) {
+                moveNotes.putIfAbsent(guest, text(n.why(), NOTE_MAX));
+            }
+        }
         return new Mapped(proposed, unplaced, tables, text(reply.summary(), SUMMARY_MAX), dropped, newTables,
-                capacities, removals, shapes);
+                capacities, removals, shapes, moveNotes);
     }
 
     /**

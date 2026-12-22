@@ -9676,7 +9676,8 @@ components:
         unseated:
           type: integer
           format: int32
-          description: "START_OVER: seats removed and not given back"
+          description: "START_OVER: seats removed and not given back; FIX_WARNINGS:\
+            \ declined guests unseated"
       required:
       - addedTables
       - capacityChanges
@@ -10290,10 +10291,12 @@ components:
           type: string
           description: "FILL_EMPTY seats only unseated attending guests around the\
             \ current seats; START_OVER proposes a new plan, keeping needs-attention\
-            \ seats (D-103)"
+            \ seats (D-103); FIX_WARNINGS fixes the plan's warnings with the fewest\
+            \ changes (SEAT-23)"
           enum:
           - FILL_EMPTY
           - START_OVER
+          - FIX_WARNINGS
       required:
       - mode
     CreateTableRequest:
@@ -13321,6 +13324,13 @@ components:
           enum:
           - FILL_EMPTY
           - START_OVER
+          - FIX_WARNINGS
+        moves:
+          type: array
+          description: "SEAT-23: FIX_WARNINGS only, every seat the draft changes with\
+            \ why (assignments then hold the moved guests' new seats); else empty"
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionMove"
         planChanged:
           type: boolean
           description: "READY only: tables or seats changed since the draft was made"
@@ -13363,6 +13373,12 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SeatingSuggestionUnplaced"
+        warnings:
+          type: array
+          description: "SEAT-23: FIX_WARNINGS only, the plan's warnings when the draft\
+            \ was made and whether it fixes each; else empty"
+          items:
+            $ref: "#/components/schemas/SeatingSuggestionWarning"
       required:
       - addedTables
       - appliedAt
@@ -13373,6 +13389,7 @@ components:
       - finishedAt
       - id
       - mode
+      - moves
       - planChanged
       - removedTableIds
       - repaired
@@ -13381,6 +13398,7 @@ components:
       - tableNames
       - tableNotes
       - unplaced
+      - warnings
     SeatingSuggestionAddedTable:
       type: object
       description: "D-115: a table the draft adds, automatically named; D-120: sized\
@@ -13447,10 +13465,13 @@ components:
         reason:
           type: string
           description: "FRIENDS_TABLE: a table from a tag, or households that share\
-            \ a tag; HOUSEHOLD_TOGETHER: keeps a whole household with another household"
+            \ a tag; HOUSEHOLD_TOGETHER: keeps a whole household with another household;\
+            \ OVER_CAPACITY (FIX_WARNINGS): the table was over capacity and keeps\
+            \ its guests (at most the seats it held)"
           enum:
           - FRIENDS_TABLE
           - HOUSEHOLD_TOGETHER
+          - OVER_CAPACITY
         tableId:
           type: string
           format: uuid
@@ -13483,6 +13504,57 @@ components:
       required:
       - aiSuggestionsAvailable
       - items
+    SeatingSuggestionMove:
+      type: object
+      description: "SEAT-23 (FIX_WARNINGS): a seat the draft changes. toTableId null\
+        \ unseats the guest"
+      properties:
+        fromTableId:
+          type: string
+          format: uuid
+        fromTableNumber:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: Null when the table was deleted since
+        guestId:
+          type: string
+          format: uuid
+        note:
+          type:
+          - string
+          - "null"
+          description: "The AI's one-line reason, when it gave one"
+          maxLength: 300
+        reason:
+          type: string
+          description: "OVER_CAPACITY: off a table over capacity; WITH_FAMILY: to\
+            \ the household's table (an infant seated without family); DECLINED: unseated,\
+            \ the guest declined"
+          enum:
+          - OVER_CAPACITY
+          - WITH_FAMILY
+          - DECLINED
+        toTableId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "Null: the guest is unseated (declined)"
+        toTableNumber:
+          type:
+          - integer
+          - "null"
+          format: int32
+      required:
+      - fromTableId
+      - fromTableNumber
+      - guestId
+      - note
+      - reason
+      - toTableId
+      - toTableNumber
     SeatingSuggestionSeat:
       type: object
       properties:
@@ -13554,6 +13626,7 @@ components:
           enum:
           - FILL_EMPTY
           - START_OVER
+          - FIX_WARNINGS
         status:
           type: string
           enum:
@@ -13641,6 +13714,51 @@ components:
       - guestId
       - note
       - reason
+    SeatingSuggestionWarning:
+      type: object
+      description: "SEAT-23 (FIX_WARNINGS): a warning of the plan when the draft was\
+        \ made"
+      properties:
+        capacity:
+          type: integer
+          format: int32
+          description: The table's capacity then
+        fixed:
+          type: boolean
+          description: Whether the draft fixes it
+        guestId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The flagged guest; null for OVER_CAPACITY
+        kind:
+          type: string
+          enum:
+          - OVER_CAPACITY
+          - DECLINED
+          - INFANT_WITHOUT_FAMILY
+        seats:
+          type: integer
+          format: int32
+          description: The table's seat-taking guests then
+        tableId:
+          type: string
+          format: uuid
+        tableNumber:
+          type:
+          - integer
+          - "null"
+          format: int32
+          description: Null when the table was deleted since
+      required:
+      - capacity
+      - fixed
+      - guestId
+      - kind
+      - seats
+      - tableId
+      - tableNumber
     SeatingTable:
       type: object
       properties:

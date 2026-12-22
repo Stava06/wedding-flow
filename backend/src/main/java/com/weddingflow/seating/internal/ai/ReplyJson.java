@@ -62,8 +62,12 @@ final class ReplyJson {
                 capacities.add(new AdvisorReply.CapacityChange(field(c, "table"),
                         value != null && value.canConvertToInt() && value.isIntegralNumber() ? value.asInt() : null));
             }
+            List<AdvisorReply.MoveNote> moveNotes = new ArrayList<>();
+            for (JsonNode n : optionalArray(root, "moveNotes", usage)) {          // SEAT-23
+                moveNotes.add(new AdvisorReply.MoveNote(field(n, "guest"), field(n, "why")));
+            }
             return new AdvisorReply(assignments, unplaced, notes, field(root, "summary"), newTables, removeTables,
-                    capacities, shapes, usage);
+                    capacities, shapes, moveNotes, usage);
         } catch (JacksonException e) {
             throw new AdvisorException(AdvisorFailure.AI_INVALID_OUTPUT, usage);
         }
@@ -78,7 +82,7 @@ final class ReplyJson {
     }
 
     /**
-     * D-115's arrays: a reply that leaves one out (a model that ignored the newer schema fields)
+     * D-115's arrays and SEAT-23's {@code moveNotes}: a reply that leaves one out (a model that ignored the newer schema fields)
      * proposes no such change; one that isn't an array is invalid.
      */
     private static JsonNode optionalArray(JsonNode root, String name, AdvisorReply.Usage usage) {

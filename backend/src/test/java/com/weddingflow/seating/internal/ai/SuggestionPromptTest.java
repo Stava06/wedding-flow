@@ -296,10 +296,10 @@ class SuggestionPromptTest {
 
         assertThat(schema).containsEntry("type", "object").containsEntry("additionalProperties", false);
         assertThat((List<Object>) schema.get("required"))
-                .containsExactly("assignments", "capacityChanges", "newTables", "removeTables", "summary",
-                        "tableNotes", "unplaced");
+                .containsExactly("assignments", "capacityChanges", "moveNotes", "newTables", "removeTables",
+                        "summary", "tableNotes", "unplaced");
         String text = json.writeValueAsString(schema);
-        assertThat(text.split("\"additionalProperties\":false", -1)).hasSize(7);   // root + 5 item objects
+        assertThat(text.split("\"additionalProperties\":false", -1)).hasSize(8);   // root + 6 item objects
         assertThat(text).contains("\"enum\":[\"ROUND\",\"RECT\"]");                 // D-120 (c): a new table's shape
     }
 

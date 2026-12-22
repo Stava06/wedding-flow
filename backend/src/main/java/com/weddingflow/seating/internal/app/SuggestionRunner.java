@@ -40,6 +40,7 @@ import com.weddingflow.seating.internal.domain.suggest.FamilyTables;
 import com.weddingflow.seating.internal.domain.suggest.SeatingChecker;
 import com.weddingflow.seating.internal.domain.suggest.SeatingModel;
 import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
+import com.weddingflow.seating.internal.domain.suggest.WarningFix;
 import com.weddingflow.seating.internal.persistence.SeatingSql;
 import com.weddingflow.seating.internal.persistence.SeatingSql.AssignmentRow;
 import com.weddingflow.seating.internal.persistence.SeatingSql.TableRow;
@@ -155,8 +156,16 @@ public class SuggestionRunner implements DisposableBean {
         }
     }
 
-    /** {@code maxTables}: the hall's table limit when one is set (D-118), for {@code HALL_FULL}. */
-    private record Prepared(SeatingModel model, SuggestionPrompt prompt, String failure, Integer maxTables) {
+    /**
+     * {@code maxTables}: the hall's table limit when one is set (D-118), for {@code HALL_FULL};
+     * {@code fix}: SEAT-23's warnings and seats, for {@code FIX_WARNINGS} only.
+     */
+    private record Prepared(SeatingModel model, SuggestionPrompt prompt, String failure, Integer maxTables,
+                            WarningSeats fix) {
+
+        Prepared(SeatingModel model, SuggestionPrompt prompt, String failure, Integer maxTables) {
+            this(model, prompt, failure, maxTables, null);
+        }
     }
 
     private void generate(WeddingId wedding, UUID suggestion) {
@@ -166,6 +175,10 @@ public class SuggestionRunner implements DisposableBean {
         }
         if (prepared.failure() != null) {
             finishFailed(wedding, suggestion, prepared.failure(), AdvisorReply.Usage.NONE);
+            return;
+        }
+        if (prepared.fix() != null) {
+            fix(wedding, suggestion, prepared);
             return;
         }
         AdvisorReply reply;
@@ -212,6 +225,11 @@ public class SuggestionRunner implements DisposableBean {
         Set<GuestId> attending = attendance.attendingGuestIds(wedding);
         Set<GuestId> involved = new HashSet<>(attending);
         seats.forEach(s -> involved.add(GuestId.of(s.guestId())));
+        if (row.mode() == SuggestionMode.FIX_WARNINGS) {
+            involved.retainAll(seats.stream().map(s -> GuestId.of(s.guestId())).toList());   // the seated only
+            return prepareFix(wedding, row, tables, seats, attending, guests.seatingGuests(wedding, involved),
+                    involved);
+        }
         Map<GuestId, SeatingGuest> details = guests.seatingGuests(wedding, involved);
         Map<UUID, AssignmentRow> seatOf = new LinkedHashMap<>();
         seats.forEach(s -> seatOf.put(s.guestId(), s));
@@ -257,6 +275,102 @@ public class SuggestionRunner implements DisposableBean {
         SuggestionPrompt prompt = SuggestionPrompt.build(model, row.mode(), tagNames, relationTypeNames,
                 suggestions.instructions(wedding.value()).orElse(null), json);
         return new Prepared(model, prompt, null, maxTables);
+    }
+
+    /**
+     * SEAT-23: the model of a "Fix warnings" run. Fails {@code NOTHING_TO_FIX} when the plan has no
+     * warning. The guests flagged as declined are left out (the fix unseats them); the movable guests
+     * are the attending guests at tables still over capacity and the infants flagged without family,
+     * each at its current seat; new tables may be added for the guests moved off a full table.
+     */
+    private Prepared prepareFix(WeddingId wedding, SuggestionRow row, List<TableRow> tables, List<AssignmentRow> seats,
+                                Set<GuestId> attending, Map<GuestId, SeatingGuest> details, Set<GuestId> involved) {
+        WarningSeats fix = WarningSeats.of(tables, seats, attending, details);
+        if (fix.warnings().isEmpty()) {
+            return new Prepared(null, null, "NOTHING_TO_FIX", null);
+        }
+        List<SeatingSql.VenueItemRow> items = sql.venueItems(wedding.value());
+        Optional<SeatingSql.PlanRow> plan = sql.plan(wedding.value());
+        int capacity = plan.map(SeatingSql.PlanRow::defaultTableCapacity)
+                .orElse(SeatingPlanService.DEFAULT_TABLE_CAPACITY);
+        int limit = plan.map(TableService::tableLimit).orElse(TableService.MAX_TABLES);
+        List<SeatingModel.Table> slots = SuggestionModels.slots(tables, items,
+                slotCount(fix.movable(), details, capacity), capacity, limit);
+        SeatingModel model = SuggestionModels.build(tables, items, details, fix.movable(), fix.fixed(),
+                suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots,
+                guests.linksAmong(wedding, involved), fix.current());
+        SuggestionPrompt prompt = null;
+        if (!fix.movable().isEmpty()) {                 // only declined seats: nothing to ask the AI
+            prompt = SuggestionPrompt.build(model, row.mode(), guests.tagNames(wedding, SuggestionModels.tagIds(model)),
+                    guests.relationTypeNames(wedding, SuggestionModels.relationTypeIds(model)),
+                    suggestions.instructions(wedding.value()).orElse(null), json);
+        }
+        return new Prepared(model, prompt, null, plan.map(SeatingSql.PlanRow::maxTables).orElse(null), fix);
+    }
+
+    /**
+     * SEAT-23: a "Fix warnings" run. The AI proposes moves (no AI call when the only warnings are
+     * declined seats); {@link WarningFix#proposal} keeps everyone else in place, the checker repairs
+     * it (it never leaves a seated guest without a seat), and the draft lists every change with why.
+     */
+    private void fix(WeddingId wedding, UUID suggestion, Prepared prepared) {
+        SeatingModel model = prepared.model();
+        SuggestionPrompt.Mapped mapped;
+        AdvisorReply.Usage usage = AdvisorReply.Usage.NONE;
+        if (prepared.prompt() == null) {
+            mapped = new SuggestionPrompt.Mapped(Map.of(), Map.of(), Map.of(), "", 0);
+        } else {
+            try {
+                AdvisorReply reply = advisor.propose(prepared.prompt().request());
+                usage = reply.usage();
+                mapped = prepared.prompt().map(reply);
+            } catch (AdvisorException e) {
+                logUsage(suggestion, e.usage(), "failed " + e.failure());
+                finishFailed(wedding, suggestion, e.failure().name(), e.usage());
+                return;
+            }
+        }
+        SeatingChecker.Outcome outcome = AddedTables.finish(model, FamilyTables.arrange(model,
+                SeatingChecker.repair(model, WarningFix.proposal(model, mapped.proposal()))), mapped.shapes());
+        List<WarningFix.Move> moves = WarningFix.moves(model, outcome);
+        List<SuggestionDraft.Move> draftMoves = new ArrayList<>();
+        prepared.fix().declined().forEach(d -> draftMoves.add(new SuggestionDraft.Move(d.guestId(), d.tableId(), null,
+                WarningFix.MoveReason.DECLINED, null)));
+        moves.forEach(m -> draftMoves.add(new SuggestionDraft.Move(m.guest(), m.from(), m.to(), m.reason(),
+                mapped.moveNotes().get(m.guest()))));
+        Set<UUID> movedTo = new HashSet<>();
+        moves.forEach(m -> movedTo.add(m.to()));
+        List<SuggestionDraft.Seat> seats = moves.stream().map(m -> new SuggestionDraft.Seat(m.guest(), m.to())).toList();
+        int repaired = 0;                               // the AI's moves the checker changed, and its own moves
+        for (UUID guest : model.movable()) {
+            UUID asked = mapped.proposed().getOrDefault(guest, model.current().get(guest));
+            if (!asked.equals(outcome.placed().get(guest))) {
+                repaired++;
+            }
+        }
+        Set<UUID> raisedTables = new HashSet<>();
+        outcome.raised().forEach(c -> raisedTables.add(c.table()));
+        List<SuggestionDraft.TableNote> notes = mapped.tableNotes().entrySet().stream()
+                .filter(e -> movedTo.contains(e.getKey()) || raisedTables.contains(e.getKey())
+                        || model.current().containsValue(e.getKey()))
+                .map(e -> new SuggestionDraft.TableNote(e.getKey(), e.getValue())).toList();
+        SuggestionDraft draft = new SuggestionDraft(seats, List.of(), notes, mapped.droppedAliases(), repaired,
+                outcome.added().stream().map(t -> new SuggestionDraft.AddedTable(t.id(), t.number(), t.capacity(),
+                        t.shape(), t.x(), t.y())).toList(),
+                List.of(), outcome.raised().stream().map(c -> new SuggestionDraft.CapacityChange(c.table(), c.from(),
+                        c.to(), c.reason())).toList(),
+                draftMoves, prepared.fix().settled(model, outcome));
+        String result = json.writeValueAsString(draft);
+        AdvisorReply.Usage used = usage;
+        Integer updated = inWedding(wedding, () -> suggestions.markReady(wedding.value(), suggestion, result,
+                mapped.summary().isBlank() ? null : mapped.summary(), tokens(used.inputTokens()),
+                tokens(used.outputTokens()), clock.instant(), staleCutoff(clock.instant())));
+        logUsage(suggestion, usage, "fix moves=" + moves.size() + " unseated=" + prepared.fix().declined().size()
+                + " repaired=" + repaired + " droppedAliases=" + mapped.droppedAliases() + " tablesAdded="
+                + outcome.added().size() + " capacitiesRaised=" + outcome.raised().size());
+        if (updated == null || updated == 0) {
+            log.info("seating suggestion {} was discarded or timed out while running; result dropped", suggestion);
+        }
     }
 
     /**

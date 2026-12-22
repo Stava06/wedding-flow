@@ -13,10 +13,12 @@ import java.util.Map;
  * @param capacityChanges new capacities, by table or new-table alias
  * @param newTableShapes  D-120 (c): the shape the AI set for a new table, by new-table alias (the
  *                        raw value: ROUND or RECT; anything else is ignored)
+ * @param moveNotes       SEAT-23: the AI's one-line reason per guest it moves ({@code FIX_WARNINGS})
  */
 public record AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced, List<TableNote> tableNotes,
                            String summary, List<String> newTables, List<String> removeTables,
-                           List<CapacityChange> capacityChanges, Map<String, String> newTableShapes, Usage usage) {
+                           List<CapacityChange> capacityChanges, Map<String, String> newTableShapes,
+                           List<MoveNote> moveNotes, Usage usage) {
 
     public AdvisorReply {
         assignments = List.copyOf(assignments);
@@ -28,19 +30,29 @@ public record AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced
                 : removeTables.stream().filter(java.util.Objects::nonNull).toList();
         capacityChanges = capacityChanges == null ? List.of() : List.copyOf(capacityChanges);
         newTableShapes = newTableShapes == null ? Map.of() : Map.copyOf(newTableShapes);
+        moveNotes = moveNotes == null ? List.of() : List.copyOf(moveNotes);
+    }
+
+    /** A proposal without move notes. */
+    public AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced, List<TableNote> tableNotes,
+                        String summary, List<String> newTables, List<String> removeTables,
+                        List<CapacityChange> capacityChanges, Map<String, String> newTableShapes, Usage usage) {
+        this(assignments, unplaced, tableNotes, summary, newTables, removeTables, capacityChanges, newTableShapes,
+                List.of(), usage);
     }
 
     /** A proposal whose new tables keep the default shape. */
     public AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced, List<TableNote> tableNotes,
                         String summary, List<String> newTables, List<String> removeTables,
                         List<CapacityChange> capacityChanges, Usage usage) {
-        this(assignments, unplaced, tableNotes, summary, newTables, removeTables, capacityChanges, Map.of(), usage);
+        this(assignments, unplaced, tableNotes, summary, newTables, removeTables, capacityChanges, Map.of(), List.of(),
+                usage);
     }
 
     /** A proposal without table changes. */
     public AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced, List<TableNote> tableNotes,
                         String summary, Usage usage) {
-        this(assignments, unplaced, tableNotes, summary, List.of(), List.of(), List.of(), Map.of(), usage);
+        this(assignments, unplaced, tableNotes, summary, List.of(), List.of(), List.of(), Map.of(), List.of(), usage);
     }
 
     /** D-115: a table's proposed capacity; {@code capacity} null when the reply's value wasn't a number. */
@@ -54,6 +66,10 @@ public record AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced
     }
 
     public record TableNote(String table, String why) {
+    }
+
+    /** SEAT-23: why the AI moves a guest. */
+    public record MoveNote(String guest, String why) {
     }
 
     /** Token usage, for the cost log and the stored counts. */
