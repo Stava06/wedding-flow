@@ -10,4 +10,12 @@ import com.weddingflow.shared.UserId;
  */
 public record UserProfile(UserId id, Optional<String> displayName, Optional<String> email,
                           boolean emailVerified, String locale) {
+
+    /** Never the name or email (personal data, HLD §9.1). */
+    @Override
+    public String toString() {
+        return "UserProfile[id=" + id + ", displayName=" + (displayName.isPresent() ? "[redacted]" : "[none]")
+                + ", email=" + (email.isPresent() ? "[redacted]" : "[none]") + ", emailVerified=" + emailVerified
+                + ", locale=" + locale + "]";
+    }
 }

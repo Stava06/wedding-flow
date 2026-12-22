@@ -35,12 +35,36 @@ public record RsvpPage(PublicWeddingDetails wedding, boolean closed, Optional<Lo
     public record Member(UUID guestId, String firstName, Optional<String> lastName, AgeGroup ageGroup,
                          GuestOrigin origin, Optional<Answer> answer, int plusOneAllowance,
                          Optional<UUID> broughtByGuestId) {
+
+        /** Never the name (personal data, HLD §9.1). */
+        @Override
+        public String toString() {
+            return "Member[guestId=" + guestId + ", ageGroup=" + ageGroup + ", origin=" + origin + ", answer="
+                    + answer + ", plusOneAllowance=" + plusOneAllowance + ", broughtByGuestId=" + broughtByGuestId
+                    + "]";
+        }
     }
 
     public record Answer(boolean attending, Optional<UUID> mealOptionId, Optional<String> dietaryNotes) {
+
+        /** Never the dietary notes (health-adjacent personal data, D-57). */
+        @Override
+        public String toString() {
+            return "Answer[attending=" + attending + ", mealOptionId=" + mealOptionId + ", dietaryNotes="
+                    + (dietaryNotes.isPresent() ? "[redacted]" : "[none]") + "]";
+        }
     }
 
     public record MealOption(UUID id, String name) {
+    }
+
+    /** Never the household's name (it names the guests) or the members' names (HLD §9.1). */
+    @Override
+    public String toString() {
+        return "RsvpPage[closed=" + closed + ", deadline=" + deadline + ", householdName=[redacted]"
+                + ", plusOneAllowance=" + plusOneAllowance + ", rsvpVersion=" + rsvpVersion + ", members=" + members
+                + ", mealOptions=" + mealOptions.size() + ", confirmationEmailSent=" + confirmationEmailSent
+                + ", scope=" + scope + "]";
     }
 
     RsvpPage withConfirmation(boolean sent) {

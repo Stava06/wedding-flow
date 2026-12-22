@@ -6,4 +6,12 @@ package com.weddingflow.guest.internal.app;
  */
 public record HouseholdInput(String displayName, String contactEmail, String contactPhone,
                              Integer plusOneAllowance, String notes) {
+
+    /** Never the name, contact or notes (personal data, HLD §9.1): which of them are set only. */
+    @Override
+    public String toString() {
+        return "HouseholdInput[displayName=" + Redacted.mark(displayName) + ", contactEmail="
+                + Redacted.mark(contactEmail) + ", contactPhone=" + Redacted.mark(contactPhone)
+                + ", plusOneAllowance=" + plusOneAllowance + ", notes=" + Redacted.mark(notes) + "]";
+    }
 }
