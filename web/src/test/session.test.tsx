@@ -182,14 +182,19 @@ describe('landing page probe (UX.md §2.2 `/`)', () => {
   it('stays on the landing page on 401, without retrying or redirecting', async () => {
     signedOut();
     renderApp('/');
-    await screen.findByRole('heading', { level: 1, name: 'Plan your wedding together' });
+    await screen.findByRole('heading', { level: 1, name: 'Wedding planning app for couples' });
     await waitFor(() => {
       expect(callsTo(ME_PATH)).toBe(1);
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(callsTo(ME_PATH)).toBe(1);
     expect(assign()).not.toHaveBeenCalled();
-    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', LOGIN_PATH);
+    const signIns = screen.getAllByRole('link', { name: 'Sign in' });
+    expect(signIns.length).toBeGreaterThan(0);
+    for (const link of signIns) expect(link).toHaveAttribute('href', LOGIN_PATH);
+    for (const link of screen.getAllByRole('link', { name: 'Create your wedding' })) {
+      expect(link).toHaveAttribute('href', LOGIN_PATH);
+    }
   });
 });
 
