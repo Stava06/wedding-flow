@@ -5,7 +5,7 @@ import { createHousehold, useListRelationTypes, useListTags } from '../../api/ge
 import { usePersonName } from '../../api/guests';
 import { ApiProblemError } from '../../api/http/problem';
 import { useRefresh, weddingPath } from '../../api/weddings';
-import { primaryButton } from '../../components/buttons';
+import { primaryButton, secondaryButton } from '../../components/buttons';
 import { type SummaryItem, ErrorSummary } from '../../components/ErrorSummary';
 import { TextInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -28,6 +28,8 @@ import {
   toCreateSoloGuest,
   validateSoloGuest,
 } from './guestForms';
+import { GroupPresetSection, PresetSummary } from './GroupPresetSection';
+import { type GroupPreset, recallPreset, rememberPreset, samePreset, validPreset, withPreset } from './groupPreset';
 import { Breadcrumbs } from './HouseholdPage';
 
 const FORM = 'new-guest';
@@ -50,15 +52,30 @@ export function NewGuestPage() {
   const personName = usePersonName();
   const tags = useListTags(wedding.id);
   const relationTypes = useListRelationTypes(wedding.id);
-  const [values, setValues] = useState(emptyGuest);
+  // D-119: the last "Add them to…" preset of this session fills side, relation and tags.
+  const [preset, setPreset] = useState<GroupPreset>(() => recallPreset(wedding.id));
+  const [values, setValues] = useState(() => withPreset(emptyGuest(), preset));
   const [plusOnes, setPlusOnes] = useState('0');
   const [errors, setErrors] = useState<Errors<SoloField>>({});
   const [summary, setSummary] = useState<SummaryItem[]>([]);
   const [pending, setPending] = useState(false);
   const summaryRef = useRef<HTMLHeadingElement>(null);
 
+  // A tag or relation type deleted since the preset was remembered is dropped (it would be a 404).
+  const valid = validPreset(preset, tags.data, relationTypes.data);
+  if (!samePreset(valid, preset)) {
+    setPreset(valid);
+    setValues((current) => withPreset(current, valid));
+  }
+  const changePreset = (next: GroupPreset) => {
+    setPreset(next);
+    rememberPreset(wedding.id, next);
+    setValues((current) => withPreset(current, next));
+  };
+  const blank = withPreset(emptyGuest(), preset);
+
   const label = (field: SoloField) => (field === 'plusOneAllowance' ? t('household.soloPlusOneAllowance') : t(`guest.${field}`));
-  const dirty = GUEST_FIELDS.some((field) => values[field].trim() !== emptyGuest()[field]) || plusOnes.trim() !== '0';
+  const dirty = GUEST_FIELDS.some((field) => values[field].trim() !== blank[field]) || plusOnes.trim() !== '0';
   useUnsavedChanges(() => (dirty ? describeValues(SOLO_FIELDS, { ...values, plusOneAllowance: plusOnes }, label) : undefined));
 
   if (!permissions.canEdit) return <Navigate to={weddingPath(wedding.id, 'guests')} replace />;
@@ -77,7 +94,8 @@ export function NewGuestPage() {
     if (items.length > 0) requestAnimationFrame(() => summaryRef.current?.focus());
   };
 
-  const submit = async () => {
+  /** `another` (D-119, "Save and add another"): stay on the form, keep the preset, start a new person. */
+  const submit = async (then: 'open' | 'another') => {
     const found = validateSoloGuest(values, plusOnes);
     if (Object.keys(found).length > 0) {
       show(found);
@@ -90,9 +108,16 @@ export function NewGuestPage() {
       const person = created.members[0];
       toast('success', t('guest.added', { name: person === undefined ? created.displayName : personName(person) }));
       void refresh.wedding(wedding.id);
-      setValues(emptyGuest());
+      setValues(blank);
       setPlusOnes('0');
-      void navigate(weddingPath(wedding.id, `households/${created.id}`), { replace: true });
+      if (then === 'another') {
+        requestAnimationFrame(() => {
+          const field = document.getElementById(fieldDomId(FORM, 'firstName'));
+          (field instanceof HTMLInputElement ? field : field?.querySelector('input'))?.focus();
+        });
+      } else {
+        void navigate(weddingPath(wedding.id, `households/${created.id}`), { replace: true });
+      }
     } catch (error) {
       if (error instanceof ApiProblemError && error.status === 400) {
         const mapped = mapSoloErrors(error.problem.errors ?? []);
@@ -117,10 +142,18 @@ export function NewGuestPage() {
         className="flex max-w-narrow flex-col gap-6"
         onSubmit={(event) => {
           event.preventDefault();
-          void submit();
+          void submit('open');
         }}
       >
         <ErrorSummary ref={summaryRef} items={summary} />
+        <GroupPresetSection
+          form={FORM}
+          preset={preset}
+          onChange={changePreset}
+          tags={tags.data ?? []}
+          relationTypes={relationTypes.data ?? []}
+          help={t('groupPreset.helpGuest')}
+        />
         <GuestFields
           form={FORM}
           values={values}
@@ -145,9 +178,19 @@ export function NewGuestPage() {
           help={t('guestNew.plusOneAllowanceHelp')}
           error={fieldError(errors.plusOneAllowance, HOUSEHOLD_LIMITS.plusOneAllowance)}
         />
-        <div>
+        <PresetSummary preset={preset} tags={tags.data ?? []} relationTypes={relationTypes.data ?? []} />
+        <div className="flex flex-wrap gap-3">
           <Button type="submit" isPending={pending} className={primaryButton}>
             {pending ? t('form.saving') : t('guestNew.create')}
+          </Button>
+          <Button
+            isDisabled={pending}
+            onPress={() => {
+              void submit('another');
+            }}
+            className={secondaryButton}
+          >
+            {t('guestNew.createAndAddAnother')}
           </Button>
         </div>
       </Form>
