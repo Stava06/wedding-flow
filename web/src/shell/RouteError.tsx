@@ -17,7 +17,7 @@ function RouteErrorBody() {
   const { t } = useI18n();
   const error = useRouteError();
   return (
-    <div className="flex flex-col items-start gap-3 rounded-md border border-line-strong bg-danger-subtle p-4">
+    <div className="flex flex-col items-start gap-3 rounded-lg border border-danger-fg/30 bg-danger-subtle p-5">
       {/* Never the error's own text or stack: it's internal and not translated (UX.md §4). */}
       <p role="alert" className="text-danger-fg">
         {t(isChunkLoadError(error) ? 'routeError.chunk' : 'routeError.other')}
@@ -51,7 +51,7 @@ export function RootRouteError() {
   const { t } = useI18n();
   return (
     <main className="mx-auto flex max-w-content flex-col gap-4 p-6">
-      <h1 className="text-2xl font-semibold">{t('routeError.title')}</h1>
+      <h1 className="font-display text-2xl font-medium tracking-tight">{t('routeError.title')}</h1>
       <RouteErrorBody />
     </main>
   );

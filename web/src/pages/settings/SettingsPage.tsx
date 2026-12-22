@@ -1,4 +1,5 @@
 import { Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
+import { tabClass, tabListClass } from '../../components/surfaces';
 import { useI18n } from '../../i18n/I18nProvider';
 import { Page } from '../../shell/Page';
 import { useCurrentWedding } from '../../shell/WeddingContext';
@@ -6,9 +7,6 @@ import { MealOptionsSection } from './MealOptionsSection';
 import { SettingsNav } from './SettingsNav';
 import { TagsSection } from './TagsSection';
 import { WeddingDetailsSection } from './WeddingDetailsSection';
-
-const tabClass =
-  'min-h-target cursor-default rounded-t-md border-b-2 border-transparent px-4 py-2 font-medium text-fg-muted outline-none data-hovered:text-fg data-selected:border-accent data-selected:text-fg-accent';
 
 /**
  * `/weddings/:wid/settings` (UX.md §6.11): tabs Details · Meals · Tags.
@@ -22,7 +20,7 @@ export function SettingsPage() {
       <SettingsNav />
       {!permissions.canEdit && !permissions.readOnly && <p className="text-fg-muted">{t('settings.viewerNote')}</p>}
       <Tabs className="flex flex-col gap-4">
-        <TabList aria-label={t('settings.tabs')} className="flex gap-2 border-b border-line-subtle">
+        <TabList aria-label={t('settings.tabs')} className={tabListClass}>
           <Tab id="details" className={tabClass}>
             {t('settings.tab.details')}
           </Tab>

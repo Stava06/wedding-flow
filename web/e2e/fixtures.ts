@@ -6,7 +6,28 @@ import { FakeBff } from './fakeBff';
 /** "Today" for every test, so date validation (no past dates) doesn't age. */
 export const NOW = new Date('2026-12-17T10:00:00Z');
 
-export const test = base.extend<{ bff: FakeBff }>({
+export const test = base.extend<{ bff: FakeBff; motionOff: undefined }>({
+  // Transitions off (tokens.css `data-motion="off"`): assertions and axe never meet a half-faded
+  // dialog or a toast still leaving. The motion itself is reviewed by hand (D-117).
+  motionOff: [
+    async ({ page }, provide) => {
+      await page.addInitScript(() => {
+        // The script can run before <html> exists; mark it as soon as the parser creates it.
+        // (`documentElement` is typed non-null, but it is null until then.)
+        const root = (): HTMLElement | null => document.documentElement;
+        const mark = (): boolean => {
+          root()?.setAttribute('data-motion', 'off');
+          return root() !== null;
+        };
+        if (mark()) return;
+        new MutationObserver((_, observer) => {
+          if (mark()) observer.disconnect();
+        }).observe(document, { childList: true });
+      });
+      await provide(undefined);
+    },
+    { auto: true },
+  ],
   bff: async ({ page }, provide) => {
     const bff = new FakeBff();
     const problems: string[] = [];

@@ -1,5 +1,6 @@
 import { Button } from 'react-aria-components';
 import { ApiNetworkError, ApiProblemError } from '../api/http/problem';
+import { primaryButton } from '../components/buttons';
 import { useI18n } from '../i18n/I18nProvider';
 import type { MessageKey } from '../i18n/locale';
 
@@ -26,14 +27,14 @@ export function ErrorPanel({
   const { t, rich } = useI18n();
   const traceId = error instanceof ApiProblemError ? error.problem.traceId : undefined;
   return (
-    <div className="flex flex-col items-start gap-3 rounded-md border border-line-strong bg-danger-subtle p-4">
+    <div className="flex flex-col items-start gap-3 rounded-lg border border-danger-fg/30 bg-danger-subtle p-5">
       {/* Only the message is announced, not the button and the reference. */}
       <p role="alert" className="text-danger-fg">
         {t(messageKey ?? messageKeyFor(error))}
       </p>
       <Button
         onPress={onRetry}
-        className="min-h-control rounded-md bg-accent px-4 font-medium text-on-accent data-hovered:bg-accent-hover"
+        className={primaryButton}
       >
         {t('error.tryAgain')}
       </Button>

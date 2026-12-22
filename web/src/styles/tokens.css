@@ -10,59 +10,71 @@
 :root {
   color-scheme: light dark;
 
-  /* Color: semantic (§1.2), light values */
-  --wf-color-bg-canvas: #ffffff;
-  --wf-color-bg-surface: #f6f5f7;
-  --wf-color-bg-sunken: #edebf0;
-  --wf-color-bg-selected: #f6e7ef;
-  --wf-color-text-primary: #1b1a1f;
-  --wf-color-text-secondary: #55525c;
-  --wf-color-text-accent: #8a2c5a;
+  /*
+   * Color: semantic (§1.2), light values. "Linen and mulberry" (D-117): warm, low-glare neutrals, one
+   * accent. Every text/background pair is checked numerically by tokens.test.ts (§1.3).
+   */
+  --wf-color-bg-app: #f7f4ef;
+  --wf-color-bg-canvas: #fffdfa;
+  --wf-color-bg-surface: #f3efe8;
+  --wf-color-bg-sunken: #ebe5dc;
+  --wf-color-bg-selected: #f6e8ee;
+  --wf-color-text-primary: #2a2420;
+  --wf-color-text-secondary: #675d53;
+  --wf-color-text-accent: #8a3a5c;
   --wf-color-text-on-accent: #ffffff;
   --wf-color-text-on-danger: #ffffff;
-  --wf-color-action-primary: #8a2c5a;
-  --wf-color-action-primary-hover: #6f2148;
-  --wf-color-action-danger: #b3261e;
-  --wf-color-status-success-text: #1e6b45;
+  --wf-color-action-primary: #8a3a5c;
+  --wf-color-action-primary-hover: #702f4b;
+  --wf-color-action-danger: #b0302a;
+  --wf-color-status-success-text: #2d6a47;
   --wf-color-status-warning-text: #8a4b00;
-  --wf-color-status-danger-text: #b3261e;
-  --wf-color-status-info-text: #1f5ca8;
-  --wf-color-status-success-subtle: #e6f4ec;
-  --wf-color-status-warning-subtle: #fdf1dc;
-  --wf-color-status-danger-subtle: #fce9e7;
-  --wf-color-status-info-subtle: #e7f0fb;
-  --wf-color-border-subtle: #dedbe3;
-  --wf-color-border-strong: #84808d;
-  --wf-color-focus-ring: #1f5ca8;
+  --wf-color-status-danger-text: #b0302a;
+  --wf-color-status-info-text: #2b5c93;
+  --wf-color-status-success-subtle: #e6f1e9;
+  --wf-color-status-warning-subtle: #fbefd9;
+  --wf-color-status-danger-subtle: #fbe8e5;
+  --wf-color-status-info-subtle: #e7eef7;
+  --wf-color-border-subtle: #e8e2d8;
+  --wf-color-border-default: #d9d0c3;
+  --wf-color-border-strong: #857c70;
+  --wf-color-focus-ring: #8a3a5c;
   --wf-color-readonly-banner-text: #5b3a00;
-  --wf-color-readonly-banner-bg: #fdf1dc;
+  --wf-color-readonly-banner-bg: #fbefd9;
+  /* The dialog backdrop: the text color at low opacity, so it tints rather than greys the page. */
+  --wf-color-backdrop: rgb(42 36 32 / 0.32);
 
-  /* Elevation (§5), light values */
+  /* Elevation (§5), light values: soft, layered, warm-tinted shadows */
   --wf-elevation-0: none;
-  --wf-elevation-1: 0 1px 2px rgb(27 26 31 / 0.08);
-  --wf-elevation-2: 0 4px 12px rgb(27 26 31 / 0.12);
-  --wf-elevation-3: 0 12px 32px rgb(27 26 31 / 0.18);
+  --wf-elevation-1: 0 1px 2px rgb(42 36 32 / 0.05), 0 1px 3px rgb(42 36 32 / 0.05);
+  --wf-elevation-2: 0 1px 3px rgb(42 36 32 / 0.06), 0 8px 24px -4px rgb(42 36 32 / 0.12);
+  --wf-elevation-3: 0 2px 6px rgb(42 36 32 / 0.06), 0 24px 56px -8px rgb(42 36 32 / 0.22);
 
-  /* Typography (§2) */
-  --wf-font-family-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Noto Sans Hebrew', Arial, sans-serif;
+  /*
+   * Typography (§2): Rubik for the interface and Frank Ruhl Libre for page titles, both self-hosted
+   * (fonts.css, SIL OFL 1.1) with Latin and Hebrew; the system faces stay as the fallback.
+   */
+  --wf-font-family-sans: 'Rubik', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Noto Sans Hebrew', Arial, sans-serif;
+  --wf-font-family-display: 'Frank Ruhl Libre', Georgia, 'Times New Roman', 'Noto Serif Hebrew', serif;
   --wf-font-family-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --wf-font-weight-regular: 400;
-  --wf-font-weight-medium: 500;
-  --wf-font-weight-semibold: 600;
+  --wf-font-weight-medium: 480;
+  --wf-font-weight-semibold: 580;
   --wf-font-size-xs: 0.75rem;
   --wf-font-size-sm: 0.875rem;
   --wf-font-size-md: 1rem;
   --wf-font-size-lg: 1.125rem;
   --wf-font-size-xl: 1.375rem;
-  --wf-font-size-2xl: 1.75rem;
-  --wf-font-size-3xl: 2.25rem;
+  --wf-font-size-2xl: 1.875rem;
+  --wf-font-size-3xl: 2.375rem;
   --wf-line-height-xs: 1rem;
-  --wf-line-height-sm: 1.25rem;
-  --wf-line-height-md: 1.5rem;
+  --wf-line-height-sm: 1.375rem;
+  --wf-line-height-md: 1.625rem;
   --wf-line-height-lg: 1.75rem;
   --wf-line-height-xl: 1.875rem;
-  --wf-line-height-2xl: 2.25rem;
-  --wf-line-height-3xl: 2.75rem;
+  --wf-line-height-2xl: 2.375rem;
+  --wf-line-height-3xl: 2.875rem;
+  --wf-font-tracking-tight: -0.01em;
 
   /* Spacing (§3, 4 px base) */
   --wf-space-0: 0;
@@ -87,21 +99,40 @@
   --wf-size-sidebar: 15rem;
   --wf-size-content-max: 72rem;
   --wf-size-content-narrow: 36rem;
+  --wf-size-measure: 68ch;
   --wf-size-topbar: 3.5rem;
 
   /* Radius (§4) */
-  --wf-radius-sm: 4px;
-  --wf-radius-md: 8px;
-  --wf-radius-lg: 12px;
+  --wf-radius-sm: 6px;
+  --wf-radius-md: 10px;
+  --wf-radius-lg: 16px;
   --wf-radius-full: 9999px;
 
-  /* Motion (§6) */
+  /*
+   * Motion (§6). Only transform and opacity animate. Easing: enter and exit use the strong ease-out,
+   * on-screen movement the ease-in-out, the side drawer the iOS-like drawer curve. Never ease-in.
+   */
   --wf-motion-duration-instant: 0ms;
-  --wf-motion-duration-fast: 120ms;
+  --wf-motion-duration-press: 140ms;
+  --wf-motion-duration-fast: 150ms;
+  --wf-motion-duration-popover: 180ms;
   --wf-motion-duration-base: 200ms;
+  --wf-motion-duration-dialog: 240ms;
+  --wf-motion-duration-exit: 150ms;
   --wf-motion-duration-slow: 320ms;
-  --wf-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
-  --wf-motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
+  --wf-motion-duration-drawer: 320ms;
+  --wf-motion-duration-toast: 360ms;
+  --wf-motion-easing-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --wf-motion-easing-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --wf-motion-easing-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --wf-motion-easing-standard: var(--wf-motion-easing-out);
+  /* Distances and scales; prefers-reduced-motion sets them to "no movement", keeping the fades. */
+  --wf-motion-press-scale: 0.97;
+  --wf-motion-popover-scale: 0.95;
+  --wf-motion-dialog-scale: 0.96;
+  --wf-motion-rise: 8px;
+  --wf-motion-toast-offset: 100%;
+  --wf-motion-drawer-offset: 100%;
 
   /* Z-index (§7) */
   --wf-z-base: 0;
@@ -122,34 +153,37 @@
 /* dark-theme:begin (explicit choice) */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --wf-color-bg-canvas: #141317;
-  --wf-color-bg-surface: #1d1b22;
-  --wf-color-bg-sunken: #26232c;
-  --wf-color-bg-selected: #3a1d2c;
-  --wf-color-text-primary: #eeedf2;
-  --wf-color-text-secondary: #aba7b5;
-  --wf-color-text-accent: #f09ac2;
-  --wf-color-text-on-accent: #1f0a15;
-  --wf-color-text-on-danger: #1f0a0a;
-  --wf-color-action-primary: #f09ac2;
-  --wf-color-action-primary-hover: #f6b8d4;
+  --wf-color-bg-app: #141110;
+  --wf-color-bg-canvas: #1c1916;
+  --wf-color-bg-surface: #231f1b;
+  --wf-color-bg-sunken: #2b2622;
+  --wf-color-bg-selected: #3a2430;
+  --wf-color-text-primary: #f2ede6;
+  --wf-color-text-secondary: #b3a99e;
+  --wf-color-text-accent: #eba3c1;
+  --wf-color-text-on-accent: #2a0f1c;
+  --wf-color-text-on-danger: #2a0b08;
+  --wf-color-action-primary: #eba3c1;
+  --wf-color-action-primary-hover: #f2bdd3;
   --wf-color-action-danger: #ff9c93;
-  --wf-color-status-success-text: #7fd3a6;
-  --wf-color-status-warning-text: #f2c46b;
+  --wf-color-status-success-text: #86d3a8;
+  --wf-color-status-warning-text: #f0c36e;
   --wf-color-status-danger-text: #ff9c93;
-  --wf-color-status-info-text: #8dbbf5;
-  --wf-color-status-success-subtle: #16291f;
+  --wf-color-status-info-text: #93bdf2;
+  --wf-color-status-success-subtle: #17291f;
   --wf-color-status-warning-subtle: #2e2410;
   --wf-color-status-danger-subtle: #351816;
-  --wf-color-status-info-subtle: #15233a;
-  --wf-color-border-subtle: #2f2c36;
-  --wf-color-border-strong: #77727f;
-  --wf-color-focus-ring: #8dbbf5;
-  --wf-color-readonly-banner-text: #f2c46b;
+  --wf-color-status-info-subtle: #16233a;
+  --wf-color-border-subtle: #302a25;
+  --wf-color-border-default: #433b34;
+  --wf-color-border-strong: #8a8075;
+  --wf-color-focus-ring: #eba3c1;
+  --wf-color-readonly-banner-text: #f0c36e;
   --wf-color-readonly-banner-bg: #2e2410;
-  --wf-elevation-1: 0 0 0 1px #2f2c36;
-  --wf-elevation-2: 0 0 0 1px #3a3642, 0 4px 12px rgb(0 0 0 / 0.5);
-  --wf-elevation-3: 0 0 0 1px #3a3642, 0 12px 32px rgb(0 0 0 / 0.6);
+  --wf-color-backdrop: rgb(0 0 0 / 0.55);
+  --wf-elevation-1: 0 0 0 1px #302a25;
+  --wf-elevation-2: 0 0 0 1px #3d3630, 0 8px 24px -4px rgb(0 0 0 / 0.5);
+  --wf-elevation-3: 0 0 0 1px #3d3630, 0 24px 56px -8px rgb(0 0 0 / 0.6);
 }
 /* dark-theme:end */
 
@@ -157,42 +191,70 @@
   /* dark-theme:begin (follow the OS unless the user chose light) */
   :root:not([data-theme='light']) {
     color-scheme: dark;
-    --wf-color-bg-canvas: #141317;
-    --wf-color-bg-surface: #1d1b22;
-    --wf-color-bg-sunken: #26232c;
-    --wf-color-bg-selected: #3a1d2c;
-    --wf-color-text-primary: #eeedf2;
-    --wf-color-text-secondary: #aba7b5;
-    --wf-color-text-accent: #f09ac2;
-    --wf-color-text-on-accent: #1f0a15;
-    --wf-color-text-on-danger: #1f0a0a;
-    --wf-color-action-primary: #f09ac2;
-    --wf-color-action-primary-hover: #f6b8d4;
+    --wf-color-bg-app: #141110;
+    --wf-color-bg-canvas: #1c1916;
+    --wf-color-bg-surface: #231f1b;
+    --wf-color-bg-sunken: #2b2622;
+    --wf-color-bg-selected: #3a2430;
+    --wf-color-text-primary: #f2ede6;
+    --wf-color-text-secondary: #b3a99e;
+    --wf-color-text-accent: #eba3c1;
+    --wf-color-text-on-accent: #2a0f1c;
+    --wf-color-text-on-danger: #2a0b08;
+    --wf-color-action-primary: #eba3c1;
+    --wf-color-action-primary-hover: #f2bdd3;
     --wf-color-action-danger: #ff9c93;
-    --wf-color-status-success-text: #7fd3a6;
-    --wf-color-status-warning-text: #f2c46b;
+    --wf-color-status-success-text: #86d3a8;
+    --wf-color-status-warning-text: #f0c36e;
     --wf-color-status-danger-text: #ff9c93;
-    --wf-color-status-info-text: #8dbbf5;
-    --wf-color-status-success-subtle: #16291f;
+    --wf-color-status-info-text: #93bdf2;
+    --wf-color-status-success-subtle: #17291f;
     --wf-color-status-warning-subtle: #2e2410;
     --wf-color-status-danger-subtle: #351816;
-    --wf-color-status-info-subtle: #15233a;
-    --wf-color-border-subtle: #2f2c36;
-    --wf-color-border-strong: #77727f;
-    --wf-color-focus-ring: #8dbbf5;
-    --wf-color-readonly-banner-text: #f2c46b;
+    --wf-color-status-info-subtle: #16233a;
+    --wf-color-border-subtle: #302a25;
+    --wf-color-border-default: #433b34;
+    --wf-color-border-strong: #8a8075;
+    --wf-color-focus-ring: #eba3c1;
+    --wf-color-readonly-banner-text: #f0c36e;
     --wf-color-readonly-banner-bg: #2e2410;
-    --wf-elevation-1: 0 0 0 1px #2f2c36;
-    --wf-elevation-2: 0 0 0 1px #3a3642, 0 4px 12px rgb(0 0 0 / 0.5);
-    --wf-elevation-3: 0 0 0 1px #3a3642, 0 12px 32px rgb(0 0 0 / 0.6);
+    --wf-color-backdrop: rgb(0 0 0 / 0.55);
+    --wf-elevation-1: 0 0 0 1px #302a25;
+    --wf-elevation-2: 0 0 0 1px #3d3630, 0 8px 24px -4px rgb(0 0 0 / 0.5);
+    --wf-elevation-3: 0 0 0 1px #3d3630, 0 24px 56px -8px rgb(0 0 0 / 0.6);
   }
   /* dark-theme:end */
 }
 
+/*
+ * Reduced motion (§6): fewer and gentler, not none. Nothing moves or scales; opacity fades stay, so
+ * dialogs, menus and toasts still appear softly. The seating snap-back is instant.
+ */
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --wf-motion-duration-fast: 0.01ms;
-    --wf-motion-duration-base: 0.01ms;
-    --wf-motion-duration-slow: 0.01ms;
+    --wf-motion-press-scale: 1;
+    --wf-motion-popover-scale: 1;
+    --wf-motion-dialog-scale: 1;
+    --wf-motion-rise: 0px;
+    --wf-motion-toast-offset: 0px;
+    --wf-motion-drawer-offset: 0px;
+    --wf-motion-duration-slow: 0ms;
   }
+}
+
+/*
+ * Motion off: an automation hook (the E2E fixtures set `data-motion="off"` on <html>), so a test never
+ * measures or audits a half-faded overlay. Every duration becomes zero; React Aria then sees no
+ * running transition and mounts and unmounts overlays at once.
+ */
+:root[data-motion='off'] {
+  --wf-motion-duration-press: 0s;
+  --wf-motion-duration-fast: 0s;
+  --wf-motion-duration-popover: 0s;
+  --wf-motion-duration-base: 0s;
+  --wf-motion-duration-dialog: 0s;
+  --wf-motion-duration-exit: 0s;
+  --wf-motion-duration-slow: 0s;
+  --wf-motion-duration-drawer: 0s;
+  --wf-motion-duration-toast: 0s;
 }

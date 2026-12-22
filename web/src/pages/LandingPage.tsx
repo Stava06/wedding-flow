@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { useMe } from '../api/me';
 import { APP_ENTRY_PATH, LOGIN_PATH } from '../api/session';
+import { primaryLink, secondaryLink } from '../components/buttons';
 import { useI18n } from '../i18n/I18nProvider';
 import { Page } from '../shell/Page';
 
@@ -17,14 +18,13 @@ export function LandingPage() {
   useEffect(() => {
     if (signedIn) void navigate(APP_ENTRY_PATH, { replace: true });
   }, [signedIn, navigate]);
-  const linkClass = 'inline-flex min-h-target items-center rounded-md px-4 font-medium';
   return (
     <Page titleKey="landing.title">
       <div className="flex flex-wrap gap-3">
-        <a href={LOGIN_PATH} className={`${linkClass} bg-accent text-on-accent hover:bg-accent-hover`}>
+        <a href={LOGIN_PATH} className={`${primaryLink} min-h-target`}>
           {t('landing.signIn')}
         </a>
-        <a href={LOGIN_PATH} className={`${linkClass} border border-line-strong text-fg-accent`}>
+        <a href={LOGIN_PATH} className={`${secondaryLink} min-h-target`}>
           {t('landing.createAccount')}
         </a>
       </div>
