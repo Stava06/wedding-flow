@@ -135,6 +135,9 @@ const SAMPLE_VALUES = {
   to: 'Vegetarian',
   details: 'child',
   free: 3,
+  // D-123: the household move's drag hint and refusal.
+  key: 'Alt',
+  needed: 5,
   n: 118,
   minutes: 3,
   rate: 0.62,

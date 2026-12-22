@@ -10,6 +10,7 @@ import {
   getSeatingPlan,
   listSeatingAttention,
   moveSeat,
+  seatHousehold,
   unassignSeat,
   updateTable,
   updateVenueItem,
@@ -17,7 +18,22 @@ import {
 import type { AttentionItem, GroupTablesResult, SeatingPlan, SeatingResetResult, SeatingTable, TagRef, VenueItem } from '../../api/generated/model';
 import { ApiProblemError } from '../../api/http/problem';
 import { usePersonName } from '../../api/guests';
-import { applyPlacement, familyTableFor, infantsFollowing, placementRejection, SEATING_POLL_MS, sortTables, takesSeat, VENUE_ITEMS_MAX } from '../../api/seating';
+import {
+  applyHouseholdPlacement,
+  applyPlacement,
+  familyTableFor,
+  fits,
+  householdMovers,
+  householdRefusal,
+  infantsFollowing,
+  movesAsHousehold,
+  placementRejection,
+  SEATING_POLL_MS,
+  sortTables,
+  takesSeat,
+  VENUE_ITEMS_MAX,
+  type HouseholdRefusal,
+} from '../../api/seating';
 import { ghostButton, ghostLink, primaryButton, primaryLink, rowButton, secondaryButton, secondaryLink, segmentedGroup, segmentedItem } from '../../components/buttons';
 import { PlusIcon, TableIcon } from '../../shell/icons';
 import { formatInstantDate } from '../../i18n/format';
@@ -37,6 +53,7 @@ import {
   deleteTableCommand,
   editTableCommand,
   groupTablesCommand,
+  householdCommand,
   isFamilyConflict,
   type Placement,
   moveItemCommand,
@@ -50,10 +67,11 @@ import {
   tableState,
 } from './history';
 import { useSeatingHistory } from './historyStore';
+import { HouseholdRefusalNotice, MoveSomeDialog } from './HouseholdMove';
 import { HistoryToolbar, ResetAllDialog, ResetByTagDialog, UndoSessionDialog, type ResetDialog } from './HistoryToolbar';
 import { DeleteVenueItemDialog, RenumberDialog, VenueItemDialog } from './LayoutDialogs';
 import { RelationColoursProvider, RelationLegend, useRelationColoursValue } from './relationColours';
-import { SeatingContext, usePauseTokens, useSeating, type SeatingContextValue } from './seatingContext';
+import { SeatingContext, usePauseTokens, useSeating, type DraggedHousehold, type SeatingContextValue } from './seatingContext';
 import { TableCard } from './TableCard';
 import { DeleteTableDialog, TableFormDialog, type TableDialog } from './TableDialogs';
 import { useTableLabels, type TableLabels } from './tableLabels';
@@ -73,7 +91,8 @@ type PageDialog =
   | { kind: 'renumber' }
   | { kind: 'venueEdit'; item: VenueItem }
   | { kind: 'venueDelete'; item: VenueItem }
-  | { kind: 'reset'; reset: ResetDialog };
+  | { kind: 'reset'; reset: ResetDialog }
+  | { kind: 'moveSome'; refusal: HouseholdRefusal };
 
 /** What another user's change to a table looks like to this page (name, size, shape, guests, version). */
 function tableSignature(table: SeatingTable): string {
@@ -269,6 +288,9 @@ export function SeatingPage() {
   const [inFlight, setInFlight] = useState(0);
   const [dialog, setDialog] = useState<PageDialog>();
   const [rejection, setRejection] = useState<string>();
+  // D-123: a household move refused for want of seats, and the household being dragged.
+  const [refusal, setRefusal] = useState<HouseholdRefusal>();
+  const [dragging, setDragging] = useState<DraggedHousehold | null>(null);
   const [groupResult, setGroupResult] = useState<string>();
   const [resetPending, setResetPending] = useState(false);
   const instructionsId = useId();
@@ -398,30 +420,136 @@ export function SeatingPage() {
     [placeOne],
   );
 
+  /**
+   * D-123: a household (or the listed members, `only`) to one table with one `seatHousehold` call,
+   * all or nothing. Optimistic when the plan says it fits; a 409 `not-enough-seats` shows the
+   * refusal at the table with its shortcuts; one history step.
+   */
+  const placeHousehold = useCallback(
+    async (guestId: string, tableId: string, only?: readonly string[]): Promise<boolean> => {
+      const current = queryClient.getQueryData<SeatingPlan>(planKey);
+      const guest = current?.guests.find((candidate) => candidate.guestId === guestId);
+      const table = current?.tables.find((candidate) => candidate.id === tableId);
+      if (current === undefined || guest === undefined || table === undefined) return false;
+      const movers =
+        only === undefined
+          ? householdMovers(current, guestId, tableId)
+          : current.guests.filter((candidate) => only.includes(candidate.guestId) && candidate.tableId !== tableId);
+      if (movers.length === 0) return true;
+      const tableName = (id: string) => {
+        const found = current.tables.find((candidate) => candidate.id === id);
+        return found === undefined ? undefined : labels.label(found);
+      };
+      await queryClient.cancelQueries({ queryKey: planKey });
+      setRejection(undefined);
+      setRefusal(undefined);
+      if (fits(table, movers)) {
+        queryClient.setQueryData(planKey, applyHouseholdPlacement(current, movers.map((mover) => mover.guestId), tableId));
+      }
+      setInFlight((count) => count + 1);
+      try {
+        const result = await seatHousehold(wedding.id, guest.householdId, {
+          tableId,
+          ...(only === undefined ? {} : { guests: movers.map((mover) => ({ guestId: mover.guestId, fromTableId: mover.tableId })) }),
+        });
+        const ref = (id: string | null) => {
+          const found = id === null ? undefined : current.tables.find((candidate) => candidate.id === id);
+          return found === undefined ? null : { id: found.id, label: labels.label(found) };
+        };
+        const infant = (id: string) => current.guests.find((candidate) => candidate.guestId === id)?.ageGroup === 'INFANT';
+        if (result.moved.length > 0) {
+          history.record(
+            householdCommand(
+              guest.householdId,
+              guest.householdName,
+              { id: table.id, label: labels.label(table) },
+              result.moved.map((move) => ({ guestId: move.guestId, infant: infant(move.guestId), from: ref(move.fromTableId) })),
+            ),
+          );
+          const seats = result.moved.filter((move) => current.guests.find((candidate) => candidate.guestId === move.guestId && takesSeat(candidate)) !== undefined && move.fromTableId !== tableId).length;
+          announce(t('seatingHousehold.moved', { household: guest.householdName, table: labels.label(table), count: result.moved.length, taken: table.seatsTaken + seats, capacity: table.capacity }));
+        }
+        return true;
+      } catch (error) {
+        queryClient.setQueryData(planKey, current);
+        const refused = householdRefusal(error, table, guest);
+        if (refused !== undefined) {
+          setRefusal(refused);
+        } else {
+          const reason = placementRejection(error, personName(guest), tableName, guest.tableId !== null, (id) => current.guests.find((candidate) => candidate.householdId === id)?.householdName);
+          if (reason !== undefined) setRejection(t(reason.key, reason.values));
+          else onActionError(error);
+        }
+        return false;
+      } finally {
+        setInFlight((count) => count - 1);
+        void refetchSeating();
+      }
+    },
+    [queryClient, planKey, labels, wedding.id, history, announce, t, personName, onActionError, refetchSeating],
+  );
+
+  /** "Seat … at…" on a household card: its unseated attending members, in one request (D-123). */
   const placeAll = useCallback(
     (guestIds: readonly string[], tableId: string) => {
-      void (async () => {
-        let seated = 0;
-        // D-111: the family first, so each infant finds someone from the household at the table.
-        const plan = queryClient.getQueryData<SeatingPlan>(planKey);
-        const infant = (id: string) => plan?.guests.find((guest) => guest.guestId === id)?.ageGroup === 'INFANT';
-        const ordered = [...guestIds.filter((id) => !infant(id)), ...guestIds.filter((id) => infant(id))];
-        const steps: SeatingCommand[] = [];
-        for (const guestId of ordered) {
-          if (!(await placeOne(guestId, tableId, true, steps))) break;
-          seated += 1;
-        }
-        const table = queryClient.getQueryData<SeatingPlan>(planKey)?.tables.find((candidate) => candidate.id === tableId);
-        if (steps.length > 0) {
-          // One step in the history: Back unseats the whole household again.
-          history.record(compositeCommand({ key: 'seating.history.step.seatMany', values: { count: steps.length, table: table === undefined ? '' : labels.label(table) } }, steps));
-        }
-        if (seated > 0 && table !== undefined) {
-          announce(t('seating.household.seated', { count: seated, table: labels.label(table), taken: table.seatsTaken, capacity: table.capacity }));
-        }
-      })();
+      const [first] = guestIds;
+      if (first !== undefined) void placeHousehold(first, tableId, guestIds);
     },
-    [placeOne, queryClient, planKey, announce, t, labels, history],
+    [placeHousehold],
+  );
+
+  /** D-123: a drop or a menu choice: the household, unless `only` or the guest has no attending housemate. */
+  const moveGuest = useCallback(
+    (guestId: string, tableId: string, only: boolean) => {
+      const current = queryClient.getQueryData<SeatingPlan>(planKey);
+      const guest = current?.guests.find((candidate) => candidate.guestId === guestId);
+      if (current === undefined || guest === undefined) return;
+      if (only || !movesAsHousehold(current, guest)) void placeOne(guestId, tableId);
+      else void placeHousehold(guestId, tableId);
+    },
+    [queryClient, planKey, placeOne, placeHousehold],
+  );
+
+  /**
+   * The refusal's shortcuts (D-123): "Enlarge Table 2 to 5" raises the capacity (the table's
+   * versioned update; one history step) and then moves the household; "Move only some…" opens the
+   * picker.
+   */
+  const refusalActions = useMemo(
+    () => ({
+      dismiss: () => {
+        setRefusal(undefined);
+      },
+      moveSome: () => {
+        if (refusal !== undefined) setDialog({ kind: 'moveSome', refusal });
+        setRefusal(undefined);
+      },
+      enlarge: () => {
+        if (refusal === undefined) return;
+        const current = refusal;
+        setRefusal(undefined);
+        void (async () => {
+          const table = queryClient.getQueryData<SeatingPlan>(planKey)?.tables.find((candidate) => candidate.id === current.tableId);
+          if (table === undefined) return;
+          setInFlight((count) => count + 1);
+          try {
+            const saved = await updateTable(wedding.id, table.id, { capacity: current.enlargeTo, version: table.version });
+            history.context.versions.set(saved.id, saved.version);
+            history.record(editTableCommand({ id: saved.id, label: labels.label(saved) }, tableState(table), tableState(saved)));
+            queryClient.setQueryData<SeatingPlan>(planKey, (plan) =>
+              plan === undefined ? plan : { ...plan, tables: plan.tables.map((candidate) => (candidate.id === saved.id ? { ...candidate, capacity: saved.capacity, version: saved.version } : candidate)) },
+            );
+          } catch (error) {
+            onActionError(error);
+            return;
+          } finally {
+            setInFlight((count) => count - 1);
+          }
+          await placeHousehold(current.guestId, current.tableId);
+        })();
+      },
+    }),
+    [refusal, queryClient, planKey, wedding.id, history, labels, onActionError, placeHousehold],
   );
 
   const openGroup = useCallback((request: GroupRequest) => {
@@ -497,8 +625,23 @@ export function SeatingPage() {
     () =>
       plan.data === undefined
         ? undefined
-        : { plan: plan.data, tables, canEdit, guestName: personName, place, placeAll, pause, trackFocus, openGroup },
-    [plan.data, tables, canEdit, personName, place, placeAll, pause, trackFocus, openGroup],
+        : {
+            plan: plan.data,
+            tables,
+            canEdit,
+            guestName: personName,
+            place,
+            placeAll,
+            moveGuest,
+            dragging,
+            setDragging,
+            refusal,
+            refusalActions,
+            pause,
+            trackFocus,
+            openGroup,
+          },
+    [plan.data, tables, canEdit, personName, place, placeAll, moveGuest, dragging, refusal, refusalActions, pause, trackFocus, openGroup],
   );
   // D-121: relation groups, their colours and the highlight (kept in `?highlight=`).
   const relationColours = useRelationColoursValue(plan.data);
@@ -800,6 +943,8 @@ export function SeatingPage() {
         <RelationLegend />
         {permissions.canEdit && !wide && <p className="rounded-md bg-info-subtle px-4 py-3 text-sm text-info-fg">{t('seating.viewOnlySmall')}</p>}
 
+        {/* D-123: on the floor map there are no table cards, so the refusal shows here. */}
+        {refusal !== undefined && view === 'map' && <HouseholdRefusalNotice refusal={refusal} />}
         {rejection !== undefined && (
           <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-danger-fg bg-danger-subtle p-3 text-danger-fg">
             <p className="min-w-0 flex-1">{rejection}</p>
@@ -1024,6 +1169,18 @@ export function SeatingPage() {
                 }
                 return t('seating.reset.sessionDone', { count: result.undone }) + skipped;
               });
+            }}
+          />
+        )}
+        {dialog?.kind === 'moveSome' && (
+          <MoveSomeDialog
+            refusal={dialog.refusal}
+            onClose={() => {
+              setDialog(undefined);
+            }}
+            onMove={(guestIds) => {
+              const [first] = guestIds;
+              if (first !== undefined) void placeHousehold(first, dialog.refusal.tableId, guestIds);
             }}
           />
         )}

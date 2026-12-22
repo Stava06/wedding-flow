@@ -7,6 +7,7 @@ import {
   deleteTableCommand,
   editTableCommand,
   groupTablesCommand,
+  householdCommand,
   type HistoryApi,
   moveItemCommand,
   moveTableCommand,
@@ -81,6 +82,15 @@ class FakeServer implements HistoryApi {
     const at = this.seats.get(guestId);
     if (at !== undefined && at !== fromTableId) return Promise.reject(conflict('SEAT_CHANGED'));
     this.seats.delete(guestId);
+    return Promise.resolve();
+  };
+
+  /** D-123: all or nothing; each listed guest must sit where `fromTableId` says (null: unseated). */
+  seatHousehold = (householdId: string, tableId: string, guests: { guestId: string; fromTableId: string | null }[]) => {
+    this.calls.push(`seatHousehold ${householdId} ${tableId} ${guests.map((g) => g.guestId).join(',')}`);
+    if (!this.tables.has(tableId)) return Promise.reject(conflict('NOT_FOUND'));
+    if (guests.some((g) => (this.seats.get(g.guestId) ?? null) !== g.fromTableId)) return Promise.reject(conflict('SEAT_CHANGED'));
+    for (const g of guests) this.seats.set(g.guestId, tableId);
     return Promise.resolve();
   };
 
@@ -161,6 +171,53 @@ function setUp() {
   const history = new SeatingHistory(server);
   return { server, history };
 }
+
+describe('householdCommand (D-123)', () => {
+  it('undoes a household move as one step, back to each member\'s own table, and redoes it', async () => {
+    const { server, history } = setUp();
+    const [t1, t2, t3] = [server.table(1), server.table(2), server.table(3)];
+    const [maria, tomas, lia] = [server.guest(), server.guest(), server.guest()];
+    server.seats.set(maria, t1);
+    server.seats.set(tomas, t2);
+    // The page already moved them (one seatHousehold call) and records the step.
+    await server.seatHousehold('riveras', t3, [
+      { guestId: maria, fromTableId: t1 },
+      { guestId: tomas, fromTableId: t2 },
+      { guestId: lia, fromTableId: null },
+    ]);
+    const ref = (id: string, n: number) => ({ id, label: `Table ${String(n)}` });
+    history.record(
+      householdCommand('riveras', 'The Riveras', ref(t3, 3), [
+        { guestId: maria, infant: false, from: ref(t1, 1) },
+        { guestId: tomas, infant: false, from: ref(t2, 2) },
+        { guestId: lia, infant: false, from: null },
+      ]),
+    );
+    expect(history.undoCount).toBe(1);
+    expect(history.nextUndo?.label).toEqual({ key: 'seating.history.step.moveHousehold', values: { household: 'The Riveras', table: 'Table 3', count: 3 } });
+
+    expect((await history.undo()).status).toBe('done');
+    expect(server.seats.get(maria)).toBe(t1);
+    expect(server.seats.get(tomas)).toBe(t2);
+    expect(server.seats.has(lia)).toBe(false);
+
+    server.calls.length = 0;
+    expect((await history.redo()).status).toBe('done');
+    expect(server.calls).toEqual([`seatHousehold riveras ${t3} ${maria},${tomas},${lia}`]);
+    expect([maria, tomas, lia].map((g) => server.seats.get(g))).toEqual([t3, t3, t3]);
+  });
+
+  it('drops the step when someone moved a member meanwhile', async () => {
+    const { server, history } = setUp();
+    const [t1, t2, t3] = [server.table(1), server.table(2), server.table(3)];
+    const maria = server.guest();
+    server.seats.set(maria, t2);
+    history.record(householdCommand('riveras', 'The Riveras', { id: t2, label: 'Table 2' }, [{ guestId: maria, infant: false, from: { id: t1, label: 'Table 1' } }]));
+    server.seats.set(maria, t3);
+    expect((await history.undo()).status).toBe('conflict');
+    expect(server.seats.get(maria)).toBe(t3);
+  });
+});
 
 describe('SeatingHistory', () => {
   it('undoes and redoes a seat, a move and an unseat', async () => {

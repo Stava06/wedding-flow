@@ -184,6 +184,72 @@ export function applyPlacement(plan: SeatingPlan, guestId: string, tableId: stri
   return [guestId, ...followers.map((follower) => follower.guestId)].reduce((next, id) => moveOne(next, id, tableId), plan);
 }
 
+/**
+ * D-123: the guests a drag of `guestId` to `tableId` moves, as the server's `seatHousehold` picks
+ * them without a list: every attending member of the guest's household (plus-ones included) not
+ * already at the table, with the household's infants left alone at a table the movers leave
+ * (D-111). Waiting and declined members stay (D-100). Attending infants whose family won't sit at
+ * the table stay too (the server counts them). The dragged guest comes first.
+ */
+export function householdMovers(plan: Pick<SeatingPlan, 'guests'>, guestId: string, tableId: string): SeatingGuest[] {
+  const guest = plan.guests.find((candidate) => candidate.guestId === guestId);
+  if (guest === undefined) return [];
+  const household = plan.guests.filter((candidate) => candidate.householdId === guest.householdId);
+  const movers = household.filter((member) => member.rsvpStatus === 'ATTENDING' && member.tableId !== tableId);
+  const moving = new Set(movers.map((member) => member.guestId));
+  // D-111: the infants left alone at a table the movers leave go along.
+  for (const infant of household) {
+    if (infant.ageGroup !== 'INFANT' || moving.has(infant.guestId) || infant.tableId === null || infant.tableId === tableId) continue;
+    const family = household.filter((member) => member.ageGroup !== 'INFANT' && member.tableId === infant.tableId);
+    if (family.length > 0 && family.every((member) => moving.has(member.guestId))) {
+      movers.push(infant);
+      moving.add(infant.guestId);
+    }
+  }
+  const hasFamily = household.some((member) => member.ageGroup !== 'INFANT');
+  const familyThere = household.some((member) => member.ageGroup !== 'INFANT' && (moving.has(member.guestId) || member.tableId === tableId));
+  const kept = hasFamily && !familyThere ? movers.filter((member) => member.ageGroup !== 'INFANT') : movers;
+  return [...kept.filter((member) => member.guestId === guestId), ...kept.filter((member) => member.guestId !== guestId)];
+}
+
+/**
+ * D-123: whether a drag of this guest moves the household: the guest is attending and the household
+ * has another attending member. Solo guests and households of one move as before.
+ */
+export function movesAsHousehold(plan: Pick<SeatingPlan, 'guests'>, guest: Pick<SeatingGuest, 'guestId' | 'householdId' | 'rsvpStatus'>): boolean {
+  if (guest.rsvpStatus !== 'ATTENDING') return false;
+  return plan.guests.some((other) => other.guestId !== guest.guestId && other.householdId === guest.householdId && other.rsvpStatus === 'ATTENDING');
+}
+
+/** The plan after a household move (D-123), applied before the server answers: each mover to `tableId`. */
+export function applyHouseholdPlacement(plan: SeatingPlan, guestIds: readonly string[], tableId: string): SeatingPlan {
+  return guestIds.reduce((next, id) => moveOne(next, id, tableId), plan);
+}
+
+/** D-123: a household that doesn't fit, from the 409 `not-enough-seats` (or the plan, before asking). */
+export interface HouseholdRefusal {
+  tableId: string;
+  householdId: string;
+  household: string;
+  /** The guest who was dragged or chosen: the first pick of "Move only some…". */
+  guestId: string;
+  freeSeats: number;
+  needed: number;
+  /** The capacity "Enlarge" sets: the seats taken plus the ones needed. */
+  enlargeTo: number;
+}
+
+/** The refusal from a 409 `not-enough-seats`; undefined for any other error. */
+export function householdRefusal(error: unknown, table: Pick<SeatingTable, 'id' | 'capacity' | 'seatsTaken'> | undefined, guest: Pick<SeatingGuest, 'guestId' | 'householdId' | 'householdName'>): HouseholdRefusal | undefined {
+  if (!(error instanceof ApiProblemError) || error.code !== 'NOT_ENOUGH_SEATS' || table === undefined) return undefined;
+  const free = error.problem.extensions.freeSeats;
+  const needed = error.problem.extensions.needed;
+  const capacity = error.problem.extensions.capacity;
+  if (typeof free !== 'number' || typeof needed !== 'number') return undefined;
+  const cap = typeof capacity === 'number' ? capacity : table.capacity;
+  return { tableId: table.id, householdId: guest.householdId, household: guest.householdName, guestId: guest.guestId, freeSeats: free, needed, enlargeTo: cap - free + needed };
+}
+
 export interface Rejection {
   key: MessageKey;
   values?: MessageValues;

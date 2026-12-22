@@ -32,6 +32,8 @@ export interface HistoryApi {
   assign: (guestId: string, tableId: string) => Promise<unknown>;
   move: (guestId: string, tableId: string, fromTableId: string) => Promise<unknown>;
   unassign: (guestId: string, fromTableId: string) => Promise<unknown>;
+  /** D-123: these members of the household to `tableId`, each from the table given (null: unseated), all or nothing. */
+  seatHousehold: (householdId: string, tableId: string, guests: { guestId: string; fromTableId: string | null }[]) => Promise<unknown>;
   updateTable: (tableId: string, patch: UpdateTableRequest) => Promise<SeatingTable>;
   updateVenueItem: (itemId: string, patch: UpdateVenueItemRequest) => Promise<VenueItem>;
   deleteTable: (tableId: string) => Promise<unknown>;
@@ -93,6 +95,7 @@ export type StepKey =
   | 'seating.history.step.move'
   | 'seating.history.step.unseat'
   | 'seating.history.step.seatMany'
+  | 'seating.history.step.moveHousehold'
   | 'seating.history.step.moveTable'
   | 'seating.history.step.moveItem'
   | 'seating.history.step.rotateTable'
@@ -131,6 +134,7 @@ const CONFLICTS = new Set([
   'TABLE_NUMBER_TAKEN',
   'COUPLE_TABLE_EXISTS',
   'INFANT_WITHOUT_FAMILY',
+  'NOT_ENOUGH_SEATS',
   'NOT_FOUND',
 ]);
 
@@ -305,6 +309,52 @@ export function seatCommand(guestId: string, guest: string, from: TableRef | nul
     label,
     undo: (context) => go(context, to, from),
     redo: (context) => go(context, from, to),
+  };
+}
+
+/** One member of a household move (D-123): where it sat before (null: unseated). */
+export interface HouseholdMove {
+  guestId: string;
+  /** Seat-free infants move too; the undo puts the family back before them. */
+  infant: boolean;
+  from: TableRef | null;
+}
+
+/**
+ * A household moved to one table (D-123): one step. Redo moves the same members again, each from
+ * where the undo left it, in one `seatHousehold` call (all or nothing). Undo sends each group back
+ * unseats the members who were unseated before, infants first, each only at the target
+ * (`fromTableId`), then sends each group back to the table it came from with `seatHousehold` (one
+ * call per source table).
+ */
+export function householdCommand(householdId: string, household: string, to: TableRef, moved: readonly HouseholdMove[]): SeatingCommand {
+  return {
+    label: { key: 'seating.history.step.moveHousehold', values: { household, table: to.label, count: moved.length } },
+    undo: async ({ api, ids }) => {
+      const target = ids.resolve(to.id);
+      // The members who were unseated first (infants before their family), while the rest of the
+      // household still sits at the target, so no infant follows anyone back to another table.
+      const unseated = moved.filter((move) => move.from === null);
+      for (const move of [...unseated.filter((m) => m.infant), ...unseated.filter((m) => !m.infant)]) {
+        await api.unassign(move.guestId, target);
+      }
+      const bySource = new Map<string, HouseholdMove[]>();
+      for (const move of moved) {
+        if (move.from !== null) bySource.set(move.from.id, [...(bySource.get(move.from.id) ?? []), move]);
+      }
+      for (const [source, moves] of bySource) {
+        await api.seatHousehold(householdId, ids.resolve(source), moves.map((move) => ({ guestId: move.guestId, fromTableId: target })));
+      }
+      return DONE;
+    },
+    redo: async ({ api, ids }) => {
+      await api.seatHousehold(
+        householdId,
+        ids.resolve(to.id),
+        moved.map((move) => ({ guestId: move.guestId, fromTableId: move.from === null ? null : ids.resolve(move.from.id) })),
+      );
+      return DONE;
+    },
   };
 }
 

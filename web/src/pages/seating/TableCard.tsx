@@ -5,6 +5,7 @@ import { badgeClass } from '../../components/surfaces';
 import { MoreIcon } from '../../shell/icons';
 import { useI18n } from '../../i18n/I18nProvider';
 import { GuestChip, menuItem, popover } from './GuestChip';
+import { HouseholdRefusalNotice } from './HouseholdMove';
 import { useRelationColours } from './relationColours';
 import { usePollingPause, useSeating } from './seatingContext';
 import type { TableDialog } from './TableDialogs';
@@ -20,12 +21,13 @@ import { useGuestDrop } from './useGuestDrop';
 export function TableCard({ table, openDialog, list = false }: { table: SeatingTable; openDialog: (dialog: TableDialog) => void; list?: boolean }) {
   const { t } = useI18n();
   const labels = useTableLabels();
-  const { plan, canEdit, place, trackFocus } = useSeating();
+  const { plan, canEdit, moveGuest, refusal, trackFocus } = useSeating();
   const label = labels.label(table);
   const [menuOpen, setMenuOpen] = useState(false);
   usePollingPause(canEdit && menuOpen);
-  const { ref, dropProps, isDropTarget } = useGuestDrop<HTMLElement>((guestId) => {
-    place(guestId, table.id);
+  // D-123: a drop moves the guest's household; Alt (Option) while dropping moves only the guest.
+  const { ref, dropProps, isDropTarget } = useGuestDrop<HTMLElement>((guestId, only) => {
+    moveGuest(guestId, table.id, only);
   }, !canEdit);
   const full = table.seatsTaken >= table.capacity;
   // D-121: a ring when highlighted groups sit here (with a count, not colour alone), dimmed otherwise.
@@ -95,6 +97,7 @@ export function TableCard({ table, openDialog, list = false }: { table: SeatingT
           </MenuTrigger>
         )}
       </div>
+      {refusal?.tableId === table.id && <HouseholdRefusalNotice refusal={refusal} />}
       {/* Seats taken: the figure and a thin meter (static: a seat change by keyboard must not animate). */}
       <div aria-hidden="true" className="h-[4px] w-full overflow-hidden rounded-full bg-sunken">
         <div

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SeatingGuest, SeatingPlan, SeatingTable } from './generated/model';
 import { ApiProblemError } from './http/problem';
 import {
+  applyHouseholdPlacement,
   applyPlacement,
   canRotate,
   drawnRotation,
@@ -9,8 +10,11 @@ import {
   fits,
   GRID_STEP,
   gridCell,
+  householdMovers,
+  householdRefusal,
   infantsFollowing,
   inventoryGroups,
+  movesAsHousehold,
   nextGridSpot,
   normalizeAngle,
   normalizeSearch,
@@ -271,5 +275,61 @@ describe('rotation on the floor map (D-108)', () => {
         expect(box.width).toBeGreaterThan(0);
       }
     }
+  });
+});
+
+describe('a household moves as one (D-123)', () => {
+  const riveras = (overrides: Record<string, Partial<SeatingGuest>> = {}) => [
+    guest('maria', { householdId: 'r', householdName: 'The Riveras', tableId: 't1', ...overrides.maria }),
+    guest('tomas', { householdId: 'r', householdName: 'The Riveras', tableId: 't1', ...overrides.tomas }),
+    guest('lia', { householdId: 'r', householdName: 'The Riveras', ...overrides.lia }),
+    guest('noah', { householdId: 'o', householdName: 'Okafor' }),
+  ];
+
+  it('moves every attending member not already at the table, the dragged guest first', () => {
+    const plan = { guests: riveras({ lia: { tableId: 't2' } }) };
+    expect(householdMovers(plan, 'tomas', 't3').map((g) => g.guestId)).toEqual(['tomas', 'maria', 'lia']);
+    expect(householdMovers(plan, 'maria', 't2').map((g) => g.guestId)).toEqual(['maria', 'tomas']);
+  });
+
+  it('leaves waiting and declined members where they are (D-100)', () => {
+    const plan = { guests: riveras({ lia: { rsvpStatus: 'NO_ANSWER' }, tomas: { rsvpStatus: 'DECLINED' } }) };
+    expect(householdMovers(plan, 'maria', 't3').map((g) => g.guestId)).toEqual(['maria']);
+    expect(movesAsHousehold(plan, plan.guests[0] as SeatingGuest)).toBe(false);
+  });
+
+  it('takes the infants the family leaves, and keeps infants with their family (D-111)', () => {
+    const guests = [
+      ...riveras(),
+      guest('baby', { householdId: 'r', householdName: 'The Riveras', ageGroup: 'INFANT', needsSeat: false, tableId: 't1', rsvpStatus: 'DECLINED' }),
+    ];
+    expect(householdMovers({ guests }, 'maria', 't3').map((g) => g.guestId)).toEqual(['maria', 'tomas', 'lia', 'baby']);
+  });
+
+  it('is a household move only with another attending member; solo guests move alone', () => {
+    const plan = { guests: riveras() };
+    expect(movesAsHousehold(plan, plan.guests[0] as SeatingGuest)).toBe(true);
+    expect(movesAsHousehold(plan, plan.guests[3] as SeatingGuest)).toBe(false);
+  });
+
+  it('applies the move to the cached plan: seats and assignments follow', () => {
+    const plan: SeatingPlan = {
+      planId: 'p', defaultTableCapacity: 10, maxTables: null, planVersion: 0, venueItems: [],
+      tables: [table('t1', { capacity: 5, seatsTaken: 2 }), table('t3', { capacity: 5 })],
+      guests: riveras(),
+    };
+    const next = applyHouseholdPlacement(plan, ['maria', 'tomas', 'lia'], 't3');
+    expect(next.tables.map((t) => t.seatsTaken)).toEqual([0, 3]);
+    expect(next.guests.filter((g) => g.tableId === 't3').map((g) => g.guestId)).toEqual(['maria', 'tomas', 'lia']);
+  });
+
+  it('turns 409 not-enough-seats into the refusal with the size "Enlarge" sets', () => {
+    const refusal = householdRefusal(
+      conflict('NOT_ENOUGH_SEATS', { tableId: 't2', capacity: 5, freeSeats: 3, needed: 5 }),
+      table('t2', { capacity: 5, seatsTaken: 2 }),
+      guest('maria', { householdId: 'r', householdName: 'The Riveras' }),
+    );
+    expect(refusal).toEqual({ tableId: 't2', householdId: 'r', household: 'The Riveras', guestId: 'maria', freeSeats: 3, needed: 5, enlargeTo: 7 });
+    expect(householdRefusal(conflict('CAPACITY_EXCEEDED'), table('t2'), guest('maria'))).toBeUndefined();
   });
 });
