@@ -150,7 +150,7 @@ class BffLoginFlowIT extends AbstractPostgresIT {
         // answered, the SPA holds a fresh __Host-XSRF-TOKEN cookie (set on the callback or on getMe).
         assertThat(browser.get("/api/v1/users/me").statusCode()).isEqualTo(200);
         String csrfCookie = browser.lastSetCookie("__Host-XSRF-TOKEN").orElseThrow();
-        assertThat(csrfCookie.split(";\\s*")).contains("Path=/", "Secure");
+        assertThat(csrfCookie.split(";\\s*")).contains("Path=/", "Secure", "SameSite=Lax");
         assertThat(csrfCookie).doesNotContain("HttpOnly").doesNotContainIgnoringCase("Domain=");
         String token = browser.cookie("__Host-XSRF-TOKEN").orElseThrow();
 

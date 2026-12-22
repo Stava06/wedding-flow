@@ -128,11 +128,15 @@ class SecurityConfiguration {
         return http.build();
     }
 
-    /** D-45: {@code __Host-XSRF-TOKEN}, Secure, {@code Path=/}, no Domain; readable by the SPA. */
+    /**
+     * D-45: {@code __Host-XSRF-TOKEN}, Secure, {@code Path=/}, no Domain; readable by the SPA.
+     * {@code SameSite=Lax} like the session cookie (TM-S1): defence in depth, so a cross-site
+     * subrequest never carries the token either (the SPA and the logout form are same-origin).
+     */
     static CookieCsrfTokenRepository csrfTokenRepository() {
         CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         repository.setCookieName(CSRF_COOKIE);
-        repository.setCookieCustomizer(cookie -> cookie.secure(true).path("/"));
+        repository.setCookieCustomizer(cookie -> cookie.secure(true).path("/").sameSite("Lax"));
         return repository;
     }
 }
