@@ -144,6 +144,8 @@ describe('guest list /guests (UX.md §6.5)', () => {
     expect(within(ruth).getByText('Family')).toBeInTheDocument();
     expect(within(ruth).getByRole('link', { name: 'The Levi family' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/households/${H1}`);
     expect(screen.getByText('2 guests')).toBeInTheDocument();
+    // The list is grouped by invitation by default, so the request asks for that order (owner, 2026-12-22).
+    expect(requestsTo(`GET ${BASE}/guests`)[0]?.url.searchParams.get('sort')).toBe('householdName,asc');
 
     await user.type(screen.getByRole('textbox', { name: 'Search by name' }), 'L');
     expect(screen.getByText('Type at least 2 letters.')).toBeInTheDocument();
