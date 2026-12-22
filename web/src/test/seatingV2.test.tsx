@@ -299,10 +299,11 @@ describe('the unseated panel (household cards)', () => {
     const user = userEvent.setup();
     current = plan([table(T1, 1)], levi);
     const seated: string[] = [];
-    api.routes.set(`POST ${BASE}/seating/assignments`, ({ init }) => {
-      const body = bodyOf(init) as unknown as { guestId: string; tableId: string };
-      seated.push(body.guestId);
-      return json({ ...body, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+    // D-123: the household is seated with one request.
+    api.routes.set(`POST ${BASE}/seating/households/h1/seat`, ({ init }) => {
+      const body = bodyOf(init) as unknown as { tableId: string; guests: { guestId: string; fromTableId: string | null }[] };
+      seated.push(...body.guests.map((g) => g.guestId));
+      return json({ tableId: body.tableId, moved: body.guests, skippedNotAttending: 0, skippedInfantsWithoutFamily: 0 });
     });
     renderApp(PAGE);
     const members = await screen.findByRole('list', { name: isolated('Unseated in The Levi family') });

@@ -5,7 +5,8 @@
 // (SEAT-4, SEAT-5, D-19), moves with the `fromTableId` precondition, unassign, the D-15 attention
 // flags (and D-111's infant flag, cleared when the infant is moved to its family), the plan's default table size and the suggestion (D-95), the inventory wizard and batch
 // delete of empty tables, group tables (D-96), renumbering by position, venue items (D-99), and the
-// resets and the restore that undoes them (D-110), with unassign's `fromTableId`.
+// resets and the restore that undoes them (D-110), with unassign's `fromTableId`, and a household
+// moved to one table, all or nothing (D-123, `seatHousehold`).
 // Its guests are seeded by the test (`addGuest`), with their RSVP status. Synthetic data only.
 import type {
   AssignSeatRequest,
@@ -22,6 +23,7 @@ import type {
   ResetSeatingRequest,
   RestoreSeatingRequest,
   RestoreSeatingResult,
+  SeatHouseholdRequest,
   SeatRef,
   SeatingGuest,
   SeatingPlan,
@@ -41,6 +43,7 @@ const CREATE: Shape<CreateTableRequest> = { name: 'optional', capacity: 'require
 const UPDATE: Shape<UpdateTableRequest> = { name: 'optional', number: 'optional', capacity: 'optional', shape: 'optional', posX: 'optional', posY: 'optional', coupleTable: 'optional', rotation: 'optional', version: 'required' };
 const ASSIGN: Shape<AssignSeatRequest> = { guestId: 'required', tableId: 'required' };
 const MOVE: Shape<MoveSeatRequest> = { tableId: 'required', fromTableId: 'required' };
+const SEAT_HOUSEHOLD: Shape<SeatHouseholdRequest> = { tableId: 'required', guests: 'optional' };
 const PLAN: Shape<UpdateSeatingPlanRequest> = { defaultTableCapacity: 'optional', maxTables: 'optional', version: 'required' };
 const BULK_CREATE: Shape<CreateTablesRequest> = { rows: 'required' };
 const BULK_DELETE: Shape<DeleteEmptyTablesRequest> = { tableIds: 'required' };
@@ -681,6 +684,12 @@ export class FakeSeating {
         return { status: 200, body: updated };
       }
     }
+    const householdMatch = /^seating\/households\/([^/]+)\/seat$/.exec(rest);
+    if (householdMatch !== null && method === 'POST') {
+      const refused = invalidBody(body, SEAT_HOUSEHOLD) ?? write();
+      if (refused !== undefined) return refused;
+      return this.seatHousehold(decodeURIComponent(householdMatch[1] ?? ''), body as SeatHouseholdRequest);
+    }
     if (rest === 'seating/assignments' && method === 'POST') {
       const refused = invalidBody(body, ASSIGN) ?? write();
       if (refused !== undefined) return refused;
@@ -711,6 +720,61 @@ export class FakeSeating {
       }
     }
     return undefined;
+  }
+
+  /** Calls of `seatHousehold`, for the tests. */
+  readonly householdMoves: { householdId: string; request: SeatHouseholdRequest }[] = [];
+
+  /** D-123, as the server: every attending member (or the listed ones) to one table, all or nothing. */
+  private seatHousehold(householdId: string, request: SeatHouseholdRequest): Reply {
+    this.householdMoves.push({ householdId, request });
+    const table = this.tables.get(request.tableId);
+    const members = [...this.guests.values()].filter((guest) => guest.householdId === householdId);
+    if (table === undefined || members.length === 0) return problem(404, 'NOT_FOUND');
+    let movers: SeatingGuest[];
+    let skippedNotAttending = 0;
+    if (request.guests !== undefined) {
+      movers = [];
+      for (const listed of request.guests) {
+        const guest = members.find((member) => member.guestId === listed.guestId);
+        if (guest === undefined) return problem(404, 'NOT_FOUND');
+        if (guest.tableId !== listed.fromTableId) return problem(409, 'SEAT_CHANGED', { guestId: guest.guestId });
+        if (guest.rsvpStatus !== 'ATTENDING') return problem(409, 'GUEST_NOT_ATTENDING', { guestId: guest.guestId });
+        if (guest.tableId !== table.id) movers.push(guest);
+      }
+    } else {
+      skippedNotAttending = members.filter((member) => member.rsvpStatus !== 'ATTENDING').length;
+      movers = members.filter((member) => member.rsvpStatus === 'ATTENDING' && member.tableId !== table.id);
+    }
+    const moving = new Set(movers.map((mover) => mover.guestId));
+    for (const infant of members) {
+      if (infant.ageGroup !== 'INFANT' || moving.has(infant.guestId) || infant.tableId === null || infant.tableId === table.id) continue;
+      const family = members.filter((member) => member.ageGroup !== 'INFANT' && member.tableId === infant.tableId);
+      if (family.length > 0 && family.every((member) => moving.has(member.guestId))) {
+        movers.push(infant);
+        moving.add(infant.guestId);
+      }
+    }
+    const familyThere = members.some((member) => member.ageGroup !== 'INFANT' && (moving.has(member.guestId) || member.tableId === table.id));
+    let skippedInfantsWithoutFamily = 0;
+    if (this.hasFamily(householdId) && !familyThere) {
+      const infant = movers.find((mover) => mover.ageGroup === 'INFANT');
+      if (request.guests !== undefined && infant !== undefined) return problem(409, 'INFANT_WITHOUT_FAMILY', { guestId: infant.guestId, householdId, tableId: table.id });
+      skippedInfantsWithoutFamily = movers.filter((mover) => mover.ageGroup === 'INFANT').length;
+      movers = movers.filter((mover) => mover.ageGroup !== 'INFANT');
+    }
+    if (movers.length === 0 && request.guests === undefined && !members.some((member) => member.rsvpStatus === 'ATTENDING')) {
+      return problem(409, 'NO_GUESTS_TO_SEAT', { notAttending: skippedNotAttending, alreadySeated: 0 });
+    }
+    const needed = movers.filter((mover) => this.takes(mover)).length;
+    const free = table.capacity - this.seatsTaken(table.id);
+    if (needed > free) {
+      return problem(409, 'NOT_ENOUGH_SEATS', { tableId: table.id, householdId, capacity: table.capacity, freeSeats: Math.max(0, free), needed });
+    }
+    const moved = movers.map((mover) => ({ guestId: mover.guestId, fromTableId: mover.tableId }));
+    for (const mover of movers) this.seat(mover.guestId, table.id);
+    this.clearInfantFlags();
+    return { status: 200, body: { tableId: table.id, moved, skippedNotAttending, skippedInfantsWithoutFamily } };
   }
 
   private place(guestId: string, tableId: string, from: string | null, status: number): Reply {

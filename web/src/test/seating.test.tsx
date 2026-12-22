@@ -249,10 +249,10 @@ describe('seating follow-ups', () => {
       guest('b2', 'Moshe', 'Cohen', 'hb', 'The Cohen family'),
     ]);
     const seated: string[] = [];
-    api.routes.set(`POST ${BASE}/seating/assignments`, ({ init }) => {
-      const body = JSON.parse(init.body as string) as { guestId: string; tableId: string };
-      seated.push(body.guestId);
-      return json({ ...body, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+api.routes.set(`POST ${BASE}/seating/households/hb/seat`, ({ init }) => {
+      const body = JSON.parse(init.body as string) as { tableId: string; guests: { guestId: string; fromTableId: string | null }[] };
+      seated.push(...body.guests.map((g) => g.guestId));
+      return json({ tableId: body.tableId, moved: body.guests, skippedNotAttending: 0, skippedInfantsWithoutFamily: 0 });
     });
     const { queryClient } = renderApp(PAGE);
     const triggers = await screen.findAllByRole('button', { name: isolated('Actions for The Cohen family') });
@@ -282,10 +282,10 @@ describe('seating follow-ups', () => {
       guest('b2', 'Moshe', 'Levi', 'hb', 'The Levi family', { rsvpStatus: 'NO_ANSWER' }),
     ]);
     const seated: string[] = [];
-    api.routes.set(`POST ${BASE}/seating/assignments`, ({ init }) => {
-      const body = JSON.parse(init.body as string) as { guestId: string; tableId: string };
-      seated.push(body.guestId);
-      return json({ ...body, takesSeat: true, needsAttention: false, attentionReason: null, attentionSince: null }, 201);
+api.routes.set(`POST ${BASE}/seating/households/ha/seat`, ({ init }) => {
+      const body = JSON.parse(init.body as string) as { tableId: string; guests: { guestId: string; fromTableId: string | null }[] };
+      seated.push(...body.guests.map((g) => g.guestId));
+      return json({ tableId: body.tableId, moved: body.guests, skippedNotAttending: 0, skippedInfantsWithoutFamily: 0 });
     });
     renderApp(PAGE);
     const panel = await screen.findByRole('region', { name: /^Unseated/ });
@@ -450,7 +450,8 @@ describe('seating follow-ups', () => {
   it('announces a change by someone else to the focused table, not its own changes', async () => {
     const user = userEvent.setup();
     const ruth = guest(RUTH, 'Ruth', 'Levi', 'h1', 'The Levi family');
-    const dan = guest(DAN, 'Dan', 'Levi', 'h1', 'The Levi family');
+    // Another household: a placement of Ruth moves only her (D-123 moves households as one).
+    const dan = guest(DAN, 'Dan', 'Levi', 'h2', 'The Dan Levi family');
     current = twoTables([ruth, dan]);
     api.routes.set(`POST ${BASE}/seating/assignments`, () => {
       current = twoTables([{ ...ruth, tableId: T2 }, dan]);
@@ -489,5 +490,91 @@ describe('seating follow-ups', () => {
       expect(screen.getByRole('region', { name: isolated('Table 4') })).toHaveTextContent('1 / 10');
     });
     expect(statusRegion()).toHaveTextContent(isolated('Table 2 was updated by someone else.'));
+  });
+});
+
+describe('a household moves as one (D-123)', () => {
+  const riveras = () => [
+    guest(RUTH, 'Maria', 'Rivera', 'hr', 'The Riveras', { tableId: T2, tableNumber: 2 }),
+    guest(DAN, 'Tomas', 'Rivera', 'hr', 'The Riveras'),
+  ];
+
+  it('the keyboard menu moves the household by default, with "Move only…" for one guest', async () => {
+    const user = userEvent.setup();
+    current = twoTables(riveras());
+    const requests: unknown[] = [];
+    api.routes.set(`POST ${BASE}/seating/households/hr/seat`, ({ init }) => {
+      requests.push(JSON.parse(init.body as string));
+      current = twoTables(riveras().map((g) => ({ ...g, tableId: T4, tableNumber: 4 })));
+      return json({ tableId: T4, moved: [{ guestId: RUTH, fromTableId: T2 }, { guestId: DAN, fromTableId: null }], skippedNotAttending: 0, skippedInfantsWithoutFamily: 0 });
+    });
+    renderApp(PAGE);
+    await user.click(await screen.findByRole('button', { name: isolated('Maria Rivera') }));
+    const menu = await screen.findByRole('menu', { name: isolated('Move The Riveras (2 guests) to…') });
+    expect(within(menu).getByRole('menuitem', { name: isolated('Move only Maria Rivera to…') })).toBeInTheDocument();
+    await user.click(within(menu).getByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
+    await waitFor(() => {
+      expect(requests).toEqual([{ tableId: T4 }]);
+    });
+    await waitFor(() => {
+      expect(statusRegion()).toHaveTextContent(isolated('The Riveras moved to Table 4 (2 guests). 2 of 10 seats taken.'));
+    });
+    // One step in the history.
+    expect(await screen.findByRole('button', { name: isolated('Back (undo: move The Riveras to Table 4)') })).toBeEnabled();
+  });
+
+  it('a table without room refuses the move at the table; "Enlarge" raises it and moves them', async () => {
+    const user = userEvent.setup();
+    current = twoTables(riveras());
+    let calls = 0;
+    api.routes.set(`POST ${BASE}/seating/households/hr/seat`, () => {
+      calls += 1;
+      if (calls === 1) return problem(409, 'NOT_ENOUGH_SEATS', { tableId: T4, householdId: 'hr', capacity: 10, freeSeats: 1, needed: 2 });
+      return json({ tableId: T4, moved: [{ guestId: RUTH, fromTableId: T2 }, { guestId: DAN, fromTableId: null }], skippedNotAttending: 0, skippedInfantsWithoutFamily: 0 });
+    });
+    const patches: unknown[] = [];
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T4}`, ({ init }) => {
+      patches.push(JSON.parse(init.body as string));
+      const table = twoTables([]).tables[1];
+      return json({ ...table, capacity: 11, version: 2 });
+    });
+    renderApp(PAGE);
+    await user.click(await screen.findByRole('button', { name: isolated('Maria Rivera') }));
+    await user.click(await screen.findByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
+    const tableFour = screen.getByRole('region', { name: isolated('Table 4') });
+    const alert = await within(tableFour).findByRole('alert');
+    expect(alert).toHaveTextContent(isolated('Table 4 has 1 free seat; The Riveras are 2.'));
+    expect(within(alert).getByRole('button', { name: 'Move only some…' })).toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: isolated('Enlarge Table 4 to 11') }));
+    await waitFor(() => {
+      expect(calls).toBe(2);
+    });
+    expect(patches).toEqual([{ capacity: 11, version: 1 }]);
+    expect(within(tableFour).queryByRole('alert')).toBeNull();
+  });
+
+  it('"Enlarge" after "Seat … at…" moves only the members that were chosen, not the seated ones', async () => {
+    const user = userEvent.setup();
+    const ANA = '0190a1b2-0000-7000-8000-0000000000g3';
+    current = twoTables([...riveras(), guest(ANA, 'Ana', 'Rivera', 'hr', 'The Riveras')]);
+    const requests: unknown[] = [];
+    api.routes.set(`POST ${BASE}/seating/households/hr/seat`, ({ init }) => {
+      requests.push(JSON.parse(init.body as string));
+      if (requests.length === 1) return problem(409, 'NOT_ENOUGH_SEATS', { tableId: T4, householdId: 'hr', capacity: 10, freeSeats: 1, needed: 2 });
+      return json({ tableId: T4, moved: [{ guestId: DAN, fromTableId: null }, { guestId: ANA, fromTableId: null }], skippedNotAttending: 0, skippedInfantsWithoutFamily: 0 });
+    });
+    api.routes.set(`PATCH ${BASE}/seating/tables/${T4}`, () => json({ ...twoTables([]).tables[1], capacity: 11, version: 2 }));
+    renderApp(PAGE);
+    const panel = await screen.findByRole('region', { name: /^Unseated/ });
+    await user.click(within(panel).getByRole('button', { name: isolated('Actions for The Riveras') }));
+    await user.click(await screen.findByRole('menuitem', { name: isolated('Table 4 · 10 of 10 free') }));
+    const alert = await within(screen.getByRole('region', { name: isolated('Table 4') })).findByRole('alert');
+    await user.click(within(alert).getByRole('button', { name: isolated('Enlarge Table 4 to 11') }));
+    await waitFor(() => {
+      expect(requests).toHaveLength(2);
+    });
+    // Maria, already seated at Table 2, stays there: both requests name only Tomas and Ana.
+    const chosen = { tableId: T4, guests: [{ guestId: DAN, fromTableId: null }, { guestId: ANA, fromTableId: null }] };
+    expect(requests).toEqual([chosen, chosen]);
   });
 });

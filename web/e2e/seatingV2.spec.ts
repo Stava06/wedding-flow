@@ -166,8 +166,9 @@ test('a table from a tag splits and numbers the group; from a household; names f
   const cohens = page.getByRole('region', { name: isolated('Table 4 · The Cohens') });
   await expect(cohens).toContainText('2 / 10');
   await cohens.getByRole('button', { name: isolated('Avi Cohen') }).click();
+  // The menu moves the household (D-123): both Cohens.
   await page.getByRole('menuitem', { name: isolated('Table 1 · 10 of 10 free') }).click();
-  await expect(page.getByRole('region', { name: isolated('Table 1 · The Cohens') })).toContainText('1 / 10');
+  await expect(page.getByRole('region', { name: isolated('Table 1 · The Cohens') })).toContainText('2 / 10');
 });
 
 test('the floor map: drag, arrow keys, venue items and renumbering (D-98, D-99)', async ({ page, bff }) => {

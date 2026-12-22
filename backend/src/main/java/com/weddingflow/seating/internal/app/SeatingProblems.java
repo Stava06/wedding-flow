@@ -34,6 +34,17 @@ public final class SeatingProblems {
                 Map.of("tableId", table, "seatsTaken", seatsTaken));
     }
 
+    /**
+     * D-123: a household (or the members chosen) needs {@code needed} seats at the table, which has
+     * {@code freeSeats}; nothing moved.
+     */
+    static DomainProblem notEnoughSeats(UUID table, UUID household, int capacity, int freeSeats, int needed) {
+        return new DomainProblem(ProblemType.NOT_ENOUGH_SEATS,
+                "The table has " + freeSeats + " free seats; the household needs " + needed + ".",
+                Map.of("tableId", table, "householdId", household, "capacity", capacity, "freeSeats", freeSeats,
+                        "needed", needed));
+    }
+
     /** SEAT-4. */
     static DomainProblem alreadySeated(UUID guest) {
         return new DomainProblem(ProblemType.GUEST_ALREADY_SEATED, "The guest is already seated.",

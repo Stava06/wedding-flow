@@ -35,16 +35,20 @@ test('seats by drag and drop and by the keyboard menu, moves and unseats', async
   await expect(page.getByText('1 of 4 attending guests seated · 1 / 12 seats')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Unseated (3)' })).toBeVisible();
 
-  // Drag and drop (pointer).
+  // Drag and drop (pointer). A drag moves the whole household (D-123); Alt moves only the guest.
+  await page.keyboard.down('Alt');
   await chip(page, 'Ruth Levi').dragTo(table(page, 'Garden'));
+  await page.keyboard.up('Alt');
   await expect(table(page, 'Garden').getByRole('button', { name: isolated('Ruth Levi') })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'seated at' })).toHaveText(isolated('Ruth Levi seated at Table 2 · Garden. 2 of 10 seats taken.'));
   expect(seating.guests.get(ruth)?.tableId).toBe(table2);
 
-  // The keyboard: Enter on a guest opens "Seat at…"; full tables would be unavailable.
+  // The keyboard: Enter on a guest opens "Seat at…" for the household; "Seat only Noa Levi at…" has the
+  // tables for Noa alone, full ones unavailable.
   await chip(page, 'Noa Levi').focus();
   await page.keyboard.press('Enter');
-  const menu = page.getByRole('menu', { name: isolated('Seat Noa Levi at…') });
+  await page.getByRole('menuitem', { name: isolated('Seat only Noa Levi at…') }).press('Enter');
+  const menu = page.getByRole('menu', { name: isolated('Seat only Noa Levi at…') });
   await expect(menu.getByRole('menuitem', { name: isolated('Table 4 · Terrace · 2 of 2 free') })).toBeVisible();
   await menu.getByRole('menuitem', { name: isolated('Table 4 · Terrace · 2 of 2 free') }).press('Enter');
   await expect(table(page, 'Terrace')).toContainText('1 / 2');
@@ -52,7 +56,8 @@ test('seats by drag and drop and by the keyboard menu, moves and unseats', async
 
   // Move (menu) sends the precondition; unseat by dropping on the unseated panel.
   await table(page, 'Terrace').getByRole('button', { name: isolated('Noa Levi') }).click();
-  await page.getByRole('menuitem', { name: isolated('Table 2 · Garden · 8 of 10 free') }).click();
+  await page.getByRole('menuitem', { name: isolated('Move only Noa Levi to…') }).click();
+  await page.getByRole('menu', { name: isolated('Move only Noa Levi to…') }).getByRole('menuitem', { name: isolated('Table 2 · Garden · 8 of 10 free') }).click();
   await expect(table(page, 'Garden')).toContainText('3 / 10');
   const moves = bff.calls('PUT', `/api/v1/weddings/${WEDDING_ID}/seating/assignments/${noa}`);
   expect(moves[0]?.body).toEqual({ tableId: table2, fromTableId: table4 });
@@ -80,8 +85,11 @@ test('keeps an infant with their family: the split is refused, and the infant mo
   await page.goto(SEATING);
   await expect(table(page, 'Garden')).toContainText('1 / 10');
 
-  // Dragging the infant away from the family: the server's reason, in words.
+  // Dragging the infant alone (Alt; a plain drag moves the household, D-123) away from the family:
+  // the server's reason, in words.
+  await page.keyboard.down('Alt');
   await table(page, 'Garden').getByRole('button', { name: isolated('Baby Cohen') }).dragTo(table(page, 'Terrace'));
+  await page.keyboard.up('Alt');
   await expect(page.getByRole('alert').filter({ hasText: 'family' })).toContainText(
     isolated('Seat Baby Cohen with their family: no one from The Cohens is at Table 4 · Terrace.'),
   );
@@ -90,12 +98,15 @@ test('keeps an infant with their family: the split is refused, and the infant mo
 
   // The menu doesn't offer it.
   await table(page, 'Garden').getByRole('button', { name: isolated('Baby Cohen') }).click();
+  await page.getByRole('menuitem', { name: isolated('Move only Baby Cohen to…') }).click();
   await expect(page.getByRole('menuitem', { name: isolated('Table 4 · Terrace · no one from The Cohens here (unavailable)') })).toBeDisabled();
   await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
 
-  // The last parent moves: the infant goes along, announced, and takes no seat.
+  // The last parent moves alone: the infant goes along, announced, and takes no seat.
   await table(page, 'Garden').getByRole('button', { name: isolated('Avi Cohen') }).click();
-  await page.getByRole('menuitem', { name: isolated('Table 4 · Terrace · 2 of 2 free') }).click();
+  await page.getByRole('menuitem', { name: isolated('Move only Avi Cohen to…') }).click();
+  await page.getByRole('menu', { name: isolated('Move only Avi Cohen to…') }).getByRole('menuitem', { name: isolated('Table 4 · Terrace · 2 of 2 free') }).click();
   await expect(page.getByRole('status').filter({ hasText: 'moved along' })).toHaveText(
     isolated('Avi Cohen seated at Table 4 · Terrace. 1 of 2 seats taken. Baby Cohen moved along with them.'),
   );
@@ -115,7 +126,9 @@ test('shows a rejected placement inline, snaps back and refetches the plan', asy
   seating.seat(other1, table4);
   seating.seat(other2, table4);
 
+  await page.keyboard.down('Alt');
   await chip(page, 'Ruth Levi').dragTo(table(page, 'Terrace'));
+  await page.keyboard.up('Alt');
   await expect(page.getByRole('alert').filter({ hasText: 'is full' })).toContainText(isolated('Table 4 · Terrace is full (2 of 2). Ruth Levi was not seated.'));
   await expect(table(page, 'Terrace')).toContainText('2 / 2');
   await expect(table(page, 'Terrace')).toContainText('Full');
@@ -126,7 +139,8 @@ test('shows a rejected placement inline, snaps back and refetches the plan', asy
   const stored = seating.guests.get(dan);
   if (stored !== undefined) seating.guests.set(dan, { ...stored, rsvpStatus: 'DECLINED' });
   await chip(page, 'Dan Levi').click();
-  await page.getByRole('menuitem', { name: isolated('Table 2 · Garden · 9 of 10 free') }).click();
+  await page.getByRole('menuitem', { name: isolated('Seat only Dan Levi at…') }).click();
+  await page.getByRole('menu', { name: isolated('Seat only Dan Levi at…') }).getByRole('menuitem', { name: isolated('Table 2 · Garden · 9 of 10 free') }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'attending' })).toContainText(isolated("Only guests who RSVP'd attending can be seated. Dan Levi hasn't said yes."));
   await expect(page.getByRole('region', { name: /^Unseated/ }).getByRole('button', { name: isolated('Dan Levi') })).toHaveCount(0);
 });

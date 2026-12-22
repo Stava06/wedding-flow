@@ -3,7 +3,9 @@ package com.weddingflow.seating.internal.web;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -36,6 +38,8 @@ import com.weddingflow.platform.web.MergePatchReader;
 import com.weddingflow.platform.web.ProblemTypes;
 import com.weddingflow.seating.internal.app.AssignmentService;
 import com.weddingflow.seating.internal.app.GroupSeatingService;
+import com.weddingflow.seating.internal.app.HouseholdSeatingService;
+import com.weddingflow.seating.internal.app.HouseholdSeatingService.Expected;
 import com.weddingflow.seating.internal.app.SeatingPlanService;
 import com.weddingflow.seating.internal.app.SeatingPlanService.MaxTablesChange;
 import com.weddingflow.seating.internal.app.SeatingResetService;
@@ -78,6 +82,9 @@ import com.weddingflow.seating.internal.web.SeatingDtos.AssignmentResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.AttentionItemResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.CreateTableRequest;
 import com.weddingflow.seating.internal.web.SeatingDtos.MoveSeatRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.HouseholdSeatMember;
+import com.weddingflow.seating.internal.web.SeatingDtos.SeatHouseholdRequest;
+import com.weddingflow.seating.internal.web.SeatingDtos.SeatHouseholdResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.SeatingPlanResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.SeatingTableResponse;
 import com.weddingflow.seating.internal.web.SeatingDtos.UpdateTableRequest;
@@ -96,23 +103,27 @@ class SeatingController {
 
     private static final int MAX_INVENTORY_ROWS = 10;
     private static final int MAX_GROUP_HOUSEHOLDS = 100;
+    private static final int MAX_HOUSEHOLD_MEMBERS = 100;
 
     private final SeatingPlanService plans;
     private final TableService tables;
     private final AssignmentService assignments;
     private final GroupSeatingService groups;
+    private final HouseholdSeatingService households;
     private final TableSuggestionService suggestions;
     private final VenueItemService venueItems;
     private final SeatingResetService resets;
     private final MergePatchReader patches;
 
     SeatingController(SeatingPlanService plans, TableService tables, AssignmentService assignments,
-                      GroupSeatingService groups, TableSuggestionService suggestions, VenueItemService venueItems,
+                      GroupSeatingService groups, HouseholdSeatingService households,
+                      TableSuggestionService suggestions, VenueItemService venueItems,
                       SeatingResetService resets, MergePatchReader patches) {
         this.plans = plans;
         this.tables = tables;
         this.assignments = assignments;
         this.groups = groups;
+        this.households = households;
         this.suggestions = suggestions;
         this.venueItems = venueItems;
         this.resets = resets;
@@ -481,6 +492,50 @@ class SeatingController {
                       @Parameter(description = "The table the client saw the guest at")
                       @RequestParam(required = false) UUID fromTableId) {
         assignments.unassign(WeddingId.of(weddingId), GuestId.of(guestId), fromTableId);
+    }
+
+    @PostMapping(path = "/households/{householdId}/seat", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "seatHousehold", summary = "Move a household to one table, all or nothing (D-123)",
+            description = "One transaction (L2 → L4 → L5a → L6 ascending → L7). Without guests, every attending "
+                    + "member of the household moves; with guests, exactly those, each from the table the client "
+                    + "saw it at (else 409 seat-changed). Members already at the table stay. Too few free seats → "
+                    + "409 not-enough-seats and nothing moves. When the household's last non-infant member leaves "
+                    + "a table, its infants there move along (D-111).")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.NOT_ENOUGH_SEATS, ProblemType.NO_GUESTS_TO_SEAT, ProblemType.SEAT_CHANGED,
+            ProblemType.GUEST_NOT_ATTENDING, ProblemType.GUEST_ALREADY_SEATED, ProblemType.INFANT_WITHOUT_FAMILY,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    SeatHouseholdResponse seatHousehold(@PathVariable UUID weddingId, @PathVariable UUID householdId,
+                                        @RequestBody SeatHouseholdRequest request) {
+        UUID table = required(request.tableId(), "/tableId");
+        Optional<List<Expected>> guests = Optional.empty();
+        if (request.guests() != null) {
+            List<HouseholdSeatMember> listed = request.guests();
+            if (listed.isEmpty()) {
+                throw FieldErrors.single("/guests", FieldErrorCode.TOO_FEW_ITEMS, "At least one is required.");
+            }
+            if (listed.size() > MAX_HOUSEHOLD_MEMBERS) {
+                throw FieldErrors.single("/guests", FieldErrorCode.TOO_MANY_ITEMS,
+                        "At most " + MAX_HOUSEHOLD_MEMBERS + ".");
+            }
+            Set<UUID> seen = new HashSet<>();
+            List<Expected> expected = new ArrayList<>();
+            for (int i = 0; i < listed.size(); i++) {
+                HouseholdSeatMember member = listed.get(i);
+                if (member == null || member.guestId() == null) {
+                    throw FieldErrors.single("/guests/" + i + "/guestId", FieldErrorCode.REQUIRED, "Required.");
+                }
+                if (!seen.add(member.guestId())) {
+                    throw FieldErrors.single("/guests", FieldErrorCode.DUPLICATE_VALUE, "Listed twice.");
+                }
+                expected.add(new Expected(GuestId.of(member.guestId()), member.fromTableId()));
+            }
+            guests = Optional.of(expected);
+        }
+        return SeatHouseholdResponse.of(households.seat(WeddingId.of(weddingId), HouseholdId.of(householdId), table,
+                guests));
     }
 
     @PostMapping(path = "/reset", consumes = MediaType.APPLICATION_JSON_VALUE,
