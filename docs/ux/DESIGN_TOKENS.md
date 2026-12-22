@@ -77,7 +77,7 @@ Domain mappings (one place, so every screen agrees):
 ### 1.3 Contrast ratios (WCAG 2.2 AA)
 Computed with the WCAG 2.2 relative-luminance and contrast-ratio formulas (sRGB linearization, `(L1 + 0.05) / (L2 + 0.05)`), rounded to two decimals. Thresholds: **1.4.3** text 4.5:1 (3:1 for large text, ≥ 18 pt or ≥ 14 pt bold); **1.4.11** non-text UI boundaries and focus indicators 3:1 against adjacent colors [src: W3C WCAG 2.2 Recommendation, 12 Dec 2024, https://www.w3.org/TR/WCAG22/, checked 2026-12-16]. Every text pair below meets 4.5:1, so no token is "large text only".
 
-**Checked by a test.** `web/src/styles/tokens.test.ts` reads both themes from `tokens.css`, recomputes every pair below and fails under the threshold (114 cases). The rule for new pairs: every background a control can sit on is paired with `border.strong` and `focus.ring`; every background text can sit on is paired with `text.primary`, `text.secondary` and `text.accent`.
+**Checked by a test.** `web/src/styles/tokens.test.ts` reads both themes from `tokens.css`, recomputes every pair below and fails under the threshold (224 tests, the relation group colours of §1.6 included). The rule for new pairs: every background a control can sit on is paired with `border.strong` and `focus.ring`; every background text can sit on is paired with `text.primary`, `text.secondary` and `text.accent`.
 
 | Pair (foreground on background) | Light | Dark | Needed |
 |---|---|---|---|
@@ -112,6 +112,25 @@ Placeholder text is not used as a label and not used for essential hints (it dis
 
 ### 1.5 Focus indicator
 `outline: 2px solid var(--wf-color-focus-ring); outline-offset: 2px;` on `:focus-visible`, never removed. Inside menus, list boxes and tabs, where a 2 px outside offset would be clipped, the ring is drawn 2 px inside the item. This satisfies 2.4.7 (AA); it also roughly follows the AAA 2.4.13 Focus Appearance geometry (a ≥ 2 px perimeter, ≥ 3:1 change), though AAA is not a target.
+
+### 1.6 Relation group colours (D-121)
+The seating page's group dots, legend chips and highlight rings (UX.md §6.10). Ten earthy hues that sit with "linen and mulberry", warm and cool alternating in this order so neighbouring groups differ, plus a neutral for "Not set" (the `border.strong` value, drawn as a ring, so it also differs by shape). Colours are given to the groups in the legend's fixed order and repeat after ten. They are **non-text** marks: each reaches 3:1 against every background (app, canvas, surface, sunken, selected) in both themes, checked by `tokens.test.ts`; the meaning is always also in text. CSS: `--wf-color-group-1` … `-10` and `--wf-color-group-none`; an element with `data-group-colour="1…10"` (or `0`) gets the hue as `--wf-group` (`web/src/styles/relations.css`). The highlight tint is `color-mix(in srgb, var(--wf-group) 14%, transparent)` under text-primary, which keeps text contrast well above 4.5:1.
+
+| Token | Light | Dark | Lowest ratio, light | Lowest ratio, dark |
+|---|---|---|---|---|
+| `group.1` (terracotta) | `#B4532A` | `#E8916A` | 3.98 | 5.89 |
+| `group.2` (blue) | `#2F63B0` | `#8BB4F0` | 4.75 | 6.70 |
+| `group.3` (olive) | `#5F7A1F` | `#A9C46A` | 3.91 | 7.32 |
+| `group.4` (plum) | `#8E44A0` | `#D29BE0` | 4.81 | 6.44 |
+| `group.5` (ochre) | `#8F6A00` | `#D9B350` | 3.97 | 7.13 |
+| `group.6` (teal) | `#1D7A7A` | `#5CC8C8` | 4.07 | 7.15 |
+| `group.7` (rose) | `#B8406A` | `#F094B5` | 4.21 | 6.51 |
+| `group.8` (indigo) | `#5A4FB5` | `#A9A2F0` | 5.21 | 6.18 |
+| `group.9` (green) | `#2F7D4F` | `#6FCF97` | 4.03 | 7.49 |
+| `group.10` (brown) | `#8A5A3C` | `#CFA184` | 4.65 | 6.16 |
+| `group.none` ("Not set", a ring) | `#857C70` | `#8A8075` | 3.28 | 3.68 |
+
+The lowest ratio is against `bg.sunken` (light) or `bg.selected` (dark). Some hues sit close for colour-blind users (olive, green and teal; rose and terracotta): the legend's names, not the hue, carry the meaning.
 
 ---
 

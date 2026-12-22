@@ -42,6 +42,9 @@ const guest = (guestId: string, overrides: Partial<SeatingGuest> = {}): SeatingG
   tags: [],
   broughtByGuestId: null,
   broughtByName: null,
+  side: null,
+  relation: null,
+  relationType: null,
   ...overrides,
 });
 const table = (id: string, overrides: Partial<SeatingTable> = {}): SeatingTable => ({

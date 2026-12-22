@@ -12106,6 +12106,18 @@ components:
       - id
       - name
       - version
+    RelationTypeRef:
+      type: object
+      description: "D-116: one of the couple's own relation types"
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+      - id
+      - name
     RenumberTablesRequest:
       type: object
       properties:
@@ -12603,12 +12615,39 @@ components:
           - "null"
         needsSeat:
           type: boolean
+        relation:
+          type:
+          - string
+          - "null"
+          description: "D-116/D-121: the effective relation: the built-in one, or\
+            \ the relation type's category; null = not set"
+          enum:
+          - FAMILY
+          - FRIENDS
+          - WORK
+          - OTHER
+        relationType:
+          type:
+          - object
+          - "null"
+          $ref: "#/components/schemas/RelationTypeRef"
+          description: "D-116/D-121: the couple's own relation type, if any; the colour\
+            \ legend groups by it before the relation"
         rsvpStatus:
           type: string
           enum:
           - ATTENDING
           - DECLINED
           - NO_ANSWER
+        side:
+          type:
+          - string
+          - "null"
+          description: "D-116/D-121: whose guest; null = not set"
+          enum:
+          - BRIDE
+          - GROOM
+          - BOTH
         tableId:
           type:
           - string
@@ -12634,7 +12673,10 @@ components:
       - householdName
       - lastName
       - needsSeat
+      - relation
+      - relationType
       - rsvpStatus
+      - side
       - tableId
       - tableNumber
       - tags

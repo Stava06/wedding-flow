@@ -1513,5 +1513,19 @@
   "relationTypes.deleteBody": "{count, plural, =0 {No guest has it.} one {Its guest keeps the relation {category}.} other {Its # guests keep the relation {category}.}}",
   "relationTypes.deleted": "{name} deleted.",
   "relationTypes.nameTaken": "There's already a relation called {name}.",
-  "relationTypes.limit": "You can have up to {max} relations of your own."
+  "relationTypes.limit": "You can have up to {max} relations of your own.",
+  "seatingRelations.legend": "Relations",
+  "seatingRelations.side.BRIDE": "Bride",
+  "seatingRelations.side.GROOM": "Groom",
+  "seatingRelations.side.BOTH": "Both sides",
+  "seatingRelations.group": "{side} · <bdi>{relation}</bdi>",
+  "seatingRelations.notSet": "Not set",
+  "seatingRelations.chipGuests": "{count, plural, one {guest} other {guests}}",
+  "seatingRelations.clear": "Clear",
+  "seatingRelations.clearLabel": "Clear the highlight",
+  "seatingRelations.on": "Highlighting {group}: {count, plural, one {# guest} other {# guests}}.",
+  "seatingRelations.off": "{group} no longer highlighted.",
+  "seatingRelations.cleared": "Highlight cleared.",
+  "seatingRelations.tableHits": "{count, plural, one {# highlighted} other {# highlighted}}",
+  "seatingRelations.mapHits": "{table}, {count, plural, one {# highlighted guest} other {# highlighted guests}}"
 }

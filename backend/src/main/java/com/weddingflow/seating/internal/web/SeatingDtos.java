@@ -8,6 +8,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 
 import com.weddingflow.guest.AgeGroup;
+import com.weddingflow.guest.GuestSide;
+import com.weddingflow.guest.RelationCategory;
 import com.weddingflow.guest.GuestSeating.SeatingGuest;
 import com.weddingflow.seating.internal.app.GroupSeatingService.GroupResult;
 import com.weddingflow.seating.internal.app.RsvpStatus;
@@ -338,16 +340,33 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
                     description = "D-106: the member who brought this plus-one, else null") UUID broughtByGuestId,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
-                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName) {
+                    description = "D-106: the bringer's full name, shown as \"<name> +1\"") String broughtByName,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116/D-121: whose guest; null = not set") GuestSide side,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "D-116/D-121: the effective relation: the built-in one, or the relation type's "
+                            + "category; null = not set") RelationCategory relation,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"object", "null"},
+                    description = "D-116/D-121: the couple's own relation type, if any; the colour legend groups by "
+                            + "it before the relation") RelationTypeRefResponse relationType) {
 
         static SeatingGuestResponse of(GuestView view) {
             SeatingGuest g = view.guest();
+            UUID typeId = g.relations().relationTypeId();
+            RelationTypeRefResponse type = typeId == null ? null
+                    : view.relationTypeName().map(name -> new RelationTypeRefResponse(typeId, name)).orElse(null);
             return new SeatingGuestResponse(g.id().value(), g.firstName(), g.lastName().orElse(null),
                     g.householdId().value(), g.householdName(), g.ageGroup(), g.needsSeat(), view.rsvpStatus(),
                     view.tableId().orElse(null), view.tableNumber().orElse(null),
                     g.tags().stream().map(t -> new TagRefResponse(t.id(), t.name())).toList(),
-                    g.broughtBy().map(b -> b.value()).orElse(null), g.broughtByName().orElse(null));
+                    g.broughtBy().map(b -> b.value()).orElse(null), g.broughtByName().orElse(null),
+                    g.relations().side(), g.relations().relation(), type);
         }
+    }
+
+    @Schema(name = "RelationTypeRef", description = "D-116: one of the couple's own relation types")
+    record RelationTypeRefResponse(@Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+                                   @Schema(requiredMode = RequiredMode.REQUIRED) String name) {
     }
 
     @Schema(name = "TagRef")

@@ -1513,5 +1513,19 @@
   "relationTypes.deleteBody": "{count, plural, =0 {לאף אורח אין אותו.} one {האורח שלו נשאר עם הקשר {category}.} two {שני האורחים שלו נשארים עם הקשר {category}.} other {# האורחים שלו נשארים עם הקשר {category}.}}",
   "relationTypes.deleted": "{name} נמחק.",
   "relationTypes.nameTaken": "כבר יש קשר בשם {name}.",
-  "relationTypes.limit": "אפשר עד {max} קשרים משלכם."
+  "relationTypes.limit": "אפשר עד {max} קשרים משלכם.",
+  "seatingRelations.legend": "קשרים",
+  "seatingRelations.side.BRIDE": "כלה",
+  "seatingRelations.side.GROOM": "חתן",
+  "seatingRelations.side.BOTH": "שני הצדדים",
+  "seatingRelations.group": "{side} · <bdi>{relation}</bdi>",
+  "seatingRelations.notSet": "לא הוגדר",
+  "seatingRelations.chipGuests": "{count, plural, one {אורח} other {אורחים}}",
+  "seatingRelations.clear": "ניקוי",
+  "seatingRelations.clearLabel": "ניקוי ההדגשה",
+  "seatingRelations.on": "מודגשים {group}: {count, plural, one {אורח אחד} other {# אורחים}}.",
+  "seatingRelations.off": "{group} כבר לא מודגשים.",
+  "seatingRelations.cleared": "ההדגשה נוקתה.",
+  "seatingRelations.tableHits": "{count, plural, one {מודגש אחד} other {# מודגשים}}",
+  "seatingRelations.mapHits": "{table}, {count, plural, one {אורח מודגש אחד} other {# אורחים מודגשים}}"
 }
