@@ -27,6 +27,7 @@ import com.weddingflow.seating.internal.domain.suggest.RuleKind;
 import com.weddingflow.seating.internal.domain.suggest.SubjectType;
 import com.weddingflow.seating.internal.domain.suggest.SuggestionMode;
 import com.weddingflow.seating.internal.domain.suggest.UnplacedReason;
+import com.weddingflow.seating.internal.domain.suggest.WarningFix;
 
 /** Request and response bodies of the AI seating suggestion endpoints (API.md §B9a; SEAT-18…23). */
 final class SuggestionDtos {
@@ -140,7 +141,8 @@ final class SuggestionDtos {
     record CreateSeatingSuggestionRequest(
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "FILL_EMPTY seats only unseated attending guests around the current seats; "
-                            + "START_OVER proposes a new plan, keeping needs-attention seats (D-103)")
+                            + "START_OVER proposes a new plan, keeping needs-attention seats (D-103); FIX_WARNINGS "
+                            + "fixes the plan's warnings with the fewest changes (SEAT-23)")
             SuggestionMode mode) {
     }
 
@@ -212,8 +214,43 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) int to,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "FRIENDS_TABLE: a table from a tag, or households that share a tag; "
-                            + "HOUSEHOLD_TOGETHER: keeps a whole household with another household")
+                            + "HOUSEHOLD_TOGETHER: keeps a whole household with another household; OVER_CAPACITY "
+                            + "(FIX_WARNINGS): the table was over capacity and keeps its guests (at most the seats it "
+                            + "held)")
             RaiseReason reason) {
+    }
+
+    @Schema(name = "SeatingSuggestionMove",
+            description = "SEAT-23 (FIX_WARNINGS): a seat the draft changes. toTableId null unseats the guest")
+    record MoveResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID fromTableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"},
+                    description = "Null when the table was deleted since") Integer fromTableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "Null: the guest is unseated (declined)") UUID toTableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}) Integer toTableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "OVER_CAPACITY: off a table over capacity; WITH_FAMILY: to the household's table "
+                            + "(an infant seated without family); DECLINED: unseated, the guest declined")
+            WarningFix.MoveReason reason,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, maxLength = 300,
+                    description = "The AI's one-line reason, when it gave one") String note) {
+    }
+
+    @Schema(name = "SeatingSuggestionWarning",
+            description = "SEAT-23 (FIX_WARNINGS): a warning of the plan when the draft was made")
+    record WarningResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) SuggestionDraft.WarningKind kind,
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID tableId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"},
+                    description = "Null when the table was deleted since") Integer tableNumber,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "The flagged guest; null for OVER_CAPACITY") UUID guestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "The table's seat-taking guests then") int seats,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "The table's capacity then") int capacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "Whether the draft fixes it") boolean fixed) {
     }
 
     @Schema(name = "SeatingSuggestion",
@@ -247,6 +284,12 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "D-120: every table's name after the "
                     + "apply (the plan's tables the draft keeps and the added ones)")
             List<TableNameResponse> tableNames,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "SEAT-23: FIX_WARNINGS only, every seat the "
+                    + "draft changes with why (assignments then hold the moved guests' new seats); else empty")
+            List<MoveResponse> moves,
+            @Schema(requiredMode = RequiredMode.REQUIRED, description = "SEAT-23: FIX_WARNINGS only, the plan's "
+                    + "warnings when the draft was made and whether it fixes each; else empty")
+            List<WarningResponse> warnings,
             @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant finishedAt,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}) Instant appliedAt) {
@@ -286,9 +329,19 @@ final class SuggestionDtos {
                     .map(e -> new TableNameResponse(e.getKey(), e.getValue().display(), e.getValue().source(),
                             e.getValue().groups()))
                     .toList();
+            List<MoveResponse> moves = draft == null ? List.of() : draft.moves().stream()
+                    .map(m -> new MoveResponse(m.guestId(), m.fromTableId(), v.tableNumbers().get(m.fromTableId()),
+                            m.toTableId(), m.toTableId() == null ? null : v.tableNumbers().get(m.toTableId()),
+                            m.reason(), v.text().apply(m.note(), SuggestionPrompt.NOTE_MAX)))
+                    .toList();
+            List<WarningResponse> warnings = draft == null ? List.of() : draft.warnings().stream()
+                    .map(w -> new WarningResponse(w.kind(), w.tableId(), v.tableNumbers().get(w.tableId()),
+                            w.guestId(), w.seats(), w.capacity(), w.fixed()))
+                    .toList();
             return new SeatingSuggestionResponse(v.row().id(), v.status().name(), v.row().mode(), v.errorCode(),
-                    v.text().apply(v.row().summary(), SuggestionPrompt.SUMMARY_MAX), v.planChanged(), seats, unplaced, notes, draft == null ? 0 : draft.repaired(),
-                    added, draft == null ? List.of() : draft.removedTableIds(), raised, names,
+                    v.text().apply(v.row().summary(), SuggestionPrompt.SUMMARY_MAX), v.planChanged(), seats, unplaced,
+                    notes, draft == null ? 0 : draft.repaired(),
+                    added, draft == null ? List.of() : draft.removedTableIds(), raised, names, moves, warnings,
                     v.row().createdAt(), v.row().finishedAt(), v.row().appliedAt());
         }
     }
@@ -376,7 +429,8 @@ final class SuggestionDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID suggestionId,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Seats written") int seated,
             @Schema(requiredMode = RequiredMode.REQUIRED,
-                    description = "START_OVER: seats removed and not given back") int unseated,
+                    description = "START_OVER: seats removed and not given back; FIX_WARNINGS: declined guests "
+                            + "unseated") int unseated,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "Draft seats that no longer hold under the current plan, and why")
             List<SkippedResponse> skipped,

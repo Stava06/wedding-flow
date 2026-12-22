@@ -1,7 +1,8 @@
 // The AI seating assistant against the built SPA (UX.md §6.10a; API.md §B9a; SEAT-18…22,
 // D-101…D-104, D-114): from the seating toolbar, through the three steps (add a rule, create a
 // draft, review and apply it, the result); the same at 390 px; the disabled entry and the AI-off
-// page; a draft that adds, removes and enlarges tables (D-115), applied and undone; axe on every
+// page; a draft that adds, removes and enlarges tables (D-115), applied and undone; a "Fix warnings"
+// draft (SEAT-23) for a table over capacity and a declined guest, applied and undone; axe on every
 // state, the rule dialog included, in English and Hebrew. The fake's "AI" is deterministic (e2e/fakeSeatingAi.ts).
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
@@ -160,6 +161,54 @@ test('a draft that adds, removes and enlarges tables: review, confirm, apply, th
   await expect(page.getByText(/0 of 16 attending guests seated/)).toBeVisible();
   // The apply and its undo are steps of the seating page's history: Forward redoes it.
   await expect(page.getByRole('button', { name: 'Forward (redo: apply the AI draft)' })).toBeEnabled();
+});
+
+test('fix warnings: a table over capacity and a declined guest, reviewed, applied and undone (SEAT-23)', async ({ page, bff }) => {
+  const store = seating(bff);
+  // Table 1 (4 seats) holds the Levis (3) and the Cohens (2) after late replies; Eli Mor declined but sits at Table 2.
+  const one = store.addTable(null, 4);
+  const two = store.addTable(null, 6);
+  for (const first of ['Ruth', 'Noa', 'Dan']) store.seat(store.addGuest(first, 'Levi', 'The Levi family'), one);
+  for (const first of ['Tamar', 'Yossi']) store.seat(store.addGuest(first, 'Cohen', 'The Cohens'), one);
+  const eli = store.addGuest('Eli', 'Mor', 'The Mors', { rsvpStatus: 'DECLINED' });
+  store.seat(eli, two);
+  store.flagged.set(eli, '2026-12-20T10:00:00Z');
+  const where = () => Object.fromEntries([...store.guests.values()].map((guest) => [guest.firstName, guest.tableId === null ? null : (store.tables.get(guest.tableId)?.number ?? null)]));
+  const before = where();
+
+  await page.goto(`${SEATING}/suggest`);
+  await page.locator('label', { hasText: 'Fix warnings' }).click();
+  await expect(page.getByRole('radio', { name: 'Fix warnings' })).toBeChecked();
+  await page.getByRole('button', { name: 'Create a seating draft' }).click();
+  const review = page.getByRole('region', { name: /Review and apply/ });
+  await expect(review.getByText('Fixes 2 of 2 warnings')).toBeVisible({ timeout: 10_000 });
+  const warnings = review.getByRole('region', { name: 'Warnings on the plan (2)' });
+  await expect(warnings).toContainText(isolated('Fixed: Table 1 has 5 guests for 4 seats'));
+  await expect(warnings).toContainText(isolated("Fixed: Eli Mor isn't coming but still has a seat at Table 2"));
+  const changes = review.getByRole('region', { name: 'The changes (3)' });
+  await expect(changes).toContainText(isolated('Tamar Cohen: Table 1 → Table 2'));
+  await expect(changes).toContainText(isolated('Eli Mor: No seat (was at Table 2)'));
+  await expect(review.getByRole('region', { name: isolated('Table 2') }).getByText(isolated('from Table 1')).first()).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+
+  await review.getByRole('button', { name: 'Apply draft' }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Apply these fixes?' });
+  await expect(confirm).toContainText('Moves 2 guests to other tables.');
+  await expect(confirm).toContainText("Frees the seat of 1 guest who isn't coming.");
+  expect(await axe(page)).toEqual([]);
+  await confirm.getByRole('button', { name: 'Apply draft' }).click();
+  await expect(page.getByRole('main').getByText(isolated('2 guests moved. 1 seat freed.'))).toBeVisible();
+  expect(where()).toEqual({ ...before, Tamar: 2, Yossi: 2, Eli: null });
+  expect(await axe(page)).toEqual([]);
+
+  // Undo moves the guests back where there's room, but never re-creates a warning (restoreSeating's
+  // TABLE_FULL and NOT_ATTENDING): Table 1 fills up to its 4 seats and Eli stays without a seat.
+  await expect(page.getByText("Moves the guests back where there's room.", { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Undo this apply' }).click();
+  await expect(page.getByRole('main').getByText(/The apply was undone\..*weren't put back: the table would be over capacity again, or the guest isn't coming\./)).toBeVisible();
+  const taken = (number: number) => Object.values(where()).filter((table) => table === number).length;
+  expect(taken(1)).toBe(4);
+  expect(where().Eli).toBeNull();
 });
 
 test('works at 390 px: create, review and apply a draft', async ({ page, bff }) => {

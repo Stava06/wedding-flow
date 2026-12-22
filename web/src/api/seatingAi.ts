@@ -27,8 +27,22 @@ export const POLL_SLOW_MS = 3000;
 export const POLL_SLOWDOWN_AFTER_MS = 30_000;
 export const SLOW_RUN_AFTER_MS = 120_000;
 
-export type SuggestionMode = 'FILL_EMPTY' | 'START_OVER';
-export const SUGGESTION_MODES: readonly SuggestionMode[] = ['FILL_EMPTY', 'START_OVER'];
+export type SuggestionMode = 'FILL_EMPTY' | 'START_OVER' | 'FIX_WARNINGS';
+export const SUGGESTION_MODES: readonly SuggestionMode[] = ['FILL_EMPTY', 'START_OVER', 'FIX_WARNINGS'];
+
+/**
+ * SEAT-23: whether the plan has a warning "Fix warnings" can work on: a table over capacity
+ * (D-107) or a seat that needs attention (D-15 declined, D-111 infant without family). The mode's
+ * card shows only then; the server answers `NOTHING_TO_FIX` when it finds none.
+ */
+export function planHasWarnings(plan: SeatingPlan): boolean {
+  return plan.tables.some((table) => table.seatsTaken > table.capacity || table.assignments.some((a) => a.needsAttention));
+}
+
+/** Failure codes a retry would hit again: no button to try the same mode again. */
+export function retryable(errorCode: string | null): boolean {
+  return errorCode !== 'NO_TABLES' && errorCode !== 'NOTHING_TO_SEAT' && errorCode !== 'NOTHING_TO_FIX';
+}
 
 export function isActive(status: SeatingSuggestionStatus): boolean {
   return status === 'PENDING' || status === 'RUNNING';
@@ -46,6 +60,8 @@ export function failureKey(errorCode: string | null): MessageKey {
       return 'seatingAi.failed.NO_TABLES';
     case 'NOTHING_TO_SEAT':
       return 'seatingAi.failed.NOTHING_TO_SEAT';
+    case 'NOTHING_TO_FIX':
+      return 'seatingAi.failed.NOTHING_TO_FIX';
     case 'AI_REFUSED':
     case 'AI_INCOMPLETE':
     case 'AI_INVALID_OUTPUT':
@@ -142,7 +158,7 @@ export interface DraftPreview {
   newSeats: number;
   /** Guests the draft moves to another table. */
   moves: number;
-  /** START_OVER: seated guests the draft leaves without a seat (they are in `unplaced`). */
+  /** START_OVER: seated guests the draft leaves without a seat (they are in `unplaced`); FIX_WARNINGS: the declined guests it unseats. */
   unseated: string[];
   /** Guests seated after the draft (seat-taking or not). */
   seatedAfter: number;
@@ -190,6 +206,9 @@ function addedTable(added: SeatingSuggestionAddedTable): SeatingTable {
  * family, D-111, follows the draft). With D-115 the draft also adds tables (their seats count like
  * any other), removes empty ones and raises capacities. Tables keep their number order.
  *
+ * `FIX_WARNINGS` (SEAT-23) keeps every seat but the declined guests it unseats (`moves` with no
+ * `toTableId`), and moves the guests in `assignments`.
+ *
  * With `FILL_EMPTY` after a plan change, a draft seat of a guest seated meanwhile shows as "moved";
  * apply skips it (§B9a) and the "changed" banner says so (PR #91 review).
  */
@@ -197,9 +216,13 @@ export function draftPreview(plan: SeatingPlan, tables: readonly SeatingTable[],
   const guests = new Map(plan.guests.map((guest) => [guest.guestId, guest]));
   const flagged = new Set(plan.tables.flatMap((table) => table.assignments.filter((a) => a.needsAttention).map((a) => a.guestId)));
   const after = new Map<string, string>();
+  const unseats = new Set(suggestion.moves.filter((move) => move.toTableId === null).map((move) => move.guestId));
   for (const guest of plan.guests) {
     if (guest.tableId === null) continue;
-    const kept = suggestion.mode === 'FILL_EMPTY' || flagged.has(guest.guestId) || guest.rsvpStatus !== 'ATTENDING';
+    const kept =
+      suggestion.mode === 'FIX_WARNINGS'
+        ? !unseats.has(guest.guestId)
+        : suggestion.mode === 'FILL_EMPTY' || flagged.has(guest.guestId) || guest.rsvpStatus !== 'ATTENDING';
     if (kept) after.set(guest.guestId, guest.tableId);
   }
   for (const seat of suggestion.assignments) after.set(seat.guestId, seat.tableId);

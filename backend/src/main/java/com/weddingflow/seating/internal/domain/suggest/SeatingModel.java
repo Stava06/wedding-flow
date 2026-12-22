@@ -30,9 +30,13 @@ import com.weddingflow.seating.internal.domain.VenueItemKind;
  *                plan's default size, with its number and floor-map position already chosen; as
  *                many as the venue's table limit leaves (empty: the suggestion adds none)
  * @param links   D-116 (d): guest links among the model's guests (others are dropped)
+ * @param current SEAT-23 ({@code FIX_WARNINGS}): movable guest → the table the guest sits at now.
+ *                Such a guest keeps that seat unless the suggestion moves them; empty in the other
+ *                modes, whose movable guests have no seat
  */
 public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Area> areas, Map<UUID, UUID> fixed,
-                           Set<UUID> movable, List<Rule> rules, List<Pin> pins, List<Table> slots, List<Link> links) {
+                           Set<UUID> movable, List<Rule> rules, List<Pin> pins, List<Table> slots, List<Link> links,
+                           Map<UUID, UUID> current) {
 
     /** The largest capacity the checker may raise a table to (SEAT-2's limit, DB CHECK). */
     public static final int CAPACITY_MAX = 30;   // = SeatingTable.CAPACITY_MAX (a test keeps them equal)
@@ -49,6 +53,12 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
         this(guests, tables, areas, fixed, movable, rules, pins, slots, List.of());
     }
 
+    /** A model whose movable guests have no seat yet (every mode but {@code FIX_WARNINGS}). */
+    public SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Area> areas, Map<UUID, UUID> fixed,
+                        Set<UUID> movable, List<Rule> rules, List<Pin> pins, List<Table> slots, List<Link> links) {
+        this(guests, tables, areas, fixed, movable, rules, pins, slots, links, Map.of());
+    }
+
     public SeatingModel {
         guests = Map.copyOf(guests);
         Map<UUID, Guest> known = guests;
@@ -60,6 +70,7 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
         movable = java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(movable));
         rules = List.copyOf(rules);
         pins = List.copyOf(pins);
+        current = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(current));
         Set<UUID> tableIds = tables.stream().map(Table::id).collect(Collectors.toSet());
         for (Map.Entry<UUID, UUID> seat : fixed.entrySet()) {
             if (!guests.containsKey(seat.getKey()) || !tableIds.contains(seat.getValue())) {
@@ -76,6 +87,56 @@ public record SeatingModel(Map<UUID, Guest> guests, List<Table> tables, List<Are
                 throw new IllegalArgumentException("a slot reuses a table id");
             }
         }
+        for (Map.Entry<UUID, UUID> seat : current.entrySet()) {
+            if (!movable.contains(seat.getKey()) || !tableIds.contains(seat.getValue())) {
+                throw new IllegalArgumentException("current seat of a guest that isn't movable, or an unknown table");
+            }
+        }
+    }
+
+    /** SEAT-23: whether this model fixes warnings (its movable guests are seated now). */
+    public boolean fixing() {
+        return !current.isEmpty();
+    }
+
+    /**
+     * SEAT-23: the seats each table holds before the suggestion (the fixed seats and the movable
+     * guests' current ones; seat-taking guests only).
+     */
+    public Map<UUID, Integer> startLoad() {
+        Map<UUID, Integer> load = new java.util.HashMap<>();
+        fixed.forEach((g, t) -> load.merge(t, guests.get(g).takesSeat() ? 1 : 0, Integer::sum));
+        current.forEach((g, t) -> load.merge(t, guests.get(g).takesSeat() ? 1 : 0, Integer::sum));
+        return load;
+    }
+
+    /**
+     * SEAT-23, D-107: the plan's tables that hold more seat-taking guests than their capacity before
+     * the suggestion (late attendees). Such a table takes no newcomer, and may have its capacity
+     * raised up to the seats it holds now ({@code OVER_CAPACITY}).
+     */
+    public Set<UUID> overfull() {
+        Map<UUID, Integer> load = startLoad();
+        return tables.stream().filter(t -> load.getOrDefault(t.id(), 0) > t.capacity()).map(Table::id)
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * SEAT-23: the same model with the given movable guests turned into fixed seats at their
+     * current tables (a guest who stays is like a fixed seat), for {@code violations}.
+     */
+    public SeatingModel staying(Set<UUID> stay) {
+        Map<UUID, UUID> fixedNow = new LinkedHashMap<>(fixed);
+        Map<UUID, UUID> currentNow = new LinkedHashMap<>(current);
+        Set<UUID> movableNow = new java.util.LinkedHashSet<>(movable);
+        for (UUID g : stay) {
+            UUID table = currentNow.remove(g);
+            if (table != null) {
+                fixedNow.put(g, table);
+                movableNow.remove(g);
+            }
+        }
+        return new SeatingModel(guests, tables, areas, fixedNow, movableNow, rules, pins, slots, links, currentNow);
     }
 
     /**

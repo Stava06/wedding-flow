@@ -6,6 +6,7 @@ import java.util.UUID;
 import com.weddingflow.seating.internal.domain.TableShape;
 import com.weddingflow.seating.internal.domain.suggest.SeatingChecker.RaiseReason;
 import com.weddingflow.seating.internal.domain.suggest.UnplacedReason;
+import com.weddingflow.seating.internal.domain.suggest.WarningFix.MoveReason;
 
 /**
  * A checked suggestion as stored in {@code seating_suggestion.result} (V14) and returned by the
@@ -20,10 +21,15 @@ import com.weddingflow.seating.internal.domain.suggest.UnplacedReason;
  *                        and {@code assignments} may point at it
  * @param removedTableIds empty plan tables the draft removes
  * @param capacityChanges raised capacities, of plan tables and of added ones
+ * @param moves           SEAT-23 ({@code FIX_WARNINGS} only): every seat the draft changes, with why;
+ *                        {@code assignments} then holds the moved guests' new seats only
+ * @param warnings        SEAT-23 ({@code FIX_WARNINGS} only): the plan's warnings when the draft was
+ *                        made, and whether the draft fixes each
  */
 public record SuggestionDraft(List<Seat> assignments, List<Unseated> unplaced, List<TableNote> tableNotes,
                               int droppedAliases, int repaired, List<AddedTable> addedTables,
-                              List<UUID> removedTableIds, List<CapacityChange> capacityChanges) {
+                              List<UUID> removedTableIds, List<CapacityChange> capacityChanges,
+                              List<Move> moves, List<Warning> warnings) {
 
     public SuggestionDraft {
         assignments = List.copyOf(assignments);
@@ -32,6 +38,16 @@ public record SuggestionDraft(List<Seat> assignments, List<Unseated> unplaced, L
         addedTables = addedTables == null ? List.of() : List.copyOf(addedTables);
         removedTableIds = removedTableIds == null ? List.of() : List.copyOf(removedTableIds);
         capacityChanges = capacityChanges == null ? List.of() : List.copyOf(capacityChanges);
+        moves = moves == null ? List.of() : List.copyOf(moves);
+        warnings = warnings == null ? List.of() : List.copyOf(warnings);
+    }
+
+    /** A draft of {@code FILL_EMPTY} or {@code START_OVER} (no moves or warnings). */
+    public SuggestionDraft(List<Seat> assignments, List<Unseated> unplaced, List<TableNote> tableNotes,
+                           int droppedAliases, int repaired, List<AddedTable> addedTables,
+                           List<UUID> removedTableIds, List<CapacityChange> capacityChanges) {
+        this(assignments, unplaced, tableNotes, droppedAliases, repaired, addedTables, removedTableIds,
+                capacityChanges, List.of(), List.of());
     }
 
     public SuggestionDraft(List<Seat> assignments, List<Unseated> unplaced, List<TableNote> tableNotes,
@@ -62,5 +78,34 @@ public record SuggestionDraft(List<Seat> assignments, List<Unseated> unplaced, L
     }
 
     public record TableNote(UUID tableId, String note) {
+    }
+
+    /**
+     * SEAT-23: a seat the draft changes; {@code toTableId} null unseats the guest (declined, D-15).
+     *
+     * @param note the AI's one-line reason for the move, when it gave one; may be null
+     */
+    public record Move(UUID guestId, UUID fromTableId, UUID toTableId, MoveReason reason, String note) {
+    }
+
+    /** SEAT-23: the kinds of warning "Fix warnings" fixes. */
+    public enum WarningKind {
+        /** A table holds more seat-taking guests than its capacity (D-107). */
+        OVER_CAPACITY,
+        /** A guest who declined still has a seat (D-15). */
+        DECLINED,
+        /** An infant sits where none of its household's adults or children do (D-111). */
+        INFANT_WITHOUT_FAMILY
+    }
+
+    /**
+     * SEAT-23: a warning of the plan when the draft was made.
+     *
+     * @param guestId  the flagged guest, or null for {@code OVER_CAPACITY}
+     * @param seats    the table's seat-taking guests then (for {@code OVER_CAPACITY})
+     * @param capacity the table's capacity then
+     * @param fixed    whether the draft fixes it
+     */
+    public record Warning(WarningKind kind, UUID tableId, UUID guestId, int seats, int capacity, boolean fixed) {
     }
 }

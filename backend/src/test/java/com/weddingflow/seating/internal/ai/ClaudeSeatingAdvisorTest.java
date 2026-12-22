@@ -39,7 +39,7 @@ class ClaudeSeatingAdvisorTest {
         JsonNode format = body.get("output_config").get("format");
         assertThat(format.get("type").asString()).isEqualTo("json_schema");
         assertThat(format.get("schema").get("additionalProperties").asBoolean()).isFalse();
-        assertThat(format.get("schema").get("required")).hasSize(7);   // D-115 added three
+        assertThat(format.get("schema").get("required")).hasSize(8);   // D-115 added three, SEAT-23 moveNotes
         assertThat(body.has("thinking")).as("adaptive thinking is the model's default").isFalse();
         assertThat(body.has("temperature")).isFalse();
     }

@@ -10,7 +10,7 @@ import {
 import { getListTagsQueryKey, listTags } from '../../../api/generated/endpoints/guest/guest';
 import type { SeatingPlan, SeatingPreferences, SeatingTable, Tag } from '../../../api/generated/model';
 import { sortTables } from '../../../api/seating';
-import { isActive, type SuggestionMode } from '../../../api/seatingAi';
+import { isActive, planHasWarnings, type SuggestionMode } from '../../../api/seatingAi';
 import { secondaryButton } from '../../../components/buttons';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { ErrorPanel } from '../../../shell/ErrorPanel';
@@ -196,7 +196,7 @@ function Steps({
           </div>
         </StepSection>
         <StepSection number={2} title={t('seatingAi.create.heading')} state={state(2)} focusKey={focus2}>
-          <CreateStep flow={flow} available={available} canEdit={canEdit} mode={mode} onMode={setMode} />
+          <CreateStep flow={flow} available={available} canEdit={canEdit} mode={mode} onMode={setMode} warnings={planHasWarnings(plan)} />
         </StepSection>
         <StepSection number={3} title={t('seatingAi.review.heading')} state={state(3)} focusKey={focus3}>
           <ReviewStep flow={flow} plan={plan} tables={tables} canEdit={canEdit} refetchSeating={refetchSeating} history={history} />

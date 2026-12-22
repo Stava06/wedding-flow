@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Label, ProgressBar, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import { Link } from 'react-router';
 import type { SeatingSuggestion } from '../../../api/generated/model';
-import { failureKey, isActive, SLOW_RUN_AFTER_MS, SUGGESTION_MODES, SUGGESTIONS_PER_DAY, type SuggestionMode } from '../../../api/seatingAi';
+import { failureKey, isActive, retryable, SLOW_RUN_AFTER_MS, SUGGESTION_MODES, SUGGESTIONS_PER_DAY, type SuggestionMode } from '../../../api/seatingAi';
 import { primaryButton, secondaryButton, secondaryLink } from '../../../components/buttons';
 import { useI18n } from '../../../i18n/I18nProvider';
 import { useCurrentWedding } from '../../../shell/WeddingContext';
@@ -28,7 +28,8 @@ function elapsedText(ms: number): string {
 }
 
 /**
- * Step 2, "Create a draft" (UX.md §6.10a): the two modes as radio cards, the one primary button,
+ * Step 2, "Create a draft" (UX.md §6.10a): the modes as radio cards ("Fix warnings", SEAT-23, only
+ * while the plan has warnings), the one primary button,
  * the running job with Cancel, or the failed run with "Try again". When the server has no AI
  * provider it says how to turn it on instead. Once there is a draft (step 3) it shrinks to one
  * line, with a button to make another one.
@@ -39,12 +40,15 @@ export function CreateStep({
   canEdit,
   mode,
   onMode,
+  warnings,
 }: {
   flow: SuggestionFlow;
   available: boolean;
   canEdit: boolean;
   mode: SuggestionMode;
   onMode: (mode: SuggestionMode) => void;
+  /** SEAT-23: the plan has warnings, so "Fix warnings" is offered. */
+  warnings: boolean;
 }) {
   const { t } = useI18n();
   const { current, step } = flow;
@@ -122,15 +126,19 @@ export function CreateStep({
       </div>
     );
   }
+  const modes = warnings ? SUGGESTION_MODES : SUGGESTION_MODES.filter((value) => value !== 'FIX_WARNINGS');
+  // A mode no longer offered (the warnings were fixed meanwhile) falls back to Fill empty seats.
+  const chosen = modes.includes(mode) ? mode : 'FILL_EMPTY';
   return (
     <div className="flex flex-col gap-4">
       {failed}
       <ModeChooser
-        mode={mode}
+        modes={modes}
+        mode={chosen}
         onMode={onMode}
         starting={flow.starting}
         onStart={() => {
-          flow.start(mode);
+          flow.start(chosen);
         }}
       />
       {startError}
@@ -138,20 +146,32 @@ export function CreateStep({
   );
 }
 
-function ModeChooser({ mode, onMode, starting, onStart }: { mode: SuggestionMode; onMode: (mode: SuggestionMode) => void; starting: boolean; onStart: () => void }) {
+function ModeChooser({
+  modes,
+  mode,
+  onMode,
+  starting,
+  onStart,
+}: {
+  modes: readonly SuggestionMode[];
+  mode: SuggestionMode;
+  onMode: (mode: SuggestionMode) => void;
+  starting: boolean;
+  onStart: () => void;
+}) {
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-4">
       <RadioGroup
         value={mode}
         onChange={(value) => {
-          onMode(value === 'START_OVER' ? 'START_OVER' : 'FILL_EMPTY');
+          onMode(modes.find((candidate) => candidate === value) ?? 'FILL_EMPTY');
         }}
         className="flex flex-col gap-2"
       >
         <Label className="font-medium">{t('seatingAi.mode.label')}</Label>
-        <div className="grid gap-3 md:grid-cols-2">
-          {SUGGESTION_MODES.map((value) => (
+        <div className={`grid gap-3 md:grid-cols-2 ${modes.length > 2 ? 'lg:grid-cols-3' : ''}`}>
+          {modes.map((value) => (
             <RadioField
               key={value}
               value={value}
@@ -226,7 +246,7 @@ function Failed({ suggestion, canRetry, onRetry }: { suggestion: SeatingSuggesti
             {t('seating.setup.link')}
           </Link>
         )}
-        {canRetry && suggestion.errorCode !== 'NO_TABLES' && suggestion.errorCode !== 'NOTHING_TO_SEAT' && (
+        {canRetry && retryable(suggestion.errorCode) && (
           <Button onPress={onRetry} className={secondaryButton}>
             {t('seatingAi.failed.retry', { mode: t(`seatingAi.mode.${suggestion.mode}`) })}
           </Button>

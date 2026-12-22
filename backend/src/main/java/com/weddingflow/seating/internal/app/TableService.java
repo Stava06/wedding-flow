@@ -58,14 +58,16 @@ public class TableService {
 
     /**
      * Refuses {@code adding} new tables on top of {@code existing} when they would pass the hall's
-     * limit (D-118: 409 {@code hall-table-limit-reached}) or the plan cap (SEAT-11: 400
-     * {@code LIMIT_REACHED}). Exact only under the plan's L5a lock (CONCURRENCY §4b).
+     * limit (D-118: 409 {@code hall-table-limit-reached}) or, with no hall limit set, the plan cap
+     * (SEAT-11: 400 {@code LIMIT_REACHED}). A hall limit of exactly 150 is a hall limit like any
+     * other (409), the same rule as {@code HALL_FULL} (#110 review). Exact only under the plan's
+     * L5a lock (CONCURRENCY §4b).
      */
     static void requireTableRoom(PlanRow plan, int existing, int adding) {
         if (existing + adding <= tableLimit(plan)) {
             return;
         }
-        if (plan.maxTables() != null && plan.maxTables() < MAX_TABLES) {
+        if (plan.maxTables() != null) {
             throw SeatingProblems.hallTableLimitReached(plan.maxTables(), existing, adding);
         }
         throw SeatingProblems.limitReached("tables", MAX_TABLES);

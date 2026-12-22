@@ -64,6 +64,13 @@ final class SuggestionModels {
     static SeatingModel build(List<TableRow> tables, List<VenueItemRow> items, Map<GuestId, SeatingGuest> details,
                               Map<UUID, Boolean> movable, Collection<AssignmentRow> fixed, List<RuleRow> rules,
                               List<PinRow> pins, List<Table> slots, List<GuestLink> links) {
+        return build(tables, items, details, movable, fixed, rules, pins, slots, links, Map.of());
+    }
+
+    /** As above, with the movable guests' current seats (SEAT-23, {@code FIX_WARNINGS}). */
+    static SeatingModel build(List<TableRow> tables, List<VenueItemRow> items, Map<GuestId, SeatingGuest> details,
+                              Map<UUID, Boolean> movable, Collection<AssignmentRow> fixed, List<RuleRow> rules,
+                              List<PinRow> pins, List<Table> slots, List<GuestLink> links, Map<UUID, UUID> current) {
         Map<UUID, Guest> guests = new LinkedHashMap<>();
         Map<UUID, UUID> fixedSeats = new LinkedHashMap<>();
         Set<UUID> tableIds = tables.stream().map(TableRow::id).collect(Collectors.toSet());
@@ -86,7 +93,7 @@ final class SuggestionModels {
                 pins.stream().map(p -> new Pin(new Subject(p.subjectType(), p.subjectId()), p.tableId(),
                         p.venueItemId())).toList(),
                 slots,
-                links.stream().map(l -> new SeatingModel.Link(l.a().value(), l.b().value())).toList());
+                links.stream().map(l -> new SeatingModel.Link(l.a().value(), l.b().value())).toList(), current);
     }
 
     /**

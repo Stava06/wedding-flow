@@ -6,7 +6,9 @@
 // refused as outdated, discard, the daily limit, the AI-off state, the read-only view, and no
 // "ready" announcement for a past draft opened during a run; the D-115 table changes (added tables
 // with no plan table at all, removed and enlarged ones, the map, the confirm text) and the undo of
-// an apply, on the page and through the seating page's shared history.
+// an apply, on the page and through the seating page's shared history; Fix warnings (SEAT-23): its
+// card only while the plan has warnings, the warnings and moves in the review, the confirm, the
+// result, and NOTHING_TO_FIX without a retry.
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -67,6 +69,8 @@ function suggestion(overrides: Partial<SeatingSuggestion> = {}): SeatingSuggesti
     removedTableIds: [],
     capacityChanges: [],
     tableNames: [],
+    moves: [],
+    warnings: [],
     createdAt: new Date().toISOString(),
     finishedAt: new Date().toISOString(),
     appliedAt: null,
@@ -725,5 +729,143 @@ describe('table changes in the draft (D-115)', () => {
     expect(await screen.findByRole('button', { name: 'Undo this apply' })).toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: 'Go to the seating plan' }));
     expect(await screen.findByRole('button', { name: 'Back (undo: apply the AI draft)' })).toBeEnabled();
+  });
+});
+
+describe('fix warnings (SEAT-23)', () => {
+  const ELI = '0190a1b2-0000-7000-8000-0000000000b5';
+  const attention = (guestId: string, tableId: string, tableNumber: number, needsAttention = false) => ({ guestId, tableId, tableNumber, takesSeat: true, needsAttention, attentionReason: needsAttention ? 'DECLINED' : null, attentionSince: null });
+
+  /** Table 1 (2 seats) holds Avi, Ruth and Dan after late replies; Eli declined but still sits at Table 2. */
+  function warnedPlan(): SeatingPlan {
+    const base = seatingPlan();
+    return {
+      ...base,
+      tables: [
+        table(T1, 1, { capacity: 2, seatsTaken: 3, assignments: [attention(AVI, T1, 1), attention(RUTH, T1, 1), attention(DAN, T1, 1)] }),
+        table(T2, 2, { seatsTaken: 1, assignments: [attention(ELI, T2, 2, true)] }),
+      ],
+      guests: [
+        guest(RUTH, 'Ruth', 'Levi', 'h-levi', 'The Levi family', { tableId: T1, tableNumber: 1 }),
+        guest(DAN, 'Dan', 'Levi', 'h-levi', 'The Levi family', { tableId: T1, tableNumber: 1 }),
+        guest(AVI, 'Avi', 'Cohen', 'h-cohen', 'The Cohens', { tableId: T1, tableNumber: 1 }),
+        guest(ELI, 'Eli', 'Mor', 'h-mor', 'The Mors', { tableId: T2, tableNumber: 2, rsvpStatus: 'DECLINED' }),
+      ],
+    };
+  }
+
+  function fixDraft(): SeatingSuggestion {
+    return suggestion({
+      mode: 'FIX_WARNINGS',
+      summary: null,
+      repaired: 0,
+      tableNotes: [],
+      assignments: [
+        { guestId: RUTH, tableId: T2, tableNumber: 2, currentTableId: T1 },
+        { guestId: DAN, tableId: T2, tableNumber: 2, currentTableId: T1 },
+      ],
+      moves: [
+        { guestId: ELI, fromTableId: T2, fromTableNumber: 2, toTableId: null, toTableNumber: null, reason: 'DECLINED', note: null },
+        { guestId: RUTH, fromTableId: T1, fromTableNumber: 1, toTableId: T2, toTableNumber: 2, reason: 'OVER_CAPACITY', note: 'The Levi family moves together.' },
+        { guestId: DAN, fromTableId: T1, fromTableNumber: 1, toTableId: T2, toTableNumber: 2, reason: 'OVER_CAPACITY', note: null },
+      ],
+      warnings: [
+        { kind: 'OVER_CAPACITY', tableId: T1, tableNumber: 1, guestId: null, seats: 3, capacity: 2, fixed: true },
+        { kind: 'DECLINED', tableId: T2, tableNumber: 2, guestId: ELI, seats: 1, capacity: 10, fixed: true },
+      ],
+    });
+  }
+
+  it('is offered only while the plan has warnings, and creates a FIX_WARNINGS draft', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderApp(PAGE);
+    expect(await screen.findByRole('radio', { name: 'Fill empty seats' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Fix warnings' })).toBeNull();
+    unmount();
+
+    api.routes.set(`GET ${BASE}/seating`, () => json(warnedPlan()));
+    let sent: Record<string, unknown> | undefined;
+    api.routes.set(`POST ${BASE}/seating/suggestions`, ({ init }) => {
+      sent = bodyOf(init);
+      return json(suggestion({ mode: 'FIX_WARNINGS', status: 'PENDING' }), 202);
+    });
+    api.routes.set(`GET ${BASE}/seating/suggestions/${S1}`, () => json(suggestion({ mode: 'FIX_WARNINGS', status: 'RUNNING' })));
+    renderApp(PAGE);
+    const fix = await screen.findByRole('radio', { name: 'Fix warnings' });
+    expect(fix).toHaveAccessibleDescription(/Moves as few guests as it can/);
+    await user.click(fix);
+    await user.click(screen.getByRole('button', { name: 'Create a seating draft' }));
+    await waitFor(() => {
+      expect(sent).toEqual({ mode: 'FIX_WARNINGS' });
+    });
+  });
+
+  it('lists the warnings and every change with its reason, confirms, applies and reports the moves', async () => {
+    const user = userEvent.setup();
+    api.routes.set(`GET ${BASE}/seating`, () => json(warnedPlan()));
+    api.routes.set(`GET ${BASE}/seating/suggestions/${S1}`, () => json(fixDraft()));
+    api.routes.set(`POST ${BASE}/seating/suggestions/${S1}/apply`, () =>
+      json({
+        suggestionId: S1,
+        seated: 2,
+        unseated: 1,
+        skipped: [],
+        planChanged: false,
+        addedTables: [],
+        removedTables: [],
+        capacityChanges: [],
+        seatChanges: [
+          { guestId: ELI, fromTableId: T2, toTableId: null },
+          { guestId: RUTH, fromTableId: T1, toTableId: T2 },
+          { guestId: DAN, fromTableId: T1, toTableId: T2 },
+        ],
+      }),
+    );
+    renderApp(`${PAGE}?suggestion=${S1}`);
+    const draft = await screen.findByRole('region', { name: /Review and apply/ });
+    await waitFor(() => {
+      expect(draft).toHaveTextContent('Fixes 2 of 2 warnings');
+    });
+    expect(draft).toHaveTextContent(isolated('“Fix warnings” · 2 moves · frees 1 seat'));
+    const warnings = within(draft).getByRole('region', { name: 'Warnings on the plan (2)' });
+    expect(warnings).toHaveTextContent(isolated('Fixed: Table 1 has 3 guests for 2 seats'));
+    expect(warnings).toHaveTextContent(isolated("Fixed: Eli Mor isn't coming but still has a seat at Table 2"));
+    const changes = within(draft).getByRole('region', { name: 'The changes (3)' });
+    expect(changes).toHaveTextContent(isolated('Ruth Levi: Table 1 → Table 2'));
+    expect(changes).toHaveTextContent('Off a table that was over capacity');
+    expect(changes).toHaveTextContent('The Levi family moves together.');
+    expect(changes).toHaveTextContent(isolated('Eli Mor: No seat (was at Table 2)'));
+    expect(changes).toHaveTextContent("Isn't coming, so the seat is freed");
+    // The draft's tables: Ruth and Dan moved to Table 2, Avi stays at Table 1, Eli is gone.
+    const two = within(draft).getByRole('region', { name: isolated('Table 2') });
+    expect(within(two).getByText(isolated('Ruth Levi')).closest('li')).toHaveAttribute('data-change', 'moved');
+    expect(within(two).queryByText(isolated('Eli Mor'))).toBeNull();
+    const one = within(draft).getByRole('region', { name: isolated('Table 1') });
+    expect(within(one).getByText(isolated('Avi Cohen')).closest('li')).toHaveAttribute('data-change', 'kept');
+
+    await user.click(within(draft).getByRole('button', { name: 'Apply draft' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Apply these fixes?' });
+    expect(confirm).toHaveTextContent('Moves 2 guests to other tables.');
+    expect(confirm).toHaveTextContent("Frees the seat of 1 guest who isn't coming.");
+    expect(confirm).toHaveTextContent('You can undo it afterwards.');
+    await user.click(within(confirm).getByRole('button', { name: 'Apply draft' }));
+    expect(await screen.findByText(isolated('2 guests moved. 1 seat freed.'), { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo this apply' })).toBeInTheDocument();
+  });
+
+  it('refuses the draft after the plan changed, like Start over', async () => {
+    api.routes.set(`GET ${BASE}/seating`, () => json(warnedPlan()));
+    api.routes.set(`GET ${BASE}/seating/suggestions/${S1}`, () => json({ ...fixDraft(), planChanged: true }));
+    renderApp(`${PAGE}?suggestion=${S1}`);
+    const draft = await screen.findByRole('region', { name: /Review and apply/ });
+    expect(await within(draft).findByText('The seating changed since this was made. Suggest again to include your changes.')).toBeInTheDocument();
+    expect(within(draft).getByRole('button', { name: 'Apply draft' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('says there is nothing to fix, without a retry', async () => {
+    api.routes.set(`GET ${BASE}/seating/suggestions/${S1}`, () => json(suggestion({ status: 'FAILED', mode: 'FIX_WARNINGS', errorCode: 'NOTHING_TO_FIX', assignments: [], tableNotes: [], summary: null })));
+    renderApp(`${PAGE}?suggestion=${S1}`);
+    expect(await screen.findByText('The seating plan has no warnings to fix.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Try “Fix warnings” again/ })).toBeNull();
   });
 });
