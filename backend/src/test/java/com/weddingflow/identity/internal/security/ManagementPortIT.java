@@ -17,8 +17,9 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import com.weddingflow.support.AbstractPostgresIT;
 
 /**
- * D-65: Actuator health is served on the separate management port only, status only, and nothing
- * else is reachable there; on the application port {@code /actuator/**} stays blocked.
+ * D-65: Actuator health is served on the separate management port only, status only; the metrics
+ * endpoint is readable there too (OPERATIONS §7.3), and nothing else is reachable; on the
+ * application port {@code /actuator/**} stays blocked.
  */
 class ManagementPortIT extends AbstractPostgresIT {
 
@@ -59,7 +60,7 @@ class ManagementPortIT extends AbstractPostgresIT {
 
     @ParameterizedTest
     @ValueSource(strings = {"/actuator", "/actuator/", "/actuator/health/db", "/actuator/health/diskSpace",
-            "/actuator/info", "/actuator/env", "/actuator/beans", "/actuator/configprops", "/actuator/metrics",
+            "/actuator/info", "/actuator/env", "/actuator/beans", "/actuator/configprops", "/actuator/prometheus",
             "/actuator/mappings", "/actuator/loggers", "/actuator/heapdump", "/actuator/threaddump",
             "/actuator/scheduledtasks", "/actuator/sessions", "/actuator/modulith", "/actuator/shutdown",
             "/api/v1/users/me", "/oauth2/authorization/keycloak", "/v3/api-docs", "/", "/error"})
@@ -72,17 +73,40 @@ class ManagementPortIT extends AbstractPostgresIT {
         assertThat(response.body()).as(path).doesNotContain("\"status\":\"UP\"");
     }
 
-    @Test
-    void healthAcceptsOnlyGet() throws Exception {
-        HttpResponse<String> response = client.send(HttpRequest.newBuilder(uri(managementPort, "/actuator/health"))
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator/health", "/actuator/metrics", "/actuator/metrics/jvm.threads.live"})
+    void readableEndpointsAcceptOnlyGet(String path) throws Exception {
+        HttpResponse<String> response = client.send(HttpRequest.newBuilder(uri(managementPort, path))
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
 
-        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.statusCode()).as(path).isEqualTo(403);
+    }
+
+    /** OPERATIONS §7.3: the application's own meters are listed next to Boot's HTTP, JVM and pool ones. */
+    @Test
+    void metricsAreReadableOnTheManagementPort() throws Exception {
+        HttpResponse<String> response = get(managementPort, "/actuator/metrics");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"weddingflow.ratelimit.rejections\"", "\"events.incomplete.count\"",
+                "\"hikaricp.connections.active\"", "\"jvm.memory.used\"");
+        assertThat(response.headers().allValues("Set-Cookie")).isEmpty();
+    }
+
+    /** A gauge backed by a query answers; tags are limit names, never ids (no UUID anywhere). */
+    @ParameterizedTest
+    @ValueSource(strings = {"events.incomplete.count", "weddingflow.ratelimit.rejections"})
+    void aMeterIsReadableWithLowCardinalityTags(String name) throws Exception {
+        HttpResponse<String> response = get(managementPort, "/actuator/metrics/" + name);
+
+        assertThat(response.statusCode()).as(name).isEqualTo(200);
+        assertThat(response.body()).as(name).contains("\"name\":\"" + name + "\"")
+                .doesNotContainPattern("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"/actuator", "/actuator/health", "/actuator/health/liveness", "/actuator/info",
-            "/actuator/env"})
+            "/actuator/env", "/actuator/metrics", "/actuator/metrics/jvm.memory.used"})
     void actuatorStaysBlockedOnTheApplicationPort(String path) throws Exception {
         HttpResponse<String> response = get(serverPort, path);
 

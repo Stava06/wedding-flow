@@ -43,6 +43,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 import com.weddingflow.notification.EmailContentProvider;
 import com.weddingflow.notification.internal.persistence.EmailQueueRepository;
 import com.weddingflow.notification.internal.transport.EmailTransport;
@@ -307,7 +309,7 @@ class GuestEmailsIT extends AbstractPostgresIT {
         NotificationProperties properties = new NotificationProperties(FROM, 20, Duration.ofMinutes(2), 100,
                 Duration.ZERO, Duration.ofSeconds(5), Duration.ofMinutes(5));
         return new EmailDispatcher(repository, providers, Optional.of(with), tenantContext, transactionManager,
-                events::add, clock, properties);
+                events::add, clock, properties, new SimpleMeterRegistry());
     }
 
     private static SmtpTransport smtp() {

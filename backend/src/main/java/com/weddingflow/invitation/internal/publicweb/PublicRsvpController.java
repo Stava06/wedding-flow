@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -23,7 +24,9 @@ import com.weddingflow.shared.ProblemType;
 /**
  * The public RSVP (API.md §B7; RSVP-1…10, D-22): the only controller under {@code /api/v1/public}
  * (LLD §11.2 R5). The household comes from the resolved link ({@link InvitationTokenFilter}),
- * never from the request.
+ * never from the request. Every saved submission counts once in {@value #SUBMISSIONS}{@code {link}}
+ * ({@code household} or {@code personal}; OPERATIONS §7.3), after the service returned, so a
+ * transient-error retry inside the service isn't counted twice and a refused one isn't counted.
  */
 @RestController
 @RequestMapping("/api/v1/public/rsvp")
@@ -31,10 +34,15 @@ import com.weddingflow.shared.ProblemType;
 @SecurityRequirement(name = "invitationToken")
 class PublicRsvpController {
 
-    private final RsvpService rsvp;
+    /** Saved public RSVP submissions (OPERATIONS §7.3). */
+    static final String SUBMISSIONS = "weddingflow.rsvp.submissions";
 
-    PublicRsvpController(RsvpService rsvp) {
+    private final RsvpService rsvp;
+    private final MeterRegistry meters;
+
+    PublicRsvpController(RsvpService rsvp, MeterRegistry meters) {
         this.rsvp = rsvp;
+        this.meters = meters;
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
@@ -60,6 +68,8 @@ class PublicRsvpController {
             ProblemType.RATE_LIMITED, ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
     RsvpPageResponse submitPublicRsvp(@Parameter(hidden = true) @AuthenticationPrincipal InvitationPrincipal principal,
                                       @RequestBody RsvpSubmissionRequest request) {
-        return RsvpPageResponse.of(rsvp.submit(principal, request.toSubmission()));
+        RsvpPageResponse saved = RsvpPageResponse.of(rsvp.submit(principal, request.toSubmission()));
+        meters.counter(SUBMISSIONS, "link", principal.personal() ? "personal" : "household").increment();
+        return saved;
     }
 }

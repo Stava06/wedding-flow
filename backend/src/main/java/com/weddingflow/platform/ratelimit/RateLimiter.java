@@ -10,6 +10,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+
 import com.weddingflow.platform.ratelimit.TokenBuckets.Decision;
 
 /**
@@ -17,6 +20,8 @@ import com.weddingflow.platform.ratelimit.TokenBuckets.Decision;
  * key from {@link ClientAddress}, a user id or a wedding id, never a token or other PII. A refusal
  * is logged as {@code security_event=RATE_LIMITED} with the limit's name only (TM-R2): the first
  * refusal and then every 1,000th per limit, with the running count, so a flood can't flood the log.
+ * Every refusal also counts in the meter {@value #REJECTIONS}{@code {limit}} (the limit's name, never
+ * the key; OPERATIONS §7.3).
  */
 @Component
 public class RateLimiter {
@@ -25,13 +30,21 @@ public class RateLimiter {
 
     private static final long LOG_EVERY = 1_000;
 
+    /** Refused requests per limit (OPERATIONS §7.3). */
+    static final String REJECTIONS = "weddingflow.ratelimit.rejections";
+
     private final Map<RateLimit, TokenBuckets> buckets = new EnumMap<>(RateLimit.class);
     private final Map<RateLimit, AtomicLong> refusals = new EnumMap<>(RateLimit.class);
+    private final Map<RateLimit, Counter> rejections = new EnumMap<>(RateLimit.class);
 
-    RateLimiter(Clock clock) {
+    RateLimiter(Clock clock, MeterRegistry registry) {
         for (RateLimit limit : RateLimit.values()) {
             buckets.put(limit, new TokenBuckets(limit.name(), limit.capacity(), limit.refillEvery(), clock));
             refusals.put(limit, new AtomicLong());
+            rejections.put(limit, Counter.builder(REJECTIONS)
+                    .description("Requests refused by an API.md §A8 rate limit")
+                    .tag("limit", limit.name())
+                    .register(registry));
         }
     }
 
@@ -74,6 +87,7 @@ public class RateLimiter {
 
     private Decision logged(RateLimit limit, Decision decision) {
         if (!decision.allowed()) {
+            rejections.get(limit).increment();
             long count = refusals.get(limit).incrementAndGet();
             if (count % LOG_EVERY == 1) {
                 log.info("security_event=RATE_LIMITED rate_limit={} refusals={}", limit, count);
