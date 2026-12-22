@@ -1,36 +1,61 @@
 import { useId, useMemo, useState } from 'react';
-import { Button, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover } from 'react-aria-components';
+import { Button, Header, Input, Label, Menu, MenuItem, MenuSection, MenuTrigger, Popover, Separator, TextField } from 'react-aria-components';
 import type { SeatingGuest } from '../../api/generated/model';
 import { soloName } from '../../api/guests';
 import { normalizeSearch } from '../../api/seating';
-import { rowButton, secondaryButton } from '../../components/buttons';
-import { TextInput } from '../../components/fields';
+import { rowButton } from '../../components/buttons';
+import { inputClass } from '../../components/fields';
+import { badgeClass } from '../../components/surfaces';
 import { useI18n } from '../../i18n/I18nProvider';
-import { GuestChip, menuHeader, menuItem, popover, useTableChoice } from './GuestChip';
+import { ClockIcon, MoreIcon } from '../../shell/icons';
+import { GuestChip, menuHeader, menuItem, nameClass, popover, useTableChoice } from './GuestChip';
 import { usePollingPause, useSeating } from './seatingContext';
 import { useGuestDrop } from './useGuestDrop';
 
 const SEARCH_MAX = 100;
 
+/** A compact square menu button for a household card's header (the table cards use the same "⋯"). */
+const moreButton =
+  'wf-press inline-flex size-target-row shrink-0 items-center justify-center rounded-sm text-fg-muted data-hovered:bg-surface data-hovered:text-fg data-pressed:bg-sunken pointer-coarse:size-target';
+
+/** The selection bar's buttons: row height (44 px for touch), the primary action filled. */
+const barButton =
+  'wf-press inline-flex min-h-target-row select-none items-center justify-center rounded-md px-3 text-sm font-medium data-disabled:opacity-55 pointer-coarse:min-h-target';
+const barPrimary = `${barButton} bg-accent text-on-accent shadow-1 data-hovered:bg-accent-hover data-pressed:bg-accent-hover`;
+const barQuiet = `${barButton} text-fg data-hovered:bg-surface data-pressed:bg-sunken`;
+
 /**
- * "Seat household together…" (UX.md §6.10): the same table menu, for all the household's unseated
- * attending members. Members still waiting for an answer aren't seated (SEAT-7); the menu says how
- * many there are (D-100).
+ * A household's actions behind one "⋯" button, so actions no longer look like the guests next to
+ * them: "New table…" (D-96) and, for a household with more than one listed member, "Seat … at…"
+ * with every table (UX.md §6.10): it seats all the household's unseated attending members. Members
+ * still waiting for an answer aren't seated (SEAT-7); the section header says how many there are
+ * (D-100).
  */
-function SeatTogether({ householdName, members, waiting }: { householdName: string; members: SeatingGuest[]; waiting: number }) {
+function HouseholdActions({
+  householdId,
+  householdName,
+  members,
+  waiting,
+  seatTogether,
+}: {
+  householdId: string;
+  householdName: string;
+  members: SeatingGuest[];
+  waiting: number;
+  seatTogether: boolean;
+}) {
   const { t } = useI18n();
-  const { tables, placeAll } = useSeating();
+  const { tables, placeAll, openGroup } = useSeating();
   const tableChoice = useTableChoice();
   // Its own pause token (not a key shared by name: two households can have the same name),
   // released on unmount too, for example when another user seats the household meanwhile.
   const [open, setOpen] = useState(false);
   usePollingPause(open);
-  const label = t('seating.household.seatTogetherFor', { household: householdName });
+  const label = t('seating.unseated.actionsFor', { household: householdName });
   return (
     <MenuTrigger isOpen={open} onOpenChange={setOpen}>
-      {/* The name starts with the visible text (2.5.3 Label in Name): "Seat together… Cohen family". */}
-      <Button aria-label={t('seating.household.seatTogetherLabel', { household: householdName })} className={rowButton}>
-        {t('seating.household.seatTogether')}
+      <Button aria-label={label} className={moreButton}>
+        <MoreIcon />
       </Button>
       <Popover placement="bottom end" className={popover}>
         <Menu
@@ -38,7 +63,9 @@ function SeatTogether({ householdName, members, waiting }: { householdName: stri
           aria-label={label}
           onAction={(key) => {
             const id = String(key);
-            if (id.startsWith('table:')) {
+            if (id === 'new-table') {
+              openGroup({ kind: 'households', households: [{ id: householdId, name: householdName }] });
+            } else if (id.startsWith('table:')) {
               placeAll(
                 members.map((member) => member.guestId),
                 id.slice('table:'.length),
@@ -47,25 +74,35 @@ function SeatTogether({ householdName, members, waiting }: { householdName: stri
           }}
         >
           <MenuSection>
-            <Header className={menuHeader}>
-              {waiting > 0
-                ? t('seating.household.seatAtWaiting', { household: householdName, count: members.length, waiting })
-                : t('seating.household.seatAt', { household: householdName, count: members.length })}
-            </Header>
-            {tables.map((table) => {
-              const choice = tableChoice(table, members);
-              return (
-                <MenuItem key={table.id} id={`table:${table.id}`} isDisabled={!choice.available} textValue={choice.label} className={menuItem}>
-                  {choice.label}
-                </MenuItem>
-              );
-            })}
-            {tables.length === 0 ? (
-              <MenuItem id="none" isDisabled className={menuItem}>
-                {t('seating.menu.noTables')}
-              </MenuItem>
-            ) : null}
+            <MenuItem id="new-table" className={menuItem}>
+              {t('seating.unseated.newTable')}
+            </MenuItem>
           </MenuSection>
+          {seatTogether ? (
+            <>
+              <Separator className="mx-2 my-1 border-t border-line-subtle" />
+              <MenuSection>
+                <Header className={menuHeader}>
+                  {waiting > 0
+                    ? t('seating.household.seatAtWaiting', { household: householdName, count: members.length, waiting })
+                    : t('seating.household.seatAt', { household: householdName, count: members.length })}
+                </Header>
+                {tables.map((table) => {
+                  const choice = tableChoice(table, members);
+                  return (
+                    <MenuItem key={table.id} id={`table:${table.id}`} isDisabled={!choice.available} textValue={choice.label} className={menuItem}>
+                      {choice.label}
+                    </MenuItem>
+                  );
+                })}
+                {tables.length === 0 ? (
+                  <MenuItem id="none" isDisabled className={menuItem}>
+                    {t('seating.menu.noTables')}
+                  </MenuItem>
+                ) : null}
+              </MenuSection>
+            </>
+          ) : null}
         </Menu>
       </Popover>
     </MenuTrigger>
@@ -73,27 +110,57 @@ function SeatTogether({ householdName, members, waiting }: { householdName: stri
 }
 
 /**
- * A household member who hasn't answered yet (D-100): shown greyed with "Waiting for RSVP", so the
- * household is seen whole, but neither draggable nor seatable (SEAT-7).
+ * A household member who hasn't answered yet (D-100): a muted row with a "Waiting for RSVP" badge,
+ * so the household is seen whole, but neither draggable nor seatable (SEAT-7).
  */
-function WaitingGuest({ guest }: { guest: SeatingGuest }) {
+function WaitingGuest({ guest, solo = false }: { guest: SeatingGuest; solo?: boolean }) {
   const { t } = useI18n();
-  const { guestName } = useSeating();
+  const { canEdit, guestName } = useSeating();
   const name = guestName(guest);
+  // The clock takes the grip's column, so the name lines up with the draggable rows above it.
+  const iconColumn = canEdit && !solo;
   return (
-    <span className="inline-flex min-h-target-min max-w-full items-center gap-1 rounded-full border border-dashed border-line-strong px-3 text-sm text-fg-muted">
-      <span className="truncate">
-        <bdi>{name}</bdi> · {t('seating.chip.waiting')}
+    <span
+      className={`flex min-h-target-row w-full min-w-0 items-center gap-2 text-sm text-fg-muted pointer-coarse:min-h-target ${iconColumn ? 'px-1' : 'px-2'}`}
+    >
+      {iconColumn && (
+        <span className="flex w-6 shrink-0 justify-center">
+          <ClockIcon />
+        </span>
+      )}
+      <span dir="auto" className={nameClass}>
+        <bdi>{name}</bdi>
       </span>
+      <span className="sr-only"> · </span>
+      <span className={`${badgeClass.neutral} shrink-0`}>{t('seating.chip.waiting')}</span>
     </span>
   );
 }
 
+/** A household's selection checkbox, in a row-height hit area. */
+function SelectBox({ name, checked, onChange }: { name: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  const { t } = useI18n();
+  return (
+    <label className="inline-flex size-target-row shrink-0 cursor-pointer items-center justify-center pointer-coarse:size-target">
+      <input
+        type="checkbox"
+        className="size-4 accent-accent"
+        aria-label={t('seating.group.select', { household: name })}
+        checked={checked}
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+      />
+    </label>
+  );
+}
+
 /**
- * The unseated attending guests (UX.md §6.10): search (case- and accent-insensitive, in memory),
- * a tag filter, grouped by household with "Seat household together…". A household's members who
- * haven't answered yet are listed greyed with it (D-100). A solo guest is listed as just the person
- * (D-112). Dropping a seated guest's chip here unseats them.
+ * The unseated attending guests (UX.md §6.10): search (case- and accent-insensitive, in memory)
+ * and a tag filter side by side, then one card per household: a header (select, name, count, the
+ * "⋯" actions) over its members as rows. A household's members who haven't answered yet are listed
+ * muted with it (D-100). A solo guest is one row (D-112). Selected households get a bar at the
+ * bottom with "New table" and "Clear". Dropping a seated guest's chip here unseats them.
  */
 export function UnseatedPanel() {
   const { t, locale } = useI18n();
@@ -138,144 +205,180 @@ export function UnseatedPanel() {
   const selected = [...picked].filter((id) => unseatedHouseholds.has(id)).map((id) => ({ id, name: unseatedHouseholds.get(id) ?? '' }));
   const tagName = tags.find(([id]) => id === tagId)?.[1];
 
+  const toggle = (householdId: string, checked: boolean) => {
+    setPicked((current) => {
+      const next = new Set(current);
+      if (checked) next.add(householdId);
+      else next.delete(householdId);
+      return next;
+    });
+  };
+
   return (
     <section
       ref={ref}
       {...dropProps}
       aria-labelledby={headingId}
-      className={`flex flex-col gap-3 rounded-md border p-3 ${isDropTarget ? 'border-accent bg-selected' : 'border-line-subtle bg-surface'}`}
+      className={`flex flex-col gap-3 rounded-lg border p-3 ${isDropTarget ? 'border-accent bg-selected' : 'border-line-subtle bg-surface'}`}
     >
       <h2 id={headingId} className="text-lg font-semibold">
         {t('seating.unseated.heading', { count: unseated.length })}
       </h2>
-      <TextInput id="seating-search" label={t('seating.unseated.search')} value={query} maxLength={SEARCH_MAX} onChange={setQuery} />
-      {tags.length > 0 && (
-        <label className="flex flex-col gap-1">
-          <span className="font-medium">{t('seating.unseated.tag')}</span>
-          <select
-            className="min-h-control rounded-md border border-line-strong bg-canvas px-3 text-fg"
-            value={tagId}
-            onChange={(event) => {
-              setTagId(event.target.value);
-            }}
-          >
-            <option value="">{t('seating.unseated.anyTag')}</option>
-            {tags.map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {canEdit && tagName !== undefined && (
-        <Button
-          onPress={() => {
-            openGroup({ kind: 'tag', tag: { id: tagId, name: tagName } });
-          }}
-          className={`${secondaryButton} self-start`}
-        >
-          {t('seating.group.forTag', { tag: tagName })}
-        </Button>
-      )}
-      {canEdit && selected.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md bg-selected p-2">
-          <Button
-            onPress={() => {
-              openGroup({ kind: 'households', households: selected });
-            }}
-            className={secondaryButton}
-          >
-            {t('seating.group.forSelected', { count: selected.length })}
-          </Button>
-          <Button
-            onPress={() => {
-              setPicked(new Set());
-            }}
-            className={rowButton}
-          >
-            {t('seating.group.clearSelection')}
-          </Button>
+      {/* Search and tag side by side when there is room; the labels are for screen readers, the
+          placeholder and "Any tag" say the same on screen. */}
+      <div className="flex flex-wrap gap-2">
+        <TextField id="seating-search" value={query} onChange={setQuery} autoComplete="off" className="min-w-0 grow-[2] basis-[10rem]">
+          <Label className="sr-only">{t('seating.unseated.search')}</Label>
+          <Input dir="auto" maxLength={SEARCH_MAX} placeholder={t('seating.unseated.search')} className={inputClass} />
+        </TextField>
+        {tags.length > 0 && (
+          <label className="flex min-w-0 grow basis-[7rem]">
+            <span className="sr-only">{t('seating.unseated.tag')}</span>
+            <select
+              className="min-h-control w-full rounded-md border border-line-strong bg-canvas px-3 text-fg shadow-1"
+              value={tagId}
+              onChange={(event) => {
+                setTagId(event.target.value);
+              }}
+            >
+              <option value="">{t('seating.unseated.anyTag')}</option>
+              {tags.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {((canEdit && tagName !== undefined) || filtered) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {filtered && (
+            <p className="min-w-0 grow text-sm text-fg-muted" aria-live="polite">
+              {/* Counts the guests to seat, like the heading; greyed members waiting for an RSVP aren't counted (PR #79 review). */}
+              {t('seating.unseated.shown', { count: shown.filter((guest) => guest.rsvpStatus === 'ATTENDING').length })}
+            </p>
+          )}
+          {canEdit && tagName !== undefined && (
+            <Button
+              onPress={() => {
+                openGroup({ kind: 'tag', tag: { id: tagId, name: tagName } });
+              }}
+              className={rowButton}
+            >
+              {t('seating.group.forTag', { tag: tagName })}
+            </Button>
+          )}
         </div>
-      )}
-      {filtered && (
-        <p className="text-sm text-fg-muted" aria-live="polite">
-          {/* Counts the guests to seat, like the heading; greyed members waiting for an RSVP aren't counted (PR #79 review). */}
-          {t('seating.unseated.shown', { count: shown.filter((guest) => guest.rsvpStatus === 'ATTENDING').length })}
-        </p>
       )}
       {unseated.length === 0 && !filtered && <p className="text-fg-muted">{t('seating.unseated.none')}</p>}
       {groups.length === 0 ? (
         filtered && <p className="text-fg-muted">{t('seating.unseated.noMatch')}</p>
       ) : (
-        <ul className="flex flex-col gap-3" aria-label={t('seating.unseated.listLabel')}>
+        <ul className="flex flex-col gap-2" aria-label={t('seating.unseated.listLabel')}>
           {groups.map(([householdId, { name, members, waiting }]) => {
-            // D-112: a solo guest (their group is named after them) shows as just the person: no
-            // group heading repeating the name, and no "Seat together".
+            // D-112: a solo guest (their group is named after them) shows as just the person: one
+            // row, no group heading repeating the name, and no "Seat together".
             const only = members.length + waiting.length === 1 ? (members[0] ?? waiting[0]) : undefined;
             const solo = only !== undefined && soloName(only) === name;
-            return (
-              <li key={householdId} className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  {canEdit && members.length > 0 && (
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-accent"
-                      aria-label={t('seating.group.select', { household: name })}
-                      checked={picked.has(householdId)}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
-                        setPicked((current) => {
-                          const next = new Set(current);
-                          if (checked) next.add(householdId);
-                          else next.delete(householdId);
-                          return next;
-                        });
+            const actionable = canEdit && members.length > 0;
+            const checked = picked.has(householdId);
+            const card = `rounded-md border bg-canvas shadow-1 ${checked ? 'border-accent' : 'border-line-subtle'}`;
+            if (solo) {
+              return (
+                <li key={householdId} className={`flex items-center p-1 ${card}`}>
+                  {actionable && (
+                    <SelectBox
+                      name={name}
+                      checked={checked}
+                      onChange={(next) => {
+                        toggle(householdId, next);
                       }}
                     />
                   )}
-                  {solo ? (
-                    <div className="min-w-0 grow basis-label-min">{members.length > 0 ? <GuestChip guest={only} /> : <WaitingGuest guest={only} />}</div>
-                  ) : (
-                    <h3 className="min-w-0 grow basis-label-min text-sm font-semibold break-words">
+                  <div className="min-w-0 flex-1">{members.length > 0 ? <GuestChip guest={only} grip={false} /> : <WaitingGuest guest={only} solo />}</div>
+                  {actionable && <HouseholdActions householdId={householdId} householdName={name} members={members} waiting={0} seatTogether={false} />}
+                </li>
+              );
+            }
+            return (
+              <li key={householdId} className={`flex flex-col ${card}`}>
+                <div className="flex items-center gap-1 p-1">
+                  {actionable && (
+                    <SelectBox
+                      name={name}
+                      checked={checked}
+                      onChange={(next) => {
+                        toggle(householdId, next);
+                      }}
+                    />
+                  )}
+                  {/* The name gets the width; the count sits under it, muted. */}
+                  <div className={`flex min-w-0 flex-1 flex-col py-1 ${actionable ? '' : 'ps-2'}`}>
+                    <h3 className="text-sm font-semibold break-words">
                       <bdi>{name}</bdi>
                     </h3>
-                  )}
-                  {canEdit && members.length > 0 && members.length + waiting.length > 1 && (
-                    <SeatTogether householdName={name} members={members} waiting={waiting.length} />
-                  )}
-                  {canEdit && members.length > 0 && (
-                    <Button
-                      aria-label={t('seating.group.forHouseholdLabel', { household: name })}
-                      onPress={() => {
-                        openGroup({ kind: 'households', households: [{ id: householdId, name }] });
-                      }}
-                      className={rowButton}
-                    >
-                      {t('seating.group.forHousehold')}
-                    </Button>
+                    <span className="text-xs text-fg-muted">
+                      {waiting.length > 0
+                        ? t('seating.unseated.memberCountWaiting', { count: members.length, waiting: waiting.length })
+                        : t('seating.unseated.memberCount', { count: members.length })}
+                    </span>
+                  </div>
+                  {actionable && (
+                    <HouseholdActions
+                      householdId={householdId}
+                      householdName={name}
+                      members={members}
+                      waiting={waiting.length}
+                      seatTogether={members.length + waiting.length > 1}
+                    />
                   )}
                 </div>
-                {!solo && (
-                  <ul className="flex flex-wrap gap-1" aria-label={t('seating.unseated.householdLabel', { household: name })}>
-                    {members.map((guest) => (
-                      <li key={guest.guestId} className="max-w-full">
-                        <GuestChip guest={guest} />
-                      </li>
-                    ))}
-                    {waiting.map((guest) => (
-                      <li key={guest.guestId} className="max-w-full">
-                        <WaitingGuest guest={guest} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <ul className="flex flex-col border-t border-line-subtle p-1" aria-label={t('seating.unseated.householdLabel', { household: name })}>
+                  {members.map((guest) => (
+                    <li key={guest.guestId} className="flex min-w-0">
+                      <GuestChip guest={guest} />
+                    </li>
+                  ))}
+                  {waiting.map((guest) => (
+                    <li key={guest.guestId} className="flex min-w-0">
+                      <WaitingGuest guest={guest} />
+                    </li>
+                  ))}
+                </ul>
               </li>
             );
           })}
         </ul>
       )}
       <p className="text-sm text-fg-muted">{t('seating.unseated.footer')}</p>
+      {/* The selection's actions stick to the bottom of the view while the list scrolls, and only
+          exist while something is selected. */}
+      {canEdit && selected.length > 0 && (
+        <div className="wf-rise-in sticky bottom-3 z-(--wf-z-sticky) flex flex-wrap items-center gap-2 rounded-md border border-line-subtle bg-canvas p-2 shadow-2">
+          <p className="min-w-0 grow ps-1 text-sm font-medium" data-numeric>
+            {t('seating.unseated.selectedCount', { count: selected.length })}
+          </p>
+          <Button
+            aria-label={t('seating.group.forSelected', { count: selected.length })}
+            onPress={() => {
+              openGroup({ kind: 'households', households: selected });
+            }}
+            className={barPrimary}
+          >
+            {t('seating.unseated.newTableShort')}
+          </Button>
+          <Button
+            aria-label={t('seating.group.clearSelection')}
+            onPress={() => {
+              setPicked(new Set());
+            }}
+            className={barQuiet}
+          >
+            {t('seating.unseated.clear')}
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

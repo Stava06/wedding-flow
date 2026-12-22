@@ -28,7 +28,7 @@ import { useAnnounce } from '../shell/LiveRegions';
 export const fieldId = (form: string, name: string) => `${form}-${name}`;
 
 // Calm fields: the boundary is `border.strong` (3:1, 1.4.11); hover darkens it, focus adds the ring.
-const inputClass =
+export const inputClass =
   'min-h-control w-full rounded-md border border-line-strong bg-canvas px-3 text-fg shadow-1 placeholder:text-fg-muted data-hovered:border-fg-muted data-focused:border-accent data-invalid:border-danger-fg data-disabled:opacity-55';
 const labelClass = 'text-sm font-medium';
 const helpClass = 'text-sm text-fg-muted';

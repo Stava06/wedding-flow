@@ -120,7 +120,8 @@ test("the hall's table limit: set in the venue setup, never below the tables, an
 
   // The hall is full: a group table and a single table are refused with the reason.
   await page.goto(SEATING);
-  await page.getByRole('button', { name: isolated('New table for The Cohens') }).click();
+  await page.getByRole('button', { name: isolated('Actions for The Cohens') }).click();
+  await page.getByRole('menuitem', { name: 'New table…' }).click();
   const group = page.getByRole('dialog');
   await group.getByRole('button', { name: /^Create/ }).click();
   await expect(group.getByRole('alert')).toContainText('The hall holds at most 2 tables.');
@@ -159,7 +160,8 @@ test('a table from a tag splits and numbers the group; from a household; names f
 
   // The Cohens get a table named after them; moving a guest renames it automatically.
   await page.getByRole('combobox', { name: 'Tag' }).selectOption('');
-  await page.getByRole('button', { name: isolated('New table for The Cohens') }).click();
+  await page.getByRole('button', { name: isolated('Actions for The Cohens') }).click();
+  await page.getByRole('menuitem', { name: 'New table…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Create table' }).click();
   const cohens = page.getByRole('region', { name: isolated('Table 4 · The Cohens') });
   await expect(cohens).toContainText('2 / 10');
@@ -293,10 +295,18 @@ test('axe: venue setup in Hebrew, and the group-table and table dialogs', async 
   expect(await axe(page)).toEqual([]);
 
   await page.goto(SEATING);
-  await page.getByRole('button', { name: isolated('שולחן חדש עבור The Cohens') }).click();
+  // The household card's "⋯" menu, then its "New table…".
+  await page.getByRole('button', { name: isolated('פעולות עבור The Cohens') }).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+  await page.getByRole('menuitem', { name: 'שולחן חדש…' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(await axe(page)).toEqual([]);
   await page.keyboard.press('Escape');
+  // The selection bar at the bottom of the unseated panel.
+  await page.getByRole('checkbox', { name: isolated('בחירת The Cohens') }).check();
+  await expect(page.getByRole('button', { name: 'שולחן חדש להזמנות שנבחרו (1)' })).toBeVisible();
+  expect(await axe(page)).toEqual([]);
   await page.getByRole('button', { name: isolated('פעולות עבור שולחן 1') }).click();
   await page.getByRole('menuitem').first().click();
   await expect(page.getByRole('dialog')).toBeVisible();
