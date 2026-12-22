@@ -7,6 +7,9 @@ import { App } from './app/App';
 import { routes } from './app/routes';
 import { applyDocumentLocale, resolveLocale } from './i18n/locale';
 import './styles/index.css';
+// The landing page's own styles (all scoped to `.lp`): linked here, not from LandingPage.tsx, so the
+// guests' RSVP entry never carries them and tests render without a runtime <style> (CSP test).
+import './styles/landing.css';
 import { applyTheme, readThemePreference } from './theme/theme';
 
 // Theme and locale are applied before React renders (DESIGN_TOKENS §9, ACCESSIBILITY_AND_I18N §3.1)

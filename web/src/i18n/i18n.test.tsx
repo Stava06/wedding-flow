@@ -177,6 +177,7 @@ const SAMPLE_VALUES = {
   selected: 1,
   position: 2,
   preset: "Bride's side · Friends",
+  year: 2026,
 };
 
 /** ICU syntax that must never reach the screen (react-intl's fallback renders the message source). */
