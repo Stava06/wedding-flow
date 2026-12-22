@@ -1,4 +1,4 @@
-package com.weddingflow.invitation.internal.publicweb;
+package com.weddingflow.platform.web;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -15,13 +15,17 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 
 /**
- * The public chain's body cap (THREAT_MODEL TM-D1, API.md §B7: 32 KB) on the bytes actually
- * received, not only on {@code Content-Length} (PR #60 review): a chunked body, or one with no
- * length, is read up to one byte past the cap before anything else touches it. Within the cap the
- * request is replayed from memory, so the controller reads the same bytes; over it the caller
- * answers 413 without reading further.
+ * A body cap on the bytes actually received, not only on {@code Content-Length} (PR #60 review): a
+ * chunked body, or one with no length, is read up to one byte past the cap before anything else
+ * touches it. Within the cap the request is replayed from memory, so the controller reads the same
+ * bytes; over it the caller answers 413 without reading further. Used by the public chain (32 KB,
+ * THREAT_MODEL TM-D1, API.md §B7) and the BFF chain ({@link RequestBodyLimitFilter}, 256 KB, API.md
+ * §A4).
+ *
+ * <p>Only for bodies read through {@link #getInputStream()} or {@link #getReader()} (JSON): the
+ * container parses form and multipart bodies from its own stream, which this wrapper can't replay.
  */
-final class BoundedBodyRequest extends HttpServletRequestWrapper {
+public final class BoundedBodyRequest extends HttpServletRequestWrapper {
 
     private final byte[] body;
 
@@ -35,7 +39,7 @@ final class BoundedBodyRequest extends HttpServletRequestWrapper {
      * (declared or received). A request that declares an empty body is returned as it is; one with
      * no length (chunked, or HTTP/2 without {@code content-length}) is read like any other.
      */
-    static Optional<HttpServletRequest> of(HttpServletRequest request, int maxBytes) throws IOException {
+    public static Optional<HttpServletRequest> of(HttpServletRequest request, int maxBytes) throws IOException {
         long declared = request.getContentLengthLong();
         if (declared > maxBytes) {
             return Optional.empty();

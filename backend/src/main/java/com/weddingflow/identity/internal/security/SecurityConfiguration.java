@@ -31,6 +31,7 @@ import com.weddingflow.identity.internal.app.UserProvisioning;
 import com.weddingflow.platform.ratelimit.RateLimiter;
 import com.weddingflow.platform.web.ApiSecurityHeaders;
 import com.weddingflow.platform.web.ProblemResponseWriter;
+import com.weddingflow.platform.web.RequestBodyLimitFilter;
 import com.weddingflow.shared.TenantContext;
 
 /**
@@ -42,8 +43,8 @@ import com.weddingflow.shared.TenantContext;
  *   <li><b>BFF</b> (everything else, order 2): {@code oauth2Login} with no stored tokens, back-channel
  *       logout deleting JDBC sessions, RP-initiated logout, {@code csrf.spa()} with the
  *       {@code __Host-XSRF-TOKEN} cookie (D-45), 401 Problems for the API, the absolute session
- *       lifetime, the L1/L2 login rate limits ({@link LoginRateLimitFilter}) and per-request
- *       provisioning and tenant binding.</li>
+ *       lifetime, the L1/L2 login rate limits ({@link LoginRateLimitFilter}), per-request
+ *       provisioning and tenant binding, and the body limits ({@link RequestBodyLimitFilter}).</li>
  * </ol>
  * The Bearer chain for mobile (Phase 11) is not registered.
  */
@@ -120,7 +121,10 @@ class SecurityConfiguration {
                 .addFilterAfter(new BackChannelLogoutErrorFilter(), HeaderWriterFilter.class)
                 .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class)
                 .addFilterAfter(new ProvisioningFilter(provisioning, tenantContext, problems, limits),
-                        AuthorizationFilter.class);
+                        AuthorizationFilter.class)
+                // API.md §A4: 256 KB JSON, on the bytes received; after authorization and the U1
+                // limit, so nobody gets a body read before being let in.
+                .addFilterAfter(new RequestBodyLimitFilter(problems), ProvisioningFilter.class);
         return http.build();
     }
 
