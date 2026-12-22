@@ -1390,6 +1390,8 @@
   "seatingAi.table.removedLabel": "{table}, will be removed",
   "seatingAi.table.removedEmpty": "Nobody sits here in this draft, so it is removed.",
   "seatingAi.table.raise": "{from, number} → {to, number} seats",
+  "seatingAi.table.name": "Named <bdi>{name}</bdi>",
+  "seatingAi.table.rect": "A rectangular table",
   "seatingAi.raise.FRIENDS_TABLE": "More seats for a friends table",
   "seatingAi.raise.HOUSEHOLD_TOGETHER": "More seats so a family can sit together",
   "seatingAi.mark.new": "New",

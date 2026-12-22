@@ -1,6 +1,7 @@
 package com.weddingflow.seating.internal.ai;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * The AI's proposal in aliases, as its structured output returned it (D-101): who sits where, who
@@ -10,10 +11,12 @@ import java.util.List;
  * @param newTables       new-table aliases (N1…) the proposal opens
  * @param removeTables    table aliases (T1…) the proposal removes
  * @param capacityChanges new capacities, by table or new-table alias
+ * @param newTableShapes  D-120 (c): the shape the AI set for a new table, by new-table alias (the
+ *                        raw value: ROUND or RECT; anything else is ignored)
  */
 public record AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced, List<TableNote> tableNotes,
                            String summary, List<String> newTables, List<String> removeTables,
-                           List<CapacityChange> capacityChanges, Usage usage) {
+                           List<CapacityChange> capacityChanges, Map<String, String> newTableShapes, Usage usage) {
 
     public AdvisorReply {
         assignments = List.copyOf(assignments);
@@ -24,12 +27,20 @@ public record AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced
         removeTables = removeTables == null ? List.of()
                 : removeTables.stream().filter(java.util.Objects::nonNull).toList();
         capacityChanges = capacityChanges == null ? List.of() : List.copyOf(capacityChanges);
+        newTableShapes = newTableShapes == null ? Map.of() : Map.copyOf(newTableShapes);
+    }
+
+    /** A proposal whose new tables keep the default shape. */
+    public AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced, List<TableNote> tableNotes,
+                        String summary, List<String> newTables, List<String> removeTables,
+                        List<CapacityChange> capacityChanges, Usage usage) {
+        this(assignments, unplaced, tableNotes, summary, newTables, removeTables, capacityChanges, Map.of(), usage);
     }
 
     /** A proposal without table changes. */
     public AdvisorReply(List<Assignment> assignments, List<Unplaced> unplaced, List<TableNote> tableNotes,
                         String summary, Usage usage) {
-        this(assignments, unplaced, tableNotes, summary, List.of(), List.of(), List.of(), usage);
+        this(assignments, unplaced, tableNotes, summary, List.of(), List.of(), List.of(), Map.of(), usage);
     }
 
     /** D-115: a table's proposed capacity; {@code capacity} null when the reply's value wasn't a number. */

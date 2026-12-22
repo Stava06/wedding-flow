@@ -15,6 +15,7 @@ import { weddingPath } from '../../api/weddings';
 import { useEnumLabel } from '../../components/badges';
 import { linkClass, primaryLink, rowButton, secondaryButton, secondaryLink } from '../../components/buttons';
 import { CheckboxField } from '../../components/FormDialog';
+import { cardClass } from '../../components/surfaces';
 import { TextInput } from '../../components/fields';
 import { useI18n } from '../../i18n/I18nProvider';
 import { ErrorPanel } from '../../shell/ErrorPanel';
@@ -38,7 +39,8 @@ const FILTERS = [
   { param: 'relation', prefix: 'relation', values: ['FAMILY', 'FRIENDS', 'WORK', 'OTHER', 'NONE'] },
 ] as const;
 
-const SORTS = ['lastName,asc', 'firstName,asc', 'householdName,asc', 'createdAt,desc'] as const;
+/** The first is the default (owner, 2026-12-22: "seperat by the invitation - family/group/plus 1"). */
+const SORTS = ['householdName,asc', 'lastName,asc', 'firstName,asc', 'createdAt,desc'] as const;
 const SEARCH_MIN = 2;
 const SEARCH_MAX = 100;
 const TAGS_SHOWN = 3;
@@ -166,6 +168,13 @@ export function GuestListPage() {
     });
   };
 
+  // Rows of one invitation (household) share a shade, so families, groups and plus-ones read as one block.
+  const byInvitation = (params.sort ?? SORTS[0]) === 'householdName,asc';
+  const invitationBand: number[] = [];
+  items.forEach((guest, index) => {
+    const previous = invitationBand[index - 1] ?? 0;
+    invitationBand.push(index === 0 ? 0 : items[index - 1]?.householdId === guest.householdId ? previous : previous + 1);
+  });
   const allSelected = items.length > 0 && items.every((guest) => selected.has(guest.id));
   const selectedGuests = [...selected.values()];
 
@@ -384,11 +393,11 @@ export function GuestListPage() {
           <p className="text-fg-muted" aria-live="polite">
             {t('guests.count', { count: total })}
           </p>
-          <div className="relative overflow-x-auto">
+          <div className={`${cardClass} relative overflow-x-auto`}>
             <table className="w-full border-collapse text-start [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
               <caption className="sr-only">{t('guests.tableCaption')}</caption>
               <thead>
-                <tr className="border-b border-line-strong text-start text-sm text-fg-muted">
+                <tr className="border-b border-line-strong bg-canvas text-start text-sm text-fg-muted">
                   {permissions.canEdit && (
                     <th scope="col" className="w-10 p-2 text-start">
                       <input
@@ -413,11 +422,16 @@ export function GuestListPage() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((guest) => {
+                {items.map((guest, index) => {
                   const name = personName(guest, 'sort');
                   const stale = staleIds.includes(guest.id);
+                  const band = byInvitation ? (invitationBand[index] ?? 0) : index;
+                  const startsInvitation = byInvitation && index > 0 && items[index - 1]?.householdId !== guest.householdId;
                   return (
-                    <tr key={guest.id} className={`border-b border-line-subtle ${stale ? 'bg-warning-subtle' : ''}`}>
+                    <tr
+                      key={guest.id}
+                      className={`${startsInvitation ? 'border-t-2 border-t-line-strong' : ''} border-b border-line-subtle ${stale ? 'bg-warning-subtle' : `${band % 2 === 0 ? 'bg-canvas' : 'bg-surface'} hover:bg-app has-checked:bg-selected`}`}
+                    >
                       {permissions.canEdit && (
                         <td className="p-2">
                           <input

@@ -129,13 +129,15 @@ public class SeatingSuggestionService {
      * A suggestion as the API shows it; {@code draft} is set for READY and APPLIED.
      *
      * @param tableNumbers     every table's number: the plan's, then the draft's added ones (D-115)
-     * @param addedTableNames  the added tables' automatic names (D-97), from the draft's guests there
+     * @param tableNames       every table's name after the draft (D-97 computed from the seats the
+     *                         draft leaves, D-120; a custom name as typed): the plan's tables it
+     *                         keeps and the ones it adds
      * @param text             the AI's stored text (notes, summary) for the couple, its references
      *                         resolved to names and table numbers ({@link NoteText}), capped
      */
     public record SuggestionView(SuggestionRow row, Status status, String errorCode, Optional<SuggestionDraft> draft,
                                  Map<UUID, Integer> tableNumbers, Map<UUID, UUID> currentTables,
-                                 boolean planChanged, Map<UUID, TableNames.Name> addedTableNames,
+                                 boolean planChanged, Map<UUID, TableNames.Name> tableNames,
                                  java.util.function.BiFunction<String, Integer, String> text) {
 
         public SuggestionView(SuggestionRow row, Status status, String errorCode, Optional<SuggestionDraft> draft,
@@ -273,7 +275,7 @@ public class SeatingSuggestionService {
         boolean changed = row.status() == Status.READY
                 && !SuggestionModels.revision(tables, seats).equals(row.baseRevision());
         return new SuggestionView(row, row.status(), row.errorCode(), Optional.of(draft), numbers, current, changed,
-                addedNames(wedding, draft), names(wedding, row, draft, numbers));
+                draftNames(wedding, row, draft, tables, seats), names(wedding, row, draft, numbers));
     }
 
     /**
@@ -311,23 +313,39 @@ public class SeatingSuggestionService {
         }, max);
     }
 
-    /** D-115, D-97: the added tables' automatic names from the draft's guests at them (computed, never stored). */
-    private Map<UUID, TableNames.Name> addedNames(WeddingId wedding, SuggestionDraft draft) {
-        if (draft.addedTables().isEmpty()) {
-            return Map.of();
+    /**
+     * D-97, D-120: every table's name as the draft would leave it, computed with the same rule as a
+     * table read (never stored): the plan's tables the draft keeps and the ones it adds, from the
+     * seats after the apply (API.md §B9a "Modes", as the review shows them: {@code FILL_EMPTY} keeps
+     * every current seat; {@code START_OVER} keeps only the seats that need attention or belong to
+     * guests not attending; the draft's seats on top). A custom name stays as typed.
+     */
+    private Map<UUID, TableNames.Name> draftNames(WeddingId wedding, SuggestionRow row, SuggestionDraft draft,
+                                                  List<TableRow> tables, List<AssignmentRow> seats) {
+        Set<UUID> removed = new HashSet<>(draft.removedTableIds());
+        Map<UUID, TableRow> rows = new LinkedHashMap<>();
+        tables.stream().filter(t -> !removed.contains(t.id())).forEach(t -> rows.put(t.id(), t));
+        draft.addedTables().forEach(t -> rows.putIfAbsent(t.id(), new TableRow(t.id(), t.number(), null,
+                t.capacity(), t.shape(), t.posX(), t.posY(), 0, false, null, null, 0, 0)));
+        Set<UUID> attending = row.mode() == SuggestionMode.START_OVER
+                ? attendance.attendingGuestIds(wedding).stream().map(GuestId::value).collect(Collectors.toSet())
+                : Set.of();
+        Map<UUID, AssignmentRow> after = new LinkedHashMap<>();
+        for (AssignmentRow s : seats) {
+            if (row.mode() == SuggestionMode.FILL_EMPTY || s.needsAttention() || !attending.contains(s.guestId())) {
+                after.put(s.guestId(), s);
+            }
         }
-        Map<UUID, Integer> numbers = new LinkedHashMap<>();
-        List<TableRow> rows = draft.addedTables().stream().map(t -> {
-            numbers.put(t.id(), t.number());
-            return new TableRow(t.id(), t.number(), null, t.capacity(), t.shape(), t.posX(), t.posY(), 0, false,
-                    null, null, 0, 0);
-        }).toList();
-        List<AssignmentRow> seats = draft.assignments().stream().filter(a -> numbers.containsKey(a.tableId()))
-                .map(a -> new AssignmentRow(a.guestId(), a.tableId(), numbers.get(a.tableId()), true, false, null,
-                        null))
-                .toList();
-        return naming.names(wedding, rows, seats,
-                guests.seatingGuests(wedding, seats.stream().map(a -> GuestId.of(a.guestId())).toList()));
+        for (SuggestionDraft.Seat a : draft.assignments()) {
+            TableRow t = rows.get(a.tableId());
+            if (t != null) {
+                after.put(a.guestId(), new AssignmentRow(a.guestId(), t.id(), t.number(), true, false, null, null));
+            } else {
+                after.remove(a.guestId());
+            }
+        }
+        return naming.names(wedding, rows.values(), after.values(),
+                guests.seatingGuests(wedding, after.keySet().stream().map(GuestId::of).toList()));
     }
 
     /** A crashed run never finishes: past {@code stale-after} it reads as FAILED / TIMED_OUT (and the next create marks it). */
@@ -527,7 +545,9 @@ public class SeatingSuggestionService {
                 }
             }
             occupied.add(cell);
-            out.add(new SeatingModel.Table(t.id(), number, t.capacity(), t.shape(), cell.x(), cell.y(), false));
+            // D-120: the draft's final size (5 and up in steps of 5), kept within the table's range.
+            int capacity = Math.clamp(t.capacity(), SeatingTable.CAPACITY_MIN, SeatingTable.CAPACITY_MAX);
+            out.add(new SeatingModel.Table(t.id(), number, capacity, t.shape(), cell.x(), cell.y(), false));
         }
         return out;
     }
