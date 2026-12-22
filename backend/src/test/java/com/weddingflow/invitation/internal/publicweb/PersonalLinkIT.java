@@ -184,6 +184,31 @@ class PersonalLinkIT extends AbstractPostgresIT {
         assertThat(all.body().get("members")).hasSize(4);
     }
 
+    /** WED-5 on a personal link: the person keeps their retired meal; another member can't choose it. */
+    @Test
+    void aPersonalLinkKeepsItsRetiredMeal() throws Exception {
+        Family f = family();
+        UUID fish = api.postJson(owner, path + "/meal-options", Map.of("name", "Fish")).id();
+        api.postJson(owner, path + "/meal-options", Map.of("name", "Pasta"));
+        String invitation = invitationOf(f.household).get("id").asString();
+        assertThat(switchLinks(editor, invitation, true).status()).isEqualTo(200);
+        String dana = personalToken(invitation, f.dana);
+        String ori = personalToken(invitation, f.ori);
+        Response first = put(dana, Map.of("rsvpVersion", 0, "answers", List.of(withMeal(answer(f.dana, true), fish))));
+        assertThat(first.status()).as(String.valueOf(first.body())).isEqualTo(200);
+        assertThat(api.delete(owner, path + "/meal-options/" + fish).status()).isEqualTo(204);
+
+        assertThat(get(dana).body().get("mealOptions")).extracting(o -> o.get("name").asString() + ":"
+                + o.get("retired").asBoolean()).containsExactlyInAnyOrder("Fish:true", "Pasta:false");
+        Response kept = put(dana, Map.of("rsvpVersion", 1, "answers", List.of(withMeal(answer(f.dana, true), fish))));
+        assertThat(kept.status()).as(String.valueOf(kept.body())).isEqualTo(200);
+
+        assertThat(get(ori).body().get("mealOptions")).extracting(o -> o.get("name").asString())
+                .as("Ori never had Fish").containsExactly("Pasta");
+        assertThat(put(ori, Map.of("rsvpVersion", 0, "answers", List.of(withMeal(answer(f.ori, true), fish))))
+                .fieldErrors()).containsEntry("/answers/0/mealOptionId", "MEAL_NOT_ACTIVE");
+    }
+
     /** INV-11: switching off stops every personal link at once; revoke and regenerate behave as INV-6. */
     @Test
     void switchingOffRevokingAndRegeneratingStopTheLink() throws Exception {
@@ -589,6 +614,11 @@ class PersonalLinkIT extends AbstractPostgresIT {
         plusOne.put("ageGroup", "ADULT");
         plusOne.put("attending", attending);
         return plusOne;
+    }
+
+    private static Map<String, Object> withMeal(Map<String, Object> answer, UUID meal) {
+        answer.put("mealOptionId", meal);
+        return answer;
     }
 
     private static Map<String, Object> withBringer(Map<String, Object> plusOne, UUID bringer) {

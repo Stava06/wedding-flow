@@ -12576,9 +12576,14 @@ components:
           format: uuid
         name:
           type: string
+        retired:
+          type: boolean
+          description: "WED-5: no longer offered. Listed only because a member on\
+            \ this form still has it as their saved meal; only they may keep it"
       required:
       - id
       - name
+      - retired
     RsvpMember:
       type: object
       properties:

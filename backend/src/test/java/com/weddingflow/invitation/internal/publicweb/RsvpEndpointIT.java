@@ -284,6 +284,57 @@ class RsvpEndpointIT extends AbstractPostgresIT {
         assertThat(count("SELECT count(*) FROM invitation.rsvp_response WHERE wedding_id = ?", wedding)).isZero();
     }
 
+    /**
+     * WED-5: a retired meal stays with the members who chose it. The household link sends every
+     * member's answer, so an unchanged retired meal is accepted; a new choice of it is refused, and the
+     * page lists it (flagged {@code retired}) only while someone on the form still has it.
+     */
+    @Test
+    void aRetiredMealIsKeptByWhoeverChoseItButNotOfferedAnew() throws Exception {
+        UUID household = household("The Levis", null, 2, "Dana", "Ori");
+        String token = token(household);
+        JsonNode members = get(token).body().get("members");
+        String dana = members.get(0).get("guestId").asString();
+        String ori = members.get(1).get("guestId").asString();
+        Response first = put(token, Map.of("rsvpVersion", 0,
+                "answers", List.of(answer(dana, true, fish, null), answer(ori, true, pasta, null)),
+                "plusOnes", List.of(plusOne(null, "Avi", null, true, fish))));
+        assertThat(first.status()).as(String.valueOf(first.body())).isEqualTo(200);
+        String avi = plusOneId(first);
+        assertThat(api.delete(owner, path + "/meal-options/" + fish).status()).isEqualTo(204);
+
+        JsonNode page = get(token).body();
+        assertThat(page.get("mealOptions")).extracting(o -> o.get("name").asString() + ":" + o.get("retired").asBoolean())
+                .containsExactlyInAnyOrder("Fish:true", "Pasta:false");
+
+        // Ori changes only their notes; Dana and Avi send their retired Fish back unchanged.
+        Response kept = put(token, Map.of("rsvpVersion", 1,
+                "answers", List.of(answer(dana, true, fish, null), answer(ori, true, pasta, "No nuts")),
+                "plusOnes", List.of(plusOne(avi, "Avi", null, true, fish))));
+        assertThat(kept.status()).as(String.valueOf(kept.body())).isEqualTo(200);
+
+        // Choosing the retired Fish anew: Ori, and a new plus-one.
+        assertThat(put(token, Map.of("rsvpVersion", 2,
+                "answers", List.of(answer(dana, true, fish, null), answer(ori, true, fish, null)),
+                "plusOnes", List.of(plusOne(avi, "Avi", null, true, fish), plusOne(null, "Ben", null, true, fish))))
+                .fieldErrors())
+                .containsEntry("/answers/1/mealOptionId", "MEAL_NOT_ACTIVE")
+                .containsEntry("/plusOnes/1/mealOptionId", "MEAL_NOT_ACTIVE")
+                .doesNotContainKey("/answers/0/mealOptionId")
+                .doesNotContainKey("/plusOnes/0/mealOptionId");
+
+        // Dana and Avi move to Pasta; once nobody has Fish it is gone from the page and can't come back.
+        Response moved = put(token, Map.of("rsvpVersion", 2,
+                "answers", List.of(answer(dana, true, pasta, null), answer(ori, true, pasta, null)),
+                "plusOnes", List.of(plusOne(avi, "Avi", null, true, pasta))));
+        assertThat(moved.status()).as(String.valueOf(moved.body())).isEqualTo(200);
+        assertThat(moved.body().get("mealOptions")).extracting(o -> o.get("name").asString()).containsExactly("Pasta");
+        assertThat(put(token, Map.of("rsvpVersion", 3,
+                "answers", List.of(answer(dana, true, fish, null), answer(ori, true, pasta, null)),
+                "plusOnes", List.of(plusOne(avi, "Avi", null, true, pasta)))).fieldErrors())
+                .containsEntry("/answers/0/mealOptionId", "MEAL_NOT_ACTIVE");
+    }
+
     /** RSVP-4, CONCURRENCY §7: plus-ones are a declarative set: renamed, removed (answer and guest gone). */
     @Test
     void plusOnesAreUpdatedAndRemovedDeclaratively() throws Exception {
