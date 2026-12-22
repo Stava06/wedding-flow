@@ -151,7 +151,7 @@ A role change (another owner demotes me) shows up on the next `getWedding` refet
 For each screen: purpose, content, states beyond §4, and roles. Low-fidelity wireframes: [§11](#11-wireframes).
 
 ### 6.1 Landing (`/`)
-Product name, one-line value proposition, "Sign in" and "Create account" (both top-level navigations to Keycloak; sign-up uses Keycloak's registration page with email verification, Google as an option, D-16). Password rules are Keycloak's (15-character minimum, D-43); the Keycloak theme shows the rule *before* the user types ("At least 15 characters. A long phrase works well."), not only as an error.
+Product name, one-line value proposition, "Sign in" and "Create account" (both top-level navigations to Keycloak; sign-up uses Keycloak's registration page with email verification, Google as an option, D-16). The page (D-105, D-117) is light and in both languages: a hero (the value proposition in the display face, a one-paragraph lead and the two links) beside real product screenshots in the reader's language (the dashboard, with a guest's RSVP page on a phone in front; synthetic data, bundled from `web/src/assets/landing/`), three feature cards (guest list, RSVP links, seating), three questions and a closing "Create account". Only the hero rises in, once; no scroll effects, no third-party origin. Password rules are Keycloak's (15-character minimum, D-43); the Keycloak theme shows the rule *before* the user types ("At least 15 characters. A long phrase works well."), not only as an error.
 
 ### 6.2 Post-login entry and wedding picker (`/app`, `/weddings`)
 - `/app` shows the loading skeleton while `getMe` provisions the user (IAM-3, idempotent), then routes (§2.2).
@@ -165,7 +165,7 @@ Product name, one-line value proposition, "Sign in" and "Create account" (both t
 
 ### 6.4 Dashboard (`/weddings/:wid`) — [wireframe](wireframes/dashboard.svg)
 - **Getting-started checklist** (shown until all done or dismissed; dismissal stored in `localStorage` per wedding id): Add meal options (`listMealOptions` non-empty) · Add guests (`guests.invited > 0`) · Invite your partner (`listMembers` > 1, owners only) · Send invitations (`invitations.SENT + OPENED + RESPONDED > 0`) · Create tables (`seating.totalCapacity > 0`).
-- **Headline cards** (`getDashboard`): Attending / Declined / No answer / Invited (guests, DSH-1); **Response rate** = `responseRate` as a percentage with "31 of 50 households answered" (D-44); "RSVP deadline in 12 days" (`daysUntilDeadline`; "passed 3 days ago" when negative; hidden when null).
+- **Headline cards** (`getDashboard`), led by the **Response rate** card (D-117: the largest figure, with a progress bar and the deadline under it), then Attending / Declined / No answer / Invited as compact figures with an icon each (guests, DSH-1); **Response rate** = `responseRate` as a percentage with "31 of 50 households answered" (D-44); "RSVP deadline in 12 days" (`daysUntilDeadline`; "passed 3 days ago" when negative; hidden when null).
 - **Headcount**: attending adults / children / infants (DSH-1).
 - **Meals** (DSH-2): bars per meal option with counts; retired options marked "(retired)"; "N attending without a meal choice" (`attendingWithoutMeal`) links to the guest list.
 - **Invitations** (from `invitations` map): a stacked bar with a legend per display state; each segment links to `/invitations?state=…`.

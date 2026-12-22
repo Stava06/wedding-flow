@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | **PROPOSED** (Phase 5, UX design) |
-| Last updated | 2026-12-22 (the D-117 design foundation: palette, fonts, radius, elevation, motion) |
+| Last updated | 2026-12-22 (the D-117 design foundation: palette, fonts, radius, elevation, motion; page polish part A: progress fills, the RSVP arrival, fine-pointer hover) |
 | Companions | [UX](UX.md) · [ACCESSIBILITY_AND_I18N](ACCESSIBILITY_AND_I18N.md) |
 | Binding inputs | PRD §6 (WCAG 2.2 AA, EN/HE with RTL, responsive from 360 px); HLD §2 (React + TypeScript + Vite + Tailwind); API.md §A12 (CSP `style-src 'self'`, `font-src 'self'`, no third-party origins) |
 
@@ -189,6 +189,9 @@ Dark mode leans on a 1 px light ring instead of shadows, which barely show on da
 - **Origin-aware:** a popover grows from its trigger (React Aria's `--trigger-anchor-point`); a modal stays centred.
 - **Interruptible:** transitions, not keyframes, for anything that can be reversed (React Aria retargets an overlay that is reopened mid-exit; a toast closed while entering reverses from where it is). Keyframes only for the one-shot page entrance and the skeleton pulse.
 - **Entrances on first view only:** a page's title and content rise in once when the page mounts (40 ms apart), not when its data refetches.
+- **Progress fills:** a progress bar is a full-width fill scaled to its value from the inline start (`wf-fill`, `scaleX`, so only `transform` moves; the origin mirrors in RTL). It grows in once when it mounts, 120 ms after the page's rise, and glides to a new value when a poll changes it. The text next to the bar carries the number.
+- **One arrival per confirmation:** a moment that confirms what the user did (the RSVP page's "answers saved") may settle in once from `scale(0.9)` with the fade (`wf-arrive`). It is rare, so it may take a little longer than the UI's 240 ms.
+- **Hover only for a fine pointer:** Tailwind's `hover:` is narrowed to `(hover: hover) and (pointer: fine)` in `index.css`, so a tap on a phone never leaves a sticky hover colour.
 
 | Token | Value | Use |
 |---|---|---|
@@ -200,13 +203,15 @@ Dark mode leans on a 1 px light ring instead of shadows, which barely show on da
 | `motion.duration.exit` | 150 ms | Dialog and popover exit |
 | `motion.duration.drawer` | 320 ms | Navigation drawer enter |
 | `motion.duration.toast` | 360 ms | Toast enter |
-| `motion.duration.slow` | 320 ms | Snap-back of a rejected drop |
+| `motion.duration.slow` | 320 ms | Snap-back of a rejected drop; a progress fill gliding to a new value |
+| `motion.duration.fill` | 560 ms | A progress fill's one-time grow-in (`wf-fill`) |
+| `motion.duration.arrive` | 420 ms | The one-time arrival of a confirmation mark (`wf-arrive`) |
 | `motion.easing.out` | `cubic-bezier(0.23, 1, 0.32, 1)` | Enter, exit, press (Tailwind `ease-out`); `motion.easing.standard` is an alias |
 | `motion.easing.in-out` | `cubic-bezier(0.77, 0, 0.175, 1)` | Movement on screen (Tailwind `ease-in-out`) |
 | `motion.easing.drawer` | `cubic-bezier(0.32, 0.72, 0, 1)` | The drawer (Tailwind `ease-drawer`) |
-| `motion.press-scale` · `popover-scale` · `dialog-scale` · `rise` · `toast-offset` · `drawer-offset` | 0.97 · 0.95 · 0.96 · 8 px · 100 % · 100 % | How far things move; reduced motion sets them to "no movement" |
+| `motion.press-scale` · `popover-scale` · `dialog-scale` · `arrive-scale` · `rise` · `toast-offset` · `drawer-offset` | 0.97 · 0.95 · 0.96 · 0.9 · 8 px · 100 % · 100 % | How far things move; reduced motion sets them to "no movement" |
 
-**Reduced motion** (`prefers-reduced-motion: reduce`) means fewer and gentler, not none: every movement and scale token becomes "none" (`1` or `0px`), so overlays, toasts and the page entrance only **fade**; the drawer fades instead of sliding; the skeleton stops pulsing; the seating snap-back is instant (`motion.duration.slow` 0 ms) plus the text announcement; spinners become a static "Loading…" label. No parallax, no auto-playing animation, nothing flashes (2.3.1).
+**Reduced motion** (`prefers-reduced-motion: reduce`) means fewer and gentler, not none: every movement and scale token becomes "none" (`1` or `0px`), so overlays, toasts and the page entrance only **fade**; the drawer fades instead of sliding; the skeleton stops pulsing; progress bars appear at their value without growing; the RSVP confirmation mark only fades in; the seating snap-back is instant (`motion.duration.slow` 0 ms) plus the text announcement; spinners become a static "Loading…" label. No parallax, no auto-playing animation, nothing flashes (2.3.1).
 
 **Motion off** (`<html data-motion="off">`) sets every duration to zero. It is an automation hook: the E2E fixtures set it so assertions and axe never meet a half-faded overlay.
 
@@ -278,7 +283,10 @@ The token-to-Tailwind table is in `web/README.md` ("Design tokens and Tailwind")
 - **Fonts:** Rubik and Frank Ruhl Libre are woff2 files in `web/src/styles/fonts/` (SIL OFL 1.1, licences next to them), declared in `web/src/styles/fonts.css` and split by script with `unicode-range`. No npm package and no third-party origin.
 - **Shared styles:** use `web/src/components/buttons.ts` (primary, secondary, danger, ghost, icon, row, links, segmented) and `web/src/components/surfaces.ts` (overlay, modal, popover, menu item and check mark, card, panel, badge tones, chip, tabs) instead of new class strings, plus the `EmptyState` and `Skeleton` components. `Page` takes an optional `description` and `actions` for the page header.
 - **Motion (`web/src/styles/motion.css`):** only `transform` and `opacity` animate. React Aria overlays (menus, popovers, combobox lists, modals) animate through their `data-entering` / `data-exiting` attributes, so a page needs no code for it. A modal overlay of your own should use `overlayClass`; a side panel should carry `wf-drawer`. Press feedback is the `wf-press` class, already in the button styles. Never add `transition: all`, and never animate a keyboard-driven action.
-- **Tests:** the E2E fixtures set `<html data-motion="off">`, which zeroes every duration, so assertions and axe never meet a half-faded overlay. `web/src/styles/tokens.test.ts` recomputes every contrast pair in §1.3; add a pair there when a new text or control colour meets a new background.
+- **Progress and arrival:** a progress bar is a track with a `wf-fill` child whose inline style is `transform: scaleX(value)` (the dashboard's `Bar`). `wf-arrive` is for one confirmation moment per flow, not for lists or repeated actions.
+- **Status badges:** an invitation's display state has one look everywhere (`web/src/pages/invitations/invitationStates.tsx`): a badge tone and an icon per state, and the dashboard's bar segment colour matched by its legend swatch.
+- **Hover:** write `hover:` (or React Aria's `data-hovered:`) as usual; both already ignore touch.
+- **Tests:** the E2E fixtures set `<html data-motion="off">`, which zeroes every duration, so assertions and axe never meet a half-faded overlay. `web/e2e/motion.spec.ts` opts out (`test.use({ motion: 'on' })`) to check, with real transitions, that the account menu, a confirmation dialog, the navigation drawer and a toast animate and are removed after their exit; `web/src/shell/Toasts.test.tsx` covers the toast's timed exit path. `web/src/styles/tokens.test.ts` recomputes every contrast pair in §1.3; add a pair there when a new text or control colour meets a new background.
 
 ---
 
