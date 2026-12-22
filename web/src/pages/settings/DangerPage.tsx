@@ -16,7 +16,7 @@ import { useActionError } from '../../shell/useActionError';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { SettingsBreadcrumb, SettingsNav } from './SettingsNav';
 
-const cardClass = 'flex max-w-narrow flex-col gap-3 rounded-lg border border-danger-fg p-4';
+const cardClass = 'flex max-w-narrow flex-col gap-4 rounded-lg border border-danger-fg/40 bg-canvas p-5 shadow-1';
 
 /** Cancel (UX.md §6.13, flow §10.8): `PLANNING` only, irreversible; a ticked box enables the button. */
 function CancelCard() {
@@ -33,7 +33,7 @@ function CancelCard() {
   if (!permissions.canCancel) {
     return (
       <section aria-labelledby="cancel-heading" className={cardClass}>
-        <h2 id="cancel-heading" className="text-xl font-semibold">
+        <h2 id="cancel-heading" className="text-lg font-medium">
           {t('danger.cancel.heading')}
         </h2>
         <p>{wedding.status === 'CANCELLED' ? t('danger.cancel.alreadyCancelled') : t('danger.cancel.notPlanning')}</p>
@@ -43,7 +43,7 @@ function CancelCard() {
 
   return (
     <section aria-labelledby="cancel-heading" className={cardClass}>
-      <h2 id="cancel-heading" className="text-xl font-semibold">
+      <h2 id="cancel-heading" className="text-lg font-medium">
         {t('danger.cancel.heading')}
       </h2>
       <ul className="flex list-disc flex-col gap-1 ps-6">
@@ -65,7 +65,7 @@ function CancelCard() {
         </CheckboxButton>
       </CheckboxField>
       {message !== undefined && (
-        <p role="alert" className="text-danger-fg">
+        <p role="alert" className="rounded-md bg-danger-subtle px-3 py-2 text-danger-fg">
           {message}
         </p>
       )}
@@ -161,7 +161,7 @@ function DeleteCard() {
 
   return (
     <section aria-labelledby="delete-heading" className={cardClass}>
-      <h2 id="delete-heading" className="text-xl font-semibold">
+      <h2 id="delete-heading" className="text-lg font-medium">
         {t('danger.delete.heading')}
       </h2>
       <p>{t('danger.delete.body')}</p>
