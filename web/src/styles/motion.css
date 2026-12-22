@@ -20,9 +20,12 @@
     transition: transform var(--wf-motion-duration-press) var(--wf-motion-easing-out);
   }
 
+  /* `:has(:focus-visible)`: a label around a keyboard-focused input (a filter chip, an RSVP choice) is
+     `:active` too while Space is held; a key press never animates. */
   .wf-press:is([data-pressed], :active):not(
       [data-focus-visible],
       :focus-visible,
+      :has(:focus-visible),
       [data-disabled],
       :disabled,
       [aria-disabled='true']
@@ -139,6 +142,29 @@
     animation-delay: 70ms;
   }
 
+  /*
+   * A progress fill (dashboard bars): a full-width bar scaled to its value from the inline start, so
+   * only `transform` moves. It grows in once when it mounts, just after the page's own rise, and a
+   * changed value (a poll) glides to its new width instead of jumping.
+   */
+  .wf-fill {
+    transform-origin: left;
+    transition: transform var(--wf-motion-duration-slow) var(--wf-motion-easing-out);
+    animation: wf-grow var(--wf-motion-duration-fill) var(--wf-motion-easing-out) 120ms backwards;
+  }
+
+  [dir='rtl'] .wf-fill {
+    transform-origin: right;
+  }
+
+  /*
+   * A one-time "arrival" for a moment that confirms something the user did (the RSVP confirmation):
+   * a soft scale-up from 0.9 with the fade. Rare, so it may be a little slower than the UI's 240 ms.
+   */
+  .wf-arrive {
+    animation: wf-arrive var(--wf-motion-duration-arrive) var(--wf-motion-easing-out) 60ms backwards;
+  }
+
   /* Skeleton loading: a slow, quiet pulse; still under reduced motion. */
   .wf-skeleton {
     border-radius: var(--wf-radius-md);
@@ -161,6 +187,19 @@
   }
 }
 
+@keyframes wf-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes wf-arrive {
+  from {
+    opacity: 0;
+    transform: scale(var(--wf-motion-arrive-scale));
+  }
+}
+
 @keyframes wf-pulse {
   50% {
     opacity: 0.55;
@@ -180,9 +219,14 @@
   .wf-skeleton {
     animation: none;
   }
+
+  /* A bar appears at its value; it doesn't grow (scaling is movement). */
+  .wf-fill {
+    animation: none;
+  }
 }
 
-/* The motion-off hook (tokens.css) also skips the staggered page entrance and the pulse. */
-:root[data-motion='off'] :is(.wf-enter > *, .wf-skeleton) {
+/* The motion-off hook (tokens.css) also skips the page entrance, the bar fills, the arrival and the pulse. */
+:root[data-motion='off'] :is(.wf-enter > *, .wf-skeleton, .wf-fill, .wf-arrive) {
   animation: none;
 }

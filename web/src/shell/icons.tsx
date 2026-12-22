@@ -135,3 +135,85 @@ export function SettingsIcon() {
     </svg>
   );
 }
+
+// Small status icons (16 px) for badges and figures: a shape per state, so colour is never alone (1.4.1).
+
+/** Not sent yet: an empty circle. */
+export function CircleIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <circle cx="8" cy="8" r="4.75" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.5 2" />
+    </svg>
+  );
+}
+
+/** Sent or sending: a paper plane. */
+export function SendIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none" data-mirror="">
+      <path d="M2.75 7.6l10.5-4.85-4.1 10.5-1.7-4.1-4.7-1.55z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M7.45 9.15l2.6-2.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Opened: an eye. */
+export function EyeIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M1.75 8s2.25-4.25 6.25-4.25S14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <circle cx="8" cy="8" r="1.75" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+/** Needs attention (failed): a triangle with an exclamation mark. */
+export function AlertIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M8 2.5l6 10.5H2L8 2.5z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M8 6.75v2.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="8" cy="11.25" r="0.85" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** Revoked: a circle with a slash. */
+export function BanIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <circle cx="8" cy="8" r="5.25" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M4.3 11.7l7.4-7.4" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+/** Declined: a cross. */
+export function CrossIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Waiting for an answer: a clock. */
+export function ClockIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M8 5v3.25l2 1.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** A row's actions menu: three dots. */
+export function MoreIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 20 20" fill="none">
+      <circle cx="5" cy="10" r="1.4" fill="currentColor" />
+      <circle cx="10" cy="10" r="1.4" fill="currentColor" />
+      <circle cx="15" cy="10" r="1.4" fill="currentColor" />
+    </svg>
+  );
+}

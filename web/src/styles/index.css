@@ -4,6 +4,18 @@
 @import './motion.css';
 
 /*
+ * Hover only for a fine pointer (D-117): a phone's tap must not leave a sticky hover colour. This
+ * narrows Tailwind's own `hover:` (which checks only `hover: hover`) for every class in the app.
+ */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
+/*
  * Tailwind theme = the design tokens only (DESIGN_TOKENS §9). Every default namespace is reset,
  * so classes like bg-red-500, p-7 or rounded-xl don't exist; utilities resolve to the --wf-*
  * variables at use time (@theme inline), so switching the theme only swaps the variables.
