@@ -60,7 +60,8 @@ function paramsFrom(search: URLSearchParams): ListGuestsParams {
     if (ids.length > 0) params[param] = ids;
   }
   const sort = search.get('sort');
-  if (sort !== null && (SORTS as readonly string[]).includes(sort)) params.sort = sort;
+  // The default is sent too: the API's own default is lastName, not the list's (by invitation).
+  params.sort = sort !== null && (SORTS as readonly string[]).includes(sort) ? sort : SORTS[0];
   const page = Number(search.get('page') ?? '1');
   params.page = Number.isInteger(page) && page > 1 ? page - 1 : 0;
   return params;
@@ -169,7 +170,7 @@ export function GuestListPage() {
   };
 
   // Rows of one invitation (household) share a shade, so families, groups and plus-ones read as one block.
-  const byInvitation = (params.sort ?? SORTS[0]) === 'householdName,asc';
+  const byInvitation = params.sort === 'householdName,asc';
   const invitationBand: number[] = [];
   items.forEach((guest, index) => {
     const previous = invitationBand[index - 1] ?? 0;
