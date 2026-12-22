@@ -44,6 +44,7 @@ interface ContentLine {
 }
 
 const QP_HEAD = /(^|;)\s*(ENCODING\s*=\s*)?QUOTED-PRINTABLE\s*(;|$)/i;
+const CARD_BOUNDARY = /^(BEGIN|END)\s*:\s*VCARD\s*$/i;
 
 /** The part of a line before its first `:` outside double quotes (the name and parameters). */
 function splitHead(line: string): [head: string, value: string] | undefined {
@@ -59,7 +60,8 @@ function splitHead(line: string): [head: string, value: string] | undefined {
 /**
  * Physical lines to logical ones: a line starting with a space or tab continues the previous one
  * (RFC 6350 §3.2: the line break and that one character are removed). A quoted-printable value
- * (vCard 2.1) ending in `=` continues on the next line (a soft line break).
+ * (vCard 2.1) ending in `=` continues on the next line (a soft line break), except onto a card's
+ * `BEGIN:`/`END:` line: a malformed export ending a value in `=` right before it keeps the card end.
  */
 export function unfold(text: string): string[] {
   const physical = text.split(/\r\n|\r|\n/);
@@ -73,7 +75,7 @@ export function unfold(text: string): string[] {
     let current = line;
     const head = splitHead(current)?.[0] ?? '';
     if (QP_HEAD.test(head)) {
-      while (current.endsWith('=') && i + 1 < physical.length) {
+      while (current.endsWith('=') && i + 1 < physical.length && !CARD_BOUNDARY.test(physical[i + 1] ?? '')) {
         i++;
         current = current.slice(0, -1) + (physical[i] ?? '').replace(/^[ \t]+/, '');
       }
