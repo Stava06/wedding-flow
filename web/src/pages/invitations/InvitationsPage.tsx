@@ -496,6 +496,9 @@ function InvitationRows({
   const { t } = useI18n();
   const { wedding, permissions } = useCurrentWedding();
   const instantDate = useInstantDate();
+  // The person's own answer, from the raw value (null = none yet), whichever link gave it.
+  const answerKey = (attending: boolean | null | undefined) =>
+    attending === true ? t('rsvpStatus.ATTENDING') : attending === false ? t('rsvpStatus.DECLINED') : null;
   const people = invitation.personalLinks ? invitation.personalInvitations.map((person) => personalTarget(invitation, person)) : [];
   const select = (target: LinkTarget, label: string) =>
     canSend && (
@@ -590,7 +593,7 @@ function InvitationRows({
           </td>
           <td className={cell}>{person.hasContactEmail ? t('form.yes') : t('invitations.noEmail')}</td>
           <td className={cell}>
-            {person.displayState === 'RESPONDED' && (person.attendingCount > 0 ? t('rsvpStatus.ATTENDING') : t('rsvpStatus.DECLINED'))}
+            {answerKey(invitation.personalInvitations.find((candidate) => candidate.guestId === person.personal?.guestId)?.attending)}
           </td>
           <td className={cell}>{instantDate(person.lastSentAt)}</td>
           <td className={cell}>{instantDate(person.lastRespondedAt)}</td>
