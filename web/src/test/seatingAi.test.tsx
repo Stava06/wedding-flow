@@ -40,6 +40,7 @@ function seatingPlan(): SeatingPlan {
   return {
     planId: 'p',
     defaultTableCapacity: 10,
+    maxTables: null,
     planVersion: 4,
     tables: [table(T1, 1), table(T2, 2, { seatsTaken: 1, assignments: [seat] })],
     guests: [guest(RUTH, 'Ruth', 'Levi', 'h-levi', 'The Levi family'), guest(DAN, 'Dan', 'Levi', 'h-levi', 'The Levi family'), guest(AVI, 'Avi', 'Cohen', 'h-cohen', 'The Cohens', { tableId: T2, tableNumber: 2 })],

@@ -24,7 +24,7 @@ type Translate = ReturnType<typeof useI18n>['t'];
 
 /** The floor map of the draft needs 1024 px or more, like the seating page's (UX.md §6.10). */
 const MAP_MIN_WIDTH = '(min-width: 64rem)';
-const REASONS: readonly SeatingSuggestionUnplacedReason[] = ['NO_ROOM', 'RULE_CONFLICT', 'NOT_PLACEABLE', 'TABLE_GONE'];
+const REASONS: readonly SeatingSuggestionUnplacedReason[] = ['NO_ROOM', 'HALL_FULL', 'RULE_CONFLICT', 'NOT_PLACEABLE', 'TABLE_GONE'];
 /** Keeps the sticky action bar from covering the focused element (2.4.11, DESIGN_TOKENS §7). */
 const SCROLL_PADDING = 'scroll-pb-16';
 

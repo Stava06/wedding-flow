@@ -410,7 +410,7 @@ public class SeatingSuggestionService {
         Map<GuestId, SeatingGuest> all = new LinkedHashMap<>(details);
         all.putAll(guests.seatingGuests(wedding, fixedGuests));
         List<SeatingSql.VenueItemRow> items = sql.venueItems(wedding.value());
-        List<SeatingModel.Table> slots = slotsFor(draft, tables, items);
+        List<SeatingModel.Table> slots = slotsFor(draft, tables, items, TableService.tableLimit(plan));  // D-118 under L5a
         SeatingModel model = SuggestionModels.build(tables, items, all, movable, fixed,
                 suggestions.rules(wedding.value()), suggestions.pins(wedding.value()), slots);
         Map<UUID, Integer> capacities = new LinkedHashMap<>();
@@ -488,7 +488,11 @@ public class SeatingSuggestionService {
                 seatChanges.add(new SeatChange(guest, null, to));
             }
         });
-        return new ApplyResult(id, outcome.placed().size(), unseated, skipped, changed, added,
+        int tablesAfter = tables.size() - removedTables.size() + added.size();
+        List<SeatingChecker.Unplaced> skippedInHall = skipped.stream()                       // D-118
+                .map(u -> new SeatingChecker.Unplaced(u.guest(), u.reason().inHall(plan.maxTables(), tablesAfter)))
+                .toList();
+        return new ApplyResult(id, outcome.placed().size(), unseated, skippedInHall, changed, added,
                 removedTables, raised, seatChanges);
     }
 
@@ -497,12 +501,13 @@ public class SeatingSuggestionService {
      * each keeps its number unless a table took it meanwhile (then the smallest free one, D-98), and
      * its floor-map cell unless a table or venue item covers it now (then the next free cell, D-99;
      * #100 review), and no more of them than the venue's table limit leaves room for now
-     * ({@link TableService#MAX_TABLES}); the rest are left out, so their guests are skipped
+     * ({@code limit}: the hall's limit, D-118, else {@link TableService#MAX_TABLES}); the rest are
+     * left out, so their guests are skipped
      * ({@code TABLE_GONE}).
      */
     static List<SeatingModel.Table> slotsFor(SuggestionDraft draft, List<TableRow> tables,
-                                             List<SeatingSql.VenueItemRow> items) {
-        int room = Math.max(0, TableService.MAX_TABLES - tables.size());
+                                             List<SeatingSql.VenueItemRow> items, int limit) {
+        int room = Math.max(0, limit - tables.size());
         Set<Integer> used = new HashSet<>(tables.stream().map(TableRow::number).toList());
         List<FloorSpots.Box> occupied = new ArrayList<>();
         tables.forEach(t -> occupied.add(FloorSpots.Box.table(t.posX(), t.posY())));

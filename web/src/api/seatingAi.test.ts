@@ -21,6 +21,7 @@ function plan(): SeatingPlan {
   return {
     planId: 'p',
     defaultTableCapacity: 4,
+    maxTables: null,
     planVersion: 1,
     tables: [table('t1', 1, { seatsTaken: 1, assignments: [seat('a', 't1')] }), table('t2', 2, { seatsTaken: 2, assignments: [seat('b', 't2', true), seat('e', 't2')] })],
     guests: [
@@ -65,7 +66,7 @@ describe('draftPreview (API.md §B9a modes)', () => {
 
   it('counts the seats at tables the draft adds, with no plan table at all (owner: "it didnt created anything")', () => {
     const people = ['g1', 'g2', 'g3', 'g4'].map((id) => guest(id, `h-${id}`));
-    const empty: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, planVersion: 1, tables: [], guests: people, venueItems: [] };
+    const empty: SeatingPlan = { planId: 'p', defaultTableCapacity: 10, maxTables: null, planVersion: 1, tables: [], guests: people, venueItems: [] };
     const draft: SeatingSuggestion = {
       ...suggestion('START_OVER', [
         { guestId: 'g1', tableId: 'n1', tableNumber: 1, currentTableId: null },

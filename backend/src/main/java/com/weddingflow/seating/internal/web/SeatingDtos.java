@@ -50,6 +50,9 @@ final class SeatingDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30",
                     description = "The default table size (D-95); 10 before the plan exists")
             int defaultTableCapacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, minimum = "1", maximum = "150",
+                    description = "The hall's table limit (D-118); null when none is set (the plan cap of 150 holds)")
+            Integer maxTables,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "The plan's version, for updateSeatingPlan; 0 before the plan exists")
             long planVersion,
@@ -64,7 +67,8 @@ final class SeatingDtos {
 
         static SeatingPlanResponse of(PlanView plan) {
             return new SeatingPlanResponse(plan.settings().planId().orElse(null),
-                    plan.settings().defaultTableCapacity(), plan.settings().version(),
+                    plan.settings().defaultTableCapacity(), plan.settings().maxTables().orElse(null),
+                    plan.settings().version(),
                     plan.tables().stream().map(SeatingTableResponse::of).toList(),
                     plan.guests().stream().map(SeatingGuestResponse::of).toList(),
                     plan.venueItems().stream().map(VenueItemResponse::of).toList());
@@ -75,17 +79,24 @@ final class SeatingDtos {
     record SeatingPlanSettingsResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED, format = "uuid") UUID planId,
             @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "1", maximum = "30") int defaultTableCapacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"integer", "null"}, minimum = "1", maximum = "150",
+                    description = "The hall's table limit (D-118); null when none is set")
+            Integer maxTables,
             @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
 
         static SeatingPlanSettingsResponse of(PlanSettings settings) {
             return new SeatingPlanSettingsResponse(settings.planId().orElseThrow(), settings.defaultTableCapacity(),
-                    settings.version());
+                    settings.maxTables().orElse(null), settings.version());
         }
     }
 
     @Schema(name = "UpdateSeatingPlanRequest")
     record UpdateSeatingPlanRequest(
             @Schema(minimum = "1", maximum = "30") Integer defaultTableCapacity,
+            @Schema(types = {"integer", "null"}, minimum = "1", maximum = "150",
+                    description = "The hall's table limit (D-118): at most this many tables. null removes it. "
+                            + "Can't be below the plan's current table count (409 hall-table-limit-below-tables)")
+            Integer maxTables,
             @Schema(requiredMode = RequiredMode.REQUIRED,
                     description = "The plan's version (planVersion); 0 before the plan exists") long version) {
     }
