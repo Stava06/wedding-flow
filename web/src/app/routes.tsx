@@ -24,6 +24,7 @@ const SettingsPage = lazy(() => import('../pages/settings/SettingsPage').then((m
 const MembersPage = lazy(() => import('../pages/settings/MembersPage').then((m) => ({ default: m.MembersPage })));
 const GuestListPage = lazy(() => import('../pages/guests/GuestListPage').then((m) => ({ default: m.GuestListPage })));
 const NewGuestPage = lazy(() => import('../pages/guests/NewGuestPage').then((m) => ({ default: m.NewGuestPage })));
+const AddFromContactsPage = lazy(() => import('../pages/guests/contacts/AddFromContactsPage').then((m) => ({ default: m.AddFromContactsPage })));
 const NewHouseholdPage = lazy(() => import('../pages/guests/NewHouseholdPage').then((m) => ({ default: m.NewHouseholdPage })));
 const HouseholdPage = lazy(() => import('../pages/guests/HouseholdPage').then((m) => ({ default: m.HouseholdPage })));
 const ImportUploadPage = lazy(() => import('../pages/import/ImportUploadPage').then((m) => ({ default: m.ImportUploadPage })));
@@ -89,6 +90,7 @@ export const routes: RouteObject[] = [
               { index: true, element: <DashboardPage /> },
               lazyRoute('guests', GuestListPage),
               lazyRoute('guests/new', NewGuestPage),
+              lazyRoute('guests/from-contacts', AddFromContactsPage),
               lazyRoute('households/new', NewHouseholdPage),
               lazyRoute('households/:householdId', HouseholdPage),
               lazyRoute('import', ImportUploadPage),
