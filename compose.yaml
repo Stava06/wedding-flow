@@ -13,7 +13,7 @@ name: weddingflow
 
 services:
   postgres:
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
       WF_OWNER_PASSWORD: ${WF_OWNER_PASSWORD:?set it in .env}
