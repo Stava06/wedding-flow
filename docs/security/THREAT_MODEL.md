@@ -229,7 +229,7 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `sendInvitations`, `revealInvitationLink`, `regenerateInvitationLink`, `revokeInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | D-106 personal links: `setPersonalLinks`, `revealPersonalInvitationLink`, `regeneratePersonalInvitationLink`, `revokePersonalInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | D-125 the couple records an answer: `getRecordedRsvp` | ✓ | ✓ | 403 | 404 | 401 | 401 |
-| D-125: `recordRsvp` (`PLANNING` only; 409 `wedding-not-planning` on `COMPLETED`) | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
+| D-125: `recordRsvp` (planning weddings only; 409 wedding-not-planning on a completed wedding) | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | **Public RSVP** (session ignored) | | | | | | |
 | `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
 | `submitPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 409 `rsvp-closed` after the deadline; 404ᵍ when not `PLANNING` | 404ᵍ |
