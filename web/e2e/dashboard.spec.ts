@@ -32,7 +32,7 @@ function seed(bff: FakeBff) {
     attendingWithoutMeal: 1,
     households: { invited: 3, responded: 2 },
     responseRate: 2 / 3,
-    seating: { attendingSeated: 1, attendingUnseated: 1, needsAttention: 1, seatsTaken: 1, totalCapacity: 10 },
+    seating: { attendingSeated: 1, attendingUnseated: 1, needsAttention: 1, seatsTaken: 1, totalCapacity: 10, waitingForSeat: 0 },
   });
   return { levi };
 }

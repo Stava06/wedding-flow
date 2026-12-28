@@ -440,7 +440,7 @@ export class FakeBff {
       rsvpDeadline: wedding.rsvpDeadline,
       daysUntilDeadline: wedding.rsvpDeadline === null ? null : Math.round((Date.parse(wedding.rsvpDeadline) - Date.parse(TODAY)) / 86_400_000),
       invitations,
-      seating: { attendingSeated: 0, attendingUnseated: 0, needsAttention: 0, seatsTaken: 0, totalCapacity: 0 },
+      seating: { attendingSeated: 0, attendingUnseated: 0, needsAttention: 0, seatsTaken: 0, totalCapacity: 0, waitingForSeat: 0 },
       ...this.dashboards.get(wedding.id),
     };
   }

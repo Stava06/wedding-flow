@@ -32,7 +32,7 @@ function busy(overrides: Partial<Dashboard> = {}): Dashboard {
     rsvpDeadline: '2027-05-30',
     daysUntilDeadline: 12,
     invitations: { NOT_SENT: 5, SENDING: 0, SENT: 14, OPENED: 8, RESPONDED: 31, FAILED: 2, REVOKED: 1 },
-    seating: { attendingSeated: 96, attendingUnseated: 22, needsAttention: 2, seatsTaken: 102, totalCapacity: 140 },
+    seating: { attendingSeated: 96, attendingUnseated: 22, needsAttention: 2, seatsTaken: 102, totalCapacity: 140, waitingForSeat: 3 },
     ...overrides,
   });
 }
@@ -102,6 +102,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
     expect(seating).toHaveTextContent('96 of 118 attending guests seated');
     expect(seating).toHaveTextContent('102 of 140 seats taken');
     expect(seating).toHaveTextContent('2 seats need attention');
+    expect(seating).toHaveTextContent('3 guests waiting for a seat');
     expect(within(seating).getByRole('link', { name: 'Open seating' })).toHaveAttribute('href', `/weddings/${WEDDING_ID}/seating`);
 
     expect(screen.getByText(/Updated (just now|\d+ seconds? ago)/)).toBeInTheDocument();
@@ -152,7 +153,7 @@ describe('dashboard /weddings/:wid (UX.md §6.4)', () => {
   });
 
   it('marks done steps and hides the checklist once every step is done', async () => {
-    withDashboard(busy({ seating: { attendingSeated: 0, attendingUnseated: 118, needsAttention: 0, seatsTaken: 0, totalCapacity: 0 } }));
+    withDashboard(busy({ seating: { attendingSeated: 0, attendingUnseated: 118, needsAttention: 0, seatsTaken: 0, totalCapacity: 0, waitingForSeat: 0 } }));
     const { unmount } = renderApp(PAGE_PATH);
     // The default member list has one member (the caller), so "Invite your partner" is open too.
     const checklist = await screen.findByRole('region', { name: 'Getting started (3 of 5)' });

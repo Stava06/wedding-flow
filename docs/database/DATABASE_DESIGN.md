@@ -517,7 +517,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `needs_attention` | boolean | no | `false` | D-15 flag |
 | `attention_reason` | text | yes | | `IN ('DECLINED', 'INFANT_WITHOUT_FAMILY')` (V18, D-111 amendment: an infant seated without attending family); `CHECK (needs_attention = (attention_reason IS NOT NULL))` |
 | `attention_since` | timestamptz | yes | | `CHECK (needs_attention = (attention_since IS NOT NULL))` |
-| `assigned_by_user_id` | uuid | no | | actor column |
+| `assigned_by_user_id` | uuid | no | | actor column; the nil UUID `00000000-0000-0000-0000-000000000000` when the server seated a late attendee (D-124, CONCURRENCY §6a) |
 | `assigned_at` | timestamptz | no | `now()` | |
 | `updated_at` | timestamptz | no | `now()` | |
 

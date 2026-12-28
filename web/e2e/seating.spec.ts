@@ -62,7 +62,8 @@ test('seats by drag and drop and by the keyboard menu, moves and unseats', async
   const moves = bff.calls('PUT', `/api/v1/weddings/${WEDDING_ID}/seating/assignments/${noa}`);
   expect(moves[0]?.body).toEqual({ tableId: table2, fromTableId: table4 });
 
-  await table(page, 'Garden').getByRole('button', { name: isolated('Ruth Levi') }).dragTo(page.getByRole('region', { name: /^Unseated/ }));
+  // Dropped on the panel's top: Dan waits in "Waiting for a seat" (D-124), which makes the panel taller.
+  await table(page, 'Garden').getByRole('button', { name: isolated('Ruth Levi') }).dragTo(page.getByRole('region', { name: /^Unseated/ }), { targetPosition: { x: 24, y: 12 } });
   await expect(page.getByRole('heading', { name: 'Unseated (2)' })).toBeVisible();
   expect(seating.guests.get(ruth)?.tableId).toBeNull();
 
@@ -281,6 +282,31 @@ test('household members waiting for an RSVP are listed greyed and not seated wit
   // Still listed while waiting, with no seat actions.
   await expect(levis).toContainText(isolated('Maya Levi · Waiting for RSVP'));
   await expect(panel.getByRole('button', { name: isolated('Actions for The Levi family') })).toHaveCount(0);
+});
+
+test('a guest who said yes after their family was seated waits for a seat, and leaves the list once seated (D-124)', async ({ page, bff }) => {
+  const { seating, table2 } = seed(bff);
+  const dana = seating.addGuest('Dana', 'Cohen', 'The Cohens');
+  const omer = seating.addGuest('Omer', 'Cohen', 'The Cohens');
+  await page.clock.install();
+  await page.goto(SEATING);
+  const panel = page.getByRole('region', { name: /^Unseated/ });
+  const late = panel.getByRole('region', { name: 'Waiting for a seat (2)' });
+  await expect(late).toContainText(isolated('Family at Table 2 · Garden'));
+  await expect(late.getByRole('list', { name: isolated('Unseated in The Cohens') })).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Unseated guests by invitation' })).toContainText(isolated('Ruth Levi'));
+
+  // The server seats Omer with his family (a free seat opened); the next poll shows it.
+  seating.seat(omer, table2);
+  await page.clock.fastForward(10_000);
+  await expect(panel.getByRole('region', { name: 'Waiting for a seat (1)' })).toBeVisible();
+  await expect(table(page, 'Garden')).toContainText('2 / 10');
+
+  // The couple seats Dana from the waiting group's keyboard menu.
+  await chip(page, 'Dana Cohen').click();
+  await page.getByRole('menuitem', { name: /Garden/ }).first().click();
+  await expect(panel.getByRole('region', { name: /Waiting for a seat/ })).toHaveCount(0);
+  expect(seating.guests.get(dana)?.tableId).toBe(table2);
 });
 
 test('the canvas lists tables by number in the reading direction, in Hebrew too (D-109)', async ({ page, bff }) => {

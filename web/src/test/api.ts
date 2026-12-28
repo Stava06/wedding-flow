@@ -75,7 +75,7 @@ export function dashboard(overrides: Partial<Dashboard> = {}): Dashboard {
     rsvpDeadline: '2027-05-30',
     daysUntilDeadline: 160,
     invitations: { NOT_SENT: 0, SENDING: 0, SENT: 0, OPENED: 0, RESPONDED: 0, FAILED: 0, REVOKED: 0 },
-    seating: { attendingSeated: 0, attendingUnseated: 0, needsAttention: 0, seatsTaken: 0, totalCapacity: 0 },
+    seating: { attendingSeated: 0, attendingUnseated: 0, needsAttention: 0, seatsTaken: 0, totalCapacity: 0, waitingForSeat: 0 },
     ...overrides,
   };
 }

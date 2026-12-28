@@ -81,7 +81,8 @@ class DashboardEndpointIT extends AbstractPostgresIT {
         assertThat(ints(d.get("invitations"))).containsExactly(entry("NOT_SENT", 0), entry("SENDING", 0),
                 entry("SENT", 0), entry("FAILED", 0), entry("OPENED", 0), entry("RESPONDED", 0), entry("REVOKED", 0));
         assertThat(ints(d.get("seating"))).containsOnly(entry("attendingSeated", 0), entry("attendingUnseated", 0),
-                entry("needsAttention", 0), entry("seatsTaken", 0), entry("totalCapacity", 0));
+                entry("needsAttention", 0), entry("seatsTaken", 0), entry("totalCapacity", 0),
+                entry("waitingForSeat", 0));
     }
 
     /** DSH-1…4 and D-44 on a wedding where every figure differs, plus a second wedding that must not leak in. */
@@ -148,7 +149,9 @@ class DashboardEndpointIT extends AbstractPostgresIT {
         assertThat(ints(d.get("invitations"))).containsOnly(entry("NOT_SENT", 1), entry("SENDING", 0),
                 entry("SENT", 0), entry("FAILED", 0), entry("OPENED", 1), entry("RESPONDED", 2), entry("REVOKED", 1));
         assertThat(ints(d.get("seating"))).containsOnly(entry("attendingSeated", 2), entry("attendingUnseated", 2),
-                entry("needsAttention", 1), entry("seatsTaken", 2), entry("totalCapacity", 14));
+                entry("needsAttention", 1), entry("seatsTaken", 2), entry("totalCapacity", 14),
+                // D-124: Maya waits (Dana, of the Levis, is seated); Avi doesn't (only an infant of his is).
+                entry("waitingForSeat", 1));
 
         // J3: the chip counts are the invitation list's display states, counted.
         Map<String, Integer> listed = new HashMap<>();

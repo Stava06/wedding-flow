@@ -344,7 +344,7 @@ function Invitations({ dashboard }: { dashboard: Dashboard }) {
 function Seating({ dashboard }: { dashboard: Dashboard }) {
   const { t } = useI18n();
   const { wedding } = useCurrentWedding();
-  const { attendingSeated, attendingUnseated, needsAttention, seatsTaken, totalCapacity } = dashboard.seating;
+  const { attendingSeated, attendingUnseated, needsAttention, seatsTaken, totalCapacity, waitingForSeat } = dashboard.seating;
   const attending = attendingSeated + attendingUnseated;
   return (
     <section aria-labelledby="seating-heading" className={panel}>
@@ -364,6 +364,13 @@ function Seating({ dashboard }: { dashboard: Dashboard }) {
         <p className={`${badgeClass.warning} self-start py-[2px]`}>
           <AlertIcon />
           {t('dashboard.seating.attention', { count: needsAttention })}
+        </p>
+      )}
+      {/* D-124: said yes after their family was seated, and the family's table was full. */}
+      {waitingForSeat > 0 && (
+        <p className={`${badgeClass.neutral} self-start py-[2px]`}>
+          <ClockIcon />
+          {t('dashboard.seating.waiting', { count: waitingForSeat })}
         </p>
       )}
       <Link to={weddingPath(wedding.id, 'seating')} className={`${linkClass} mt-auto self-start`}>

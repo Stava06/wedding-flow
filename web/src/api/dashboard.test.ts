@@ -22,7 +22,7 @@ describe('dashboard helpers (UX.md §6.4)', () => {
       meals: [{ mealOptionId: 'm', name: 'Fish', retired: true, count: 0 }],
       guests: { invited: 1, attending: 0, declined: 0, noAnswer: 1 },
       invitations: { NOT_SENT: 0, SENDING: 0, SENT: 0, OPENED: 1, RESPONDED: 0, FAILED: 0, REVOKED: 0 },
-      seating: { attendingSeated: 0, attendingUnseated: 0, needsAttention: 0, seatsTaken: 0, totalCapacity: 8 },
+      seating: { attendingSeated: 0, attendingUnseated: 0, needsAttention: 0, seatsTaken: 0, totalCapacity: 8, waitingForSeat: 0 },
     });
     expect(checklistOf(done, 2).every((item) => item.done)).toBe(true);
   });

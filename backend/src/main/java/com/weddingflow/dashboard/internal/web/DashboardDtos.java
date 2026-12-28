@@ -115,11 +115,14 @@ final class DashboardDtos {
                     description = "Seated guests who then declined (D-15)") int needsAttention,
             @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0",
                     description = "Seat-taking assignments, flagged ones included (SEAT-5, D-19)") int seatsTaken,
-            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0") int totalCapacity) {
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0") int totalCapacity,
+            @Schema(requiredMode = RequiredMode.REQUIRED, minimum = "0",
+                    description = "Attending unseated guests whose family is seated: waiting for a seat (D-124)")
+            int waitingForSeat) {
 
         static SeatingTotals of(SeatingProgress p) {
             return new SeatingTotals(p.attendingSeated(), p.attendingUnseated(), p.needsAttention(), p.seatsTaken(),
-                    p.totalCapacity());
+                    p.totalCapacity(), p.waitingForSeat());
         }
     }
 }

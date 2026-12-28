@@ -31,8 +31,20 @@ public interface SeatingQueries {
      * @param needsAttention    D-15 flags (seated, declined)
      * @param seatsTaken        seat-taking assignments, flagged ones included (SEAT-5, D-19)
      * @param totalCapacity     the sum of every table's capacity
+     * @param waitingForSeat    D-124: attending unseated guests whose family is seated (a non-infant member
+     *                          of their household has a seat), the seating page's "Waiting for a seat"
      */
     record SeatingProgress(int attendingSeated, int attendingUnseated, int needsAttention, int seatsTaken,
-                           int totalCapacity) {
+                           int totalCapacity, int waitingForSeat) {
+
+        public SeatingProgress(int attendingSeated, int attendingUnseated, int needsAttention, int seatsTaken,
+                               int totalCapacity) {
+            this(attendingSeated, attendingUnseated, needsAttention, seatsTaken, totalCapacity, 0);
+        }
+
+        public SeatingProgress withWaitingForSeat(int waiting) {
+            return new SeatingProgress(attendingSeated, attendingUnseated, needsAttention, seatsTaken, totalCapacity,
+                    waiting);
+        }
     }
 }
