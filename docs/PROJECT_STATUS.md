@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-22 (evening)_
+_Last updated: 2026-12-28_
 
 ## Current phase
 **Phase 6 (Foundation) in progress; Phase 5 (UX) done.** The owner approved starting Phase 6 on 2026-12-16 ("yes, start Phase 6 in parallel"), answered the dependency-gate questions (D-48…D-51) and approved installing JDK Temurin 25 ("Yes, install Temurin 25 (Recommended)"). The Phase 5 UX design merged in PR #14; its open questions were answered as D-52…D-58, and the UI component approach as D-59 ("React Aria + Tailwind (Recommended)"). The PR #24 review and slice 7.1 raised D-60…D-65 (2026-12-16/17). Phases 0–4 are approved (the combined Phase 3+4 gate on 2026-12-16).
@@ -8,6 +8,7 @@ _Last updated: 2026-12-22 (evening)_
 **State on 2026-12-22 (evening).** All MVP feature slices 7.1–7.9 are merged (PR #75), with the owner-requested features on top (PRs #77–#131). Everything opened on 2026-12-22 has merged; no PR is open. That includes the overnight PRs (AI follow-up UI, guest relations V19, the hall's table limit V20, the demo seed, backups, observability and security hardening) and the day's owner requests: a readable unseated panel, invitation-grouped guest list, guests from contacts and typed lists (D-119), right-sized AI tables (D-120), relation colours and a two-level legend (D-121), plus-ones inheriting their host's relation (V21, D-122), and dragging a whole household (D-123). The visual redesign (D-117) is complete: the app (parts A and B) and the public site (#132).
 
 ## In progress
+- **Late attendees (SEAT-36, D-124)**, branch `feat/seating-late-attendees`: the owner's D-107 answer "Seat if room, else list (Recommended)" (2026-12-28). A guest who says yes after their family was seated joins the family's table when it has a free seat (a plus-one: the bringer's), else waits under "Waiting for a seat" on the seating page and is counted on the dashboard. `RsvpSubmitted.newlyAttending`, `DashboardSeatingTotals.waitingForSeat` (contract change), no migration. Author choices for the owner are listed in the D-124 row. Owner-merged (backend, contract).
 - **Fix warnings (SEAT-23, D-103, V22)**, branch `feat/seating-fix-warnings`: the AI seating assistant's third mode, end to end (checker, run, draft, apply, review, undo, docs), plus PR #110's non-blocking review notes (a hall limit of 150 answers 409; `HALL_FULL` in the LLD; `TABLE_GONE` after a lowered limit in UX §6.10a). Author choices for the owner are listed in the D-103 row. Owner-merged (backend, migration, contract).
 
 ## Done
@@ -122,10 +123,10 @@ _Last updated: 2026-12-22 (evening)_
 Done since: forwarded headers trusted only from Caddy's fixed address (PR #40); the Actuator management port (D-65, PR #37); readiness includes the database while liveness doesn't (PR #73, the orchestrator's call on the open readiness question); the bulk-send `LINK_UNREADABLE` skip and the export's RSVP columns (PR #73); rate limits W1–W5, U1, U2, L1, L2 and the PR #60 hardening (PR #74, PR #75; P2 serves valid links from a throttled address, AT-04 amended).
 
 ## Recent decisions
-See D-01…D-123 in [OPEN_QUESTIONS](OPEN_QUESTIONS.md#resolved); D-95…D-99 are decided and merged (PR #77). Index of D-100…D-123 (2026-12-21/22; details in the OPEN_QUESTIONS rows):
+See D-01…D-124 in [OPEN_QUESTIONS](OPEN_QUESTIONS.md#resolved); D-95…D-99 are decided and merged (PR #77). Index of D-100…D-123 (2026-12-21/22; details in the OPEN_QUESTIONS rows):
 - D-100: a guest moved to another household keeps the RSVP answer (amends D-27; PR #79).
 - D-101…D-104: the AI seating suggestion: AI + rule checker (D-101), IDs only, no names (D-102), a draft the couple applies (D-103), together/apart rules, pins and free-text instructions (D-104) (PR #84).
-- D-105 and D-107 have no rows. D-107 is cited in the docs for tables over capacity after late attendees (the `FIX_WARNINGS` mode, SEAT-23).
+- D-105 has no row. D-107 (late attendees) was answered on 2026-12-28 and is recorded as D-124.
 - D-106: personal RSVP links per adult and plus-ones per person (PRs #87, #98).
 - D-108: rotating tables and venue items (PR #94).
 - D-109: what the seating canvas view shows (PR #81).

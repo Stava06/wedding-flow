@@ -368,7 +368,8 @@ public interface RsvpQueries {
 
 // durable event
 public record RsvpSubmitted(WeddingId weddingId, InvitationId invitationId, HouseholdId householdId,
-                            UUID submissionId, Set<GuestId> guestIds, Instant occurredAt) { }
+                            UUID submissionId, Set<GuestId> guestIds, Instant occurredAt,
+                            Set<GuestId> newlyAttending /* D-124; empty in a publication stored before it */) { }
 ```
 **As built in slice 7.7:** `InvitationQueries.counts` returns `InvitationCounts`, with one count per display state plus `householdsResponded`, the invitations ever answered (D-44). `RsvpQueries` has four methods so far:
 - `attendance(w, Collection<GuestId>)`;
@@ -424,7 +425,8 @@ public interface SeatingQueries {
     Set<GuestId> seatedGuestIds(WeddingId w);
 }
 public record SeatingProgress(int attendingSeated, int attendingUnseated, int needsAttention,
-                              int seatsTaken, int totalCapacity) { }
+                              int seatsTaken, int totalCapacity,
+                              int waitingForSeat /* D-124 */) { }
 ```
 Implements `GuestFacetProvider` (`SEATING`: `SEATED`, `UNSEATED`, `NEEDS_ATTENTION`; the badge's ref is the guest's table, G-8). `listSeatingAttention` adds `guestName` from `GuestQueries.names` and `tableName` from its own table rows (G-8, slice 7.8). Publishes no events.
 
@@ -573,7 +575,7 @@ Conventions (HLD §6): records in the producer's API package; ids and minimal fa
 
 | Event | Producer (when) | Consumer → effect | Idempotency |
 |---|---|---|---|
-| `RsvpSubmitted` | `invitation`, RSVP transaction | `seating.AttentionReconciler`: for each guest id, `lockAttendanceForSeating` (L2 `FOR SHARE`); then L6 on the listed guests' tables (ascending); then the `DECLINED` flags (L7, guarded) and the D-111 infant flags at those tables (`InfantAttention`, L7) (CONC §6) | Reconciles from current state; duplicates and reordering converge (US-07) |
+| `RsvpSubmitted` | `invitation`, RSVP transaction | `seating.AttentionReconciler`: for each guest id, `lockAttendanceForSeating` (L2 `FOR SHARE`); then L6 on the listed guests' tables (ascending); then the `DECLINED` flags (L7, guarded) and the D-111 infant flags at those tables (`InfantAttention`, L7) (CONC §6). **D-124:** the event's `newlyAttending` guests (answer now attending, before none or a decline) who are still attending and unseated are seated at their family's table when it has room (`LateAttendees` over the pure `LateSeating`): L4 `FOR SHARE` on them after L2, their family's tables added to the same ascending L6 pass, the seats re-read under L6, then L7 inserts (`ON CONFLICT DO NOTHING`) with `assigned_by_user_id` = the nil UUID (CONC §6a) | Reconciles from current state; duplicates and reordering converge (US-07). A late attendee is seated at most once per answer change: a redelivery finds them seated, or still without room |
 | `EmailDispatched` | `notification`, record-outcome transaction | `invitation` (kind `INVITATION`): `SENDING → SENT` `WHERE delivery_status = 'SENDING' AND send_request_id = :requestRef`; `wedding` (kind `MEMBER_INVITE`): nothing in the MVP | Conditional update; a replay matches 0 rows |
 | `EmailFailed` | `notification`, record-outcome transaction **or the reaper transaction** (§7.5) | `invitation`: `SENDING → FAILED` (only when `permanent`), same guard; stores `last_failure_code` | Same guard |
 | `EmailCancelled` (slice 7.4 follow-up) | `notification`, render transaction, with the render-time `CANCELLED` (not `OutboundEmails.cancel`/`cancelAll`) | `invitation` (kind `INVITATION`): `SENDING → NOT_SENT` (and `send_request_id` nulled) `WHERE delivery_status = 'SENDING' AND send_request_id = :requestRef` (CONC §15.3) | Same guard |

@@ -551,7 +551,8 @@ type Dashboard = {
   rsvpDeadline: LocalDate | null; daysUntilDeadline: number | null;   // wedding tz; negative after the deadline
   invitations: Record<InvitationDisplayState, number>;                                            // J3
   seating: { attendingSeated: number; attendingUnseated: number; needsAttention: number;
-             seatsTaken: number; totalCapacity: number };                                         // DSH-4
+             seatsTaken: number; totalCapacity: number;
+             waitingForSeat: number /* D-124: attending, unseated, family seated */ };            // DSH-4
 };
 ```
 "Invited" = every guest of the wedding (each belongs to a household with an invitation, INV-1).
@@ -561,10 +562,11 @@ type Dashboard = {
 - `households.invited` counts every invitation (one per household), revoked and anonymized ones included. `households.responded` counts the invitations with `last_responded_at` set, so a household that answered and was later revoked still counts (D-44 "submitted at least once").
 - `meals` lists every meal option in display order, retired ones included and options nobody chose with `0`.
 - `daysUntilDeadline` counts from today in the wedding's zone.
+- `seating.waitingForSeat` (D-124): the attending, unseated guests whose household has a seated non-infant member, the seating page's "Waiting for a seat" group, derived the same way by the SPA from `getSeatingPlan`. Within `attendingUnseated`.
 - The figures come from one `REPEATABLE READ`, read-only snapshot, so they agree with each other (LLD §3.8). There is no cache (§A13 `no-store`, DSH-6): the SPA polls every 15 s (UX §6.4).
 - Problems: 401, 404 (not a member, unknown wedding), 503, 500. Every role and every status may read it. Response rate = households that submitted at least once ÷ households invited (D-44), because the household is the unit that answers (D-07). DSH-5 recent activity (should-have) will be `GET …/dashboard/activity` returning the last 20 submissions (needs the `(wedding_id, submitted_at DESC)` index, DBD §4.4). Its response shape is **deferred** with DSH-5 (UX gap G-6, §B10).
 
-### B9. Seating (SEAT-1…9, SEAT-11…17, SEAT-25…27, SEAT-33…35, D-15, D-19, D-29, D-95…D-99, D-110, D-118, D-121, D-123)
+### B9. Seating (SEAT-1…9, SEAT-11…17, SEAT-25…27, SEAT-33…36, D-15, D-19, D-29, D-95…D-99, D-110, D-118, D-121, D-123, D-124)
 
 | operationId | Method and path | Role · intent | Success | Errors | Tx / notes | Req |
 |---|---|---|---|---|---|---|
@@ -671,6 +673,8 @@ type AssignSeatRequest = { guestId: UUID; tableId: UUID };
 type MoveSeatRequest = { tableId: UUID; fromTableId: UUID };
 ```
 Validation (DBD §4.5): `name` 1–50 when given (names may repeat since D-97; V13 dropped D-46's index), `number` 1–9,999, `capacity` and `defaultTableCapacity` 1–30, `posX`/`posY` −100,000…100,000, venue-item `width`/`height` 10–5,000 and `label` ≤ 50, `rotation` 0–359 for tables and venue items (D-108; a whole number, never wrapped by the server: 360 or −15 is 400 `OUT_OF_RANGE`, `null` in a patch is `REQUIRED`), `rowTolerance` 0–10,000; inventory `rows` 1–10 with `count` 1–150; `tableIds` 1–150 and `householdIds` 1–100, distinct; at most 150 tables and 30 venue items per plan (400 `LIMIT_REACHED`); `maxTables` 1–150 or `null`, and with it at most that many tables (409 `hall-table-limit-reached` on every way of adding tables: `createTable`, `createTables`, `createTablesFromHouseholds`, `createTablesFromTag`, `restoreSeating`; D-118); `tableId ≠ fromTableId`. SEAT-10's CSV (should-have): `GET …/exports/seating.csv`, same escaping and audit as `exportGuests`.
+
+**Late attendees (D-124, SEAT-36; no endpoint, no migration).** Seats can also appear without a request: when an RSVP makes a guest newly attending and their family is seated, the `RsvpSubmitted` consumer seats them at the family's table if it has a free seat (a plus-one at the bringer's table; otherwise the table with most of the household's seated non-infant members, ties by the lower number; guests heading for one table all fit or all wait; never over capacity, infants only with family). The SPA sees them at its next `getSeatingPlan` poll; an `Assignment` made this way is like any other (the server's actor is not exposed). A guest without room stays unseated: `getSeatingPlan` already returns them (attending, `tableId: null`) with their household's seated members, which is all the page needs for "Waiting for a seat" (UX §6.10), and the dashboard counts them (`seating.waitingForSeat`, §B8). The undo protocol is unchanged: a step whose table or guest the server changed meanwhile fails its precondition (`seat-changed`, a version conflict) as for a partner's change (SEAT-27). Event payload: `RsvpSubmitted.newlyAttending` (LLD §3.4). Locking: CONCURRENCY §6a.
 
 **Relation colours (D-121, SEAT-34; no migration).** `SeatingGuest` carries the guest's `side`, effective `relation` (the built-in one, or the relation type's category, as on `Guest`) and `relationType` (`{id, name}` of the couple's own type, else `null`), so the SPA can group the plan's guests and colour them without another call. Seating reads them through the guest module's `GuestSeating` port (`seatingGuests` for side and relation, `relationTypeNames` for the names, both scoped to the wedding), never the guest tables. The name is read on every request, so a rename shows on the next poll; the type's `id` is the stable key the colours hang on. No new exposure: the same caller already reads these through `getGuest`/`listGuests` (VIEWER+).
 
