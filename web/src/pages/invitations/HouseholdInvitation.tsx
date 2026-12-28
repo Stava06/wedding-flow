@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button } from 'react-aria-components';
 import { Link } from 'react-router';
 import { useListInvitations } from '../../api/generated/endpoints/invitation/invitation';
@@ -9,6 +10,7 @@ import { linkClass, rowButton } from '../../components/buttons';
 import { useI18n } from '../../i18n/I18nProvider';
 import { useCurrentWedding } from '../../shell/WeddingContext';
 import { sectionCardClass, sectionTitleClass } from '../../components/surfaces';
+import { RecordAnswerDialog } from './RecordAnswerDialog';
 
 /**
  * The household editor's invitation section (UX.md §6.6, from `listInvitations?householdId=`): the
@@ -16,6 +18,7 @@ import { sectionCardClass, sectionTitleClass } from '../../components/surfaces';
  * sees text only; an erased household's link is gone for good, so it gets no link actions.
  * D-106: below it, "each adult answers separately" with the adults' own links (not for a solo guest,
  * who already answers only for themselves, unless the switch is still on from when they had family).
+ * D-125: EDITOR+ can "Record answer…" for the whole household, also after the deadline.
  */
 export function HouseholdInvitation({
   householdId,
@@ -39,6 +42,7 @@ export function HouseholdInvitation({
   const instantDate = useInstantDate();
   const list = useListInvitations(wedding.id, { householdId, size: 1 }, { query: { refetchInterval: paused ? false : INVITATION_POLL_MS } });
   const invitation = list.data?.items[0];
+  const [recording, setRecording] = useState<string>();
 
   return (
     <section aria-labelledby="household-invitation" className={sectionCardClass}>
@@ -104,6 +108,26 @@ export function HouseholdInvitation({
                 </Button>
               )}
             </div>
+          )}
+          {permissions.canRecordAnswers && !anonymized && !invitation.anonymized && (
+            <div>
+              <Button
+                onPress={() => {
+                  setRecording(invitation.id);
+                }}
+                className={rowButton}
+              >
+                {t('recordAnswer.action')}
+              </Button>
+            </div>
+          )}
+          {recording !== undefined && (
+            <RecordAnswerDialog
+              invitationId={recording}
+              onClose={() => {
+                setRecording(undefined);
+              }}
+            />
           )}
           {(!solo || invitation.personalLinks) && (
             <PersonalLinks

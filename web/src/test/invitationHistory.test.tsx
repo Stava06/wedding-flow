@@ -97,13 +97,14 @@ function setUp(invitation: Invitation = INVITATION) {
           submittedAt: '2027-06-05T13:02:00Z',
           tokenGeneration: 2,
           personalGuestId: null,
+          recordedBy: null,
           changes: [
             { guestId: RUTH, field: 'attending', from: 'true', to: 'false' },
             { guestId: DAN, field: 'mealOptionId', from: FISH, to: VEG },
             { guestId: GONE, field: 'attending', from: null, to: 'true' },
           ],
         },
-        { id: 's1', submittedAt: '2027-06-04T10:00:00Z', tokenGeneration: 1, personalGuestId: null, changes: null },
+        { id: 's1', submittedAt: '2027-06-04T10:00:00Z', tokenGeneration: 1, personalGuestId: null, recordedBy: null, changes: null },
       ],
       page: 0,
       size: 20,
@@ -144,6 +145,7 @@ describe('invitation detail and RSVP history (UX.md §6.9)', () => {
             submittedAt: '2027-06-06T10:00:00Z',
             tokenGeneration: 1,
             personalGuestId: RUTH,
+            recordedBy: null,
             changes: [
               { guestId: GIL, field: 'attending', from: null, to: 'true' },
               { guestId: GIL, field: 'broughtByGuestId', from: null, to: RUTH },

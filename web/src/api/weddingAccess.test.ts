@@ -30,6 +30,7 @@ describe('role and status rules (UX.md §5.1, §5.2; D-37, D-47)', () => {
       canSeeDanger: true,
       canManageInvitations: true,
       canUseInvitationLinks: true,
+      canRecordAnswers: true,
     });
   });
 
@@ -55,6 +56,10 @@ describe('role and status rules (UX.md §5.1, §5.2; D-37, D-47)', () => {
     expect(permissionsOf({ myRole: 'EDITOR', status: 'COMPLETED' })).toMatchObject({ canManageInvitations: true, canUseInvitationLinks: false });
     expect(permissionsOf({ myRole: 'OWNER', status: 'ARCHIVED' })).toMatchObject({ canManageInvitations: false, canUseInvitationLinks: false });
     expect(permissionsOf({ myRole: 'VIEWER', status: 'PLANNING' })).toMatchObject({ canManageInvitations: false, canUseInvitationLinks: false });
+    // D-125: recording an answer is EDITOR+ on a planning wedding only.
+    expect(permissionsOf({ myRole: 'EDITOR', status: 'PLANNING' })).toMatchObject({ canRecordAnswers: true });
+    expect(permissionsOf({ myRole: 'VIEWER', status: 'PLANNING' })).toMatchObject({ canRecordAnswers: false });
+    expect(permissionsOf({ myRole: 'OWNER', status: 'COMPLETED' })).toMatchObject({ canRecordAnswers: false });
   });
 
   it('allows cancelling only while PLANNING', () => {

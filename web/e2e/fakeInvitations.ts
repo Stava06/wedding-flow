@@ -15,6 +15,7 @@ import type {
 } from '../src/api/generated/model';
 import type { FakeGuests } from './fakeGuests';
 import { invalidBody, newId, problem, type Reply, type Shape } from './fakeBff';
+import { FakeRecordAnswers } from './fakeRecordAnswer';
 import { rsvpPageFixture, type FakeRsvp } from './fakeRsvp';
 
 const SEND: Shape<SendInvitationsRequest> = { invitationIds: 'optional', guestIds: 'optional' };
@@ -67,11 +68,15 @@ export class FakeInvitations {
   readonly sendKeys = new Map<string, Reply>();
   /** The token generation of every link revealed, in order (the URL itself is built per reveal). */
   readonly reveals: string[] = [];
+  /** D-125: the couple's recorded answers and the history. */
+  readonly recorded: FakeRecordAnswers;
 
   constructor(
     private readonly guests: FakeGuests,
     private readonly rsvp?: FakeRsvp,
-  ) {}
+  ) {
+    this.recorded = new FakeRecordAnswers(guests);
+  }
 
   /** Every household's invitation, created on first sight (households are created with one, INV-1). */
   private all(): StoredInvitation[] {
@@ -266,6 +271,11 @@ export class FakeInvitations {
       // Off: the links are deleted (answers stay); on again → new links.
       if (!stored.personalLinks) stored.personal.clear();
       return { status: 200, body: this.view(stored) };
+    }
+    const recorded = /^invitations\/([^/]+)\/(rsvp|submissions)$/.exec(rest);
+    if (recorded !== null) {
+      const stored = this.all().find((invitation) => invitation.id === recorded[1]);
+      return stored === undefined ? problem(404, 'NOT_FOUND') : this.recorded.handle(context, stored.id, stored.householdId, recorded[2] ?? '');
     }
     const match = /^invitations\/([^/]+)(?:\/(link|revoke|regenerate))?$/.exec(rest);
     if (match === null) return undefined;
