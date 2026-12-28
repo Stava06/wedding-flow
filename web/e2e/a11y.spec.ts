@@ -43,7 +43,7 @@ const SCREENS: Screen[] = [
         attendingWithoutMeal: 1,
         invitations: { NOT_SENT: 0, SENDING: 0, SENT: 0, OPENED: 0, RESPONDED: 1, FAILED: 1, REVOKED: 0 },
         // No tables yet, so the getting-started checklist still shows (4 of 5 done).
-        seating: { attendingSeated: 0, attendingUnseated: 2, needsAttention: 1, seatsTaken: 0, totalCapacity: 0 },
+        seating: { attendingSeated: 0, attendingUnseated: 2, needsAttention: 1, seatsTaken: 0, totalCapacity: 0, waitingForSeat: 0 },
       });
     },
     ready: async (page) => {

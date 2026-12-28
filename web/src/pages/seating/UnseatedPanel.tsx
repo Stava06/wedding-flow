@@ -11,9 +11,17 @@ import { ClockIcon, MoreIcon } from '../../shell/icons';
 import { GuestChip, menuHeader, menuItem, nameClass, popover, useTableChoice } from './GuestChip';
 import { GroupDot, useRelationColours } from './relationColours';
 import { usePollingPause, useSeating } from './seatingContext';
+import { useTableLabels } from './tableLabels';
 import { useGuestDrop } from './useGuestDrop';
 
 const SEARCH_MAX = 100;
+
+/** A household card's guests: attending and unseated (`members`), and still without an answer (`waiting`, D-100). */
+interface HouseholdEntry {
+  name: string;
+  members: SeatingGuest[];
+  waiting: SeatingGuest[];
+}
 
 /** A compact square menu button for a household card's header (the table cards use the same "⋯"). */
 const moreButton =
@@ -171,8 +179,10 @@ function SelectBox({ name, checked, onChange }: { name: string; checked: boolean
  */
 export function UnseatedPanel() {
   const { t, locale } = useI18n();
-  const { plan, canEdit, guestName, place, openGroup } = useSeating();
+  const { plan, tables, canEdit, guestName, place, openGroup } = useSeating();
+  const labels = useTableLabels();
   const headingId = useId();
+  const lateId = useId();
   const [query, setQuery] = useState('');
   const [tagId, setTagId] = useState('');
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -198,7 +208,7 @@ export function UnseatedPanel() {
       (tagId === '' || guest.tags.some((tag) => tag.id === tagId)) &&
       (needle === '' || normalizeSearch(`${guestName(guest)} ${guest.householdName}`, locale).includes(needle)),
   );
-  const households = new Map<string, { name: string; members: SeatingGuest[]; waiting: SeatingGuest[] }>();
+  const households = new Map<string, HouseholdEntry>();
   for (const guest of shown) {
     const entry = households.get(guest.householdId) ?? { name: guest.householdName, members: [], waiting: [] };
     (guest.rsvpStatus === 'ATTENDING' ? entry.members : entry.waiting).push(guest);
@@ -207,10 +217,116 @@ export function UnseatedPanel() {
   const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
   const groups = [...households].sort((a, b) => collator.compare(a[1].name, b[1].name));
   const filtered = needle !== '' || tagId !== '';
+  // D-124: a household whose family is seated (a non-infant member has a seat) and that still has
+  // attending guests without one: mostly guests who said yes after the family was seated, when the
+  // family's table was full (the server seats them when it has room). Listed first, under "Waiting
+  // for a seat", with the table their family is at (most members, then the lower number), as the
+  // server's LateSeating picks it.
+  const familyTable = new Map<string, string>();
+  const familyCounts = new Map<string, Map<string, number>>();
+  for (const guest of plan.guests) {
+    if (guest.tableId == null || guest.ageGroup === 'INFANT') continue;
+    const byTable = familyCounts.get(guest.householdId) ?? new Map<string, number>();
+    byTable.set(guest.tableId, (byTable.get(guest.tableId) ?? 0) + 1);
+    familyCounts.set(guest.householdId, byTable);
+  }
+  const numberOf = new Map(tables.map((table) => [table.id, table.number]));
+  for (const [householdId, byTable] of familyCounts) {
+    const [best] = [...byTable].sort((a, b) => b[1] - a[1] || (numberOf.get(a[0]) ?? Infinity) - (numberOf.get(b[0]) ?? Infinity));
+    if (best !== undefined) familyTable.set(householdId, best[0]);
+  }
+  const isLate = (householdId: string, members: SeatingGuest[]) => members.length > 0 && familyTable.has(householdId);
+  const lateCount = unseated.filter((guest) => familyTable.has(guest.householdId)).length;
+  const lateGroups = groups.filter(([householdId, { members }]) => isLate(householdId, members));
+  const otherGroups = groups.filter(([householdId, { members }]) => !isLate(householdId, members));
+  const familyTableLabel = (householdId: string) => {
+    const table = tables.find((candidate) => candidate.id === familyTable.get(householdId));
+    return table === undefined ? undefined : labels.label(table);
+  };
   // Selected households that still have unseated guests (others were seated meanwhile).
   const unseatedHouseholds = new Map(unseated.map((guest) => [guest.householdId, guest.householdName]));
   const selected = [...picked].filter((id) => unseatedHouseholds.has(id)).map((id) => ({ id, name: unseatedHouseholds.get(id) ?? '' }));
   const tagName = tags.find(([id]) => id === tagId)?.[1];
+
+  const renderCard = ([householdId, { name, members, waiting }]: [string, HouseholdEntry]) => {
+    // D-112: a solo guest (their group is named after them) shows as just the person: one
+    // row, no group heading repeating the name, and no "Seat together".
+    const only = members.length + waiting.length === 1 ? (members[0] ?? waiting[0]) : undefined;
+    const solo = only !== undefined && soloName(only) === name;
+    const actionable = canEdit && members.length > 0;
+    const checked = picked.has(householdId);
+    const familyAt = isLate(householdId, members) ? familyTableLabel(householdId) : undefined;
+    const card = `rounded-md border bg-canvas shadow-1 ${checked ? 'border-accent' : 'border-line-subtle'}`;
+    if (solo) {
+      return (
+        <li key={householdId} className={`flex items-center p-1 ${card}`}>
+          {actionable && (
+            <SelectBox
+              name={name}
+              checked={checked}
+              onChange={(next) => {
+                toggle(householdId, next);
+              }}
+            />
+          )}
+          <div className="min-w-0 flex-1">{members.length > 0 ? <GuestChip guest={only} grip={false} /> : <WaitingGuest guest={only} solo />}</div>
+          {actionable && <HouseholdActions householdId={householdId} householdName={name} members={members} waiting={0} seatTogether={false} />}
+        </li>
+      );
+    }
+    return (
+      <li key={householdId} className={`flex flex-col ${card}`}>
+        <div className="flex items-center gap-1 p-1">
+          {actionable && (
+            <SelectBox
+              name={name}
+              checked={checked}
+              onChange={(next) => {
+                toggle(householdId, next);
+              }}
+            />
+          )}
+          {/* The name gets the width; the count sits under it, muted. */}
+          <div className={`flex min-w-0 flex-1 flex-col py-1 ${actionable ? '' : 'ps-2'}`}>
+            <h3 className="text-sm font-semibold break-words">
+              <bdi>{name}</bdi>
+            </h3>
+            <span className="text-xs text-fg-muted">
+              {waiting.length > 0
+                ? t('seating.unseated.memberCountWaiting', { count: members.length, waiting: waiting.length })
+                : t('seating.unseated.memberCount', { count: members.length })}
+            </span>
+            {familyAt !== undefined && (
+              <span className="text-xs text-fg-muted" data-family-table>
+                {t('seating.unseated.familyAt', { table: familyAt })}
+              </span>
+            )}
+          </div>
+          {actionable && (
+            <HouseholdActions
+              householdId={householdId}
+              householdName={name}
+              members={members}
+              waiting={waiting.length}
+              seatTogether={members.length + waiting.length > 1}
+            />
+          )}
+        </div>
+        <ul className="flex flex-col border-t border-line-subtle p-1" aria-label={t('seating.unseated.householdLabel', { household: name })}>
+          {members.map((guest) => (
+            <li key={guest.guestId} className="flex min-w-0">
+              <GuestChip guest={guest} />
+            </li>
+          ))}
+          {waiting.map((guest) => (
+            <li key={guest.guestId} className="flex min-w-0">
+              <WaitingGuest guest={guest} />
+            </li>
+          ))}
+        </ul>
+      </li>
+    );
+  };
 
   const toggle = (householdId: string, checked: boolean) => {
     setPicked((current) => {
@@ -279,85 +395,27 @@ export function UnseatedPanel() {
         </div>
       )}
       {unseated.length === 0 && !filtered && <p className="text-fg-muted">{t('seating.unseated.none')}</p>}
-      {groups.length === 0 ? (
-        filtered && <p className="text-fg-muted">{t('seating.unseated.noMatch')}</p>
-      ) : (
-        <ul className="flex flex-col gap-2" aria-label={t('seating.unseated.listLabel')}>
-          {groups.map(([householdId, { name, members, waiting }]) => {
-            // D-112: a solo guest (their group is named after them) shows as just the person: one
-            // row, no group heading repeating the name, and no "Seat together".
-            const only = members.length + waiting.length === 1 ? (members[0] ?? waiting[0]) : undefined;
-            const solo = only !== undefined && soloName(only) === name;
-            const actionable = canEdit && members.length > 0;
-            const checked = picked.has(householdId);
-            const card = `rounded-md border bg-canvas shadow-1 ${checked ? 'border-accent' : 'border-line-subtle'}`;
-            if (solo) {
-              return (
-                <li key={householdId} className={`flex items-center p-1 ${card}`}>
-                  {actionable && (
-                    <SelectBox
-                      name={name}
-                      checked={checked}
-                      onChange={(next) => {
-                        toggle(householdId, next);
-                      }}
-                    />
-                  )}
-                  <div className="min-w-0 flex-1">{members.length > 0 ? <GuestChip guest={only} grip={false} /> : <WaitingGuest guest={only} solo />}</div>
-                  {actionable && <HouseholdActions householdId={householdId} householdName={name} members={members} waiting={0} seatTogether={false} />}
-                </li>
-              );
-            }
-            return (
-              <li key={householdId} className={`flex flex-col ${card}`}>
-                <div className="flex items-center gap-1 p-1">
-                  {actionable && (
-                    <SelectBox
-                      name={name}
-                      checked={checked}
-                      onChange={(next) => {
-                        toggle(householdId, next);
-                      }}
-                    />
-                  )}
-                  {/* The name gets the width; the count sits under it, muted. */}
-                  <div className={`flex min-w-0 flex-1 flex-col py-1 ${actionable ? '' : 'ps-2'}`}>
-                    <h3 className="text-sm font-semibold break-words">
-                      <bdi>{name}</bdi>
-                    </h3>
-                    <span className="text-xs text-fg-muted">
-                      {waiting.length > 0
-                        ? t('seating.unseated.memberCountWaiting', { count: members.length, waiting: waiting.length })
-                        : t('seating.unseated.memberCount', { count: members.length })}
-                    </span>
-                  </div>
-                  {actionable && (
-                    <HouseholdActions
-                      householdId={householdId}
-                      householdName={name}
-                      members={members}
-                      waiting={waiting.length}
-                      seatTogether={members.length + waiting.length > 1}
-                    />
-                  )}
-                </div>
-                <ul className="flex flex-col border-t border-line-subtle p-1" aria-label={t('seating.unseated.householdLabel', { household: name })}>
-                  {members.map((guest) => (
-                    <li key={guest.guestId} className="flex min-w-0">
-                      <GuestChip guest={guest} />
-                    </li>
-                  ))}
-                  {waiting.map((guest) => (
-                    <li key={guest.guestId} className="flex min-w-0">
-                      <WaitingGuest guest={guest} />
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            );
-          })}
-        </ul>
+      {lateGroups.length > 0 && (
+        <section aria-labelledby={lateId} className="flex flex-col gap-2 rounded-md border border-line-subtle bg-sunken p-2" data-late-attendees>
+          <div className="flex flex-col gap-1 px-1">
+            <h3 id={lateId} className="flex items-center gap-2 text-sm font-semibold">
+              <ClockIcon />
+              {t('seating.unseated.lateHeading', { count: lateCount })}
+            </h3>
+            <p className="text-xs text-fg-muted">{t('seating.unseated.lateHint')}</p>
+          </div>
+          <ul className="flex flex-col gap-2" aria-labelledby={lateId}>
+            {lateGroups.map(renderCard)}
+          </ul>
+        </section>
       )}
+      {groups.length === 0
+        ? filtered && <p className="text-fg-muted">{t('seating.unseated.noMatch')}</p>
+        : otherGroups.length > 0 && (
+            <ul className="flex flex-col gap-2" aria-label={t('seating.unseated.listLabel')}>
+              {otherGroups.map(renderCard)}
+            </ul>
+          )}
       <p className="text-sm text-fg-muted">{t('seating.unseated.footer')}</p>
       {/* The selection's actions stick to the bottom of the view while the list scrolls, and only
           exist while something is selected. */}

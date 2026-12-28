@@ -318,6 +318,40 @@ api.routes.set(`POST ${BASE}/seating/households/ha/seat`, ({ init }) => {
     expect(seated.sort()).toEqual(['a1', 'a2']);
   });
 
+  it('lists guests whose family is seated first, under "Waiting for a seat", with the family\'s table (D-124)', async () => {
+    current = twoTables([
+      guest('a1', 'Ruth', 'Cohen', 'ha', 'The Cohen family', { tableId: T4, tableNumber: 4 }),
+      guest('a2', 'Avi', 'Cohen', 'ha', 'The Cohen family'),
+      guest('b1', 'Tamar', 'Levi', 'hb', 'The Levi family'),
+      // Only an infant of the Mizrahis is seated: no family to join, so not waiting (D-111).
+      guest('c1', 'Baby', 'Mizrahi', 'hc', 'The Mizrahi family', { ageGroup: 'INFANT', needsSeat: false, tableId: T2, tableNumber: 2 }),
+      guest('c2', 'Gil', 'Mizrahi', 'hc', 'The Mizrahi family'),
+    ]);
+    renderApp(PAGE);
+    const panel = await screen.findByRole('region', { name: /^Unseated/ });
+    expect(within(panel).getByRole('heading', { name: 'Unseated (3)' })).toBeInTheDocument();
+    const late = within(panel).getByRole('region', { name: 'Waiting for a seat (1)' });
+    expect(late).toHaveTextContent('Their family already has seats');
+    const cohens = within(late).getByRole('list', { name: isolated('Unseated in The Cohen family') });
+    expect(within(cohens).getByRole('button', { name: isolated('Avi Cohen') })).toBeInTheDocument();
+    expect(late).toHaveTextContent(isolated('Family at Table 4'));
+    // The others stay in the main list, after the waiting group.
+    const rest = within(panel).getByRole('list', { name: 'Unseated guests by invitation' });
+    expect(within(rest).getByRole('list', { name: isolated('Unseated in The Levi family') })).toBeInTheDocument();
+    expect(within(rest).getByRole('list', { name: isolated('Unseated in The Mizrahi family') })).toBeInTheDocument();
+    expect(within(rest).queryByRole('list', { name: isolated('Unseated in The Cohen family') })).toBeNull();
+    expect(late.compareDocumentPosition(rest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(panel).queryByText(isolated('Family at Table 2'))).toBeNull();
+  });
+
+  it('shows no "Waiting for a seat" group when nobody\'s family is seated (D-124)', async () => {
+    current = twoTables([guest('a1', 'Ruth', 'Cohen', 'ha', 'The Cohen family'), guest('a2', 'Avi', 'Cohen', 'ha', 'The Cohen family')]);
+    renderApp(PAGE);
+    const panel = await screen.findByRole('region', { name: /^Unseated/ });
+    expect(within(panel).getByRole('heading', { name: 'Unseated (2)' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('region', { name: /Waiting for a seat/ })).toBeNull();
+  });
+
   it('lists a solo guest as just the person, without a group heading or "Seat together" (D-112)', async () => {
     const user = userEvent.setup();
     current = twoTables([guest('s1', 'Dana', 'Levi', 'hs', 'Dana Levi'), guest('a1', 'Ruth', 'Cohen', 'ha', 'The Cohen family'), guest('a2', 'Avi', 'Cohen', 'ha', 'The Cohen family')]);
