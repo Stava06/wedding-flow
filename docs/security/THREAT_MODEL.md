@@ -228,6 +228,8 @@ Columns: a session user who is `OWNER`/`EDITOR`/`VIEWER` of the wedding in the p
 | `listInvitations`, `searchInvitations`, `getInvitation`, `listRsvpSubmissions` | ✓ | ✓ | ✓ᵈ | 404 | 401 | 401 |
 | `sendInvitations`, `revealInvitationLink`, `regenerateInvitationLink`, `revokeInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | D-106 personal links: `setPersonalLinks`, `revealPersonalInvitationLink`, `regeneratePersonalInvitationLink`, `revokePersonalInvitationLink` | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
+| D-125 the couple records an answer: `getRecordedRsvp` | ✓ | ✓ | 403 | 404 | 401 | 401 |
+| D-125: `recordRsvp` (`PLANNING` only; 409 `wedding-not-planning` on `COMPLETED`) | ✓ʷ | ✓ʷ | 403 | 404 | 401 | 401 |
 | **Public RSVP** (session ignored) | | | | | | |
 | `getPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 404ᵍ when the wedding isn't `PLANNING` | 404ᵍ |
 | `submitPublicRsvp` | 404ᵍ | 404ᵍ | 404ᵍ | 404ᵍ | ✓ own household (a personal link: only its person and their own plus-ones, D-106); 409 `rsvp-closed` after the deadline; 404ᵍ when not `PLANNING` | 404ᵍ |
@@ -279,6 +281,7 @@ HLD §13 "Phase 4" item; applied in the committed realm export (synthetic users 
 | AT-15 | Every `✓ʷ` operation on an `ARCHIVED` and a `CANCELLED` wedding → 409 `wedding-archived`; `deleteWedding`, `eraseGuest`, `exportGuests`, `updateMemberRole` and `removeMember` (incl. the last `OWNER` leaving) succeed; account deletion of the last `OWNER` of such a wedding in another workspace succeeds | TM-E2, D-37, D-47 |
 | AT-16 | Login and logout ignore any redirect parameters; post-login lands on `/app` | TM-E7 |
 | AT-17 | Realm checks against Keycloak in Testcontainers: Google first-login with an existing email doesn't link without re-authentication; 10 bad passwords → temporary lockout; weak password rejected | TM-S2, TM-S3 |
+| AT-18a | D-125, recorded answers: a `VIEWER` gets 403 on `getRecordedRsvp` (it carries dietary notes) and `recordRsvp`; a member of another wedding gets 404 through either wedding's path and nothing is written; the recorder in the history is the session's user, never a body field (`RecordRsvpIT`) | TM-E1, TM-I1, TM-I15 |
 | AT-18 | Dietary notes by role (D-57): a household with one note and one attending member without; as `VIEWER`, `getHousehold` returns `dietaryNotes: null` and `dietaryNotesRedacted: true` for both members (identical shape), and `listRsvpSubmissions` contains no `dietaryNotes` change; **notes-only resubmission:** the household saves again changing only a note, then saves once more with no change; as `VIEWER` both new submissions show `changes: []` (identical); as `EDITOR` the first shows the `dietaryNotes` change and the second `[]`; as `EDITOR` and `OWNER` the note and the change are present and `dietaryNotesRedacted` is `false`; no response of `listGuests`/`searchGuests` contains a note for any role | TM-I15 |
 
 ## 8. Data privacy (GDPR baseline, D-03)

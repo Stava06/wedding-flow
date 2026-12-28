@@ -452,6 +452,7 @@ FOREIGN KEY (wedding_id, meal_option_id)
 | `rsvp_version_after` | bigint | no | | |
 | `changes` | jsonb | yes | | `[{guestId, field, from, to}]`, incl. plus-ones added/removed. Contains dietary text (PII; `field = 'dietaryNotes'`, filtered out for `VIEWER`s by the API, D-57) and plus-one names → scrubbed on erasure and anonymization |
 | `scrubbed_at` | timestamptz | yes | | |
+| `recorded_by_user_id` | uuid | yes | | *(V24, D-125)* the wedding member who recorded the answer in the portal; `NULL` = a guest's link. No FK (history outlives the member; `identity` is another module, D-20). `ck_rsvp_submission_recorded_not_personal`: never set together with `personal_guest_id` |
 
 - "Who answered" (RSVP-9) is the household link; guests have no identity (A-08), so no IP or device data is stored (PRV-1 minimization).
 - Index `(wedding_id, invitation_id, submitted_at DESC)` for the per-household history (RSVP-9). The should-have DSH-5 (last 20 across the wedding) would add `(wedding_id, submitted_at DESC)` in its own slice; it isn't created for the MVP.
