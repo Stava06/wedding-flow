@@ -270,8 +270,13 @@ public class RsvpService {
                 RsvpConfirmationEmailContent.coalesceKey(contentRef))))
                 .map(result -> result == EnqueueResult.ENQUEUED || result == EnqueueResult.COALESCED)
                 .orElse(false);
+        // D-124: who said yes now, after no answer or a decline, so seating can seat them with family.
+        Set<GuestId> newlyAttending = answers.entrySet().stream()
+                .filter(e -> e.getValue().attending())
+                .filter(e -> before.get(e.getKey()) == null || !before.get(e.getKey()).attending())
+                .map(e -> GuestId.of(e.getKey())).collect(Collectors.toSet());
         events.publishEvent(new RsvpSubmitted(wedding, InvitationId.of(row.id()), householdId, submission,
-                answers.keySet().stream().map(GuestId::of).collect(Collectors.toSet()), now));
+                answers.keySet().stream().map(GuestId::of).collect(Collectors.toSet()), now, newlyAttending));
 
         RsvpHousehold saved = guests.household(wedding, householdId).orElseThrow(RsvpService::invalid);
         return build(wedding, details, saved, self(principal, saved), version).withConfirmation(confirmation);

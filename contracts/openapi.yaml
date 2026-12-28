@@ -10730,12 +10730,19 @@ components:
           type: integer
           format: int32
           minimum: 0
+        waitingForSeat:
+          type: integer
+          format: int32
+          description: "Attending unseated guests whose family is seated: waiting\
+            \ for a seat (D-124)"
+          minimum: 0
       required:
       - attendingSeated
       - attendingUnseated
       - needsAttention
       - seatsTaken
       - totalCapacity
+      - waitingForSeat
     DeleteEmptyTablesRequest:
       type: object
       properties:

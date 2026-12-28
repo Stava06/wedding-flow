@@ -11,6 +11,8 @@ import com.weddingflow.shared.TenantContext;
  * The D-15 consumer (LLD §4.1, CONCURRENCY §6; SEAT-7, US-07): after an RSVP commits, each listed
  * guest's seat is flagged when the answer is a decline and unflagged otherwise, from current state
  * under the household's L2 {@code FOR SHARE}, so duplicate and out-of-order deliveries converge.
+ * D-124: a guest whose answer became attending after their family was seated is seated at the
+ * family's table when it has room, else waits unseated ("Waiting for a seat").
  * Durable: a failure leaves the publication incomplete and the registry resubmits it.
  */
 @Component
@@ -27,6 +29,7 @@ class SeatingRsvpListener {
     @ApplicationModuleListener
     void on(RsvpSubmitted event) {
         tenant.callAs(event.weddingId(),
-                () -> reconciler.reconcile(event.weddingId(), event.householdId(), event.guestIds()));
+                () -> reconciler.reconcile(event.weddingId(), event.householdId(), event.guestIds(),
+                        event.newlyAttending()));
     }
 }
