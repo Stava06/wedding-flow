@@ -123,12 +123,33 @@ final class InvitationDtos {
             List<SubmissionChange> changes,
             @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"}, format = "uuid",
                     description = "D-106: the person whose personal link answered; null = the household link")
-            UUID personalGuestId) {
+            UUID personalGuestId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"object", "null"},
+                    description = "D-125: the wedding member who recorded this answer in the portal; null = the "
+                            + "guest answered through a link")
+            RecordedByResponse recordedBy) {
 
         static SubmissionResponse of(InvitationService.SubmissionView v) {
             return new SubmissionResponse(v.id(), v.submittedAt(), v.tokenGeneration(),
                     v.changes().map(cs -> cs.stream().map(c -> new SubmissionChange(c.guestId(), c.field(), c.from(),
-                            c.to())).toList()).orElse(null), v.personalGuestId().orElse(null));
+                            c.to())).toList()).orElse(null), v.personalGuestId().orElse(null),
+                    v.recordedBy().map(r -> new RecordedByResponse(r.userId(), r.displayName().orElse(null),
+                            r.formerMember())).orElse(null));
+        }
+    }
+
+    @Schema(name = "RsvpRecordedBy")
+    record RecordedByResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID userId,
+            @Schema(requiredMode = RequiredMode.REQUIRED, types = {"string", "null"},
+                    description = "The member's name; null when they are no longer a member or their account has "
+                            + "no name") String displayName,
+            @Schema(requiredMode = RequiredMode.REQUIRED,
+                    description = "They are no longer a member of the wedding") boolean formerMember) {
+
+        @Override
+        public String toString() {
+            return "RecordedByResponse[userId=" + userId + ", formerMember=" + formerMember + "]";
         }
     }
 

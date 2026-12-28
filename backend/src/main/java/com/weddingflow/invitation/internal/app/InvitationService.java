@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -59,10 +60,12 @@ import com.weddingflow.shared.HouseholdId;
 import com.weddingflow.shared.Ids;
 import com.weddingflow.shared.Page;
 import com.weddingflow.shared.ProblemType;
+import com.weddingflow.shared.UserId;
 import com.weddingflow.shared.WeddingContext;
 import com.weddingflow.shared.WeddingId;
 import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.shared.WeddingStatus;
+import com.weddingflow.wedding.MemberNames;
 import com.weddingflow.wedding.PublicWeddingDetails;
 import com.weddingflow.wedding.WeddingAccess;
 import com.weddingflow.wedding.WeddingQueries;
@@ -98,13 +101,15 @@ public class InvitationService {
     private final PersonalInvitationSql personal;
     private final PersonalLinkReads personalReads;
     private final PersonalInvitationService personalLinks;
+    private final MemberNames memberNames;
 
     InvitationService(WeddingAccess access, WeddingQueries weddings, GuestQueries guests, InvitationSql sql,
                       RsvpSql rsvp, JsonMapper json, OutboundEmails emails, IdempotentExecutor idempotency,
                       TokenCodec tokens, AuditLog audit, Clock clock,
                       @Value("${weddingflow.app.base-url}") String appBaseUrl, RateLimiter limits,
                       PersonalInvitationSql personal, PersonalLinkReads personalReads,
-                      PersonalInvitationService personalLinks) {
+                      PersonalInvitationService personalLinks, MemberNames memberNames) {
+        this.memberNames = memberNames;
         this.limits = limits;
         this.personal = personal;
         this.personalReads = personalReads;
@@ -158,10 +163,26 @@ public class InvitationService {
         return view(wedding, sql.find(wedding.value(), id).orElseThrow(InvitationService::notFound));
     }
 
-    /** One RSVP history entry (RSVP-9); {@code changes} is empty once scrubbed (PRV-3). */
-    /** {@code personalGuestId}: D-106, whose personal link answered; empty = the household link. */
+    /**
+     * One RSVP history entry (RSVP-9); {@code changes} is empty once scrubbed (PRV-3).
+     * {@code personalGuestId}: D-106, whose personal link answered; empty = the household link.
+     * {@code recordedBy}: D-125, the member who recorded it in the portal; empty = the guest answered.
+     */
     public record SubmissionView(UUID id, Instant submittedAt, int tokenGeneration, Optional<List<Change>> changes,
-                                 Optional<UUID> personalGuestId) {
+                                 Optional<UUID> personalGuestId, Optional<RecordedBy> recordedBy) {
+    }
+
+    /**
+     * D-125: who recorded an answer. {@code displayName} only while they are a member of the wedding
+     * (empty also when their account has no name); {@code formerMember} once they no longer are.
+     */
+    public record RecordedBy(UUID userId, Optional<String> displayName, boolean formerMember) {
+
+        /** Never the name (HLD §9.1). */
+        @Override
+        public String toString() {
+            return "RecordedBy[userId=" + userId + ", formerMember=" + formerMember + "]";
+        }
     }
 
     public record Change(UUID guestId, String field, String from, String to) {
@@ -176,10 +197,17 @@ public class InvitationService {
         WeddingContext ctx = access.require(wedding, WeddingRole.VIEWER, AccessIntent.READ);
         sql.find(wedding.value(), id).orElseThrow(InvitationService::notFound);
         boolean notes = ctx.role() != WeddingRole.VIEWER;
-        List<SubmissionView> items = rsvp.submissions(wedding.value(), id, notes, size, (long) page * size).stream()
+        List<RsvpSql.SubmissionRow> rows = rsvp.submissions(wedding.value(), id, notes, size, (long) page * size);
+        Map<UserId, Optional<String>> members = memberNames.currentMembers(wedding, rows.stream()
+                .map(RsvpSql.SubmissionRow::recordedByUserId).filter(Objects::nonNull).map(UserId::of)
+                .collect(Collectors.toSet()));
+        List<SubmissionView> items = rows.stream()
                 .map(r -> new SubmissionView(r.id(), r.submittedAt(), r.tokenGeneration(),
                         Optional.ofNullable(r.changesJson()).map(this::changes),
-                        Optional.ofNullable(r.personalGuestId())))
+                        Optional.ofNullable(r.personalGuestId()),
+                        Optional.ofNullable(r.recordedByUserId()).map(UserId::of).map(user -> new RecordedBy(
+                                user.value(), members.getOrDefault(user, Optional.empty()),
+                                !members.containsKey(user)))))
                 .toList();
         return new Page<>(items, page, size, rsvp.countSubmissions(wedding.value(), id));
     }

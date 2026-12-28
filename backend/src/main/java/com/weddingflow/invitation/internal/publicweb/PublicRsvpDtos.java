@@ -18,15 +18,16 @@ import com.weddingflow.wedding.PublicWeddingDetails;
 
 /**
  * Bodies of API.md §B7. The page carries no contact details, no couple notes and no ids other than
- * the household's guest ids and the meal option ids (RSVP-2, TM-I3).
+ * the household's guest ids and the meal option ids (RSVP-2, TM-I3). D-125: the couple's
+ * {@code recordRsvp} (§B6) takes and returns the same two bodies.
  */
-final class PublicRsvpDtos {
+public final class PublicRsvpDtos {
 
     private PublicRsvpDtos() {
     }
 
     @Schema(name = "RsvpPage")
-    record RsvpPageResponse(
+    public record RsvpPageResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) PublicWedding wedding,
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "Deadline passed: read-only form (RSVP-5)")
             boolean closed,
@@ -49,7 +50,7 @@ final class PublicRsvpDtos {
                             + "person's own name, plusOneAllowance and rsvpVersion are the person's")
             RsvpPage.Scope scope) {
 
-        static RsvpPageResponse of(RsvpPage page) {
+        public static RsvpPageResponse of(RsvpPage page) {
             PublicWeddingDetails w = page.wedding();
             return new RsvpPageResponse(
                     new PublicWedding(w.displayName(), w.partner1(), w.partner2().orElse(null), w.eventDate(),
@@ -113,7 +114,7 @@ final class PublicRsvpDtos {
     }
 
     @Schema(name = "RsvpSubmission")
-    record RsvpSubmissionRequest(
+    public record RsvpSubmissionRequest(
             @Schema(requiredMode = RequiredMode.REQUIRED, description = "The page's rsvpVersion (RSVP-6)")
             Long rsvpVersion,
             @Schema(requiredMode = RequiredMode.REQUIRED,
@@ -122,7 +123,7 @@ final class PublicRsvpDtos {
             @Schema(description = "The full desired set of plus-ones: existing ones left out are removed (RSVP-4)")
             List<PlusOneRequest> plusOnes) {
 
-        RsvpSubmission toSubmission() {
+        public RsvpSubmission toSubmission() {
             return new RsvpSubmission(rsvpVersion,
                     answers == null ? null : answers.stream().map(a -> a == null ? null
                             : new RsvpSubmission.AnswerInput(a.guestId(), a.attending(), a.mealOptionId(),

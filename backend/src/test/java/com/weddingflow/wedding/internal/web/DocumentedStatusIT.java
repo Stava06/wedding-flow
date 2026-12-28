@@ -202,6 +202,11 @@ class DocumentedStatusIT extends AbstractPostgresIT {
                 .put("/api/v1/public/rsvp").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("rsvpVersion", 0, "answers", List.of()))), guestToken));
         actual.put("listRsvpSubmissions", api.get(owner, invitations + "/" + invitation + "/submissions"));
+        // D-125: the couple records the household's answer.
+        Response recordForm = api.get(owner, invitations + "/" + invitation + "/rsvp");
+        actual.put("getRecordedRsvp", recordForm);
+        actual.put("recordRsvp", api.putJson(owner, invitations + "/" + invitation + "/rsvp",
+                Map.of("rsvpVersion", recordForm.body().get("rsvpVersion").asLong(), "answers", List.of())));
         actual.put("regenerateInvitationLink",
                 api.postJson(owner, invitations + "/" + invitation + "/regenerate", Map.of()));
         actual.put("revokeInvitationLink", api.postJson(owner, invitations + "/" + invitation + "/revoke", Map.of()));

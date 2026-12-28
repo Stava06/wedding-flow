@@ -130,8 +130,10 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
                 }
                 case "23503" -> {
                     // CONCURRENCY §0.3: on the public RSVP a deferred FK failing at commit (the D-32
-                    // household FK, a meal option) means the household changed under the form.
-                    if (path.startsWith("/api/v1/public/")) {
+                    // household FK, a meal option) means the household changed under the form; the
+                    // same on the couple's recordRsvp (D-125, PUT …/invitations/{id}/rsvp).
+                    if (path.startsWith("/api/v1/public/") || (path.startsWith("/api/v1/weddings/")
+                            && path.endsWith("/rsvp"))) {
                         return respond(problems.of(ProblemType.STALE_RSVP,
                                 "The answers changed since the form was loaded. Please reload.", path), HttpHeaders.EMPTY);
                     }

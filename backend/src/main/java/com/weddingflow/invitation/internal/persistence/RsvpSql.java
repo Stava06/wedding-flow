@@ -136,14 +136,17 @@ public class RsvpSql {
      * household link); {@code tokenGeneration} is then that link's.
      */
     public void insertSubmission(UUID id, UUID wedding, UUID invitation, Instant now, int tokenGeneration,
-                                 long rsvpVersionAfter, String changesJson, UUID personalGuestId) {
+                                 long rsvpVersionAfter, String changesJson, UUID personalGuestId,
+                                 UUID recordedByUserId) {
         jdbc.sql("""
                 INSERT INTO invitation.rsvp_submission
                        (id, wedding_id, invitation_id, submitted_at, token_generation, rsvp_version_after, changes,
-                        personal_guest_id)
-                VALUES (:id, :wedding, :invitation, :now, :generation, :version, CAST(:changes AS jsonb), :personal)
+                        personal_guest_id, recorded_by_user_id)
+                VALUES (:id, :wedding, :invitation, :now, :generation, :version, CAST(:changes AS jsonb), :personal,
+                        :recordedBy)
                 """)
                 .param("personal", personalGuestId)
+                .param("recordedBy", recordedByUserId)
                 .param("id", id)
                 .param("wedding", wedding)
                 .param("invitation", invitation)
@@ -154,9 +157,12 @@ public class RsvpSql {
                 .update();
     }
 
-    /** One history entry; {@code changesJson} is {@code null} once scrubbed (API.md §B6). */
+    /**
+     * One history entry; {@code changesJson} is {@code null} once scrubbed (API.md §B6);
+     * {@code recordedByUserId}: D-125, the member who recorded it ({@code null} = the guest answered).
+     */
     public record SubmissionRow(UUID id, Instant submittedAt, int tokenGeneration, String changesJson,
-                                UUID personalGuestId) {
+                                UUID personalGuestId, UUID recordedByUserId) {
     }
 
     /**
@@ -166,12 +172,12 @@ public class RsvpSql {
     public List<SubmissionRow> submissions(UUID wedding, UUID invitation, boolean includeNotes, int limit,
                                            long offset) {
         return jdbc.sql(includeNotes ? """
-                        SELECT id, submitted_at, token_generation, personal_guest_id,
+                        SELECT id, submitted_at, token_generation, personal_guest_id, recorded_by_user_id,
                                CASE WHEN scrubbed_at IS NULL THEN changes::text END AS changes
                           FROM invitation.rsvp_submission WHERE wedding_id = :wedding AND invitation_id = :invitation
                          ORDER BY submitted_at DESC, id DESC LIMIT :limit OFFSET :offset
                         """ : """
-                        SELECT id, submitted_at, token_generation, personal_guest_id,
+                        SELECT id, submitted_at, token_generation, personal_guest_id, recorded_by_user_id,
                                CASE WHEN scrubbed_at IS NULL
                                     THEN jsonb_path_query_array(changes, '$[*] ? (@.field != "dietaryNotes")')::text
                                END AS changes
@@ -184,7 +190,7 @@ public class RsvpSql {
                 .param("offset", offset)
                 .query((rs, n) -> new SubmissionRow(rs.getObject("id", UUID.class), instant(rs, "submitted_at"),
                         rs.getInt("token_generation"), rs.getString("changes"),
-                        rs.getObject("personal_guest_id", UUID.class)))
+                        rs.getObject("personal_guest_id", UUID.class), rs.getObject("recorded_by_user_id", UUID.class)))
                 .list();
     }
 
