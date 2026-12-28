@@ -9,7 +9,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.2.0</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
 
@@ -31,7 +31,7 @@
         <fastcsv.version>4.4.1</fastcsv.version>
         <!-- D-101: the Claude API for the AI seating suggestion (SEAT-18). Official Anthropic Java
              SDK, MIT licence. Pinned exactly; it brings OkHttp and Kotlin's stdlib. -->
-        <anthropic-java.version>3.25.0</anthropic-java.version>
+        <anthropic-java.version>3.27.0</anthropic-java.version>
     </properties>
 
     <dependencyManagement>
