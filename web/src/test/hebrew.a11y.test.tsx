@@ -1,6 +1,6 @@
 // The Hebrew catalog renders (no react-intl errors, which fail every test: src/test/setup.ts), in
 // RTL, with no axe violations (jsdom; colour contrast and layout run in Playwright, e2e/rtl.spec.ts).
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import axe from 'axe-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCALE_STORAGE_KEY } from '../i18n/locale';
@@ -34,6 +34,10 @@ describe('Hebrew (he) smoke render', () => {
     await screen.findByRole('heading', { level: 1, name: heading });
     expect(document.documentElement).toHaveAttribute('lang', 'he');
     expect(document.documentElement).toHaveAttribute('dir', 'rtl');
+    // The page title is set by the lazily loaded route's effect, after the heading can appear.
+    await waitFor(() => {
+      expect(document.title).not.toBe('');
+    });
     const results = await axe.run(document.documentElement, { rules: { 'color-contrast': { enabled: false } } });
     expect(results.violations.map((v) => v.id)).toEqual([]);
   });

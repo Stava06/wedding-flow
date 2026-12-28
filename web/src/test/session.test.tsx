@@ -135,7 +135,7 @@ describe('/app entry (UX.md §6.2, API.md §A14)', () => {
     api.routes.set(ME_PATH, () => json(me({ user: { ...me().user, displayName: 'רות לוי' } })));
     renderApp('/app');
 
-    const banner = screen.getByRole('banner');
+    const banner = await screen.findByRole('banner');
     const name = await within(banner).findByText('רות לוי');
     expect(name.tagName).toBe('BDI');
     expect(name.parentElement).toHaveTextContent('Signed in as רות לוי');
@@ -146,7 +146,7 @@ describe('/app entry (UX.md §6.2, API.md §A14)', () => {
   it('falls back to the email when Keycloak has no display name', async () => {
     api.routes.set(ME_PATH, () => json(me({ user: { ...me().user, displayName: null } })));
     renderApp('/weddings');
-    expect(await within(screen.getByRole('banner')).findByText('dana@example.test')).toBeInTheDocument();
+    expect(await within(await screen.findByRole('banner')).findByText('dana@example.test')).toBeInTheDocument();
   });
 
   it('shows the error panel with the trace id when getMe fails, and Try again refetches', async () => {
@@ -209,7 +209,7 @@ describe('sign-out (API.md §A10, D-62)', () => {
 
   it('posts the __Host-XSRF-TOKEN value, as is, in _csrf to /logout', async () => {
     renderApp('/weddings');
-    await within(screen.getByRole('banner')).findByText('Dana Levi'); // getMe answered: cookie set
+    await within(await screen.findByRole('banner')).findByText('Dana Levi'); // getMe answered: cookie set
 
     const form = await signOut();
 
@@ -220,7 +220,7 @@ describe('sign-out (API.md §A10, D-62)', () => {
 
   it('bootstraps the CSRF cookie through getMe first when it is missing', async () => {
     renderApp('/weddings');
-    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await within(await screen.findByRole('banner')).findByText('Dana Levi');
     api.cookies.delete(CSRF_COOKIE); // e.g. cleared by another tab's logout
 
     const form = await signOut();
@@ -231,7 +231,7 @@ describe('sign-out (API.md §A10, D-62)', () => {
 
   it('shows an error when the CSRF bootstrap fails, instead of doing nothing', async () => {
     renderApp('/weddings');
-    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await within(await screen.findByRole('banner')).findByText('Dana Levi');
     api.cookies.delete(CSRF_COOKIE);
     api.routes.set(ME_PATH, () => problem(500, 'INTERNAL_ERROR'));
     const submitted = vi.fn();
@@ -253,7 +253,7 @@ describe('sign-out (API.md §A10, D-62)', () => {
   it('clears the invite token before posting (API.md §B2 step 4)', async () => {
     sessionStorage.setItem('wf.invite', 'synthetic-invite-token');
     renderApp('/weddings');
-    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await within(await screen.findByRole('banner')).findByText('Dana Levi');
     await signOut();
     expect(sessionStorage.getItem('wf.invite')).toBeNull();
   });
@@ -279,7 +279,7 @@ describe('/signed-out (UX.md §2.2, D-68)', () => {
 
   it('is where other tabs go when one tab signs out (wf.signedOut storage event)', async () => {
     const { router } = renderApp('/weddings');
-    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await within(await screen.findByRole('banner')).findByText('Dana Levi');
 
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'wf.signedOut', newValue: String(Date.now()) }));
@@ -301,7 +301,7 @@ describe('session expired during a write (UX.md §8.3, D-53)', () => {
   it('shows the dialog on a write 401 instead of navigating away', async () => {
     api.routes.set('POST /api/v1/weddings', () => problem(401, 'UNAUTHENTICATED'));
     renderApp('/weddings/new');
-    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await within(await screen.findByRole('banner')).findByText('Dana Levi');
 
     await act(() => apiFetch('/api/v1/weddings', { method: 'POST', body: '{}' }).catch(() => undefined));
 
@@ -319,7 +319,7 @@ describe('session expired during a write (UX.md §8.3, D-53)', () => {
 
   it('offers "Copy my changes" when a form is dirty, even for a read 401, and copies them as text', async () => {
     renderApp('/weddings/new');
-    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await within(await screen.findByRole('banner')).findByText('Dana Levi');
     render(<DirtyForm text={'Partner 1: Dana\nPartner 2: Noa'} />);
     const user = userEvent.setup();
 

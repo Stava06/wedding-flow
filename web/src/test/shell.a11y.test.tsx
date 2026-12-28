@@ -31,7 +31,7 @@ describe('app shell accessibility (axe-core)', () => {
 
   it('has no axe violations in the signed-in shell (name in the top bar)', async () => {
     renderApp('/weddings');
-    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await within(await screen.findByRole('banner')).findByText('Dana Levi');
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -51,7 +51,7 @@ describe('app shell accessibility (axe-core)', () => {
   it('has no axe violations with the session-expired dialog open', async () => {
     api.routes.set('POST /api/v1/weddings', () => problem(401, 'UNAUTHENTICATED'));
     renderApp('/weddings/new');
-    await within(screen.getByRole('banner')).findByText('Dana Levi');
+    await within(await screen.findByRole('banner')).findByText('Dana Levi');
     await act(() => apiFetch('/api/v1/weddings', { method: 'POST' }).catch(() => undefined));
     await screen.findByRole('alertdialog');
     expect(await axeViolations()).toEqual([]);

@@ -42,6 +42,12 @@ import { useMediaQuery } from '../shell/useMediaQuery';
 import { useIsInitialLocation } from '../shell/navigation';
 import { RingsMark } from '../shell/icons';
 import { MAIN_ID, SkipLink } from '../shell/SkipLink';
+// The page's own styles (all scoped to `.lp`). This module is a lazy route (app/routes.tsx), so the
+// build emits them as the landing chunk's own stylesheet: Vite links it (a same-origin <link>, allowed
+// by `style-src 'self'`) and waits for it before the page renders, and the app's pages never load it.
+// Under Vitest the import becomes a <style> element, but only in tests that render `/`; csp.test.tsx
+// renders a wedding page and never loads this module.
+import '../styles/landing.css';
 
 /**
  * The product screenshots, in the reader's language: the app itself with synthetic data (D-117),

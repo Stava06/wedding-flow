@@ -1,5 +1,6 @@
 // Loads the production build (`vite preview`, which sends the production CSP from csp.ts) in
-// headless Chrome, exercises the shell (account menu, theme switch, navigation drawer) and fails on
+// headless Chrome, opens the signed-out landing page (a lazy route that links its own stylesheet),
+// exercises the shell (account menu, theme switch, navigation drawer) and fails on
 // any CSP violation, uncaught exception, or <style> element whose hash isn't allowed by the CSP.
 //
 // Two passes: desktop Chrome, and iOS WebKit emulation (iPhone UA and platform, touch), because
@@ -59,6 +60,9 @@ const WEDDING = {
   updatedAt: '2026-12-01T10:00:00Z',
 };
 const answerFor = (url) => (new URL(url).pathname === `/api/v1/weddings/${WEDDING_ID}` ? WEDDING : ME);
+// The landing page runs signed out: its getMe probe gets the BFF's 401 (API.md §A14).
+const UNAUTHENTICATED = { type: 'about:blank', title: 'Unauthorized', status: 401, code: 'unauthenticated' };
+let signedIn = false;
 
 const PASSES = [
   {
@@ -151,12 +155,12 @@ async function main() {
     } else if (message.method === 'Fetch.requestPaused') {
       send('Fetch.fulfillRequest', {
         requestId: message.params.requestId,
-        responseCode: 200,
+        responseCode: signedIn ? 200 : 401,
         responseHeaders: [
-          { name: 'Content-Type', value: 'application/json' },
+          { name: 'Content-Type', value: signedIn ? 'application/json' : 'application/problem+json' },
           { name: 'Cache-Control', value: 'no-store' },
         ],
-        body: Buffer.from(JSON.stringify(answerFor(message.params.request.url))).toString('base64'),
+        body: Buffer.from(JSON.stringify(signedIn ? answerFor(message.params.request.url) : UNAUTHENTICATED)).toString('base64'),
       });
     } else if (message.method === 'Runtime.exceptionThrown') {
       failures.push(`exception: ${message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text}`);
@@ -194,6 +198,32 @@ async function main() {
   });
 
   const allFailures = [];
+
+  // The landing page (`/`): its chunk and stylesheet load lazily (app/routes.tsx). The stylesheet
+  // must arrive as a same-origin <link> (style-src 'self'), never as a <style>.
+  console.log('  landing page, signed out:');
+  await send('Page.navigate', { url: `${PREVIEW}/` });
+  const landingDeadline = Date.now() + 10_000;
+  const readLanding = () => evaluate("document.querySelector('.lp h1')?.textContent ?? ''");
+  let landingHeading = await readLanding();
+  while (landingHeading === '' && Date.now() < landingDeadline) {
+    await sleep(200);
+    landingHeading = await readLanding();
+  }
+  if (landingHeading === '') throw new Error('the landing page did not render');
+  console.log('    ok: rendered under the production CSP');
+  const landingFailures = [];
+  const spacing = await evaluate("getComputedStyle(document.querySelector('.lp')).getPropertyValue('--s-1').trim()");
+  if (spacing !== '4px') landingFailures.push(`the landing stylesheet did not apply (--s-1 = "${spacing}")`);
+  else console.log('    ok: the landing stylesheet applied');
+  for (const text of await evaluate("[...document.querySelectorAll('style')].map((e) => e.textContent)")) {
+    const hash = sha256(text);
+    if (!ALLOWED_STYLE_HASHES.has(hash)) landingFailures.push(`<style> not allowed by the CSP (${hash}): ${text.slice(0, 80)}`);
+  }
+  for (const violation of await evaluate('window.__cspViolations')) landingFailures.push(`CSP violation: ${violation}`);
+  allFailures.push(...failures.map((failure) => `landing page: ${failure}`), ...landingFailures.map((failure) => `landing page: ${failure}`));
+  signedIn = true;
+
   for (const pass of PASSES) {
     console.log(`  ${pass.name}:`);
     failures = [];

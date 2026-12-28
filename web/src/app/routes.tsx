@@ -1,24 +1,34 @@
 import { lazy, type ComponentType } from 'react';
 import type { RouteObject } from 'react-router';
-import { AppEntryPage } from '../pages/AppEntryPage';
-import { DashboardPage } from '../pages/dashboard/DashboardPage';
 import { InvitePage } from '../pages/InvitePage';
-import { LandingPage } from '../pages/LandingPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { SignedOutPage } from '../pages/SignedOutPage';
-import { WeddingsPage } from '../pages/WeddingsPage';
-import { LazyPage } from '../shell/LazyPage';
+import { LazyPage, RouteHydrateFallback } from '../shell/LazyPage';
 import { PlaceholderPage } from '../shell/Page';
-import { PortalLayout, PortalPageLayout } from '../shell/PortalLayout';
 import { PublicLayout } from '../shell/PublicLayout';
 import { RootLayout } from '../shell/RootLayout';
 import { RootRouteError, RouteError } from '../shell/RouteError';
-import { WeddingLayout } from '../shell/WeddingLayout';
 
-// Rarely visited screens are split into their own chunks (Vite emits them as same-origin files, so
-// the CSP's script-src 'self' covers them). The list, the dashboard (a wedding's landing screen) and
-// the shell stay in the main chunk, and so does /invite: its token must leave the address bar before
-// any network round trip (API.md §B2 step 1; main.tsx also strips it before the router renders).
+// Code splitting (Vite emits every chunk as a same-origin file, so the CSP's script-src 'self' covers
+// them). The main chunk holds the root shell (providers, live regions, toasts, the 401 handling) and
+// the small public pages, and /invite stays in it: its token must leave the address bar before any
+// network round trip (API.md §B2 step 1; main.tsx also strips it before the router renders).
+//
+// The landing page (`/`, with styles/landing.css) and the couple portal's chrome (PortalLayout,
+// WeddingLayout) with its first screens (/app, /weddings, a wedding's dashboard) are React Router
+// lazy routes: a signed-out visitor to `/` downloads the shell and the landing chunk only, and the
+// app's pages never load the landing page's CSS. The router loads every lazy route of a match in
+// parallel and renders once they are all in, so a layout never flashes a fallback under its parent
+// and a deep link doesn't wait for one chunk before it asks for the next. Until the first match is
+// loaded, the root route shows RouteHydrateFallback. (The function form of `lazy`: the router
+// consumes an object-form `lazy` in place, so a second router over this table, as every test makes,
+// would no longer match those routes.)
+const landing = () => import('../pages/LandingPage');
+const portal = () => import('../shell/PortalLayout');
+const wedding = () => import('../shell/WeddingLayout');
+
+// Rarely visited screens are split into their own chunks too, as React.lazy pages under a Suspense
+// skeleton (LazyPage), so the portal's chunk stays small as well.
 const CreateWeddingPage = lazy(() => import('../pages/CreateWeddingPage').then((m) => ({ default: m.CreateWeddingPage })));
 const SettingsPage = lazy(() => import('../pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const MembersPage = lazy(() => import('../pages/settings/MembersPage').then((m) => ({ default: m.MembersPage })));
@@ -61,24 +71,25 @@ export const routes: RouteObject[] = [
   {
     element: <RootLayout />,
     errorElement: <RootRouteError />,
+    hydrateFallbackElement: <RouteHydrateFallback />,
     children: [
       {
         element: <PublicLayout />,
         children: [
-          { index: true, element: <LandingPage /> },
+          { index: true, lazy: async () => ({ Component: (await landing()).LandingPage }) },
           { path: 'invite', element: <InvitePage /> },
           { path: 'signed-out', element: <SignedOutPage /> },
           { path: '*', element: <NotFoundPage /> },
         ],
       },
       {
-        element: <PortalLayout />,
+        lazy: async () => ({ Component: (await portal()).PortalLayout }),
         children: [
           {
-            element: <PortalPageLayout />,
+            lazy: async () => ({ Component: (await portal()).PortalPageLayout }),
             children: [
-              { path: 'app', element: <AppEntryPage /> },
-              { path: 'weddings', element: <WeddingsPage /> },
+              { path: 'app', lazy: async () => ({ Component: (await import('../pages/AppEntryPage')).AppEntryPage }) },
+              { path: 'weddings', lazy: async () => ({ Component: (await import('../pages/WeddingsPage')).WeddingsPage }) },
               lazyRoute('weddings/new', CreateWeddingPage),
               { path: 'account', element: <PlaceholderPage titleKey="account.title" /> },
               { path: 'account/delete', element: <PlaceholderPage titleKey="accountDelete.title" /> },
@@ -86,9 +97,9 @@ export const routes: RouteObject[] = [
           },
           {
             path: 'weddings/:weddingId',
-            element: <WeddingLayout />,
+            lazy: async () => ({ Component: (await wedding()).WeddingLayout }),
             children: [
-              { index: true, element: <DashboardPage /> },
+              { index: true, lazy: async () => ({ Component: (await import('../pages/dashboard/DashboardPage')).DashboardPage }) },
               lazyRoute('guests', GuestListPage),
               lazyRoute('guests/new', NewGuestPage),
               lazyRoute('guests/from-contacts', AddFromContactsPage),
