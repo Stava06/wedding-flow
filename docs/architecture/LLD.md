@@ -937,6 +937,8 @@ sequenceDiagram
     S-->>B: 200 saved answers and new rsvpVersion
 ```
 
+**The couple records an answer (D-125, V24).** `PUT /api/v1/weddings/{w}/invitations/{i}/rsvp` (`recordRsvp`) runs through the BFF chain, not the token filter: `WeddingAccess.require(w, EDITOR, WRITE)` binds the tenant from the membership and the wedding must be `PLANNING`; the invitation id is only looked up inside that wedding (another wedding's id is 404). `RsvpService.record` then builds a household principal from the invitation row and runs the same private save as `submit`: steps L2 → version → L3 → L4 → L5 → `rsvp_version + 1` → `RsvpSubmitted` are identical. Three steps differ: no deadline check (`rsvp-closed` never applies), no link-state check (a revoked or regenerated link doesn't matter; an anonymized household is 409 `conflict` `ANONYMIZED`), and no L8 confirmation email. The invitation's `last_responded_at` is set but `first_opened_at` isn't (nobody opened the link), and `rsvp_submission.recorded_by_user_id` holds the member. It always answers for the whole household: with personal links on, the changed adults' personal versions are bumped (CONCURRENCY §5a), as after a household-link save. `getRecordedRsvp` (EDITOR, READ) returns the same `RsvpPage` for the dialog. The history resolves `recordedBy` names through `wedding`'s `MemberNames` (current members only), so `invitation` reads no `identity` table.
+
 ### 6.5 Seat assignment (SEAT-4/5/7, D-15, D-29)
 
 ```mermaid

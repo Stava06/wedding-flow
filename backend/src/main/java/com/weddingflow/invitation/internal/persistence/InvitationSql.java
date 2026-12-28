@@ -504,7 +504,8 @@ public class InvitationSql {
      * CONCURRENCY §5a, under L2: a personal link answered for one member, so the household form is
      * stale ({@code rsvp_version + 1}) and the household counts as answered
      * ({@code last_responded_at}, D-44 as built for D-106). {@code first_opened_at} is left alone:
-     * the household's own link wasn't opened.
+     * the household's own link wasn't opened. D-125: also a member's recorded answer, for the
+     * same reason.
      */
     public long recordMemberResponse(UUID wedding, UUID id, Instant now) {
         return jdbc.sql("""

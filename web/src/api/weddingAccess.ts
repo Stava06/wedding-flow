@@ -39,6 +39,8 @@ export interface WeddingPermissions {
   canManageInvitations: boolean;
   /** Send, copy and regenerate need links that work: `PLANNING` only (INV-7; `COMPLETED` → 409). */
   canUseInvitationLinks: boolean;
+  /** D-125: EDITOR+ record a household's answer, `PLANNING` only (also after the RSVP deadline). */
+  canRecordAnswers: boolean;
 }
 
 export function permissionsOf(wedding: Pick<Wedding, 'myRole' | 'status'>): WeddingPermissions {
@@ -57,6 +59,7 @@ export function permissionsOf(wedding: Pick<Wedding, 'myRole' | 'status'>): Wedd
     canSeeDanger: owner,
     canManageInvitations: !readOnly && hasRole(wedding.myRole, 'EDITOR'),
     canUseInvitationLinks: wedding.status === 'PLANNING' && hasRole(wedding.myRole, 'EDITOR'),
+    canRecordAnswers: wedding.status === 'PLANNING' && hasRole(wedding.myRole, 'EDITOR'),
   };
 }
 

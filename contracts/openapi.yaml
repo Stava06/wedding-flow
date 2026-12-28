@@ -4808,6 +4808,211 @@ paths:
       - rate-limited
       - temporarily-unavailable
       - internal-error
+  /api/v1/weddings/{weddingId}/invitations/{invitationId}/rsvp:
+    get:
+      description: "EDITOR or OWNER (the form carries dietary notes, D-57). The same\
+        \ RsvpPage the household's link shows, always for the whole household (scope\
+        \ HOUSEHOLD), also when its adults have personal links (D-106). closed says\
+        \ the deadline passed; the couple can still record. Doesn't mark the invitation\
+        \ OPENED. An erased or retained household → 409 conflict (code ANONYMIZED)."
+      operationId: getRecordedRsvp
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: invitationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RsvpPage"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request conflicts with current state
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: "The household's RSVP form, to record an answer (D-125)"
+      tags:
+      - invitation
+      x-problem-types:
+      - unauthenticated
+      - forbidden
+      - not-found
+      - conflict
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
+    put:
+      description: "EDITOR or OWNER, on a wedding in planning. The body is the public\
+        \ RsvpSubmission and the save is the household link's (same validation, history,\
+        \ RsvpSubmitted), so the dashboard and seating react as to a guest's answer.\
+        \ Also after the RSVP deadline, with the link revoked or regenerated, and\
+        \ on a household with personal links (it answers for everyone). The history\
+        \ entry names the member (recordedBy). No confirmation email goes to the guests\
+        \ (confirmationEmailSent is false). rsvpVersion must be the form's: otherwise\
+        \ 409 stale-rsvp (reload). No Idempotency-Key: rsvpVersion makes a replay\
+        \ harmless. An erased or retained household → 409 conflict (code ANONYMIZED)."
+      operationId: recordRsvp
+      parameters:
+      - in: path
+        name: weddingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: invitationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RsvpSubmission"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RsvpPage"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Request is invalid
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Sign-in required
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not allowed
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Not found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Wedding is read-only; Wedding is no longer in planning; Answers\
+            \ changed, please reload; Request conflicts with current state"
+        "415":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Unsupported media type
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Too many requests
+          headers:
+            Retry-After:
+              description: Seconds until the next request can be accepted
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: Something went wrong
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "Temporarily unavailable, try again"
+      summary: Record or change the household's answers (D-125)
+      tags:
+      - invitation
+      x-problem-types:
+      - validation-failed
+      - unauthenticated
+      - forbidden
+      - not-found
+      - unsupported-media-type
+      - wedding-archived
+      - wedding-not-planning
+      - stale-rsvp
+      - conflict
+      - rate-limited
+      - temporarily-unavailable
+      - internal-error
   /api/v1/weddings/{weddingId}/invitations/{invitationId}/submissions:
     get:
       description: "One entry per accepted submission, also when nothing changed.\
@@ -12730,6 +12935,25 @@ components:
       - ageGroup
       - attending
       - firstName
+    RsvpRecordedBy:
+      type: object
+      properties:
+        displayName:
+          type:
+          - string
+          - "null"
+          description: The member's name; null when they are no longer a member or
+            their account has no name
+        formerMember:
+          type: boolean
+          description: They are no longer a member of the wedding
+        userId:
+          type: string
+          format: uuid
+      required:
+      - displayName
+      - formerMember
+      - userId
     RsvpSubmission:
       type: object
       properties:
@@ -12797,6 +13021,13 @@ components:
           format: uuid
           description: "D-106: the person whose personal link answered; null = the\
             \ household link"
+        recordedBy:
+          type:
+          - object
+          - "null"
+          $ref: "#/components/schemas/RsvpRecordedBy"
+          description: "D-125: the wedding member who recorded this answer in the\
+            \ portal; null = the guest answered through a link"
         submittedAt:
           type: string
           format: date-time
@@ -12808,6 +13039,7 @@ components:
       - changes
       - id
       - personalGuestId
+      - recordedBy
       - submittedAt
       - tokenGeneration
     RsvpWedding:

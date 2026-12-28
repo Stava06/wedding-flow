@@ -33,6 +33,9 @@ import com.weddingflow.invitation.internal.app.InvitationService;
 import com.weddingflow.invitation.internal.app.InvitationService.ListQuery;
 import com.weddingflow.invitation.internal.app.InvitationSort;
 import com.weddingflow.invitation.internal.app.PersonalInvitationService;
+import com.weddingflow.invitation.internal.app.RsvpService;
+import com.weddingflow.invitation.internal.publicweb.PublicRsvpDtos.RsvpPageResponse;
+import com.weddingflow.invitation.internal.publicweb.PublicRsvpDtos.RsvpSubmissionRequest;
 import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationLinkResponse;
 import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationPage;
 import com.weddingflow.invitation.internal.web.InvitationDtos.InvitationResponse;
@@ -66,10 +69,12 @@ class InvitationController {
 
     private final InvitationService invitations;
     private final PersonalInvitationService personal;
+    private final RsvpService rsvp;
 
-    InvitationController(InvitationService invitations, PersonalInvitationService personal) {
+    InvitationController(InvitationService invitations, PersonalInvitationService personal, RsvpService rsvp) {
         this.invitations = invitations;
         this.personal = personal;
+        this.rsvp = rsvp;
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
@@ -129,6 +134,44 @@ class InvitationController {
         int p = page(page);
         int s = size(size);
         return SubmissionPage.of(invitations.submissions(WeddingId.of(weddingId), invitationId, p, s));
+    }
+
+    // ---- D-125: the couple records an answer --------------------------------------------------------
+
+    @GetMapping(path = "/{invitationId}/rsvp", produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "getRecordedRsvp", summary = "The household's RSVP form, to record an answer (D-125)",
+            description = "EDITOR or OWNER (the form carries dietary notes, D-57). The same RsvpPage the household's "
+                    + "link shows, always for the whole household (scope HOUSEHOLD), also when its adults have "
+                    + "personal links (D-106). closed says the deadline passed; the couple can still record. "
+                    + "Doesn't mark the invitation OPENED. An erased or retained household → 409 conflict (code "
+                    + "ANONYMIZED).")
+    @ProblemTypes({ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN, ProblemType.NOT_FOUND, ProblemType.CONFLICT,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    ResponseEntity<RsvpPageResponse> getRecordedRsvp(@PathVariable UUID weddingId, @PathVariable UUID invitationId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(RsvpPageResponse.of(rsvp.recordForm(WeddingId.of(weddingId), invitationId)));
+    }
+
+    @PutMapping(path = "/{invitationId}/rsvp", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(operationId = "recordRsvp", summary = "Record or change the household's answers (D-125)",
+            description = "EDITOR or OWNER, on a wedding in planning. The body is the public RsvpSubmission and the "
+                    + "save is the household link's (same validation, history, RsvpSubmitted), so the dashboard and "
+                    + "seating react as to a guest's answer. Also after the RSVP deadline, with the link revoked or "
+                    + "regenerated, and on a household with personal links (it answers for everyone). The history "
+                    + "entry names the member (recordedBy). No confirmation email goes to the guests "
+                    + "(confirmationEmailSent is false). rsvpVersion must be the form's: otherwise 409 stale-rsvp "
+                    + "(reload). No Idempotency-Key: rsvpVersion makes a replay harmless. An erased or retained "
+                    + "household → 409 conflict (code ANONYMIZED).")
+    @ProblemTypes({ProblemType.VALIDATION_FAILED, ProblemType.UNAUTHENTICATED, ProblemType.FORBIDDEN,
+            ProblemType.NOT_FOUND, ProblemType.UNSUPPORTED_MEDIA_TYPE, ProblemType.WEDDING_ARCHIVED,
+            ProblemType.WEDDING_NOT_PLANNING, ProblemType.STALE_RSVP, ProblemType.CONFLICT,
+            ProblemType.TEMPORARILY_UNAVAILABLE, ProblemType.INTERNAL_ERROR})
+    ResponseEntity<RsvpPageResponse> recordRsvp(@PathVariable UUID weddingId, @PathVariable UUID invitationId,
+                                                @RequestBody RsvpSubmissionRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(RsvpPageResponse.of(rsvp.record(WeddingId.of(weddingId), invitationId,
+                        request.toSubmission())));
     }
 
     @PostMapping(path = "/send", consumes = MediaType.APPLICATION_JSON_VALUE,

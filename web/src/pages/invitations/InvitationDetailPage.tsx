@@ -20,6 +20,7 @@ import { useCurrentWedding } from '../../shell/WeddingContext';
 import { NotFoundPage } from '../NotFoundPage';
 import { FailureNote, InvitationStateBadge, LinksDeadNotice, useInstantDate, useInvitationActions } from './InvitationActions';
 import { isSolo } from '../guests/guestForms';
+import { RecordAnswerDialog } from './RecordAnswerDialog';
 
 const HISTORY_PAGE_SIZE = 20;
 
@@ -29,13 +30,15 @@ const HISTORY_PAGE_SIZE = 20;
  * first: "5 June 14:02 · link version 1 · Ruth: attending → not attending; Dan: meal Fish →
  * Vegetarian". Guest ids are resolved from the household; an id with no current guest is "a former
  * member". Scrubbed entries (PRV-3): "Details removed (erasure)". Every role may read it; a VIEWER
- * gets no dietary notes (the server leaves them out, D-67).
+ * gets no dietary notes (the server leaves them out, D-67). Each entry says who entered it: "Answered
+ * by the guest" or "Recorded by <member>" (D-125). EDITOR+ get "Record answer…" here (D-125).
  */
 export function InvitationDetailPage() {
   const { t } = useI18n();
   const { invitationId = '' } = useParams();
-  const { wedding } = useCurrentWedding();
+  const { wedding, permissions } = useCurrentWedding();
   const actions = useInvitationActions();
+  const [recording, setRecording] = useState(false);
   const instantDate = useInstantDate();
   const invitation = useGetInvitation(wedding.id, invitationId, { query: { refetchInterval: actions.active ? false : INVITATION_POLL_MS } });
   const data = invitation.data;
@@ -91,11 +94,31 @@ export function InvitationDetailPage() {
                 {isSolo(data.memberCount) ? t('invitations.action.guest') : t('invitations.action.household')}
               </Link>
             </p>
+            {permissions.canRecordAnswers && !data.anonymized && (
+              <div>
+                <Button
+                  className={rowButton}
+                  onPress={() => {
+                    setRecording(true);
+                  }}
+                >
+                  {t('recordAnswer.action')}
+                </Button>
+              </div>
+            )}
           </section>
           <RsvpHistory invitationId={data.id} householdId={data.householdId} />
         </>
       )}
       {actions.element}
+      {recording && data !== undefined && (
+        <RecordAnswerDialog
+          invitationId={data.id}
+          onClose={() => {
+            setRecording(false);
+          }}
+        />
+      )}
     </Page>
   );
 }
@@ -163,6 +186,16 @@ function HistoryEntry({
       <span aria-hidden="true" className="absolute -start-[5px] top-[9px] size-[9px] rounded-full bg-accent ring-4 ring-app" />
       <p className="font-medium">
         {t('invitation.history.entry', { when: formatInstantDateTime(locale, entry.submittedAt, wedding.timeZone), generation: entry.tokenGeneration })}
+      </p>
+      {/* D-125: who entered it, a member in the portal or the guests themselves. */}
+      <p className="text-sm text-fg-muted">
+        {entry.recordedBy === null
+          ? t('invitation.history.byGuest')
+          : entry.recordedBy.formerMember
+            ? t('invitation.history.recordedByFormer')
+            : entry.recordedBy.displayName === null
+              ? t('invitation.history.recordedByMember')
+              : t('invitation.history.recordedBy', { name: entry.recordedBy.displayName })}
       </p>
       {/* D-106: saved through one adult's own link rather than the household's. */}
       {entry.personalGuestId !== null && <p className="text-sm text-fg-muted">{t('invitation.history.viaPersonal', { name: personName(entry.personalGuestId) })}</p>}

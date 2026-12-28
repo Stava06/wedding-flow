@@ -214,6 +214,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 | RSVP-11 | D-106: a personal link answers only for its person and the plus-ones they bring, within the person's own allowance. The page shows only them: no other member's name or answer | M |
 | RSVP-12 | D-106: the household link still answers for everyone, including plus-ones brought by a member. Concurrent saves through the household link and a personal link never silently overwrite each other (RSVP-6) | M |
 | RSVP-13 | D-106: the RSVP history records which personal link saved an answer; the confirmation email after a personal answer goes to that person's own address | M |
+| RSVP-14 | D-125: an owner or editor records a household's answer they got by phone or in person (attending per member, plus-ones within the allowance, meals, dietary notes), also after the RSVP deadline and with personal links on. The same rules as the guest's form apply; no email goes to the guests; the RSVP history shows who recorded it | M |
 
 ### 5.6 Dashboard (DSH)
 | ID | Requirement | P |
@@ -308,7 +309,7 @@ Priority: **M** = must, **S** = should (in the MVP if time allows), **C** = coul
 ## 7. MVP scope
 
 ### In scope
-IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9…17 (GST-10…12 added by the owner on 2026-12-21, D-116; GST-13…15 and GST-17 on 2026-12-22, D-119; GST-16 on 2026-12-22, D-122), INV-1…8 and INV-10…13, RSVP-1…13 (INV-10…13 and RSVP-11…13 added by the owner on 2026-12-21, D-106), DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), SEAT-18…22 (the AI seating suggestion, added by the owner on 2026-12-21, D-101…D-104), SEAT-24 (an infant sits with their family, D-111), SEAT-25…27 (seating resets and undo, added by the owner on 2026-12-21, D-110), SEAT-29…32 (seating by relations, added by the owner on 2026-12-21, D-116), SEAT-33 (the hall's table limit, D-118), SEAT-34 (relation colours, added by the owner on 2026-12-22, D-121), SEAT-35 (a household moves as one, added by the owner on 2026-12-22, D-123), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
+IAM-1…7, WED-1…5 and WED-7, GST-1…7 and GST-9…17 (GST-10…12 added by the owner on 2026-12-21, D-116; GST-13…15 and GST-17 on 2026-12-22, D-119; GST-16 on 2026-12-22, D-122), INV-1…8 and INV-10…13, RSVP-1…14 (INV-10…13 and RSVP-11…13 added by the owner on 2026-12-21, D-106; RSVP-14 on 2026-12-28, D-125), DSH-1…4 and DSH-6, SEAT-1…9 and SEAT-11…17 (seating v2, added by the owner on 2026-12-21, D-95…D-99), SEAT-18…22 (the AI seating suggestion, added by the owner on 2026-12-21, D-101…D-104), SEAT-24 (an infant sits with their family, D-111), SEAT-25…27 (seating resets and undo, added by the owner on 2026-12-21, D-110), SEAT-29…32 (seating by relations, added by the owner on 2026-12-21, D-116), SEAT-33 (the hall's table limit, D-118), SEAT-34 (relation colours, added by the owner on 2026-12-22, D-121), SEAT-35 (a household moves as one, added by the owner on 2026-12-22, D-123), NTF-1…2 and NTF-5, PRV-1…3 and PRV-5…6, and every NFR above.
 
 ### "Should" items, in the MVP if time allows
 WED-6, GST-8, INV-9, DSH-5, SEAT-10, SEAT-23 (designed, a follow-up PR), NTF-3, PRV-4.

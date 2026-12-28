@@ -45,6 +45,7 @@ import com.weddingflow.notification.EnqueueResult;
 import com.weddingflow.notification.OutboundEmails;
 import com.weddingflow.platform.crypto.TokenCodec;
 import com.weddingflow.platform.tx.RetryOnTransientDbError;
+import com.weddingflow.shared.AccessIntent;
 import com.weddingflow.shared.DomainProblem;
 import com.weddingflow.shared.FieldErrorCode;
 import com.weddingflow.shared.FieldErrors;
@@ -55,9 +56,13 @@ import com.weddingflow.shared.InvitationId;
 import com.weddingflow.shared.ProblemType;
 import com.weddingflow.shared.TenantContext;
 import com.weddingflow.shared.TextInput;
+import com.weddingflow.shared.UserId;
+import com.weddingflow.shared.WeddingContext;
 import com.weddingflow.shared.WeddingId;
+import com.weddingflow.shared.WeddingRole;
 import com.weddingflow.shared.WeddingStatus;
 import com.weddingflow.wedding.PublicWeddingDetails;
+import com.weddingflow.wedding.WeddingAccess;
 import com.weddingflow.wedding.WeddingQueries;
 import com.weddingflow.wedding.WeddingQueries.MealOptionRef;
 
@@ -100,10 +105,11 @@ public class RsvpService {
     private final ApplicationEventPublisher events;
     private final JsonMapper json;
     private final Clock clock;
+    private final WeddingAccess access;
 
     RsvpService(InvitationSql invitations, PersonalInvitationSql personal, RsvpSql rsvp, GuestRsvp guests,
                 WeddingQueries weddings, OutboundEmails emails, TokenCodec tokens, TenantContext tenant,
-                ApplicationEventPublisher events, JsonMapper json, Clock clock) {
+                ApplicationEventPublisher events, JsonMapper json, Clock clock, WeddingAccess access) {
         this.invitations = invitations;
         this.personal = personal;
         this.rsvp = rsvp;
@@ -115,6 +121,7 @@ public class RsvpService {
         this.events = events;
         this.json = json;
         this.clock = clock;
+        this.access = access;
     }
 
     /**
@@ -163,16 +170,72 @@ public class RsvpService {
     @RetryOnTransientDbError
     @Transactional
     public RsvpPage submit(InvitationPrincipal principal, RsvpSubmission request) {
+        return save(principal, Optional.empty(), request);
+    }
+
+    /**
+     * {@code getRecordedRsvp} (D-125): the household's form for a member who records an answer the
+     * couple got by phone or in person. EDITOR or OWNER (the form carries dietary notes, D-57); the
+     * whole household (scope {@code HOUSEHOLD}), also with personal links on (D-106); {@code closed}
+     * says the deadline passed, which doesn't stop the couple. Marks nothing opened.
+     */
+    @Transactional(readOnly = true)
+    public RsvpPage recordForm(WeddingId wedding, UUID invitationId) {
+        access.require(wedding, WeddingRole.EDITOR, AccessIntent.READ);
+        InvitationRow row = invitations.find(wedding.value(), invitationId).orElseThrow(RsvpService::notFound);
+        if (row.anonymizedAt() != null) {
+            throw anonymized();
+        }
+        PublicWeddingDetails details = weddings.publicDetails(wedding).orElseThrow(RsvpService::notFound);
+        RsvpHousehold household = guests.household(wedding, HouseholdId.of(row.householdId()))
+                .filter(h -> !h.anonymized())
+                .orElseThrow(RsvpService::anonymized);
+        return build(wedding, details, household, Optional.empty(), row.rsvpVersion());
+    }
+
+    /**
+     * {@code recordRsvp} (D-125, amends D-54): a member records or changes the household's answers.
+     * The tenant and the member come from the session (never from the body); EDITOR or OWNER, on a
+     * wedding in {@code PLANNING}. The same save as the household link (CONCURRENCY §5): the same
+     * validation, locks, history and {@link RsvpSubmitted}, so the dashboard and seating react as to
+     * a guest's answer, with three differences: the deadline doesn't apply, the link's state
+     * (revoked, regenerated) doesn't matter, and no confirmation email goes to the guests. The
+     * history entry names the member ({@code recorded_by_user_id}, V24).
+     */
+    @RetryOnTransientDbError
+    @Transactional
+    public RsvpPage record(WeddingId wedding, UUID invitationId, RsvpSubmission request) {
+        WeddingContext ctx = access.require(wedding, WeddingRole.EDITOR, AccessIntent.WRITE);
+        if (ctx.status() != WeddingStatus.PLANNING) {
+            throw new DomainProblem(ProblemType.WEDDING_NOT_PLANNING, "The wedding is no longer in planning.",
+                    Map.of("weddingStatus", ctx.status().name()));
+        }
+        InvitationRow row = invitations.find(wedding.value(), invitationId).orElseThrow(RsvpService::notFound);
+        return save(new InvitationPrincipal(wedding.value(), row.id(), row.householdId(), row.tokenGeneration()),
+                Optional.of(ctx.userId()), request);
+    }
+
+    /**
+     * The one save of both paths. {@code recordedBy} empty = the guest's own link (household or
+     * personal); present = a member in the portal (D-125), always the household scope.
+     */
+    private RsvpPage save(InvitationPrincipal principal, Optional<UserId> recordedBy, RsvpSubmission request) {
+        boolean recorded = recordedBy.isPresent();
         Validated input = validate(request);
         WeddingId wedding = bind(principal);
         HouseholdId householdId = HouseholdId.of(principal.householdId());
         InvitationRow row = invitations.lock(wedding.value(), principal.invitationId())                 // L2
-                .filter(r -> usable(r, principal))
-                .orElseThrow(RsvpService::invalid);
+                .filter(r -> recorded ? r.householdId().equals(principal.householdId()) : usable(r, principal))
+                .orElseThrow(recorded ? RsvpService::notFound : RsvpService::invalid);
+        if (recorded && row.anonymizedAt() != null) {
+            throw anonymized();
+        }
         Optional<PersonalRow> link = personalLink(wedding, principal, row);       // read under the household's L2
         long current = link.map(PersonalRow::rsvpVersion).orElse(row.rsvpVersion());
-        PublicWeddingDetails details = planningDetails(wedding);
-        if (closed(details)) {
+        PublicWeddingDetails details = recorded
+                ? weddings.publicDetails(wedding).orElseThrow(RsvpService::notFound)
+                : planningDetails(wedding);
+        if (!recorded && closed(details)) {
             throw new DomainProblem(ProblemType.RSVP_CLOSED, "Answers can no longer be changed.",
                     Map.of("deadline", details.rsvpDeadline().orElseThrow().toString()));
         }
@@ -182,7 +245,7 @@ public class RsvpService {
         // D-78: an anonymized household's link is revoked, and it takes no new plus-one either.
         RsvpHousehold household = guests.lockHousehold(wedding, householdId)                          // L3
                 .filter(h -> !h.anonymized())
-                .orElseThrow(RsvpService::invalid);
+                .orElseThrow(recorded ? RsvpService::anonymized : RsvpService::invalid);
         Optional<RsvpMember> self = self(principal, household);   // D-106: re-checked under L3
         Members members = Members.of(household, self);
         if (!members.regular().keySet().equals(input.answers().keySet())
@@ -253,15 +316,20 @@ public class RsvpService {
             version = personal.recordResponse(wedding.value(), link.get().id(), now);
             invitations.recordMemberResponse(wedding.value(), row.id(), now);    // the household form is stale
         } else {
-            version = invitations.recordResponse(wedding.value(), row.id(), now);
+            // D-125: a recorded answer leaves first_opened_at alone; nobody opened the link.
+            version = recorded ? invitations.recordMemberResponse(wedding.value(), row.id(), now)
+                    : invitations.recordResponse(wedding.value(), row.id(), now);
             personal.bumpVersions(wedding.value(), scopesChanged(changes, members, bringerOf), now);
         }
-        rsvp.insertSubmission(submission, wedding.value(), row.id(), now, principal.tokenGeneration(), version,
-                json.writeValueAsString(changes), principal.guestId().orElse(null));
+        rsvp.insertSubmission(submission, wedding.value(), row.id(), now,
+                recorded ? row.tokenGeneration() : principal.tokenGeneration(), version,
+                json.writeValueAsString(changes), principal.guestId().orElse(null),
+                recordedBy.map(UserId::value).orElse(null));
 
         // L8 (D-18): one summary email, coalesced over quick edits; no link in it. A personal link's
         // goes to the person (their own answers only), never to the household's contact (D-106).
-        Optional<String> recipient = link.isPresent()
+        // D-125: an answer the couple records sends none (the guests told the couple themselves).
+        Optional<String> recipient = recorded ? Optional.empty() : link.isPresent()
                 ? guests.contactOf(wedding, GuestId.of(principal.guestId().orElseThrow()))
                 : household.contactEmail();
         UUID contentRef = link.map(PersonalRow::id).orElse(householdId.value());
@@ -648,6 +716,16 @@ public class RsvpService {
     private static InvitationPrincipal principal(ResolvedPersonalToken t) {
         return new InvitationPrincipal(t.weddingId(), t.invitationId(), t.householdId(), t.tokenGeneration(),
                 Optional.of(t.personalInvitationId()), Optional.of(t.guestId()));
+    }
+
+    private static DomainProblem notFound() {
+        return new DomainProblem(ProblemType.NOT_FOUND, "Not found.");
+    }
+
+    /** D-125: an erased or retained household (PRV-2/3) takes no recorded answer either. */
+    private static DomainProblem anonymized() {
+        return new DomainProblem(ProblemType.CONFLICT, "This household's details were removed for good.",
+                Map.of("code", "ANONYMIZED"));
     }
 
     static DomainProblem invalid() {
